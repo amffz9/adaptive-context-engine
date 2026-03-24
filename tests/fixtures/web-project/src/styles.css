@@ -1,0 +1,9 @@
+.btn, .link {
+  color: red;
+}
+
+@media screen {
+  .card {
+    display: block;
+  }
+}

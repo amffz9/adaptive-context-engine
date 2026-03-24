@@ -1,0 +1,15 @@
+@mixin button-base {
+  display: inline-flex;
+}
+
+@function spacing($n) {
+  @return $n * 4px;
+}
+
+.btn {
+  @include button-base;
+
+  &--primary {
+    color: white;
+  }
+}

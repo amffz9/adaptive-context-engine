@@ -21,9 +21,13 @@ Warm cache hit is near-instant.
 ```bash
 git clone <this-repo>
 cd adaptive-context-engine
-npm install
-npm run build
-npm link          # makes `ace` available globally
+npm run setup     # install, build, and npm link
+```
+
+Run the test suite with:
+
+```bash
+npm test
 ```
 
 ## Usage
@@ -91,7 +95,7 @@ Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, Python, Rust, Go, Java.
+TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java.
 
 Adding more: install the tree-sitter grammar package and add its node
 types to `src/parser.ts`.

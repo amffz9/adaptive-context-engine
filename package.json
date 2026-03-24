@@ -8,22 +8,32 @@
     "ace": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/cli.js",
-    "dev": "tsx src/cli.ts"
+    "build": "./scripts/ace-npm.sh build",
+    "build:raw": "tsc",
+    "start": "./scripts/ace-npm.sh start",
+    "start:raw": "node dist/cli.js",
+    "dev": "./scripts/ace-npm.sh dev",
+    "dev:raw": "tsx src/cli.ts",
+    "test": "./scripts/ace-npm.sh test",
+    "test:raw": "node --test tests/*.test.mjs",
+    "link": "./scripts/ace-npm.sh link",
+    "setup": "./scripts/ace-npm.sh all"
   },
   "dependencies": {
+    "glob": "^13.0.6",
     "tree-sitter": "0.25.0",
-    "tree-sitter-php": "0.24.2",
-    "tree-sitter-javascript": "0.25.0",
+    "tree-sitter-bash": "^0.25.1",
     "tree-sitter-css": "0.25.0",
+    "tree-sitter-go": "0.25.0",
     "tree-sitter-html": "0.23.2",
-    "tree-sitter-typescript": "0.23.2",
+    "tree-sitter-java": "0.23.5",
+    "tree-sitter-javascript": "0.25.0",
     "tree-sitter-jsdoc": "0.25.0",
+    "tree-sitter-php": "0.24.2",
     "tree-sitter-python": "0.25.0",
     "tree-sitter-rust": "0.24.0",
-    "tree-sitter-go": "0.25.0",
-    "tree-sitter-java":"0.23.5"
+    "tree-sitter-scss": "^1.0.0",
+    "tree-sitter-typescript": "0.23.2"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

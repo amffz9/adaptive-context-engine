@@ -7,6 +7,12 @@ import { estimateTokens, getExtension } from "./util.js";
 type LanguageModule = unknown;
 
 const languageMap: Record<string, { module: string; sub?: string }> = {
+  html: { module: "tree-sitter-html" },
+  htm: { module: "tree-sitter-html" },
+  css: { module: "tree-sitter-css" },
+  scss: { module: "tree-sitter-scss" },
+  php: { module: "tree-sitter-php", sub: "php" },
+  phtml: { module: "tree-sitter-php", sub: "php" },
   ts: { module: "tree-sitter-typescript", sub: "typescript" },
   tsx: { module: "tree-sitter-typescript", sub: "tsx" },
   js: { module: "tree-sitter-javascript" },
@@ -14,6 +20,9 @@ const languageMap: Record<string, { module: string; sub?: string }> = {
   mjs: { module: "tree-sitter-javascript" },
   cjs: { module: "tree-sitter-javascript" },
   py: { module: "tree-sitter-python" },
+  sh: { module: "tree-sitter-bash" },
+  bash: { module: "tree-sitter-bash" },
+  zsh: { module: "tree-sitter-bash" },
   rs: { module: "tree-sitter-rust" },
   go: { module: "tree-sitter-go" },
   java: { module: "tree-sitter-java" },
@@ -54,6 +63,8 @@ const symbolKindMap: Record<string, SymbolKind> = {
   interface_declaration: "interface",
   type_alias_declaration: "type",
   enum_declaration: "enum",
+  mixin_statement: "function",
+  function_statement: "function",
   // Python
   function_definition: "function",
   class_definition: "class",
@@ -72,7 +83,13 @@ const symbolKindMap: Record<string, SymbolKind> = {
 };
 
 // Node types that have a body child we want to exclude from signatures
-const bodyFieldNames = ["body", "block", "consequence", "declaration_list"];
+const bodyFieldNames = [
+  "body",
+  "block",
+  "consequence",
+  "declaration_list",
+  "compound_statement",
+];
 
 // Top-level wrapper types we look inside of
 const wrapperTypes = new Set([
@@ -82,6 +99,14 @@ const wrapperTypes = new Set([
   "program",
   "module",
   "source_file",
+]);
+
+const recursiveContainerTypes = new Set([
+  "block",
+  "media_statement",
+  "supports_statement",
+  "keyframes_statement",
+  "element",
 ]);
 
 // ── Signature extraction ───────────────────────────────────────────
@@ -97,6 +122,15 @@ function extractSignature(node: Parser.SyntaxNode, source: string): string {
       // Clean up trailing opening braces/colons
       return sig.replace(/\s*[{:]\s*$/, "").replace(/\s+/g, " ");
     }
+  }
+
+  // Some grammars expose the body as an unnamed child rather than a field.
+  const bodyNode = node.children.find((child) =>
+    ["block", "compound_statement", "declaration_list"].includes(child.type)
+  );
+  if (bodyNode) {
+    const sig = source.slice(node.startIndex, bodyNode.startIndex).trim();
+    return sig.replace(/\s*[{:]\s*$/, "").replace(/\s+/g, " ");
   }
 
   // No body found — take the first line
@@ -125,6 +159,69 @@ function getNodeName(node: Parser.SyntaxNode): string {
   }
 
   return "<anonymous>";
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function extractCssSelector(node: Parser.SyntaxNode): string {
+  const selectorNode = node.children.find((child) => child.type === "selectors");
+  return normalizeWhitespace(selectorNode?.text ?? node.text);
+}
+
+function extractHtmlAttributeValue(
+  startTag: Parser.SyntaxNode,
+  attrName: string
+): string | null {
+  for (const child of startTag.children) {
+    if (child.type !== "attribute") continue;
+    const match = child.text.match(/^([^\s=]+)(?:=(['"]?)(.*?)\2)?$/);
+    if (!match || match[1] !== attrName) continue;
+    return match[3] ?? "";
+  }
+  return null;
+}
+
+function extractHtmlSymbol(
+  node: Parser.SyntaxNode,
+  parentName?: string
+): SymbolInfo[] {
+  const startTag = node.children.find((child) => child.type === "start_tag");
+  const tagName = startTag?.children.find((child) => child.type === "tag_name")?.text;
+  if (!startTag || !tagName) return [];
+
+  let kind: SymbolKind | null = null;
+  let name = "";
+
+  if (tagName.includes("-")) {
+    kind = "component";
+    name = tagName;
+  } else {
+    const id = extractHtmlAttributeValue(startTag, "id");
+    if (id) {
+      kind = "element";
+      name = `#${id}`;
+    }
+  }
+
+  if (!kind) return [];
+
+  const signature = normalizeWhitespace(startTag.text);
+  return [
+    {
+      name,
+      kind,
+      lineStart: node.startPosition.row + 1,
+      lineEnd: node.endPosition.row + 1,
+      signature,
+      tokens: estimateTokens(node.text),
+      signatureTokens: estimateTokens(signature),
+      children: [],
+      exported: false,
+      parent: parentName,
+    },
+  ];
 }
 
 // ── Main parsing ───────────────────────────────────────────────────
@@ -163,6 +260,30 @@ function extractSymbols(
 
     const kind = symbolKindMap[target.type];
 
+    if (target.type === "rule_set") {
+      const name = extractCssSelector(target);
+      symbols.push({
+        name,
+        kind: "selector",
+        lineStart: target.startPosition.row + 1,
+        lineEnd: target.endPosition.row + 1,
+        signature: name,
+        tokens: estimateTokens(target.text),
+        signatureTokens: estimateTokens(name),
+        children: [],
+        exported,
+        parent: parentName,
+      });
+      symbols.push(...extractSymbols(target, source, parentName, exported));
+      continue;
+    }
+
+    if (target.type === "element") {
+      symbols.push(...extractHtmlSymbol(target, parentName));
+      symbols.push(...extractSymbols(target, source, parentName, exported));
+      continue;
+    }
+
     if (kind) {
       const name = getNodeName(target);
       const sig = extractSignature(target, source);
@@ -174,7 +295,9 @@ function extractSymbols(
       const children: string[] = [];
       if (kind === "class" || kind === "struct" || kind === "trait" || kind === "impl") {
         const bodyNode =
-          target.childForFieldName("body") ?? target.childForFieldName("block");
+          target.childForFieldName("body") ??
+          target.childForFieldName("block") ??
+          target.children.find((child) => child.type === "declaration_list");
         if (bodyNode) {
           for (const member of bodyNode.children) {
             const memberKind = symbolKindMap[member.type];
@@ -255,6 +378,11 @@ function extractSymbols(
 
     // Recurse into wrapper types we haven't handled
     if (wrapperTypes.has(target.type)) {
+      symbols.push(...extractSymbols(target, source, parentName, exported));
+      continue;
+    }
+
+    if (recursiveContainerTypes.has(target.type)) {
       symbols.push(...extractSymbols(target, source, parentName, exported));
     }
   }
