@@ -86,3 +86,49 @@ test("parses Bash functions", async () => {
     ]
   );
 });
+
+test("parses JavaScript prototype-assigned methods", async () => {
+  const result = await parseFile(
+    `function Widget() {}
+Widget.prototype.mount = function mount(node) {
+  return node;
+};
+Widget.prototype.unmount = (node) => node;
+`,
+    "widget.js"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, children, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      children,
+      signature,
+    })),
+    [
+      {
+        name: "Widget",
+        kind: "function",
+        parent: null,
+        children: ["mount", "unmount"],
+        signature: "function Widget()",
+      },
+      {
+        name: "mount",
+        kind: "method",
+        parent: "Widget",
+        children: [],
+        signature: "Widget.prototype.mount = function mount(node)",
+      },
+      {
+        name: "unmount",
+        kind: "method",
+        parent: "Widget",
+        children: [],
+        signature: "Widget.prototype.unmount = (node)",
+      },
+    ]
+  );
+});

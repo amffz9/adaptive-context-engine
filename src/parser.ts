@@ -165,6 +165,94 @@ function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function extractAssignmentSignature(
+  node: Parser.SyntaxNode,
+  source: string
+): string {
+  const right = node.childForFieldName("right");
+
+  if (right) {
+    for (const fieldName of bodyFieldNames) {
+      const body = right.childForFieldName(fieldName);
+      if (body) {
+        const sig = source.slice(node.startIndex, body.startIndex).trim();
+        return normalizeWhitespace(
+          sig.replace(/\s*=>\s*$/, "").replace(/\s*[{:]\s*$/, "")
+        );
+      }
+    }
+
+    const bodyNode = right.children.find((child) =>
+      ["statement_block", "block", "compound_statement", "declaration_list"].includes(
+        child.type
+      )
+    );
+    if (bodyNode) {
+      const sig = source.slice(node.startIndex, bodyNode.startIndex).trim();
+      return normalizeWhitespace(
+        sig.replace(/\s*=>\s*$/, "").replace(/\s*[{:]\s*$/, "")
+      );
+    }
+  }
+
+  return normalizeWhitespace(
+    node.text.split("\n")[0].replace(/\s*;\s*$/, "").replace(/\s*[{:]\s*$/, "")
+  );
+}
+
+function extractPrototypeMethodSymbol(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean
+): SymbolInfo | null {
+  if (node.type !== "assignment_expression") return null;
+
+  const left = node.childForFieldName("left");
+  const right = node.childForFieldName("right");
+  if (
+    !left ||
+    !right ||
+    left.type !== "member_expression" ||
+    !["function_expression", "function", "arrow_function"].includes(right.type)
+  ) {
+    return null;
+  }
+
+  const methodNode = left.childForFieldName("property");
+  const prototypeTarget = left.childForFieldName("object");
+  if (
+    !methodNode ||
+    methodNode.type !== "property_identifier" ||
+    !prototypeTarget ||
+    prototypeTarget.type !== "member_expression"
+  ) {
+    return null;
+  }
+
+  const prototypeProperty = prototypeTarget.childForFieldName("property");
+  const ownerNode = prototypeTarget.childForFieldName("object");
+  if (
+    !prototypeProperty ||
+    prototypeProperty.text !== "prototype" ||
+    !ownerNode
+  ) {
+    return null;
+  }
+
+  return {
+    name: methodNode.text,
+    kind: "method",
+    lineStart: node.startPosition.row + 1,
+    lineEnd: node.endPosition.row + 1,
+    signature: extractAssignmentSignature(node, source),
+    tokens: estimateTokens(node.text),
+    signatureTokens: estimateTokens(extractAssignmentSignature(node, source)),
+    children: [],
+    exported,
+    parent: lastQualifiedSegment(ownerNode.text),
+  };
+}
+
 function extractCssSelector(node: Parser.SyntaxNode): string {
   const selectorNode = node.children.find((child) => child.type === "selectors");
   return normalizeWhitespace(selectorNode?.text ?? node.text);
@@ -284,6 +372,21 @@ function extractSymbols(
       continue;
     }
 
+    if (target.type === "expression_statement") {
+      const expression = target.children.find((child) => child.type !== ";");
+      if (expression) {
+        const prototypeMethod = extractPrototypeMethodSymbol(
+          expression,
+          source,
+          exported
+        );
+        if (prototypeMethod) {
+          symbols.push(prototypeMethod);
+          continue;
+        }
+      }
+    }
+
     if (kind) {
       const name = getNodeName(target);
       const sig = extractSignature(target, source);
@@ -384,6 +487,32 @@ function extractSymbols(
 
     if (recursiveContainerTypes.has(target.type)) {
       symbols.push(...extractSymbols(target, source, parentName, exported));
+    }
+  }
+
+  return symbols;
+}
+
+function attachChildSymbols(symbols: SymbolInfo[]): SymbolInfo[] {
+  const topLevelSymbols = new Map<string, SymbolInfo>();
+
+  for (const symbol of symbols) {
+    if (!symbol.parent && !topLevelSymbols.has(symbol.name)) {
+      topLevelSymbols.set(symbol.name, symbol);
+    }
+  }
+
+  for (const symbol of symbols) {
+    if (!symbol.parent) continue;
+
+    const parent = topLevelSymbols.get(symbol.parent);
+    if (!parent) {
+      symbol.parent = undefined;
+      continue;
+    }
+
+    if (!parent.children.includes(symbol.name)) {
+      parent.children.push(symbol.name);
     }
   }
 
@@ -515,7 +644,7 @@ export async function parseFile(
   parser.setLanguage(language as Parameters<typeof parser.setLanguage>[0]);
 
   const tree = parser.parse(content);
-  const symbols = extractSymbols(tree.rootNode, content);
+  const symbols = attachChildSymbols(extractSymbols(tree.rootNode, content));
   const imports = extractImports(tree.rootNode);
 
   return { symbols, imports };
