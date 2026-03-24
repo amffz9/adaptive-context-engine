@@ -1,0 +1,4 @@
+interface:
+  display_name: "ACE Navigation"
+  short_description: "Prefer the ace CLI for code discovery and targeted reads"
+  default_prompt: "Use the ace CLI for supported code navigation tasks, keeping reads narrow and escalating from signatures to implementations only when needed."
