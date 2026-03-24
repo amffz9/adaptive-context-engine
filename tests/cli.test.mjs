@@ -167,3 +167,47 @@ test("ace refs finds PHP use references", async (t) => {
   assert.match(result.stdout, /Referenced by:/);
   assert.match(result.stdout, /main\.php:2\s+import from "App\\\\Foo"/);
 });
+
+test("ace reindex fully rebuilds stale cached symbols", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const filePath = join(root, "builtins.js");
+  await writeFile(
+    filePath,
+    "Array.prototype.sum = function sum() { return 0; };\n",
+    "utf-8"
+  );
+
+  const staleCache = {
+    version: 1,
+    projectRoot: root,
+    savedAt: Date.now(),
+    files: [[filePath, {
+      filePath,
+      relativePath: "builtins.js",
+      fileHash: "stale",
+      totalTokens: 0,
+      symbols: [],
+      imports: [],
+      lastIndexed: Date.now() + 60_000,
+    }]],
+  };
+
+  await writeFile(
+    join(root, ".ace-index.json"),
+    JSON.stringify(staleCache),
+    "utf-8"
+  );
+
+  const reindex = await runAce(root, ["reindex"]);
+  assert.match(reindex.stdout, /Reindexed 1 files/);
+
+  const inspect = await runAce(root, ["inspect", "builtins.js", "--level", "L0"]);
+  assert.match(inspect.stdout, /method sum/);
+
+  const search = await runAce(root, ["search", "sum"]);
+  assert.match(search.stdout, /builtins\.js:1\s+method sum/);
+});

@@ -276,7 +276,7 @@ async function cmdStats(store: IndexStore): Promise<string> {
 
 async function cmdReindex(store: IndexStore): Promise<string> {
   const start = Date.now();
-  const { indexed } = await store.indexProject();
+  const { indexed } = await store.rebuildProject();
   await store.saveToDisk();
   const elapsed = Date.now() - start;
   return `Reindexed ${indexed} files in ${elapsed}ms. Cache saved.`;

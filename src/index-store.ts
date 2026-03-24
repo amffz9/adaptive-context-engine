@@ -60,6 +60,11 @@ export class IndexStore {
     return { indexed, skipped, removed };
   }
 
+  async rebuildProject(): Promise<{ indexed: number; skipped: number; removed: number }> {
+    this.files.clear();
+    return this.indexProject();
+  }
+
   async indexFile(filePath: string): Promise<boolean> {
     const absPath = resolve(filePath);
 
