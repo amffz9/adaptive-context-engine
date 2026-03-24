@@ -20,9 +20,14 @@
  * On subsequent runs, only changed files are re-parsed.
  */
 
+import { execFile as execFileCb } from "child_process";
+import { stat } from "fs/promises";
 import { resolve } from "path";
+import { promisify } from "util";
 import { IndexStore } from "./index-store.js";
 import { Retrieval, BudgetTracker } from "./retrieval.js";
+
+const execFile = promisify(execFileCb);
 
 // ── Arg parsing (zero dependencies) ────────────────────────────────
 
@@ -59,9 +64,49 @@ function parseArgs(argv: string[]): Args {
 
 // ── Project root detection ─────────────────────────────────────────
 
-function findProjectRoot(): string {
-  // Use --root flag, or ACE_ROOT env, or cwd
-  return resolve(process.env.ACE_ROOT || process.cwd());
+async function ensureDirectory(path: string, source: string): Promise<string> {
+  const root = resolve(path);
+  let info;
+  try {
+    info = await stat(root);
+  } catch {
+    throw new Error(`${source} does not exist: ${root}`);
+  }
+
+  if (!info.isDirectory()) {
+    throw new Error(`${source} is not a directory: ${root}`);
+  }
+
+  return root;
+}
+
+async function detectGitRoot(cwd: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFile("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+    });
+    const root = stdout.trim();
+    return root ? resolve(root) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function findProjectRoot(args: Args): Promise<string> {
+  if (args.flags.root) {
+    return ensureDirectory(args.flags.root, "--root");
+  }
+
+  if (process.env.ACE_ROOT) {
+    return ensureDirectory(process.env.ACE_ROOT, "ACE_ROOT");
+  }
+
+  const gitRoot = await detectGitRoot(process.cwd());
+  return gitRoot ?? resolve(process.cwd());
+}
+
+function resolveProjectPath(root: string, inputPath: string): string {
+  return resolve(root, inputPath);
 }
 
 // ── Init index (with disk cache) ───────────────────────────────────
@@ -82,10 +127,10 @@ async function getStore(root: string): Promise<IndexStore> {
 
 // ── Commands ───────────────────────────────────────────────────────
 
-async function cmdInspect(store: IndexStore, args: Args): Promise<string> {
+async function cmdInspect(store: IndexStore, root: string, args: Args): Promise<string> {
   const filePath = args.positional[0];
   if (!filePath) {
-    return "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols name1,name2]";
+    return "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols name1,name2] [--root path]";
   }
 
   const level = (args.flags.level || "L1") as "L0" | "L1" | "L2" | "L3";
@@ -94,7 +139,7 @@ async function cmdInspect(store: IndexStore, args: Args): Promise<string> {
   const budget = new BudgetTracker();
   const retrieval = new Retrieval(store, budget);
 
-  return retrieval.inspect(filePath, level, symbols);
+  return retrieval.inspect(resolveProjectPath(root, filePath), level, symbols);
 }
 
 async function cmdSearch(store: IndexStore, args: Args): Promise<string> {
@@ -166,8 +211,10 @@ async function cmdRefs(store: IndexStore, args: Args): Promise<string> {
   return lines.join("\n").trimEnd();
 }
 
-async function cmdLs(store: IndexStore, args: Args): Promise<string> {
-  const dirPath = args.positional[0] || store.projectPath;
+async function cmdLs(store: IndexStore, root: string, args: Args): Promise<string> {
+  const dirPath = args.positional[0]
+    ? resolveProjectPath(root, args.positional[0])
+    : store.projectPath;
   const files = store.listDirectory(dirPath);
 
   if (files.length === 0) {
@@ -261,10 +308,14 @@ Commands:
   ace reindex
       Force a full reindex and save cache.
 
-Environment:
-  ACE_ROOT    Project root directory (default: cwd)
+Options:
+  --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
 
-The index is cached to .ace-index.json. Only changed files are re-parsed.
+Environment:
+  ACE_ROOT    Project root directory (used when --root is not set)
+
+The index is cached to .ace-index.json at the resolved project root.
+Relative paths are resolved from that root. Only changed files are re-parsed.
 Add .ace-index.json to .gitignore.`;
 }
 
@@ -278,7 +329,7 @@ async function main() {
     return;
   }
 
-  const root = findProjectRoot();
+  const root = await findProjectRoot(args);
   const store = await getStore(root);
 
   let output: string;
@@ -286,7 +337,7 @@ async function main() {
   switch (args.command) {
     case "inspect":
     case "i":
-      output = await cmdInspect(store, args);
+      output = await cmdInspect(store, root, args);
       break;
     case "search":
     case "s":
@@ -298,7 +349,7 @@ async function main() {
       break;
     case "ls":
     case "l":
-      output = await cmdLs(store, args);
+      output = await cmdLs(store, root, args);
       break;
     case "stats":
       output = await cmdStats(store);

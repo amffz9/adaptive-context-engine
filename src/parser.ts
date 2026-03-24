@@ -9,7 +9,7 @@ type LanguageModule = unknown;
 const languageMap: Record<string, { module: string; sub?: string }> = {
   html: { module: "tree-sitter-html" },
   htm: { module: "tree-sitter-html" },
-  css: { module: "tree-sitter-css" },
+  css: { module: "tree-sitter-css/bindings/node/index.js" },
   scss: { module: "tree-sitter-scss" },
   php: { module: "tree-sitter-php", sub: "php" },
   phtml: { module: "tree-sitter-php", sub: "php" },

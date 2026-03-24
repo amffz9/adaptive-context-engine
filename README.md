@@ -33,6 +33,9 @@ npm test
 ## Usage
 
 ```bash
+# Auto-detect the nearest Git repo root
+ace stats
+
 # Scout a file (metadata + symbol names)
 ace inspect src/auth/oauth.ts --level L0
 
@@ -60,6 +63,9 @@ ace stats
 # Force full reindex
 ace reindex
 ```
+
+By default, ACE scopes itself to the nearest Git repo root. Use `--root`
+or `ACE_ROOT` to override that when you want to target a different path.
 
 ## Retrieval levels
 
@@ -142,6 +148,8 @@ the refresh flow.
 - Add `.ace-index.json` to your `.gitignore`.
 - The index only covers files with supported language extensions.
   Non-code files (configs, docs) still need the standard Read tool.
+- Root precedence is: `--root`, then `ACE_ROOT`, then nearest Git root,
+  then `cwd` if no Git repo is found.
 - The budget tracker in the retrieval module is advisory — it prints
   warnings when you're reading at a level higher than recommended
   given how many tokens have been served this session.
