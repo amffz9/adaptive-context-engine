@@ -1,0 +1,315 @@
+import Parser from "tree-sitter";
+import type { SymbolInfo, SymbolKind, ImportInfo } from "./types.js";
+import { estimateTokens, getExtension } from "./util.js";
+
+// ── Language loading ───────────────────────────────────────────────
+
+type LanguageModule = unknown;
+
+const languageMap: Record<string, { module: string; sub?: string }> = {
+  ts: { module: "tree-sitter-typescript", sub: "typescript" },
+  tsx: { module: "tree-sitter-typescript", sub: "tsx" },
+  js: { module: "tree-sitter-javascript" },
+  jsx: { module: "tree-sitter-javascript" },
+  mjs: { module: "tree-sitter-javascript" },
+  cjs: { module: "tree-sitter-javascript" },
+  py: { module: "tree-sitter-python" },
+  rs: { module: "tree-sitter-rust" },
+  go: { module: "tree-sitter-go" },
+  java: { module: "tree-sitter-java" },
+};
+
+const loadedLanguages = new Map<string, LanguageModule>();
+
+async function getLanguage(ext: string): Promise<LanguageModule | null> {
+  const config = languageMap[ext];
+  if (!config) return null;
+
+  const cacheKey = `${config.module}:${config.sub ?? ""}`;
+  if (loadedLanguages.has(cacheKey)) return loadedLanguages.get(cacheKey)!;
+
+  try {
+    const mod = await import(config.module);
+    const lang = config.sub ? mod.default?.[config.sub] ?? mod[config.sub] : mod.default ?? mod;
+    loadedLanguages.set(cacheKey, lang);
+    return lang;
+  } catch {
+    return null;
+  }
+}
+
+export function supportedExtensions(): string[] {
+  return Object.keys(languageMap);
+}
+
+// ── Node type → SymbolKind mapping ─────────────────────────────────
+
+const symbolKindMap: Record<string, SymbolKind> = {
+  // JS/TS
+  function_declaration: "function",
+  generator_function_declaration: "function",
+  class_declaration: "class",
+  abstract_class_declaration: "class",
+  method_definition: "method",
+  interface_declaration: "interface",
+  type_alias_declaration: "type",
+  enum_declaration: "enum",
+  // Python
+  function_definition: "function",
+  class_definition: "class",
+  // Rust
+  function_item: "function",
+  struct_item: "struct",
+  impl_item: "impl",
+  trait_item: "trait",
+  enum_item: "enum",
+  // Go
+  function_declaration_go: "function", // handled specially
+  method_declaration: "method",
+  type_declaration: "type",
+  // Java
+  class_body_declaration: "method",
+};
+
+// Node types that have a body child we want to exclude from signatures
+const bodyFieldNames = ["body", "block", "consequence", "declaration_list"];
+
+// Top-level wrapper types we look inside of
+const wrapperTypes = new Set([
+  "export_statement",
+  "export_declaration",
+  "decorated_definition", // Python decorators
+  "program",
+  "module",
+  "source_file",
+]);
+
+// ── Signature extraction ───────────────────────────────────────────
+
+function extractSignature(node: Parser.SyntaxNode, source: string): string {
+  // Find the body child
+  for (const fieldName of bodyFieldNames) {
+    const body = node.childForFieldName(fieldName);
+    if (body) {
+      // Signature = text from node start to body start, trimmed
+      const sigEnd = body.startIndex;
+      const sig = source.slice(node.startIndex, sigEnd).trim();
+      // Clean up trailing opening braces/colons
+      return sig.replace(/\s*[{:]\s*$/, "").replace(/\s+/g, " ");
+    }
+  }
+
+  // No body found — take the first line
+  const text = node.text;
+  const firstLine = text.split("\n")[0];
+  return firstLine.replace(/\s*[{:]\s*$/, "").trim();
+}
+
+function getNodeName(node: Parser.SyntaxNode): string {
+  // Try common field names for the name
+  for (const field of ["name", "declarator"]) {
+    const nameNode = node.childForFieldName(field);
+    if (nameNode) {
+      // For variable_declarator, get the name inside it
+      const inner = nameNode.childForFieldName("name");
+      return inner?.text ?? nameNode.text;
+    }
+  }
+
+  // For type_declaration in Go, look inside type_spec
+  for (const child of node.children) {
+    if (child.type === "type_spec") {
+      const nameNode = child.childForFieldName("name");
+      if (nameNode) return nameNode.text;
+    }
+  }
+
+  return "<anonymous>";
+}
+
+// ── Main parsing ───────────────────────────────────────────────────
+
+function extractSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  parentName?: string,
+  isExported = false
+): SymbolInfo[] {
+  const symbols: SymbolInfo[] = [];
+
+  for (const child of node.children) {
+    // Track exports
+    let exported = isExported;
+    let target = child;
+
+    if (child.type === "export_statement" || child.type === "export_declaration") {
+      exported = true;
+      // The actual declaration is a child of the export
+      const decl = child.children.find((c) => !wrapperTypes.has(c.type) && c.type !== "export" && c.type !== "default");
+      if (decl) {
+        target = decl;
+      } else {
+        continue;
+      }
+    }
+
+    // Handle decorated definitions (Python)
+    if (child.type === "decorated_definition") {
+      const inner = child.children.find(
+        (c) => c.type === "function_definition" || c.type === "class_definition"
+      );
+      if (inner) target = inner;
+    }
+
+    const kind = symbolKindMap[target.type];
+
+    if (kind) {
+      const name = getNodeName(target);
+      const sig = extractSignature(target, source);
+      const fullText = target.text;
+      const lineStart = target.startPosition.row + 1; // 1-indexed
+      const lineEnd = target.endPosition.row + 1;
+
+      // Extract children (methods inside classes)
+      const children: string[] = [];
+      if (kind === "class" || kind === "struct" || kind === "trait" || kind === "impl") {
+        const bodyNode =
+          target.childForFieldName("body") ?? target.childForFieldName("block");
+        if (bodyNode) {
+          for (const member of bodyNode.children) {
+            const memberKind = symbolKindMap[member.type];
+            if (memberKind === "method" || member.type === "method_definition" || member.type === "function_definition") {
+              const memberName = getNodeName(member);
+              if (memberName !== "<anonymous>") {
+                children.push(memberName);
+
+                // Also emit the method as its own symbol
+                symbols.push({
+                  name: memberName,
+                  kind: "method",
+                  lineStart: member.startPosition.row + 1,
+                  lineEnd: member.endPosition.row + 1,
+                  signature: extractSignature(member, source),
+                  tokens: estimateTokens(member.text),
+                  signatureTokens: estimateTokens(extractSignature(member, source)),
+                  children: [],
+                  exported,
+                  parent: name,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      symbols.push({
+        name,
+        kind,
+        lineStart,
+        lineEnd,
+        signature: sig,
+        tokens: estimateTokens(fullText),
+        signatureTokens: estimateTokens(sig),
+        children,
+        exported,
+        parent: parentName,
+      });
+
+      continue;
+    }
+
+    // Handle arrow functions / function expressions assigned to variables
+    if (
+      target.type === "lexical_declaration" ||
+      target.type === "variable_declaration"
+    ) {
+      for (const declarator of target.children) {
+        if (declarator.type === "variable_declarator") {
+          const value =
+            declarator.childForFieldName("value") ??
+            declarator.childForFieldName("init");
+          if (
+            value &&
+            (value.type === "arrow_function" ||
+              value.type === "function_expression" ||
+              value.type === "function")
+          ) {
+            const varName = getNodeName(declarator);
+            const sig = extractSignature(declarator, source);
+            symbols.push({
+              name: varName,
+              kind: "function",
+              lineStart: target.startPosition.row + 1,
+              lineEnd: target.endPosition.row + 1,
+              signature: sig,
+              tokens: estimateTokens(target.text),
+              signatureTokens: estimateTokens(sig),
+              children: [],
+              exported,
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    // Recurse into wrapper types we haven't handled
+    if (wrapperTypes.has(target.type)) {
+      symbols.push(...extractSymbols(target, source, parentName, exported));
+    }
+  }
+
+  return symbols;
+}
+
+// ── Import extraction ──────────────────────────────────────────────
+
+function extractImports(node: Parser.SyntaxNode): ImportInfo[] {
+  const imports: ImportInfo[] = [];
+
+  for (const child of node.children) {
+    if (
+      child.type === "import_statement" ||
+      child.type === "import_from_statement"
+    ) {
+      const sourceNode = child.childForFieldName("source") ??
+        child.childForFieldName("module_name");
+      const source = sourceNode?.text.replace(/['"]/g, "") ?? "";
+      const line = child.startPosition.row + 1;
+
+      const names: string[] = [];
+      for (const c of child.children) {
+        if (c.type === "import_clause" || c.type === "named_imports" || c.type === "import_specifier") {
+          names.push(c.text);
+        }
+        if (c.type === "dotted_name" || c.type === "aliased_import") {
+          names.push(c.text);
+        }
+      }
+
+      imports.push({ source, names: names.length > 0 ? names : ["*"], line });
+    }
+  }
+
+  return imports;
+}
+
+// ── Public API ─────────────────────────────────────────────────────
+
+export async function parseFile(
+  content: string,
+  filePath: string
+): Promise<{ symbols: SymbolInfo[]; imports: ImportInfo[] } | null> {
+  const ext = getExtension(filePath);
+  const language = await getLanguage(ext);
+  if (!language) return null;
+
+  const parser = new Parser();
+  parser.setLanguage(language as Parameters<typeof parser.setLanguage>[0]);
+
+  const tree = parser.parse(content);
+  const symbols = extractSymbols(tree.rootNode, content);
+  const imports = extractImports(tree.rootNode);
+
+  return { symbols, imports };
+}
