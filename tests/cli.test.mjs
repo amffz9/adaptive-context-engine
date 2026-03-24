@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile as execFileCb } from "node:child_process";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -80,4 +80,90 @@ test("ace resolves --root before ACE_ROOT and cwd", async (t) => {
   );
 
   assert.match(result.stdout, /element #app/);
+});
+
+test("ace search drops deleted files from the cached index", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  await copyWebFixture(root);
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const initial = await runAce(root, ["search", "helper"]);
+  assert.match(initial.stdout, /api\/index\.php:\d+\s+function helper/);
+
+  await rename(join(root, "api", "index.php"), join(root, "api", "index.php.bak"));
+
+  const afterDelete = await runAce(root, ["search", "helper"]);
+  assert.doesNotMatch(afterDelete.stdout, /api\/index\.php:\d+\s+function helper/);
+  assert.match(afterDelete.stdout, /No symbols matching "helper" found\./);
+
+  const afterReload = await runAce(root, ["search", "helper"]);
+  assert.match(afterReload.stdout, /No symbols matching "helper" found\./);
+});
+
+test("ace ls only returns files within the requested directory", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await mkdir(join(root, "src"));
+  await mkdir(join(root, "src-other"));
+  await writeFile(join(root, "src", "a.ts"), "export function a() {}\n", "utf-8");
+  await writeFile(join(root, "src-other", "b.ts"), "export function b() {}\n", "utf-8");
+
+  const result = await runAce(root, ["ls", "src"]);
+  assert.match(result.stdout, /^src\/a\.ts/m);
+  assert.doesNotMatch(result.stdout, /^src-other\/b\.ts/m);
+});
+
+test("ace refs finds TS re-export references", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "foo.ts"), "export function foo() {}\n", "utf-8");
+  await writeFile(join(root, "index.ts"), 'export { foo } from "./foo"\n', "utf-8");
+
+  const result = await runAce(root, ["refs", "foo"]);
+  assert.match(result.stdout, /Defined in:/);
+  assert.match(result.stdout, /foo\.ts:1\s+function foo/);
+  assert.match(result.stdout, /Referenced by:/);
+  assert.match(result.stdout, /index\.ts:1\s+import from "\.\/foo"/);
+});
+
+test("ace refs finds Go import references", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(
+    join(root, "main.go"),
+    'package main\nimport "fmt"\nfunc hello() { fmt.Println("x") }\n',
+    "utf-8"
+  );
+
+  const result = await runAce(root, ["refs", "fmt"]);
+  assert.match(result.stdout, /Referenced by:/);
+  assert.match(result.stdout, /main\.go:2\s+import from "fmt"/);
+});
+
+test("ace refs finds PHP use references", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(
+    join(root, "main.php"),
+    "<?php\nuse App\\\\Foo;\nfunction x() {}\n",
+    "utf-8"
+  );
+
+  const result = await runAce(root, ["refs", "Foo"]);
+  assert.match(result.stdout, /Referenced by:/);
+  assert.match(result.stdout, /main\.php:2\s+import from "App\\\\Foo"/);
 });

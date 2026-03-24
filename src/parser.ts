@@ -390,34 +390,113 @@ function extractSymbols(
   return symbols;
 }
 
+function stripStringQuotes(text: string): string {
+  return text.replace(/^['"`]/, "").replace(/['"`]$/, "");
+}
+
+function lastQualifiedSegment(text: string): string {
+  const parts = text.split(/[.\\]/).filter(Boolean);
+  return parts.at(-1) ?? text;
+}
+
+function findDescendants(
+  node: Parser.SyntaxNode,
+  types: Set<string>
+): Parser.SyntaxNode[] {
+  const matches: Parser.SyntaxNode[] = [];
+
+  for (const child of node.children) {
+    if (types.has(child.type)) {
+      matches.push(child);
+    }
+    matches.push(...findDescendants(child, types));
+  }
+
+  return matches;
+}
+
 // ── Import extraction ──────────────────────────────────────────────
 
 function extractImports(node: Parser.SyntaxNode): ImportInfo[] {
   const imports: ImportInfo[] = [];
 
-  for (const child of node.children) {
+  function visit(current: Parser.SyntaxNode): void {
     if (
-      child.type === "import_statement" ||
-      child.type === "import_from_statement"
+      current.type === "import_statement" ||
+      current.type === "import_from_statement"
     ) {
-      const sourceNode = child.childForFieldName("source") ??
-        child.childForFieldName("module_name");
-      const source = sourceNode?.text.replace(/['"]/g, "") ?? "";
-      const line = child.startPosition.row + 1;
-
+      const sourceNode =
+        current.childForFieldName("source") ??
+        current.childForFieldName("module_name");
+      const source = sourceNode ? stripStringQuotes(sourceNode.text) : "";
       const names: string[] = [];
-      for (const c of child.children) {
-        if (c.type === "import_clause" || c.type === "named_imports" || c.type === "import_specifier") {
-          names.push(c.text);
-        }
-        if (c.type === "dotted_name" || c.type === "aliased_import") {
-          names.push(c.text);
+
+      for (const child of current.children) {
+        if (
+          child.type === "import_clause" ||
+          child.type === "named_imports" ||
+          child.type === "import_specifier" ||
+          child.type === "dotted_name" ||
+          child.type === "aliased_import"
+        ) {
+          names.push(child.text);
         }
       }
 
-      imports.push({ source, names: names.length > 0 ? names : ["*"], line });
+      imports.push({
+        source,
+        names: names.length > 0 ? names : ["*"],
+        line: current.startPosition.row + 1,
+      });
+    } else if (current.type === "export_statement") {
+      const sourceNode = current.children.find((child) => child.type === "string");
+      const clauseNode = current.children.find((child) => child.type === "export_clause");
+      if (sourceNode && clauseNode) {
+        const names = clauseNode.children
+          .filter((child) => child.type === "export_specifier")
+          .map((child) => child.text);
+        imports.push({
+          source: stripStringQuotes(sourceNode.text),
+          names: names.length > 0 ? names : ["*"],
+          line: current.startPosition.row + 1,
+        });
+      }
+    } else if (current.type === "import_declaration") {
+      const importSpecs = findDescendants(current, new Set(["import_spec"]));
+      for (const spec of importSpecs) {
+        const sourceNode = spec.children.find((child) =>
+          child.type.includes("string_literal")
+        );
+        if (!sourceNode) continue;
+
+        const aliasNode = spec.children.find((child) =>
+          child.type === "identifier" ||
+          child.type === "package_identifier" ||
+          child.type === "."
+        );
+        imports.push({
+          source: stripStringQuotes(sourceNode.text),
+          names: aliasNode ? [aliasNode.text] : ["*"],
+          line: spec.startPosition.row + 1,
+        });
+      }
+    } else if (current.type === "namespace_use_declaration") {
+      const clauses = findDescendants(current, new Set(["namespace_use_clause"]));
+      for (const clause of clauses) {
+        imports.push({
+          source: clause.text,
+          names: [lastQualifiedSegment(clause.text)],
+          line: clause.startPosition.row + 1,
+        });
+      }
+    }
+
+    for (const child of current.children) {
+      visit(child);
     }
   }
+
+  visit(node);
 
   return imports;
 }

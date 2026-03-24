@@ -1,5 +1,5 @@
 import { readFile, stat } from "fs/promises";
-import { resolve, relative } from "path";
+import { resolve, relative, isAbsolute, sep } from "path";
 import { glob } from "glob";
 import type { FileIndex, SymbolInfo } from "./types.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
@@ -15,7 +15,7 @@ export class IndexStore {
 
   // ── Indexing ───────────────────────────────────────────────────
 
-  async indexProject(): Promise<{ indexed: number; skipped: number }> {
+  async indexProject(): Promise<{ indexed: number; skipped: number; removed: number }> {
     const exts = supportedExtensions();
     const patterns = exts.map((e) => `**/*.${e}`);
 
@@ -35,6 +35,15 @@ export class IndexStore {
       absolute: true,
     });
 
+    const currentPaths = new Set(paths.map((filePath) => resolve(filePath)));
+    let removed = 0;
+    for (const filePath of this.files.keys()) {
+      if (!currentPaths.has(filePath)) {
+        this.files.delete(filePath);
+        removed++;
+      }
+    }
+
     let indexed = 0;
     let skipped = 0;
 
@@ -48,7 +57,7 @@ export class IndexStore {
       }
     }
 
-    return { indexed, skipped };
+    return { indexed, skipped, removed };
   }
 
   async indexFile(filePath: string): Promise<boolean> {
@@ -213,7 +222,14 @@ export class IndexStore {
     }> = [];
 
     for (const file of this.files.values()) {
-      if (file.filePath.startsWith(absDir)) {
+      const relativeToDir = relative(absDir, file.filePath);
+      const isWithinDir =
+        relativeToDir !== "" &&
+        relativeToDir !== ".." &&
+        !relativeToDir.startsWith(`..${sep}`) &&
+        !isAbsolute(relativeToDir);
+
+      if (isWithinDir) {
         results.push({
           relativePath: file.relativePath,
           symbolCount: file.symbols.length,
@@ -285,9 +301,9 @@ export class IndexStore {
     const hadCache = await this.loadFromDisk();
     const cachedCount = hadCache ? this.files.size : 0;
 
-    const { indexed } = await this.indexProject();
+    const { indexed, removed } = await this.indexProject();
 
-    if (indexed > 0 || !hadCache) {
+    if (indexed > 0 || removed > 0 || !hadCache) {
       await this.saveToDisk().catch(() => {}); // best-effort
     }
 
