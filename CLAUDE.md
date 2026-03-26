@@ -10,13 +10,14 @@ Regardless of skill availability, follow the rules below.
 - Prefer `ace` for supported code files instead of raw file reads.
 - Start with `ace query <concept>` when you know the behavior you want
   but not the symbol or file name yet.
+- Use `ace locate <path-fragment>` when you know or suspect the file path or basename.
 - Use `ace search <name>` when you already know the identifier.
 - Use `ace refs <name>` before reading callers, importers, or re-exports.
 - Start with `ace inspect <file>` at the default level before escalating to broader reads.
 - Use `ace inspect <file> --level L0` when you only need a symbol list or quick scout.
 - Use `ace inspect <file> --level L2 --symbol name1 --symbol name2` when you need the implementation of specific symbols.
 - Use `--kinds` to narrow broad reads or searches to symbol classes like `class`, `method`, `property`, `constant`, `function`, or `variable`.
-- Use `--from <path>` to bias `search`, `refs`, and `query` toward the area you are already working in.
+- Use `--from <path>` to bias `locate`, `search`, `refs`, and `query` toward the area you are already working in.
 - Use `--json` when you need stable machine-readable output and `--quiet` to suppress indexing logs on stderr.
 - Use `ace ls <dir>` or `ace stats` to understand unfamiliar areas before opening files directly.
 - Only fall back to raw file reads or grep for unsupported file types, config/docs, or when `ace` cannot answer the question.
