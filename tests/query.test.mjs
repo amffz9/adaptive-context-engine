@@ -28,7 +28,6 @@ test("ace query finds likely symbols from natural language", async (t) => {
   const result = await runAce(root, ["query", "refresh token flow"]);
   assert.equal(result.code, 0);
   assert.match(result.stdout, /auth\.ts:2\s+function refreshTokenFlow/);
-  assert.match(result.stdout, /ace inspect auth\.ts --symbol refreshTokenFlow/);
 });
 
 test("ace query --exact --json can target an exact symbol", async (t) => {

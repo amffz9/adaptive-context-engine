@@ -1,13 +1,96 @@
-import { readFile, stat } from "fs/promises";
+import Database from "better-sqlite3";
+import { unlinkSync } from "fs";
+import { readFile, stat, unlink } from "fs/promises";
 import { resolve, relative, isAbsolute, sep } from "path";
 import { glob } from "glob";
-import type { FileIndex, SymbolInfo, SymbolKind } from "./types.js";
+import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
 import type { FileCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
+
+// ── Schema ────────────────────────────────────────────────────────
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS files (
+  id           INTEGER PRIMARY KEY,
+  filePath     TEXT NOT NULL UNIQUE,
+  relativePath TEXT NOT NULL,
+  fileHash     TEXT NOT NULL,
+  totalTokens  INTEGER NOT NULL,
+  lastIndexed  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_files_relPath ON files(relativePath);
+
+CREATE TABLE IF NOT EXISTS symbols (
+  id              INTEGER PRIMARY KEY,
+  fileId          INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  name            TEXT NOT NULL,
+  kind            TEXT NOT NULL,
+  lineStart       INTEGER NOT NULL,
+  lineEnd         INTEGER NOT NULL,
+  docComment      TEXT,
+  signature       TEXT NOT NULL,
+  tokens          INTEGER NOT NULL,
+  signatureTokens INTEGER NOT NULL,
+  children        TEXT NOT NULL DEFAULT '[]',
+  exported        INTEGER NOT NULL DEFAULT 0,
+  parent          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sym_fileId ON symbols(fileId);
+CREATE INDEX IF NOT EXISTS idx_sym_name ON symbols(name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS imports (
+  id     INTEGER PRIMARY KEY,
+  fileId INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  names  TEXT NOT NULL DEFAULT '[]',
+  line   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_imp_fileId ON imports(fileId);
+
+CREATE TABLE IF NOT EXISTS refs (
+  id            INTEGER PRIMARY KEY,
+  fileId        INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  kind          TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  line          INTEGER NOT NULL,
+  col           INTEGER NOT NULL,
+  source        TEXT,
+  contextSymbol TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ref_fileId ON refs(fileId);
+CREATE INDEX IF NOT EXISTS idx_ref_name ON refs(name COLLATE NOCASE);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
+  name, signature, docComment,
+  content=symbols, content_rowid=id
+);
+
+CREATE TRIGGER IF NOT EXISTS sym_ai AFTER INSERT ON symbols BEGIN
+  INSERT INTO symbols_fts(rowid, name, signature, docComment)
+  VALUES (new.id, new.name, new.signature, new.docComment);
+END;
+CREATE TRIGGER IF NOT EXISTS sym_ad AFTER DELETE ON symbols BEGIN
+  INSERT INTO symbols_fts(symbols_fts, rowid, name, signature, docComment)
+  VALUES ('delete', old.id, old.name, old.signature, old.docComment);
+END;
+CREATE TRIGGER IF NOT EXISTS sym_au AFTER UPDATE ON symbols BEGIN
+  INSERT INTO symbols_fts(symbols_fts, rowid, name, signature, docComment)
+  VALUES ('delete', old.id, old.name, old.signature, old.docComment);
+  INSERT INTO symbols_fts(rowid, name, signature, docComment)
+  VALUES (new.id, new.name, new.signature, new.docComment);
+END;
+`;
+
+// ── Scoring helpers (unchanged from v3) ───────────────────────────
 
 function normalize(text: string): string {
   return text.toLowerCase();
@@ -241,12 +324,219 @@ function scoreFileCandidate(
   };
 }
 
+// ── Row-to-object helpers ─────────────────────────────────────────
+
+interface FileRow {
+  id: number;
+  filePath: string;
+  relativePath: string;
+  fileHash: string;
+  totalTokens: number;
+  lastIndexed: number;
+}
+
+interface SymbolRow {
+  id: number;
+  fileId: number;
+  name: string;
+  kind: string;
+  lineStart: number;
+  lineEnd: number;
+  docComment: string | null;
+  signature: string;
+  tokens: number;
+  signatureTokens: number;
+  children: string;
+  exported: number;
+  parent: string | null;
+}
+
+interface ImportRow {
+  id: number;
+  fileId: number;
+  source: string;
+  names: string;
+  line: number;
+}
+
+interface RefRow {
+  id: number;
+  fileId: number;
+  kind: string;
+  name: string;
+  line: number;
+  col: number;
+  source: string | null;
+  contextSymbol: string | null;
+}
+
+function symbolRowToInfo(row: SymbolRow): SymbolInfo {
+  return {
+    name: row.name,
+    kind: row.kind as SymbolKind,
+    lineStart: row.lineStart,
+    lineEnd: row.lineEnd,
+    docComment: row.docComment ?? undefined,
+    signature: row.signature,
+    tokens: row.tokens,
+    signatureTokens: row.signatureTokens,
+    children: JSON.parse(row.children),
+    exported: row.exported === 1,
+    parent: row.parent ?? undefined,
+  };
+}
+
+function importRowToInfo(row: ImportRow): ImportInfo {
+  return {
+    source: row.source,
+    names: JSON.parse(row.names),
+    line: row.line,
+  };
+}
+
+function refRowToInfo(row: RefRow): ReferenceInfo {
+  return {
+    kind: row.kind as ReferenceInfo["kind"],
+    name: row.name,
+    line: row.line,
+    column: row.col,
+    source: row.source ?? undefined,
+    contextSymbol: row.contextSymbol ?? undefined,
+  };
+}
+
+// ── IndexStore ────────────────────────────────────────────────────
+
 export class IndexStore {
-  private files = new Map<string, FileIndex>();
+  private db: Database.Database;
   private projectRoot: string;
+
+  // Prepared statements (initialized lazily after schema is ready)
+  private stmts!: {
+    getFileByPath: Database.Statement;
+    getFileById: Database.Statement;
+    getSymbolsByFileId: Database.Statement;
+    getImportsByFileId: Database.Statement;
+    getRefsByFileId: Database.Statement;
+    insertFile: Database.Statement;
+    insertSymbol: Database.Statement;
+    insertImport: Database.Statement;
+    insertRef: Database.Statement;
+    deleteFileByPath: Database.Statement;
+    deleteFileById: Database.Statement;
+    allFiles: Database.Statement;
+    allSymbolsGrouped: Database.Statement;
+    allImportsGrouped: Database.Statement;
+    allRefsGrouped: Database.Statement;
+    ftsMatch: Database.Statement;
+    filesLikeRelPath: Database.Statement;
+    refsLikeName: Database.Statement;
+    symbolsLikeName: Database.Statement;
+  };
 
   constructor(projectRoot: string) {
     this.projectRoot = resolve(projectRoot);
+    const dbPath = resolve(this.projectRoot, ".ace-index.db");
+    try {
+      this.db = new Database(dbPath);
+    } catch {
+      // Corrupt or non-SQLite file — delete and recreate
+      try { unlinkSync(dbPath); } catch { /* ignore */ }
+      this.db = new Database(dbPath);
+    }
+    this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
+    this.ensureSchema();
+    this.prepareStatements();
+  }
+
+  private ensureSchema(): void {
+    const versionRow = (() => {
+      try {
+        return this.db.prepare("SELECT value FROM meta WHERE key = 'version'").get() as
+          | { value: string }
+          | undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+
+    if (versionRow && Number(versionRow.value) === CACHE_VERSION) {
+      return;
+    }
+
+    // Version mismatch or fresh DB — recreate schema
+    this.db.exec(`
+      DROP TABLE IF EXISTS symbols_fts;
+      DROP TABLE IF EXISTS refs;
+      DROP TABLE IF EXISTS imports;
+      DROP TABLE IF EXISTS symbols;
+      DROP TABLE IF EXISTS files;
+      DROP TABLE IF EXISTS meta;
+      DROP TRIGGER IF EXISTS sym_ai;
+      DROP TRIGGER IF EXISTS sym_ad;
+      DROP TRIGGER IF EXISTS sym_au;
+    `);
+    this.db.exec(SCHEMA_SQL);
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?)").run(
+      String(CACHE_VERSION)
+    );
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('projectRoot', ?)").run(
+      this.projectRoot
+    );
+  }
+
+  private prepareStatements(): void {
+    this.stmts = {
+      getFileByPath: this.db.prepare("SELECT * FROM files WHERE filePath = ?"),
+      getFileById: this.db.prepare("SELECT * FROM files WHERE id = ?"),
+      getSymbolsByFileId: this.db.prepare("SELECT * FROM symbols WHERE fileId = ?"),
+      getImportsByFileId: this.db.prepare("SELECT * FROM imports WHERE fileId = ?"),
+      getRefsByFileId: this.db.prepare("SELECT * FROM refs WHERE fileId = ?"),
+      insertFile: this.db.prepare(
+        "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed) VALUES (?, ?, ?, ?, ?)"
+      ),
+      insertSymbol: this.db.prepare(
+        "INSERT INTO symbols (fileId, name, kind, lineStart, lineEnd, docComment, signature, tokens, signatureTokens, children, exported, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ),
+      insertImport: this.db.prepare(
+        "INSERT INTO imports (fileId, source, names, line) VALUES (?, ?, ?, ?)"
+      ),
+      insertRef: this.db.prepare(
+        "INSERT INTO refs (fileId, kind, name, line, col, source, contextSymbol) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ),
+      deleteFileByPath: this.db.prepare("DELETE FROM files WHERE filePath = ?"),
+      deleteFileById: this.db.prepare("DELETE FROM files WHERE id = ?"),
+      allFiles: this.db.prepare("SELECT * FROM files"),
+      allSymbolsGrouped: this.db.prepare("SELECT * FROM symbols ORDER BY fileId, lineStart"),
+      allImportsGrouped: this.db.prepare("SELECT * FROM imports ORDER BY fileId, line"),
+      allRefsGrouped: this.db.prepare("SELECT * FROM refs ORDER BY fileId, line"),
+      ftsMatch: this.db.prepare(
+        "SELECT rowid, rank FROM symbols_fts WHERE symbols_fts MATCH ? ORDER BY rank LIMIT ?"
+      ),
+      filesLikeRelPath: this.db.prepare("SELECT * FROM files WHERE relativePath LIKE ?"),
+      refsLikeName: this.db.prepare("SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.name LIKE ? COLLATE NOCASE"),
+      symbolsLikeName: this.db.prepare("SELECT s.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM symbols s JOIN files f ON s.fileId = f.id WHERE s.name LIKE ? COLLATE NOCASE"),
+    };
+  }
+
+  // ── File reconstruction ─────────────────────────────────────────
+
+  private reconstructFile(row: FileRow): FileIndex {
+    const symbols = (this.stmts.getSymbolsByFileId.all(row.id) as SymbolRow[]).map(symbolRowToInfo);
+    const imports = (this.stmts.getImportsByFileId.all(row.id) as ImportRow[]).map(importRowToInfo);
+    const references = (this.stmts.getRefsByFileId.all(row.id) as RefRow[]).map(refRowToInfo);
+
+    return {
+      filePath: row.filePath,
+      relativePath: row.relativePath,
+      fileHash: row.fileHash,
+      totalTokens: row.totalTokens,
+      symbols,
+      imports,
+      references,
+      lastIndexed: row.lastIndexed,
+    };
   }
 
   // ── Indexing ───────────────────────────────────────────────────
@@ -264,7 +554,7 @@ export class IndexStore {
         "**/.git/**",
         "**/vendor/**",
         "**/__pycache__/**",
-        "**/target/**", // Rust
+        "**/target/**",
         "**/venv/**",
         "**/.venv/**",
       ],
@@ -272,13 +562,19 @@ export class IndexStore {
     });
 
     const currentPaths = new Set(paths.map((filePath) => resolve(filePath)));
+
+    // Remove files no longer on disk
+    const existingFiles = this.stmts.allFiles.all() as FileRow[];
     let removed = 0;
-    for (const filePath of this.files.keys()) {
-      if (!currentPaths.has(filePath)) {
-        this.files.delete(filePath);
-        removed++;
+    const removeTransaction = this.db.transaction(() => {
+      for (const row of existingFiles) {
+        if (!currentPaths.has(row.filePath)) {
+          this.stmts.deleteFileById.run(row.id);
+          removed++;
+        }
       }
-    }
+    });
+    removeTransaction();
 
     let indexed = 0;
     let skipped = 0;
@@ -297,52 +593,85 @@ export class IndexStore {
   }
 
   async rebuildProject(): Promise<{ indexed: number; skipped: number; removed: number }> {
-    this.files.clear();
+    this.db.exec("DELETE FROM files");
     return this.indexProject();
   }
 
   async indexFile(filePath: string): Promise<boolean> {
     const absPath = resolve(filePath);
 
-    // Check if re-index is needed
-    const existing = this.files.get(absPath);
+    const existing = this.stmts.getFileByPath.get(absPath) as FileRow | undefined;
     let fileStat;
     try {
       fileStat = await stat(absPath);
     } catch {
-      // File deleted — remove from index
-      this.files.delete(absPath);
+      if (existing) {
+        this.stmts.deleteFileById.run(existing.id);
+      }
       return false;
     }
 
     if (existing && existing.lastIndexed > fileStat.mtimeMs) {
-      return false; // already up to date
+      return false;
     }
 
     const content = await readFile(absPath, "utf-8");
     const hash = hashContent(content);
 
-    // Skip re-parse if content unchanged
     if (existing && existing.fileHash === hash) {
-      existing.lastIndexed = Date.now();
+      this.db.prepare("UPDATE files SET lastIndexed = ? WHERE id = ?").run(Date.now(), existing.id);
       return false;
     }
 
     const parsed = await parseFile(content, absPath);
     if (!parsed) return false;
 
-    const index: FileIndex = {
-      filePath: absPath,
-      relativePath: relative(this.projectRoot, absPath),
-      fileHash: hash,
-      totalTokens: estimateTokens(content),
-      symbols: parsed.symbols,
-      imports: parsed.imports,
-      references: parsed.references,
-      lastIndexed: Date.now(),
-    };
+    const relPath = relative(this.projectRoot, absPath);
+    const totalTokens = estimateTokens(content);
 
-    this.files.set(absPath, index);
+    const insertAll = this.db.transaction(() => {
+      if (existing) {
+        this.stmts.deleteFileById.run(existing.id);
+      }
+
+      const result = this.stmts.insertFile.run(absPath, relPath, hash, totalTokens, Date.now());
+      const fileId = result.lastInsertRowid;
+
+      for (const sym of parsed.symbols) {
+        this.stmts.insertSymbol.run(
+          fileId,
+          sym.name,
+          sym.kind,
+          sym.lineStart,
+          sym.lineEnd,
+          sym.docComment ?? null,
+          sym.signature,
+          sym.tokens,
+          sym.signatureTokens,
+          JSON.stringify(sym.children),
+          sym.exported ? 1 : 0,
+          sym.parent ?? null
+        );
+      }
+
+      for (const imp of parsed.imports) {
+        this.stmts.insertImport.run(fileId, imp.source, JSON.stringify(imp.names), imp.line);
+      }
+
+      for (const ref of parsed.references) {
+        this.stmts.insertRef.run(
+          fileId,
+          ref.kind,
+          ref.name,
+          ref.line,
+          ref.column,
+          ref.source ?? null,
+          ref.contextSymbol ?? null
+        );
+      }
+    });
+    insertAll();
+
     return true;
   }
 
@@ -350,33 +679,75 @@ export class IndexStore {
 
   getFile(filePath: string): FileIndex | undefined {
     const abs = resolve(filePath);
-    return this.files.get(abs);
+    const row = this.stmts.getFileByPath.get(abs) as FileRow | undefined;
+    if (!row) return undefined;
+    return this.reconstructFile(row);
   }
 
   getAllFiles(): FileIndex[] {
-    return Array.from(this.files.values());
+    const fileRows = this.stmts.allFiles.all() as FileRow[];
+    if (fileRows.length === 0) return [];
+
+    // Batch-load all child rows and group by fileId for efficiency
+    const allSymbols = this.stmts.allSymbolsGrouped.all() as SymbolRow[];
+    const allImports = this.stmts.allImportsGrouped.all() as ImportRow[];
+    const allRefs = this.stmts.allRefsGrouped.all() as RefRow[];
+
+    const symbolsByFile = new Map<number, SymbolInfo[]>();
+    for (const row of allSymbols) {
+      let arr = symbolsByFile.get(row.fileId);
+      if (!arr) {
+        arr = [];
+        symbolsByFile.set(row.fileId, arr);
+      }
+      arr.push(symbolRowToInfo(row));
+    }
+
+    const importsByFile = new Map<number, ImportInfo[]>();
+    for (const row of allImports) {
+      let arr = importsByFile.get(row.fileId);
+      if (!arr) {
+        arr = [];
+        importsByFile.set(row.fileId, arr);
+      }
+      arr.push(importRowToInfo(row));
+    }
+
+    const refsByFile = new Map<number, ReferenceInfo[]>();
+    for (const row of allRefs) {
+      let arr = refsByFile.get(row.fileId);
+      if (!arr) {
+        arr = [];
+        refsByFile.set(row.fileId, arr);
+      }
+      arr.push(refRowToInfo(row));
+    }
+
+    return fileRows.map((row) => ({
+      filePath: row.filePath,
+      relativePath: row.relativePath,
+      fileHash: row.fileHash,
+      totalTokens: row.totalTokens,
+      symbols: symbolsByFile.get(row.id) ?? [],
+      imports: importsByFile.get(row.id) ?? [],
+      references: refsByFile.get(row.id) ?? [],
+      lastIndexed: row.lastIndexed,
+    }));
   }
 
-  /**
-   * Find all symbols matching a name (or pattern) across the project.
-   */
   findSymbol(name: string): Array<{ file: FileIndex; symbol: SymbolInfo }> {
+    const rows = this.stmts.symbolsLikeName.all(name) as (SymbolRow & FileRow)[];
     const results: Array<{ file: FileIndex; symbol: SymbolInfo }> = [];
-    const lowerName = name.toLowerCase();
-
-    for (const file of this.files.values()) {
-      for (const sym of file.symbols) {
-        if (sym.name.toLowerCase() === lowerName) {
-          results.push({ file, symbol: sym });
-        }
-      }
+    for (const row of rows) {
+      if (row.name.toLowerCase() !== name.toLowerCase()) continue;
+      const file = this.getFile(row.filePath);
+      if (!file) continue;
+      const symbol = file.symbols.find((s) => s.name === row.name && s.lineStart === row.lineStart);
+      if (symbol) results.push({ file, symbol });
     }
     return results;
   }
 
-  /**
-   * Search symbols by substring match.
-   */
   searchSymbols(
     query: string,
     kindFilter?: SymbolKind[]
@@ -395,9 +766,11 @@ export class IndexStore {
       from?: string;
     } = {}
   ): SearchCandidate[] {
+    // Use FTS5 to narrow candidates, then score in JS
+    const candidateFiles = this.getCandidateFilesForSymbolSearch(query);
     const results: SearchCandidate[] = [];
 
-    for (const file of this.files.values()) {
+    for (const file of candidateFiles) {
       for (const symbol of file.symbols) {
         if (options.kindFilter?.length && !options.kindFilter.includes(symbol.kind)) {
           continue;
@@ -429,6 +802,105 @@ export class IndexStore {
     return results;
   }
 
+  private getCandidateFilesForSymbolSearch(query: string): FileIndex[] {
+    const tokens = tokenize(query);
+    const lowerQuery = normalize(query);
+
+    // Collect candidate file IDs from FTS5
+    const fileIds = new Set<number>();
+
+    // FTS5 match on symbol name/signature/docComment
+    const ftsQuery = tokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+    if (ftsQuery) {
+      try {
+        const ftsRows = this.stmts.ftsMatch.all(ftsQuery, 500) as Array<{ rowid: number; rank: number }>;
+        // Get fileIds for matched symbols
+        for (const row of ftsRows) {
+          const symRow = this.db.prepare("SELECT fileId FROM symbols WHERE id = ?").get(row.rowid) as { fileId: number } | undefined;
+          if (symRow) fileIds.add(symRow.fileId);
+        }
+      } catch {
+        // FTS query syntax error — fall through to full scan
+      }
+    }
+
+    // Also match by symbol name LIKE (catches cases FTS might miss)
+    const likeRows = this.db.prepare(
+      "SELECT DISTINCT fileId FROM symbols WHERE name LIKE ? COLLATE NOCASE"
+    ).all(`%${lowerQuery}%`) as Array<{ fileId: number }>;
+    for (const row of likeRows) fileIds.add(row.fileId);
+
+    // Also match by file path containing query tokens
+    for (const token of tokens) {
+      const pathRows = this.db.prepare(
+        "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
+      ).all(`%${token}%`) as Array<{ id: number }>;
+      for (const row of pathRows) fileIds.add(row.id);
+    }
+
+    // If we found no candidates, fall back to all files
+    if (fileIds.size === 0) {
+      return this.getAllFiles();
+    }
+
+    // Reconstruct FileIndex objects for candidates
+    const results: FileIndex[] = [];
+    for (const id of fileIds) {
+      const row = this.stmts.getFileById.get(id) as FileRow | undefined;
+      if (row) results.push(this.reconstructFile(row));
+    }
+    return results;
+  }
+
+  /**
+   * Get candidate files narrowed by FTS5 for query command.
+   */
+  queryCandidates(query: string, max: number): FileIndex[] {
+    const queryTokens = tokenize(query);
+    const fileIds = new Set<number>();
+
+    // FTS5 match
+    const ftsQuery = queryTokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+    if (ftsQuery) {
+      try {
+        const ftsRows = this.stmts.ftsMatch.all(ftsQuery, max * 10) as Array<{ rowid: number }>;
+        for (const row of ftsRows) {
+          const symRow = this.db.prepare("SELECT fileId FROM symbols WHERE id = ?").get(row.rowid) as { fileId: number } | undefined;
+          if (symRow) fileIds.add(symRow.fileId);
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // Path token matches
+    for (const token of queryTokens) {
+      const pathRows = this.db.prepare(
+        "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
+      ).all(`%${token}%`) as Array<{ id: number }>;
+      for (const row of pathRows) fileIds.add(row.id);
+    }
+
+    // Import source matches
+    for (const token of queryTokens) {
+      const impRows = this.db.prepare(
+        "SELECT DISTINCT fileId FROM imports WHERE source LIKE ? COLLATE NOCASE OR names LIKE ? COLLATE NOCASE"
+      ).all(`%${token}%`, `%${token}%`) as Array<{ fileId: number }>;
+      for (const row of impRows) fileIds.add(row.fileId);
+    }
+
+    if (fileIds.size === 0) {
+      return this.getAllFiles();
+    }
+
+    const results: FileIndex[] = [];
+    for (const id of fileIds) {
+      const row = this.stmts.getFileById.get(id) as FileRow | undefined;
+      if (row) results.push(this.reconstructFile(row));
+    }
+    return results;
+  }
+
   searchFilesDetailed(
     query: string,
     options: {
@@ -436,17 +908,40 @@ export class IndexStore {
       from?: string;
     } = {}
   ): FileCandidate[] {
-    const results: FileCandidate[] = [];
+    // Pre-filter by path LIKE, then score in JS
+    const lowerQuery = normalizePath(query);
+    const fileRows = this.stmts.filesLikeRelPath.all(`%${lowerQuery}%`) as FileRow[];
 
-    for (const file of this.files.values()) {
-      const candidate = scoreFileCandidate(
-        file,
-        query,
-        options.exact ?? false,
-        options.from
-      );
-      if (candidate) {
-        results.push(candidate);
+    // Also try token-based matching for broader coverage
+    const tokens = pathQueryTokens(query);
+    const fileIds = new Set(fileRows.map((r) => r.id));
+    for (const token of tokens) {
+      const rows = this.db.prepare(
+        "SELECT * FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
+      ).all(`%${token}%`) as FileRow[];
+      for (const row of rows) {
+        if (!fileIds.has(row.id)) {
+          fileRows.push(row);
+          fileIds.add(row.id);
+        }
+      }
+    }
+
+    const results: FileCandidate[] = [];
+    for (const row of fileRows) {
+      const file = this.reconstructFile(row);
+      const candidate = scoreFileCandidate(file, query, options.exact ?? false, options.from);
+      if (candidate) results.push(candidate);
+    }
+
+    // If no SQL results, fall back to full scan (handles edge cases)
+    if (results.length === 0 && !options.exact) {
+      const allRows = this.stmts.allFiles.all() as FileRow[];
+      for (const row of allRows) {
+        if (fileIds.has(row.id)) continue;
+        const file = this.reconstructFile(row);
+        const candidate = scoreFileCandidate(file, query, false, options.from);
+        if (candidate) results.push(candidate);
       }
     }
 
@@ -461,9 +956,6 @@ export class IndexStore {
     return results;
   }
 
-  /**
-   * Find files that import a given module path or symbol.
-   */
   findReferences(
     symbolName: string
   ): Array<{ file: FileIndex; importInfo?: { source: string; line: number }; symbol?: SymbolInfo }> {
@@ -500,42 +992,75 @@ export class IndexStore {
     const imports: ReferenceCandidate[] = [];
     const usages: ReferenceCandidate[] = [];
 
-    for (const file of this.files.values()) {
-      for (const symbol of file.symbols) {
-        if (matchesReference(symbol.name, symbolName, exact)) {
-          definitions.push({ file, symbol });
-        }
+    // Pre-filter candidates from SQL
+    const lowerName = normalize(symbolName);
+    const likePattern = exact ? lowerName : `%${lowerName}%`;
+
+    // Find definitions from symbols table
+    const symRows = this.stmts.symbolsLikeName.all(likePattern) as (SymbolRow & { filePath: string; relativePath: string; fileHash: string; totalTokens: number; lastIndexed: number })[];
+    const fileCache = new Map<string, FileIndex>();
+
+    for (const row of symRows) {
+      if (!matchesReference(row.name, symbolName, exact)) continue;
+      let file = fileCache.get(row.filePath);
+      if (!file) {
+        file = this.getFile(row.filePath);
+        if (!file) continue;
+        fileCache.set(row.filePath, file);
+      }
+      const symbol = file.symbols.find((s) => s.name === row.name && s.lineStart === row.lineStart);
+      if (symbol) definitions.push({ file, symbol });
+    }
+
+    // Find references from refs table
+    const refRows = this.stmts.refsLikeName.all(likePattern) as (RefRow & { filePath: string; relativePath: string; fileHash: string; totalTokens: number; lastIndexed: number })[];
+
+    // Also check source field
+    const sourceRefRows = this.db.prepare(
+      "SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.source LIKE ? COLLATE NOCASE"
+    ).all(likePattern) as typeof refRows;
+
+    const allRefRows = [...refRows];
+    const seenRefIds = new Set(refRows.map((r) => r.id));
+    for (const row of sourceRefRows) {
+      if (!seenRefIds.has(row.id)) allRefRows.push(row);
+    }
+
+    for (const row of allRefRows) {
+      if (
+        !matchesReference(row.name, symbolName, exact) &&
+        !(row.source && normalize(row.source).includes(lowerName))
+      ) {
+        continue;
       }
 
-      for (const reference of file.references) {
-        if (
-          !matchesReference(reference.name, symbolName, exact) &&
-          !(reference.source && normalize(reference.source).includes(normalize(symbolName)))
-        ) {
-          continue;
-        }
-
-        const candidate: ReferenceCandidate = {
-          file,
-          line: reference.line,
-          column: reference.column,
-          kind: reference.kind,
-          name: reference.name,
-          source: reference.source,
-          contextSymbol: reference.contextSymbol,
-          score: referenceScore(
-            reference.name,
-            symbolName,
-            options.from,
-            file.relativePath,
-            exact
-          ),
-        };
-
-        if (reference.kind === "export") exports.push(candidate);
-        else if (reference.kind === "import") imports.push(candidate);
-        else usages.push(candidate);
+      let file = fileCache.get(row.filePath);
+      if (!file) {
+        file = this.getFile(row.filePath);
+        if (!file) continue;
+        fileCache.set(row.filePath, file);
       }
+
+      const candidate: ReferenceCandidate = {
+        file,
+        line: row.line,
+        column: row.col,
+        kind: row.kind as ReferenceCandidate["kind"],
+        name: row.name,
+        source: row.source ?? undefined,
+        contextSymbol: row.contextSymbol ?? undefined,
+        score: referenceScore(
+          row.name,
+          symbolName,
+          options.from,
+          file.relativePath,
+          exact
+        ),
+      };
+
+      if (row.kind === "export") exports.push(candidate);
+      else if (row.kind === "import") imports.push(candidate);
+      else usages.push(candidate);
     }
 
     const sortReferences = (a: ReferenceCandidate, b: ReferenceCandidate): number => {
@@ -557,9 +1082,6 @@ export class IndexStore {
     return { definitions, exports, imports, usages };
   }
 
-  /**
-   * List files in a directory path with symbol counts.
-   */
   listDirectory(dirPath: string): Array<{
     relativePath: string;
     symbolCount: number;
@@ -574,8 +1096,13 @@ export class IndexStore {
       symbols: string[];
     }> = [];
 
-    for (const file of this.files.values()) {
-      const relativeToDir = relative(absDir, file.filePath);
+    // Use relative path prefix for SQL filtering
+    const relDir = relative(this.projectRoot, absDir);
+    const likePattern = relDir ? `${relDir}/%` : "%";
+    const fileRows = this.stmts.filesLikeRelPath.all(likePattern) as FileRow[];
+
+    for (const row of fileRows) {
+      const relativeToDir = relative(absDir, row.filePath);
       const isWithinDir =
         relativeToDir !== "" &&
         relativeToDir !== ".." &&
@@ -583,13 +1110,14 @@ export class IndexStore {
         !isAbsolute(relativeToDir);
 
       if (isWithinDir) {
+        const symbols = (this.stmts.getSymbolsByFileId.all(row.id) as SymbolRow[]).map((s) =>
+          `${s.kind} ${s.name}${s.exported ? " (exported)" : ""}`
+        );
         results.push({
-          relativePath: file.relativePath,
-          symbolCount: file.symbols.length,
-          totalTokens: file.totalTokens,
-          symbols: file.symbols.map(
-            (s) => `${s.kind} ${s.name}${s.exported ? " (exported)" : ""}`
-          ),
+          relativePath: row.relativePath,
+          symbolCount: symbols.length,
+          totalTokens: row.totalTokens,
+          symbols,
         });
       }
     }
@@ -603,67 +1131,44 @@ export class IndexStore {
   }
 
   get fileCount(): number {
-    return this.files.size;
+    const row = this.db.prepare("SELECT COUNT(*) as cnt FROM files").get() as { cnt: number };
+    return row.cnt;
   }
 
   get totalSymbols(): number {
-    let count = 0;
-    for (const f of this.files.values()) count += f.symbols.length;
-    return count;
+    const row = this.db.prepare("SELECT COUNT(*) as cnt FROM symbols").get() as { cnt: number };
+    return row.cnt;
   }
 
-  // ── Disk cache ──────────────────────────────────────────────────
+  // ── Lifecycle ───────────────────────────────────────────────────
 
-  private get cachePath(): string {
-    return resolve(this.projectRoot, ".ace-index.json");
+  get cachePath(): string {
+    return resolve(this.projectRoot, ".ace-index.db");
   }
 
-  /** Save index to disk for fast warm starts. */
-  async saveToDisk(): Promise<void> {
-    const { writeFile } = await import("fs/promises");
-    const data = {
-      version: CACHE_VERSION,
-      projectRoot: this.projectRoot,
-      savedAt: Date.now(),
-      files: Array.from(this.files.entries()),
-    };
-    await writeFile(this.cachePath, JSON.stringify(data), "utf-8");
-  }
-
-  /** Load index from disk. Returns true if cache was valid. */
-  async loadFromDisk(): Promise<boolean> {
-    const { readFile: rf } = await import("fs/promises");
-    try {
-      const raw = await rf(this.cachePath, "utf-8");
-      const data = JSON.parse(raw);
-      if (data.version !== CACHE_VERSION) return false;
-
-      this.files = new Map(data.files);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Smart init: load from disk cache, then incrementally update
-   * only files that have changed (by mtime). Much faster than full reindex.
-   */
-  async initWithCache(): Promise<{ indexed: number; cached: number; elapsed: number }> {
+  async init(): Promise<{ indexed: number; cached: number; elapsed: number }> {
     const start = Date.now();
-    const hadCache = await this.loadFromDisk();
-    const cachedCount = hadCache ? this.files.size : 0;
-
+    const cachedCount = this.fileCount;
     const { indexed, removed } = await this.indexProject();
-
-    if (indexed > 0 || removed > 0 || !hadCache) {
-      await this.saveToDisk().catch(() => {}); // best-effort
-    }
 
     return {
       indexed,
       cached: cachedCount,
       elapsed: Date.now() - start,
     };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // Backward compat: try to clean up old JSON cache
+  async cleanupLegacyCache(): Promise<void> {
+    const jsonPath = resolve(this.projectRoot, ".ace-index.json");
+    try {
+      await unlink(jsonPath);
+    } catch {
+      // Doesn't exist or can't delete — fine
+    }
   }
 }

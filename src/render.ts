@@ -10,16 +10,10 @@ import type {
   StatsData,
 } from "./contracts.js";
 
-function renderSuggestions(envelope: CommandEnvelope<unknown>): string[] {
-  if (envelope.suggestions.length === 0) {
-    return [];
-  }
-
-  return [
-    "",
-    "Next:",
-    ...envelope.suggestions.map((suggestion) => `  ${suggestion.command}`),
-  ];
+function renderSuggestions(_envelope: CommandEnvelope<unknown>): string[] {
+  // Suggestions remain in the JSON envelope for --json consumers.
+  // Text output omits them to save agent context tokens.
+  return [];
 }
 
 function renderInspect(data: InspectData): string {
@@ -34,8 +28,6 @@ function renderSearch(data: SearchData): string {
       `${result.file}:${result.lineStart}  ${result.exported ? "export " : ""}${result.kind} ${result.name}`
     );
     lines.push(`  ${result.signature}`);
-    lines.push(`  Lines ${result.lineStart}-${result.lineEnd}, ~${result.tokens} tokens`);
-    lines.push("");
   }
 
   return lines.join("\n").trimEnd();
@@ -46,9 +38,6 @@ function renderLocate(data: LocateData): string {
 
   for (const result of data.results) {
     lines.push(result.file);
-    lines.push(`  score=${result.score} matched_on=${result.matchedOn.join(",")}`);
-    lines.push(`  ${result.suggestedCommand}`);
-    lines.push("");
   }
 
   return lines.join("\n").trimEnd();
@@ -64,7 +53,6 @@ function renderRefs(data: RefsData): string {
         `  ${definition.file}:${definition.lineStart}  ${definition.kind} ${definition.name}`
       );
       lines.push(`  ${definition.signature}`);
-      lines.push("");
     }
   }
 
@@ -86,7 +74,6 @@ function renderRefs(data: RefsData): string {
             : "";
       lines.push(`  ${entry.file}:${entry.line}  ${entry.kind} ${entry.name}${suffix}`);
     }
-    lines.push("");
   }
 
   return lines.join("\n").trimEnd();
@@ -96,12 +83,11 @@ function renderLs(data: LsData): string {
   const lines: string[] = [];
   for (const file of data.files) {
     lines.push(
-      `${file.relativePath}  (${file.symbolCount} symbols, ~${file.totalTokens.toLocaleString()} tokens)`
+      `${file.relativePath}  (${file.symbolCount} symbols, ~${file.totalTokens} tokens)`
     );
     if (file.symbols.length > 0) {
       lines.push(`  ${file.symbols.join(", ")}`);
     }
-    lines.push("");
   }
   return lines.join("\n").trimEnd();
 }
@@ -111,12 +97,10 @@ function renderStats(data: StatsData): string {
     `Project: ${data.project}`,
     `Files indexed: ${data.indexedFiles}`,
     `Total symbols: ${data.totalSymbols}`,
-    ``,
     `Token estimates:`,
-    `  Full reads (L3): ~${data.fullReadTokens.toLocaleString()} tokens`,
-    `  Signatures (L1): ~${data.signatureTokens.toLocaleString()} tokens`,
+    `  Full reads (L3): ~${data.fullReadTokens} tokens`,
+    `  Signatures (L1): ~${data.signatureTokens} tokens`,
     `  Savings at L1:   ~${data.savingsPct}%`,
-    ``,
     `Languages:`,
     ...data.languages.map((language) => `  .${language.extension}: ${language.files} files`),
   ].join("\n");
@@ -137,9 +121,6 @@ function renderQuery(data: QueryData): string {
     if (result.signature) {
       lines.push(`  ${result.signature}`);
     }
-    lines.push(`  score=${result.score} matched_on=${result.matchedOn.join(",")}`);
-    lines.push(`  ${result.suggestedCommand}`);
-    lines.push("");
   }
 
   return lines.join("\n").trimEnd();

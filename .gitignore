@@ -4,3 +4,6 @@ grammars/*.wasm
 *.tgz
 .npm-pack-cache/
 .ace-index.json
+.ace-index.db
+.ace-index.db-wal
+.ace-index.db-shm

@@ -121,7 +121,7 @@ export class BudgetTracker {
   statusLine(): string {
     const pct = Math.round((this.tokensServed / this.budget) * 100);
     const rec = this.recommendedMaxLevel();
-    return `Context budget: ~${this.tokensServed.toLocaleString()}/${this.budget.toLocaleString()} tokens (${pct}%) | ${this.readCount} reads | recommended max: ${rec}`;
+    return `Context budget: ~${this.tokensServed}/${this.budget} tokens (${pct}%) | ${this.readCount} reads | recommended max: ${rec}`;
   }
 }
 
@@ -136,7 +136,7 @@ export class Retrieval {
   formatL0(file: FileIndex, kindFilter?: SymbolKind[]): string {
     const localParents = topLevelSymbolNames(file);
     const lines = [
-      `${file.relativePath}  (~${file.totalTokens.toLocaleString()} tokens, ${file.symbols.length} symbols)`,
+      `${file.relativePath}  (~${file.totalTokens} tokens, ${file.symbols.length} symbols)`,
       "",
     ];
 
@@ -200,7 +200,7 @@ export class Retrieval {
   ): string {
     const localParents = topLevelSymbolNames(file);
     const lines = [
-      `${file.relativePath}  (signatures, ~${file.totalTokens.toLocaleString()} tokens full)`,
+      `${file.relativePath}  (~${file.totalTokens} tokens full)`,
       "",
     ];
 
@@ -244,7 +244,7 @@ export class Retrieval {
         matchesKinds(sym, kindFilter)
       ) {
         const source = extractLines(content, sym.lineStart, sym.lineEnd);
-        lines.push(`// -- ${sym.kind} ${sym.name} (L${sym.lineStart}-${sym.lineEnd}) --`);
+        lines.push(`// ${sym.kind} ${sym.name} L${sym.lineStart}-${sym.lineEnd}`);
         if (sym.docComment) {
           lines.push(sym.docComment);
         }
@@ -273,7 +273,7 @@ export class Retrieval {
 
   async formatL3(file: FileIndex): Promise<string> {
     const content = await readFile(file.filePath, "utf-8");
-    const header = `${file.relativePath}  (full read, ~${file.totalTokens.toLocaleString()} tokens)`;
+    const header = `${file.relativePath}  (~${file.totalTokens} tokens)`;
     const result = `${header}\n\n${content}`;
     this.budget.record(estimateTokens(result));
     return result;

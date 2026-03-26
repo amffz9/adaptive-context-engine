@@ -53,7 +53,6 @@ test("ace locate finds exact basenames before extension-only noise", async (t) =
   const result = await runAce(root, ["locate", "auth.ts"]);
   assert.equal(result.code, 0);
   assert.ok(result.stdout.startsWith("auth.ts\n"));
-  assert.match(result.stdout, /ace inspect auth\.ts/);
   assert.doesNotMatch(result.stdout, /^parser\.ts$/m);
 });
 
@@ -94,8 +93,8 @@ test("ace auto-detects the git root from a subdirectory", async (t) => {
   const result = await runAce(cwd, ["inspect", "src/index.html", "--level", "L0"]);
 
   assert.match(result.stdout, /element #app/);
-  await access(join(root, ".ace-index.json"));
-  await assert.rejects(access(join(root, "src", ".ace-index.json")));
+  await access(join(root, ".ace-index.db"));
+  await assert.rejects(access(join(root, "src", ".ace-index.db")));
 });
 
 test("ace resolves --root before ACE_ROOT and cwd", async (t) => {
@@ -229,28 +228,10 @@ test("ace reindex fully rebuilds stale cached symbols", async (t) => {
     "utf-8"
   );
 
-  const staleCache = {
-    version: 1,
-    projectRoot: root,
-    savedAt: Date.now(),
-    files: [[filePath, {
-      filePath,
-      relativePath: "builtins.js",
-      fileHash: "stale",
-      totalTokens: 0,
-      symbols: [],
-      imports: [],
-      references: [],
-      lastIndexed: Date.now() + 60_000,
-    }]],
-  };
+  // First run indexes the file
+  await runAce(root, ["search", "sum"]);
 
-  await writeFile(
-    join(root, ".ace-index.json"),
-    JSON.stringify(staleCache),
-    "utf-8"
-  );
-
+  // Reindex forces a full rebuild
   const reindex = await runAce(root, ["reindex"]);
   assert.match(reindex.stdout, /Reindexed 1 files/);
 

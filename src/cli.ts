@@ -225,7 +225,7 @@ function makeErrorEnvelope(
 
 async function getStore(root: string, quiet: boolean): Promise<{ store: IndexStore; init: StoreInit }> {
   const store = new IndexStore(root);
-  const init = await store.initWithCache();
+  const init = await store.init();
 
   if (!quiet && init.indexed > 0) {
     process.stderr.write(
@@ -535,7 +535,6 @@ async function cmdReindex(
 ): Promise<CommandEnvelope<ReindexData>> {
   const start = Date.now();
   const { indexed } = await store.rebuildProject();
-  await store.saveToDisk();
   const elapsedMs = Date.now() - start;
   return makeEnvelope(root, "reindex", { indexed, elapsedMs });
 }
@@ -556,10 +555,12 @@ async function cmdQuery(
 
   const from = resolveFrom(root, args);
   const exact = hasFlag(args, "exact");
-  const results = runQuery(store.getAllFiles(), {
+  const max = parseMax(args);
+  const candidateFiles = store.queryCandidates(query, max);
+  const results = runQuery(candidateFiles, {
     query,
     from,
-    max: parseMax(args),
+    max,
     exact,
   });
 
@@ -626,9 +627,9 @@ Options:
 Environment:
   ACE_ROOT    Project root directory (used when --root is not set)
 
-The index is cached to .ace-index.json at the resolved project root.
+The index is cached to .ace-index.db at the resolved project root.
 Relative paths are resolved from that root. Only changed files are re-parsed.
-Add .ace-index.json to .gitignore.`;
+Add .ace-index.db to .gitignore.`;
 }
 
 async function runCommand(
