@@ -1,58 +1,75 @@
 #!/usr/bin/env node
 
-/**
- * Adaptive Context Engine — CLI
- *
- * A codebase retrieval tool that gives AI coding agents efficient,
- * multi-level access to code symbols. Uses tree-sitter AST parsing
- * to provide signatures, targeted symbol reads, and reference tracing
- * instead of forcing full file reads.
- *
- * Usage:
- *   ace inspect <file> [--level L0|L1|L2|L3] [--symbols name1,name2]
- *   ace search <query> [--max N]
- *   ace refs <symbol>
- *   ace ls [dir]
- *   ace stats
- *   ace reindex
- *
- * The index is cached to .ace-index.json in your project root.
- * On subsequent runs, only changed files are re-parsed.
- */
-
 import { execFile as execFileCb } from "child_process";
 import { stat } from "fs/promises";
-import { resolve } from "path";
+import { relative, resolve } from "path";
 import { promisify } from "util";
+import {
+  type AceCommand,
+  type CommandEnvelope,
+  type ErrorCode,
+  type InspectData,
+  type LsData,
+  type QueryData,
+  type RefsData,
+  type ReindexData,
+  type SearchData,
+  type StatsData,
+  type Suggestion,
+} from "./contracts.js";
 import { IndexStore } from "./index-store.js";
+import { runQuery } from "./query.js";
+import { renderJson, renderText } from "./render.js";
 import { Retrieval, BudgetTracker } from "./retrieval.js";
+import type { RetrievalLevel, SymbolKind } from "./types.js";
 
 const execFile = promisify(execFileCb);
-
-// ── Arg parsing (zero dependencies) ────────────────────────────────
 
 interface Args {
   command: string;
   positional: string[];
-  flags: Record<string, string>;
+  flags: Record<string, string | string[]>;
+}
+
+interface StoreInit {
+  indexed: number;
+  cached: number;
+  elapsed: number;
+}
+
+class CliError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    readonly exitCode: number,
+    message: string
+  ) {
+    super(message);
+  }
 }
 
 function parseArgs(argv: string[]): Args {
-  const args = argv.slice(2); // skip node + script
+  const args = argv.slice(2);
   const command = args[0] || "help";
   const positional: string[] = [];
-  const flags: Record<string, string> = {};
+  const flags: Record<string, string | string[]> = {};
 
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith("--")) {
       const key = arg.slice(2);
       const next = args[i + 1];
+      const value = next && !next.startsWith("--") ? next : "true";
       if (next && !next.startsWith("--")) {
-        flags[key] = next;
         i++;
+      }
+
+      const current = flags[key];
+      if (current === undefined) {
+        flags[key] = value;
+      } else if (Array.isArray(current)) {
+        current.push(value);
       } else {
-        flags[key] = "true";
+        flags[key] = [current, value];
       }
     } else {
       positional.push(arg);
@@ -62,7 +79,42 @@ function parseArgs(argv: string[]): Args {
   return { command, positional, flags };
 }
 
-// ── Project root detection ─────────────────────────────────────────
+function getFlagValues(args: Args, key: string): string[] {
+  const value = args.flags[key];
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function getLastFlagValue(args: Args, key: string): string | undefined {
+  const values = getFlagValues(args, key);
+  return values.at(-1);
+}
+
+function hasFlag(args: Args, key: string): boolean {
+  const value = getLastFlagValue(args, key);
+  return value !== undefined && value !== "false";
+}
+
+function parseKindFlags(args: Args): SymbolKind[] | undefined {
+  const values = [
+    ...getFlagValues(args, "kinds").flatMap((value) =>
+      value.split(",").map((kind) => kind.trim().toLowerCase())
+    ),
+    ...getFlagValues(args, "kind").map((kind) => kind.trim().toLowerCase()),
+  ].filter(Boolean);
+
+  return values.length > 0 ? (values as SymbolKind[]) : undefined;
+}
+
+function parseMax(args: Args, fallback = 20): number {
+  const raw = getLastFlagValue(args, "max");
+  if (!raw) return fallback;
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new CliError("usage", 2, `Invalid --max value: ${raw}`);
+  }
+  return value;
+}
 
 async function ensureDirectory(path: string, source: string): Promise<string> {
   const root = resolve(path);
@@ -70,11 +122,11 @@ async function ensureDirectory(path: string, source: string): Promise<string> {
   try {
     info = await stat(root);
   } catch {
-    throw new Error(`${source} does not exist: ${root}`);
+    throw new CliError("usage", 2, `${source} does not exist: ${root}`);
   }
 
   if (!info.isDirectory()) {
-    throw new Error(`${source} is not a directory: ${root}`);
+    throw new CliError("usage", 2, `${source} is not a directory: ${root}`);
   }
 
   return root;
@@ -82,9 +134,7 @@ async function ensureDirectory(path: string, source: string): Promise<string> {
 
 async function detectGitRoot(cwd: string): Promise<string | null> {
   try {
-    const { stdout } = await execFile("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-    });
+    const { stdout } = await execFile("git", ["rev-parse", "--show-toplevel"], { cwd });
     const root = stdout.trim();
     return root ? resolve(root) : null;
   } catch {
@@ -93,8 +143,9 @@ async function detectGitRoot(cwd: string): Promise<string | null> {
 }
 
 async function findProjectRoot(args: Args): Promise<string> {
-  if (args.flags.root) {
-    return ensureDirectory(args.flags.root, "--root");
+  const rootFlag = getLastFlagValue(args, "root");
+  if (rootFlag) {
+    return ensureDirectory(rootFlag, "--root");
   }
 
   if (process.env.ACE_ROOT) {
@@ -109,177 +160,363 @@ function resolveProjectPath(root: string, inputPath: string): string {
   return resolve(root, inputPath);
 }
 
-// ── Init index (with disk cache) ───────────────────────────────────
+function resolveFrom(root: string, args: Args): string | undefined {
+  const from = getLastFlagValue(args, "from");
+  if (!from) return undefined;
+  return relative(root, resolveProjectPath(root, from));
+}
 
-async function getStore(root: string): Promise<IndexStore> {
+function makeEnvelope<T>(
+  root: string,
+  command: AceCommand,
+  data: T,
+  suggestions: Suggestion[] = [],
+  stats: CommandEnvelope<T>["stats"] = {},
+  warnings: string[] = []
+): CommandEnvelope<T> {
+  return {
+    ok: true,
+    command,
+    root,
+    data,
+    warnings,
+    suggestions,
+    stats,
+  };
+}
+
+function makeErrorEnvelope(
+  root: string,
+  command: AceCommand,
+  error: CliError
+): CommandEnvelope<null> {
+  return {
+    ok: false,
+    command,
+    root,
+    data: null,
+    error: {
+      code: error.code,
+      message: error.message,
+    },
+    warnings: [],
+    suggestions: [],
+    stats: {},
+  };
+}
+
+async function getStore(root: string, quiet: boolean): Promise<{ store: IndexStore; init: StoreInit }> {
   const store = new IndexStore(root);
-  const { indexed, cached, elapsed } = await store.initWithCache();
+  const init = await store.initWithCache();
 
-  // Print indexing info to stderr (stdout is for the agent)
-  if (indexed > 0) {
+  if (!quiet && init.indexed > 0) {
     process.stderr.write(
-      `[ace] indexed ${indexed} files (${cached} cached) in ${elapsed}ms\n`
+      `[ace] indexed ${init.indexed} files (${init.cached} cached) in ${init.elapsed}ms\n`
     );
   }
 
-  return store;
+  return { store, init };
 }
 
-// ── Commands ───────────────────────────────────────────────────────
-
-async function cmdInspect(store: IndexStore, root: string, args: Args): Promise<string> {
+async function cmdInspect(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<InspectData>> {
   const filePath = args.positional[0];
   if (!filePath) {
-    return "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols name1,name2] [--root path]";
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property] [--json] [--quiet] [--root path]"
+    );
   }
 
-  const level = (args.flags.level || "L1") as "L0" | "L1" | "L2" | "L3";
-  const symbols = args.flags.symbols?.split(",").map((s) => s.trim());
+  const level = (getLastFlagValue(args, "level") || "L1") as RetrievalLevel;
+  const symbols = [
+    ...getFlagValues(args, "symbols").flatMap((value) =>
+      value.split(",").map((symbol) => symbol.trim())
+    ),
+    ...getFlagValues(args, "symbol").map((symbol) => symbol.trim()),
+  ].filter(Boolean);
+  const kinds = parseKindFlags(args);
+  const retrieval = new Retrieval(store, new BudgetTracker());
 
-  const budget = new BudgetTracker();
-  const retrieval = new Retrieval(store, budget);
-
-  return retrieval.inspect(resolveProjectPath(root, filePath), level, symbols);
+  try {
+    const result = await retrieval.inspectData(
+      resolveProjectPath(root, filePath),
+      level,
+      symbols.length > 0 ? symbols : undefined,
+      kinds
+    );
+    return makeEnvelope(
+      root,
+      "inspect",
+      result.data,
+      [],
+      { estimatedTokens: result.estimatedTokens, returnedTokens: result.estimatedTokens }
+    );
+  } catch (error) {
+    throw new CliError("unsupported", 3, (error as Error).message);
+  }
 }
 
-async function cmdSearch(store: IndexStore, args: Args): Promise<string> {
+async function cmdSearch(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<SearchData>> {
   const query = args.positional[0];
   if (!query) {
-    return "Usage: ace search <query> [--max N]";
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path] [--json] [--quiet]"
+    );
   }
 
-  const max = parseInt(args.flags.max || "20", 10);
-  const results = store.searchSymbols(query).slice(0, max);
+  const exact = hasFlag(args, "exact");
+  const from = resolveFrom(root, args);
+  const results = store
+    .searchSymbolsDetailed(query, {
+      kindFilter: parseKindFlags(args),
+      exact,
+      from,
+    })
+    .slice(0, parseMax(args));
 
   if (results.length === 0) {
-    return `No symbols matching "${query}" found.`;
-  }
-
-  const lines: string[] = [];
-  for (const { file, symbol } of results) {
-    lines.push(
-      `${file.relativePath}:${symbol.lineStart}  ${symbol.exported ? "export " : ""}${symbol.kind} ${symbol.name}`
+    throw new CliError(
+      exact ? "no_match" : "not_found",
+      exact ? 4 : 3,
+      `No symbols matching "${query}" found.`
     );
-    lines.push(`  ${symbol.signature}`);
-    lines.push(`  Lines ${symbol.lineStart}–${symbol.lineEnd}, ~${symbol.tokens} tokens`);
-    lines.push("");
   }
 
-  return lines.join("\n").trimEnd();
+  return makeEnvelope(
+    root,
+    "search",
+    {
+      query,
+      exact,
+      from,
+      results: results.map(({ file, symbol, score, reasons }) => ({
+        file: file.relativePath,
+        lineStart: symbol.lineStart,
+        lineEnd: symbol.lineEnd,
+        kind: symbol.kind,
+        name: symbol.name,
+        signature: symbol.signature,
+        exported: symbol.exported,
+        score,
+        reasons,
+        tokens: symbol.tokens,
+      })),
+    },
+    results.slice(0, 3).map(({ file, symbol }) => ({
+      label: `inspect ${symbol.name}`,
+      command: `ace inspect ${file.relativePath} --symbol ${symbol.name}`,
+    })),
+    { resultCount: results.length }
+  );
 }
 
-async function cmdRefs(store: IndexStore, args: Args): Promise<string> {
+async function cmdRefs(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<RefsData>> {
   const symbol = args.positional[0];
   if (!symbol) {
-    return "Usage: ace refs <symbol>";
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace refs <symbol> [--exact] [--from path] [--json] [--quiet]"
+    );
   }
 
-  // Find definitions
-  const defs = store.findSymbol(symbol);
-  const refs = store.findReferences(symbol);
+  const exact = hasFlag(args, "exact");
+  const from = resolveFrom(root, args);
+  const results = store.findReferencesDetailed(symbol, { exact, from });
+  const total =
+    results.definitions.length +
+    results.exports.length +
+    results.imports.length +
+    results.usages.length;
 
-  const lines: string[] = [];
-
-  if (defs.length > 0) {
-    lines.push("Defined in:");
-    for (const { file, symbol: sym } of defs) {
-      lines.push(`  ${file.relativePath}:${sym.lineStart}  ${sym.kind} ${sym.name}`);
-      lines.push(`  ${sym.signature}`);
-      lines.push("");
-    }
+  if (total === 0) {
+    throw new CliError(
+      exact ? "no_match" : "not_found",
+      exact ? 4 : 3,
+      `No definitions or references found for "${symbol}".`
+    );
   }
 
-  if (refs.length > 0) {
-    lines.push("Referenced by:");
-    for (const { file, importInfo, symbol: refSym } of refs) {
-      if (importInfo) {
-        lines.push(
-          `  ${file.relativePath}:${importInfo.line}  import from "${importInfo.source}"`
-        );
-      } else if (refSym) {
-        lines.push(
-          `  ${file.relativePath}:${refSym.lineStart}  used in ${refSym.kind} ${refSym.name}`
-        );
-      }
-    }
-  }
-
-  if (lines.length === 0) {
-    return `No definitions or references found for "${symbol}".`;
-  }
-
-  return lines.join("\n").trimEnd();
+  return makeEnvelope(
+    root,
+    "refs",
+    {
+      symbol,
+      exact,
+      from,
+      definitions: results.definitions.map(({ file, symbol: definition }) => ({
+        file: file.relativePath,
+        lineStart: definition.lineStart,
+        lineEnd: definition.lineEnd,
+        kind: definition.kind,
+        name: definition.name,
+        signature: definition.signature,
+        exported: definition.exported,
+      })),
+      exports: results.exports.map((entry) => ({
+        ...entry,
+        file: entry.file.relativePath,
+      })),
+      imports: results.imports.map((entry) => ({
+        ...entry,
+        file: entry.file.relativePath,
+      })),
+      usages: results.usages.map((entry) => ({
+        ...entry,
+        file: entry.file.relativePath,
+      })),
+    },
+    results.definitions.slice(0, 3).map(({ file, symbol: definition }) => ({
+      label: `inspect ${definition.name}`,
+      command: `ace inspect ${file.relativePath} --symbol ${definition.name}`,
+    })),
+    { resultCount: total }
+  );
 }
 
-async function cmdLs(store: IndexStore, root: string, args: Args): Promise<string> {
+async function cmdLs(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<LsData>> {
   const dirPath = args.positional[0]
     ? resolveProjectPath(root, args.positional[0])
     : store.projectPath;
   const files = store.listDirectory(dirPath);
 
   if (files.length === 0) {
-    return `No indexed files in "${dirPath}".`;
+    throw new CliError("not_found", 3, `No indexed files in "${dirPath}".`);
   }
 
-  const lines: string[] = [];
-  for (const f of files) {
-    lines.push(
-      `${f.relativePath}  (${f.symbolCount} symbols, ~${f.totalTokens.toLocaleString()} tokens)`
-    );
-    if (f.symbols.length > 0) {
-      lines.push(`  ${f.symbols.join(", ")}`);
-    }
-    lines.push("");
-  }
-
-  return lines.join("\n").trimEnd();
+  return makeEnvelope(
+    root,
+    "ls",
+    {
+      dir: dirPath,
+      files,
+    },
+    [],
+    { resultCount: files.length }
+  );
 }
 
-async function cmdStats(store: IndexStore): Promise<string> {
+async function cmdStats(
+  store: IndexStore,
+  root: string,
+  init: StoreInit
+): Promise<CommandEnvelope<StatsData>> {
   const files = store.getAllFiles();
   let totalTokens = 0;
   let totalSigTokens = 0;
   const langCount = new Map<string, number>();
 
-  for (const fi of files) {
-    totalTokens += fi.totalTokens;
-    for (const sym of fi.symbols) {
-      totalSigTokens += sym.signatureTokens;
+  for (const file of files) {
+    totalTokens += file.totalTokens;
+    for (const symbol of file.symbols) {
+      totalSigTokens += symbol.signatureTokens;
     }
-    const ext = fi.relativePath.split(".").pop() || "?";
+    const ext = file.relativePath.split(".").pop() || "?";
     langCount.set(ext, (langCount.get(ext) || 0) + 1);
   }
-
-  const langs = [...langCount.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([ext, count]) => `  .${ext}: ${count} files`)
-    .join("\n");
 
   const savingsPct = totalTokens > 0
     ? Math.round((1 - totalSigTokens / totalTokens) * 100)
     : 0;
 
-  return [
-    `Project: ${store.projectPath}`,
-    `Files indexed: ${files.length}`,
-    `Total symbols: ${store.totalSymbols}`,
-    ``,
-    `Token estimates:`,
-    `  Full reads (L3): ~${totalTokens.toLocaleString()} tokens`,
-    `  Signatures (L1): ~${totalSigTokens.toLocaleString()} tokens`,
-    `  Savings at L1:   ~${savingsPct}%`,
-    ``,
-    `Languages:`,
-    langs,
-  ].join("\n");
+  return makeEnvelope(
+    root,
+    "stats",
+    {
+      project: store.projectPath,
+      indexedFiles: files.length,
+      totalSymbols: store.totalSymbols,
+      fullReadTokens: totalTokens,
+      signatureTokens: totalSigTokens,
+      savingsPct,
+      languages: [...langCount.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([extension, count]) => ({ extension, files: count })),
+    },
+    [],
+    {
+      indexedFiles: files.length,
+      indexedSymbols: store.totalSymbols,
+      cacheElapsedMs: init.elapsed,
+    }
+  );
 }
 
-async function cmdReindex(store: IndexStore): Promise<string> {
+async function cmdReindex(
+  store: IndexStore,
+  root: string
+): Promise<CommandEnvelope<ReindexData>> {
   const start = Date.now();
   const { indexed } = await store.rebuildProject();
   await store.saveToDisk();
-  const elapsed = Date.now() - start;
-  return `Reindexed ${indexed} files in ${elapsed}ms. Cache saved.`;
+  const elapsedMs = Date.now() - start;
+  return makeEnvelope(root, "reindex", { indexed, elapsedMs });
+}
+
+async function cmdQuery(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<QueryData>> {
+  const query = args.positional[0];
+  if (!query) {
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace query <text> [--max N] [--exact] [--from path] [--json] [--quiet]"
+    );
+  }
+
+  const from = resolveFrom(root, args);
+  const exact = hasFlag(args, "exact");
+  const results = runQuery(store.getAllFiles(), {
+    query,
+    from,
+    max: parseMax(args),
+    exact,
+  });
+
+  if (results.length === 0) {
+    throw new CliError(
+      exact ? "no_match" : "not_found",
+      exact ? 4 : 3,
+      `No query results for "${query}".`
+    );
+  }
+
+  return makeEnvelope(
+    root,
+    "query",
+    {
+      query,
+      from,
+      results,
+    },
+    results.slice(0, 3).map((result) => ({
+      label: "follow-up",
+      command: result.suggestedCommand,
+    })),
+    { resultCount: results.length }
+  );
 }
 
 function cmdHelp(): string {
@@ -289,15 +526,17 @@ Efficient codebase retrieval for AI coding agents.
 Uses tree-sitter AST parsing to serve code at multiple detail levels.
 
 Commands:
-  ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b]
+  ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
       Read a file at the specified detail level (default: L1 signatures).
-      L0 = metadata only, L1 = signatures, L2 = specific symbol source, L3 = full file.
 
-  ace search <query> [--max N]
-      Search for symbols by name across the codebase.
+  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path]
+      Search for symbols by name, docs, signature, and path.
 
-  ace refs <symbol>
-      Find where a symbol is defined and imported.
+  ace refs <symbol> [--exact] [--from path]
+      Find definitions, exports, imports, and in-body usages.
+
+  ace query <text> [--max N] [--exact] [--from path]
+      Find likely files and symbols from a natural-language query.
 
   ace ls [dir]
       List indexed files and their symbols in a directory.
@@ -309,6 +548,8 @@ Commands:
       Force a full reindex and save cache.
 
 Options:
+  --json         Render a machine-readable envelope on stdout
+  --quiet        Suppress indexing logs on stderr
   --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
 
 Environment:
@@ -319,52 +560,79 @@ Relative paths are resolved from that root. Only changed files are re-parsed.
 Add .ace-index.json to .gitignore.`;
 }
 
-// ── Main ───────────────────────────────────────────────────────────
-
-async function main() {
-  const args = parseArgs(process.argv);
-
-  if (args.command === "help" || args.command === "--help" || args.command === "-h") {
-    console.log(cmdHelp());
-    return;
-  }
-
-  const root = await findProjectRoot(args);
-  const store = await getStore(root);
-
-  let output: string;
-
+async function runCommand(
+  store: IndexStore,
+  init: StoreInit,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<unknown>> {
   switch (args.command) {
     case "inspect":
     case "i":
-      output = await cmdInspect(store, root, args);
-      break;
+      return cmdInspect(store, root, args);
     case "search":
     case "s":
-      output = await cmdSearch(store, args);
-      break;
+      return cmdSearch(store, root, args);
     case "refs":
     case "r":
-      output = await cmdRefs(store, args);
-      break;
+      return cmdRefs(store, root, args);
+    case "query":
+    case "q":
+      return cmdQuery(store, root, args);
     case "ls":
     case "l":
-      output = await cmdLs(store, root, args);
-      break;
+      return cmdLs(store, root, args);
     case "stats":
-      output = await cmdStats(store);
-      break;
+      return cmdStats(store, root, init);
     case "reindex":
-      output = await cmdReindex(store);
-      break;
+      return cmdReindex(store, root);
     default:
-      output = `Unknown command: ${args.command}\n\n${cmdHelp()}`;
+      throw new CliError("usage", 2, `Unknown command: ${args.command}\n\n${cmdHelp()}`);
   }
-
-  console.log(output);
 }
 
-main().catch((err) => {
-  console.error(`[ace] error: ${err.message}`);
-  process.exit(1);
-});
+async function main() {
+  const args = parseArgs(process.argv);
+  const jsonMode = hasFlag(args, "json");
+  const quiet = hasFlag(args, "quiet");
+
+  if (args.command === "help" || args.command === "--help" || args.command === "-h") {
+    process.stdout.write(`${cmdHelp()}\n`);
+    return;
+  }
+
+  const fallbackRoot = resolve(process.cwd());
+
+  try {
+    const root = await findProjectRoot(args);
+    const { store, init } = await getStore(root, quiet);
+    const envelope = await runCommand(store, init, root, args);
+    process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
+  } catch (error) {
+    if (error instanceof CliError) {
+      const command = (["inspect", "search", "refs", "ls", "stats", "reindex", "query"] as AceCommand[])
+        .includes(args.command as AceCommand)
+        ? (args.command as AceCommand)
+        : "inspect";
+      const envelope = makeErrorEnvelope(fallbackRoot, command, error);
+      process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
+      process.exit(error.exitCode);
+      return;
+    }
+
+    const message = (error as Error).message;
+    if (jsonMode) {
+      const envelope = makeErrorEnvelope(
+        fallbackRoot,
+        "inspect",
+        new CliError("internal", 1, message)
+      );
+      process.stdout.write(`${renderJson(envelope)}\n`);
+    } else {
+      process.stderr.write(`[ace] error: ${message}\n`);
+    }
+    process.exit(1);
+  }
+}
+
+main();

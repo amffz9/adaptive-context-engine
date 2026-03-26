@@ -1,5 +1,10 @@
 import Parser from "tree-sitter";
-import type { SymbolInfo, SymbolKind, ImportInfo } from "./types.js";
+import type {
+  SymbolInfo,
+  SymbolKind,
+  ImportInfo,
+  ReferenceInfo,
+} from "./types.js";
 import { estimateTokens, getExtension } from "./util.js";
 
 // ── Language loading ───────────────────────────────────────────────
@@ -109,6 +114,78 @@ const recursiveContainerTypes = new Set([
   "element",
 ]);
 
+function isLineComment(text: string): boolean {
+  if (text.startsWith("//")) {
+    return true;
+  }
+
+  if (text.startsWith("#")) {
+    return !text.startsWith("#!") && !text.startsWith("#[");
+  }
+
+  return false;
+}
+
+function isBlockCommentEnd(text: string): boolean {
+  return text.includes("*/") || text.includes("-->");
+}
+
+function isBlockCommentStart(text: string): boolean {
+  return text.includes("/*") || text.includes("<!--");
+}
+
+function extractLeadingDocComment(
+  source: string,
+  lineStart: number
+): string | undefined {
+  const lines = source.split(/\r?\n/);
+  let end = lineStart - 2;
+  if (end < 0) return undefined;
+
+  if (lines[end].trim() === "") {
+    return undefined;
+  }
+
+  if (isLineComment(lines[end].trim())) {
+    let start = end;
+    while (start > 0 && isLineComment(lines[start - 1].trim())) {
+      start--;
+    }
+
+    if (start > 0 && lines[start - 1].trim() !== "") {
+      return undefined;
+    }
+
+    return lines.slice(start, end + 1).join("\n").trimEnd();
+  }
+
+  if (isBlockCommentEnd(lines[end].trim())) {
+    let start = end;
+    while (start >= 0) {
+      const trimmed = lines[start].trim();
+      if (trimmed === "") {
+        return undefined;
+      }
+      if (isBlockCommentStart(trimmed)) {
+        break;
+      }
+      start--;
+    }
+
+    if (start < 0) {
+      return undefined;
+    }
+
+    if (start > 0 && lines[start - 1].trim() !== "") {
+      return undefined;
+    }
+
+    return lines.slice(start, end + 1).join("\n").trimEnd();
+  }
+
+  return undefined;
+}
+
 // ── Signature extraction ───────────────────────────────────────────
 
 function extractSignature(node: Parser.SyntaxNode, source: string): string {
@@ -158,6 +235,21 @@ function getNodeName(node: Parser.SyntaxNode): string {
     }
   }
 
+  for (const child of node.children) {
+    if (
+      [
+        "name",
+        "identifier",
+        "type_identifier",
+        "property_identifier",
+        "field_identifier",
+        "variable_name",
+      ].includes(child.type)
+    ) {
+      return child.text;
+    }
+  }
+
   return "<anonymous>";
 }
 
@@ -197,6 +289,369 @@ function extractAssignmentSignature(
 
   return normalizeWhitespace(
     node.text.split("\n")[0].replace(/\s*;\s*$/, "").replace(/\s*[{:]\s*$/, "")
+  );
+}
+
+function createSymbolInfo(
+  name: string,
+  kind: SymbolKind,
+  node: Parser.SyntaxNode,
+  source: string,
+  signature: string,
+  exported: boolean,
+  parent?: string
+): SymbolInfo {
+  return {
+    name,
+    kind,
+    lineStart: node.startPosition.row + 1,
+    lineEnd: node.endPosition.row + 1,
+    docComment: extractLeadingDocComment(source, node.startPosition.row + 1),
+    signature,
+    tokens: estimateTokens(node.text),
+    signatureTokens: estimateTokens(signature),
+    children: [],
+    exported,
+    parent,
+  };
+}
+
+function isConstantStyleName(name: string): boolean {
+  const normalized = name.replace(/^\$/, "");
+  return /^[A-Z][A-Z0-9_]*$/.test(normalized);
+}
+
+function declarationPrefix(
+  node: Parser.SyntaxNode,
+  elementTypes: Set<string>
+): string {
+  const parts: string[] = [];
+  for (const child of node.children) {
+    if (elementTypes.has(child.type)) break;
+    if ([",", ";"].includes(child.type)) continue;
+    parts.push(child.text);
+  }
+
+  return normalizeWhitespace(parts.join(" "));
+}
+
+function declarationSignature(
+  node: Parser.SyntaxNode,
+  element: Parser.SyntaxNode,
+  source: string
+): string {
+  const prefix = declarationPrefix(node, new Set([element.type]));
+  const text = normalizeWhitespace(element.text.replace(/\s*;\s*$/, ""));
+  return normalizeWhitespace([prefix, text].filter(Boolean).join(" "));
+}
+
+function declarationElements(
+  node: Parser.SyntaxNode,
+  elementTypes: string[]
+): Parser.SyntaxNode[] {
+  return node.children.filter((child) => elementTypes.includes(child.type));
+}
+
+function classifyAssignedKind(name: string, parentName?: string): SymbolKind {
+  if (isConstantStyleName(name)) {
+    return "constant";
+  }
+
+  return parentName ? "property" : "variable";
+}
+
+function extractAssignedValueSymbol(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo | null {
+  if (!["assignment", "assignment_expression"].includes(node.type)) {
+    return null;
+  }
+
+  const left =
+    node.childForFieldName("left") ??
+    node.children.find((child) =>
+      ["identifier", "variable_name"].includes(child.type)
+    );
+  if (!left || !["identifier", "variable_name"].includes(left.type)) {
+    return null;
+  }
+
+  const name = left.text;
+  return createSymbolInfo(
+    name,
+    classifyAssignedKind(name, parentName),
+    node,
+    source,
+    extractAssignmentSignature(node, source),
+    exported,
+    parentName
+  );
+}
+
+function extractVariableDeclarationSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  const declarationKind =
+    node.children.find((child) =>
+      ["const", "let", "var"].includes(child.type)
+    )?.type ?? "let";
+  const kind: SymbolKind = declarationKind === "const" ? "constant" : "variable";
+  const symbols: SymbolInfo[] = [];
+
+  for (const declarator of declarationElements(node, ["variable_declarator"])) {
+    const value =
+      declarator.childForFieldName("value") ??
+      declarator.childForFieldName("init");
+    const signature = declarationSignature(node, declarator, source);
+    const name = getNodeName(declarator);
+
+    if (
+      value &&
+      (value.type === "arrow_function" ||
+        value.type === "function_expression" ||
+        value.type === "function")
+    ) {
+      symbols.push(
+        createSymbolInfo(
+          name,
+          "function",
+          declarator,
+          source,
+          signature,
+          exported,
+          parentName
+        )
+      );
+      continue;
+    }
+
+    symbols.push(
+      createSymbolInfo(
+        name,
+        kind,
+        declarator,
+        source,
+        signature,
+        exported,
+        parentName
+      )
+    );
+  }
+
+  return symbols;
+}
+
+function extractConstDeclarationSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  const elementTypes = ["const_element", "const_spec"];
+  return declarationElements(node, elementTypes).map((element) =>
+    createSymbolInfo(
+      getNodeName(element),
+      "constant",
+      element,
+      source,
+      declarationSignature(node, element, source),
+      exported,
+      parentName
+    )
+  );
+}
+
+function extractPropertyDeclarationSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  return declarationElements(node, ["property_element"]).map((element) =>
+    createSymbolInfo(
+      getNodeName(element),
+      "property",
+      element,
+      source,
+      declarationSignature(node, element, source),
+      exported,
+      parentName
+    )
+  );
+}
+
+function extractVarDeclarationSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  return declarationElements(node, ["var_spec"]).map((element) =>
+    createSymbolInfo(
+      getNodeName(element),
+      "variable",
+      element,
+      source,
+      declarationSignature(node, element, source),
+      exported,
+      parentName
+    )
+  );
+}
+
+function extractFieldSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  if (["field_definition", "public_field_definition"].includes(node.type)) {
+    return [
+      createSymbolInfo(
+        getNodeName(node),
+        "property",
+        node,
+        source,
+        normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
+        exported,
+        parentName
+      ),
+    ];
+  }
+
+  if (node.type === "field_declaration") {
+    const declarators = declarationElements(node, ["variable_declarator"]);
+    if (declarators.length > 0) {
+      const modifiers = node.children.find((child) => child.type === "modifiers")?.text ?? "";
+      const fieldKind: SymbolKind =
+        modifiers.includes("static") && modifiers.includes("final")
+          ? "constant"
+          : "property";
+      return declarators.map((element) =>
+        createSymbolInfo(
+          getNodeName(element),
+          fieldKind,
+          element,
+          source,
+          declarationSignature(node, element, source),
+          exported,
+          parentName
+        )
+      );
+    }
+
+    return [
+      createSymbolInfo(
+        getNodeName(node),
+        "property",
+        node,
+        source,
+        normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
+        exported,
+        parentName
+      ),
+    ];
+  }
+
+  return [];
+}
+
+function extractSingleDeclarationSymbol(
+  node: Parser.SyntaxNode,
+  source: string,
+  kind: SymbolKind,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo {
+  return createSymbolInfo(
+    getNodeName(node),
+    kind,
+    node,
+    source,
+    normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
+    exported,
+    parentName
+  );
+}
+
+function extractDeclarationSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  switch (node.type) {
+    case "lexical_declaration":
+    case "variable_declaration":
+      return extractVariableDeclarationSymbols(node, source, exported, parentName);
+    case "const_declaration":
+      return extractConstDeclarationSymbols(node, source, exported, parentName);
+    case "var_declaration":
+      return extractVarDeclarationSymbols(node, source, exported, parentName);
+    case "property_declaration":
+      return extractPropertyDeclarationSymbols(node, source, exported, parentName);
+    case "field_definition":
+    case "public_field_definition":
+    case "field_declaration":
+      return extractFieldSymbols(node, source, exported, parentName);
+    case "const_item":
+      return [
+        extractSingleDeclarationSymbol(
+          node,
+          source,
+          "constant",
+          exported,
+          parentName
+        ),
+      ];
+    case "static_item":
+      return [
+        extractSingleDeclarationSymbol(
+          node,
+          source,
+          "variable",
+          exported,
+          parentName
+        ),
+      ];
+    default:
+      return [];
+  }
+}
+
+function getMemberContainer(
+  node: Parser.SyntaxNode,
+  kind: SymbolKind
+): Parser.SyntaxNode | undefined {
+  if (kind === "type" && node.type === "type_declaration") {
+    const typeSpec = node.children.find((child) => child.type === "type_spec");
+    const structType = typeSpec?.children.find((child) => child.type === "struct_type");
+    return structType?.children.find(
+      (child) => child.type === "field_declaration_list"
+    );
+  }
+
+  if (!["class", "struct", "trait", "impl", "type"].includes(kind)) {
+    return undefined;
+  }
+
+  return (
+    node.childForFieldName("body") ??
+    node.childForFieldName("block") ??
+    node.children.find((child) =>
+      [
+        "declaration_list",
+        "field_declaration_list",
+        "class_body",
+        "block",
+      ].includes(child.type)
+    )
   );
 }
 
@@ -244,12 +699,13 @@ function extractPrototypeMethodSymbol(
     kind: "method",
     lineStart: node.startPosition.row + 1,
     lineEnd: node.endPosition.row + 1,
+    docComment: extractLeadingDocComment(source, node.startPosition.row + 1),
     signature: extractAssignmentSignature(node, source),
     tokens: estimateTokens(node.text),
     signatureTokens: estimateTokens(extractAssignmentSignature(node, source)),
     children: [],
     exported,
-    parent: lastQualifiedSegment(ownerNode.text),
+    parent: ownerNode.text,
   };
 }
 
@@ -273,6 +729,7 @@ function extractHtmlAttributeValue(
 
 function extractHtmlSymbol(
   node: Parser.SyntaxNode,
+  source: string,
   parentName?: string
 ): SymbolInfo[] {
   const startTag = node.children.find((child) => child.type === "start_tag");
@@ -302,6 +759,7 @@ function extractHtmlSymbol(
       kind,
       lineStart: node.startPosition.row + 1,
       lineEnd: node.endPosition.row + 1,
+      docComment: extractLeadingDocComment(source, node.startPosition.row + 1),
       signature,
       tokens: estimateTokens(node.text),
       signatureTokens: estimateTokens(signature),
@@ -355,6 +813,7 @@ function extractSymbols(
         kind: "selector",
         lineStart: target.startPosition.row + 1,
         lineEnd: target.endPosition.row + 1,
+        docComment: extractLeadingDocComment(source, target.startPosition.row + 1),
         signature: name,
         tokens: estimateTokens(target.text),
         signatureTokens: estimateTokens(name),
@@ -367,7 +826,7 @@ function extractSymbols(
     }
 
     if (target.type === "element") {
-      symbols.push(...extractHtmlSymbol(target, parentName));
+      symbols.push(...extractHtmlSymbol(target, source, parentName));
       symbols.push(...extractSymbols(target, source, parentName, exported));
       continue;
     }
@@ -384,98 +843,43 @@ function extractSymbols(
           symbols.push(prototypeMethod);
           continue;
         }
+
+        const assignedValue = extractAssignedValueSymbol(
+          expression,
+          source,
+          exported,
+          parentName
+        );
+        if (assignedValue) {
+          symbols.push(assignedValue);
+          continue;
+        }
       }
+    }
+
+    const declarationSymbols = extractDeclarationSymbols(
+      target,
+      source,
+      exported,
+      parentName
+    );
+    if (declarationSymbols.length > 0) {
+      symbols.push(...declarationSymbols);
+      continue;
     }
 
     if (kind) {
       const name = getNodeName(target);
       const sig = extractSignature(target, source);
-      const fullText = target.text;
-      const lineStart = target.startPosition.row + 1; // 1-indexed
-      const lineEnd = target.endPosition.row + 1;
+      symbols.push(
+        createSymbolInfo(name, kind, target, source, sig, exported, parentName)
+      );
 
-      // Extract children (methods inside classes)
-      const children: string[] = [];
-      if (kind === "class" || kind === "struct" || kind === "trait" || kind === "impl") {
-        const bodyNode =
-          target.childForFieldName("body") ??
-          target.childForFieldName("block") ??
-          target.children.find((child) => child.type === "declaration_list");
-        if (bodyNode) {
-          for (const member of bodyNode.children) {
-            const memberKind = symbolKindMap[member.type];
-            if (memberKind === "method" || member.type === "method_definition" || member.type === "function_definition") {
-              const memberName = getNodeName(member);
-              if (memberName !== "<anonymous>") {
-                children.push(memberName);
-
-                // Also emit the method as its own symbol
-                symbols.push({
-                  name: memberName,
-                  kind: "method",
-                  lineStart: member.startPosition.row + 1,
-                  lineEnd: member.endPosition.row + 1,
-                  signature: extractSignature(member, source),
-                  tokens: estimateTokens(member.text),
-                  signatureTokens: estimateTokens(extractSignature(member, source)),
-                  children: [],
-                  exported,
-                  parent: name,
-                });
-              }
-            }
-          }
-        }
+      const bodyNode = getMemberContainer(target, kind);
+      if (bodyNode && name !== "<anonymous>") {
+        symbols.push(...extractSymbols(bodyNode, source, name, exported));
       }
 
-      symbols.push({
-        name,
-        kind,
-        lineStart,
-        lineEnd,
-        signature: sig,
-        tokens: estimateTokens(fullText),
-        signatureTokens: estimateTokens(sig),
-        children,
-        exported,
-        parent: parentName,
-      });
-
-      continue;
-    }
-
-    // Handle arrow functions / function expressions assigned to variables
-    if (
-      target.type === "lexical_declaration" ||
-      target.type === "variable_declaration"
-    ) {
-      for (const declarator of target.children) {
-        if (declarator.type === "variable_declarator") {
-          const value =
-            declarator.childForFieldName("value") ??
-            declarator.childForFieldName("init");
-          if (
-            value &&
-            (value.type === "arrow_function" ||
-              value.type === "function_expression" ||
-              value.type === "function")
-          ) {
-            const varName = getNodeName(declarator);
-            const sig = extractSignature(declarator, source);
-            symbols.push({
-              name: varName,
-              kind: "function",
-              lineStart: target.startPosition.row + 1,
-              lineEnd: target.endPosition.row + 1,
-              signature: sig,
-              tokens: estimateTokens(target.text),
-              signatureTokens: estimateTokens(sig),
-              children: [],
-              exported,
-            });
-          }
-        }
-      }
       continue;
     }
 
@@ -507,7 +911,6 @@ function attachChildSymbols(symbols: SymbolInfo[]): SymbolInfo[] {
 
     const parent = topLevelSymbols.get(symbol.parent);
     if (!parent) {
-      symbol.parent = undefined;
       continue;
     }
 
@@ -542,6 +945,126 @@ function findDescendants(
   }
 
   return matches;
+}
+
+function findEnclosingSymbol(
+  symbols: SymbolInfo[],
+  line: number,
+  column: number
+): SymbolInfo | undefined {
+  let best: SymbolInfo | undefined;
+
+  for (const symbol of symbols) {
+    const startsBefore =
+      line > symbol.lineStart ||
+      (line === symbol.lineStart && column >= 1);
+    const endsAfter =
+      line < symbol.lineEnd ||
+      (line === symbol.lineEnd && column >= 1);
+
+    if (!startsBefore || !endsAfter) {
+      continue;
+    }
+
+    if (!best) {
+      best = symbol;
+      continue;
+    }
+
+    const bestSpan = best.lineEnd - best.lineStart;
+    const symbolSpan = symbol.lineEnd - symbol.lineStart;
+    if (symbolSpan <= bestSpan) {
+      best = symbol;
+    }
+  }
+
+  return best;
+}
+
+const referenceIdentifierTypes = new Set([
+  "identifier",
+  "property_identifier",
+  "field_identifier",
+  "type_identifier",
+  "variable_name",
+  "package_identifier",
+]);
+
+const referenceSkipParentTypes = new Set([
+  "function_declaration",
+  "generator_function_declaration",
+  "function_definition",
+  "class_declaration",
+  "class_definition",
+  "method_definition",
+  "method_declaration",
+  "interface_declaration",
+  "type_alias_declaration",
+  "enum_declaration",
+  "type_declaration",
+  "type_spec",
+  "variable_declarator",
+  "lexical_declaration",
+  "variable_declaration",
+  "const_declaration",
+  "var_declaration",
+  "property_declaration",
+  "field_definition",
+  "public_field_definition",
+  "field_declaration",
+  "formal_parameter",
+  "required_parameter",
+  "optional_parameter",
+  "parameter",
+  "import_specifier",
+  "import_clause",
+  "named_imports",
+  "namespace_use_clause",
+  "export_specifier",
+  "shorthand_property_identifier_pattern",
+  "shorthand_property_identifier",
+  "property_identifier",
+]);
+
+function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
+  if (!referenceIdentifierTypes.has(node.type)) {
+    return true;
+  }
+
+  if (node.text === "prototype") {
+    return true;
+  }
+
+  const parent = node.parent;
+  if (!parent) {
+    return false;
+  }
+
+  if (referenceSkipParentTypes.has(parent.type)) {
+    return true;
+  }
+
+  if (
+    parent.type === "member_expression" &&
+    parent.childForFieldName("property") === node
+  ) {
+    return true;
+  }
+
+  let ancestor: Parser.SyntaxNode | null = parent;
+  while (ancestor) {
+    if (
+      ancestor.type === "import_statement" ||
+      ancestor.type === "import_from_statement" ||
+      ancestor.type === "import_declaration" ||
+      ancestor.type === "namespace_use_declaration"
+    ) {
+      return true;
+    }
+    ancestor = ancestor.parent;
+  }
+
+  return false;
 }
 
 // ── Import extraction ──────────────────────────────────────────────
@@ -630,12 +1153,99 @@ function extractImports(node: Parser.SyntaxNode): ImportInfo[] {
   return imports;
 }
 
+function extractReferences(
+  node: Parser.SyntaxNode,
+  symbols: SymbolInfo[],
+  imports: ImportInfo[]
+): ReferenceInfo[] {
+  const references: ReferenceInfo[] = [];
+
+  for (const imp of imports) {
+    for (const name of imp.names) {
+      references.push({
+        kind: "import",
+        name,
+        line: imp.line,
+        column: 1,
+        source: imp.source,
+      });
+    }
+  }
+
+  function visit(current: Parser.SyntaxNode): void {
+    if (
+      current.type === "export_statement" ||
+      current.type === "export_declaration"
+    ) {
+      const sourceNode =
+        current.childForFieldName("source") ??
+        current.children.find((child) => child.type === "string");
+      const source = sourceNode ? stripStringQuotes(sourceNode.text) : undefined;
+      const exportNames = findDescendants(
+        current,
+        new Set(["export_specifier", "identifier", "property_identifier"])
+      )
+        .filter((child) => child.type === "export_specifier" || referenceIdentifierTypes.has(child.type))
+        .map((child) =>
+          child.type === "export_specifier" ? child.text : child.text
+        )
+        .filter(Boolean);
+
+      const uniqueNames = exportNames.length > 0 ? exportNames : ["*"];
+      for (const name of uniqueNames) {
+        references.push({
+          kind: "export",
+          name,
+          line: current.startPosition.row + 1,
+          column: current.startPosition.column + 1,
+          source,
+        });
+      }
+    }
+
+    if (!shouldSkipUsageNode(current)) {
+      const line = current.startPosition.row + 1;
+      const column = current.startPosition.column + 1;
+      references.push({
+        kind: "usage",
+        name: current.text,
+        line,
+        column,
+        contextSymbol: findEnclosingSymbol(symbols, line, column)?.name,
+      });
+    }
+
+    for (const child of current.children) {
+      visit(child);
+    }
+  }
+
+  visit(node);
+
+  const seen = new Set<string>();
+  return references.filter((reference) => {
+    const key = [
+      reference.kind,
+      reference.name,
+      reference.line,
+      reference.column,
+      reference.source ?? "",
+      reference.contextSymbol ?? "",
+    ].join(":");
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
 // ── Public API ─────────────────────────────────────────────────────
 
 export async function parseFile(
   content: string,
   filePath: string
-): Promise<{ symbols: SymbolInfo[]; imports: ImportInfo[] } | null> {
+): Promise<{ symbols: SymbolInfo[]; imports: ImportInfo[]; references: ReferenceInfo[] } | null> {
   const ext = getExtension(filePath);
   const language = await getLanguage(ext);
   if (!language) return null;
@@ -646,6 +1256,7 @@ export async function parseFile(
   const tree = parser.parse(content);
   const symbols = attachChildSymbols(extractSymbols(tree.rootNode, content));
   const imports = extractImports(tree.rootNode);
+  const references = extractReferences(tree.rootNode, symbols, imports);
 
-  return { symbols, imports };
+  return { symbols, imports, references };
 }

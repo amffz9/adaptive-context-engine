@@ -2,6 +2,7 @@ export type SymbolKind =
   | "function"
   | "class"
   | "method"
+  | "property"
   | "component"
   | "element"
   | "interface"
@@ -19,6 +20,7 @@ export interface SymbolInfo {
   kind: SymbolKind;
   lineStart: number;
   lineEnd: number;
+  docComment?: string;
   signature: string;
   tokens: number;
   signatureTokens: number;
@@ -33,6 +35,15 @@ export interface ImportInfo {
   line: number;
 }
 
+export interface ReferenceInfo {
+  kind: "import" | "export" | "usage";
+  name: string;
+  line: number;
+  column: number;
+  source?: string;
+  contextSymbol?: string;
+}
+
 export interface FileIndex {
   filePath: string;
   relativePath: string;
@@ -40,6 +51,7 @@ export interface FileIndex {
   totalTokens: number;
   symbols: SymbolInfo[];
   imports: ImportInfo[];
+  references: ReferenceInfo[];
   lastIndexed: number;
 }
 

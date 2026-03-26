@@ -1,0 +1,174 @@
+import type { FileIndex, RetrievalLevel, SymbolInfo, SymbolKind } from "./types.js";
+
+export type AceCommand =
+  | "inspect"
+  | "search"
+  | "refs"
+  | "ls"
+  | "stats"
+  | "reindex"
+  | "query";
+
+export type ErrorCode =
+  | "usage"
+  | "internal"
+  | "not_found"
+  | "unsupported"
+  | "no_match"
+  | "ambiguous";
+
+export interface CommandError {
+  code: ErrorCode;
+  message: string;
+}
+
+export interface Suggestion {
+  label: string;
+  command: string;
+}
+
+export interface ResultStats {
+  resultCount?: number;
+  estimatedTokens?: number;
+  returnedTokens?: number;
+  indexedFiles?: number;
+  indexedSymbols?: number;
+  cacheElapsedMs?: number;
+}
+
+export interface CommandEnvelope<T> {
+  ok: boolean;
+  command: AceCommand;
+  root: string;
+  data: T | null;
+  error?: CommandError;
+  warnings: string[];
+  suggestions: Suggestion[];
+  stats: ResultStats;
+}
+
+export interface InspectData {
+  file: string;
+  level: RetrievalLevel;
+  symbols?: string[];
+  kinds?: SymbolKind[];
+  content: string;
+}
+
+export interface SearchMatch {
+  file: string;
+  lineStart: number;
+  lineEnd: number;
+  kind: SymbolKind;
+  name: string;
+  signature: string;
+  exported: boolean;
+  score: number;
+  reasons: string[];
+  tokens: number;
+}
+
+export interface SearchData {
+  query: string;
+  exact: boolean;
+  from?: string;
+  results: SearchMatch[];
+}
+
+export interface RefsDefinition {
+  file: string;
+  lineStart: number;
+  lineEnd: number;
+  kind: SymbolKind;
+  name: string;
+  signature: string;
+  exported: boolean;
+}
+
+export interface RefsReference {
+  file: string;
+  line: number;
+  column: number;
+  kind: "export" | "import" | "usage";
+  name: string;
+  source?: string;
+  contextSymbol?: string;
+  score: number;
+}
+
+export interface RefsData {
+  symbol: string;
+  exact: boolean;
+  from?: string;
+  definitions: RefsDefinition[];
+  exports: RefsReference[];
+  imports: RefsReference[];
+  usages: RefsReference[];
+}
+
+export interface DirectoryFileEntry {
+  relativePath: string;
+  symbolCount: number;
+  totalTokens: number;
+  symbols: string[];
+}
+
+export interface LsData {
+  dir: string;
+  files: DirectoryFileEntry[];
+}
+
+export interface StatsLanguageEntry {
+  extension: string;
+  files: number;
+}
+
+export interface StatsData {
+  project: string;
+  indexedFiles: number;
+  totalSymbols: number;
+  fullReadTokens: number;
+  signatureTokens: number;
+  savingsPct: number;
+  languages: StatsLanguageEntry[];
+}
+
+export interface ReindexData {
+  indexed: number;
+  elapsedMs: number;
+}
+
+export interface QueryMatch {
+  file: string;
+  line?: number;
+  kind?: SymbolKind;
+  symbol?: string;
+  signature?: string;
+  score: number;
+  matchedOn: string[];
+  suggestedCommand: string;
+}
+
+export interface QueryData {
+  query: string;
+  from?: string;
+  results: QueryMatch[];
+}
+
+export interface SearchCandidate {
+  file: FileIndex;
+  symbol: SymbolInfo;
+  score: number;
+  reasons: string[];
+}
+
+export interface ReferenceCandidate {
+  file: FileIndex;
+  line: number;
+  column: number;
+  kind: "export" | "import" | "usage";
+  name: string;
+  source?: string;
+  contextSymbol?: string;
+  score: number;
+}
