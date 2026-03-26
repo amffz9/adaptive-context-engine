@@ -24,6 +24,19 @@ cd adaptive-context-engine
 npm run setup     # install, build, and npm link
 ```
 
+To make a single file you can copy to another machine:
+
+```bash
+npm run pack:local
+```
+
+That produces `adaptive-context-engine-<version>.tgz` in the repo root. On the other
+machine, install it with:
+
+```bash
+npm install -g ./adaptive-context-engine-<version>.tgz
+```
+
 Run the test suite with:
 
 ```bash
@@ -45,14 +58,35 @@ ace inspect src/auth/oauth.ts
 # Read specific functions only (not the whole file)
 ace inspect src/auth/oauth.ts --level L2 --symbols refresh,authorize
 
+# Or repeat --symbol to avoid packing everything into one argument
+ace inspect src/auth/oauth.ts --level L2 --symbol refresh --symbol authorize
+
+# Filter inspect output to selected symbol kinds
+ace inspect src/auth/oauth.ts --kinds class,method,property
+
 # Full file (use sparingly)
 ace inspect src/auth/oauth.ts --level L3
 
 # Search for symbols across the codebase
 ace search authenticate
 
-# Trace where a symbol is defined and imported
+# Search with a path bias from your current area
+ace search authenticate --from src/auth
+
+# Find likely symbols and files from a concept, not an exact identifier
+ace query "refresh token flow" --from src/auth
+
+# Search only constants or properties
+ace search token --kinds constant,property
+
+# Trace definitions, exports, imports, and usages
 ace refs OAuthClient
+
+# Get a machine-readable envelope
+ace search authenticate --json
+
+# Suppress indexing logs on stderr
+ace search authenticate --quiet
 
 # Scout a directory
 ace ls src/auth
@@ -73,7 +107,7 @@ or `ACE_ROOT` to override that when you want to target a different path.
 |-------|-------------|------|
 | **L0** | File metadata + symbol names | ~20–50 tokens |
 | **L1** | Signatures, imports, types (DEFAULT) | ~50–200 tokens |
-| **L2** | Full source of named symbols only | ~100–1,000 tokens |
+| **L2** | Full source of named symbols plus attached docs/comments | ~100–1,000 tokens |
 | **L3** | Entire file | ~500–25,000 tokens |
 
 ## Setup with Claude Code
@@ -88,11 +122,13 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 ### Rules
 - Run `ace inspect <file>` instead of using the Read tool. It returns
   signatures by default, which is usually enough to understand a file.
+- Start with `ace query <concept>` when you know the behavior you want
+  but not the symbol name.
+- Use `ace search <name>` when you already know the identifier.
+- Use `ace refs <name>` to expand to definitions, imports, exports, and usages.
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
+  or `ace inspect <file> --level L2 --symbol name1 --symbol name2`
   when you need to see implementation details of specific functions.
-- Use `ace search <name>` instead of grep when looking for function/class
-  definitions.
-- Use `ace refs <name>` to trace imports before reading caller files.
 - Use the built-in Read tool only for non-code files (JSON, YAML, markdown, etc.)
 ```
 
@@ -140,7 +176,7 @@ the refresh flow.
 | Explore auth/ | 6 files → ~14,200 tokens | `ace ls` + `ace inspect` → ~800 tokens |
 | Find refresh logic | (already loaded) | `ace search refresh` → ~100 tokens |
 | Understand callers | 3 more files → ~6,800 tokens | `ace refs refresh` → ~150 tokens |
-| Edit the method | (in context) | `ace inspect --level L2 --symbols refresh` → ~200 tokens |
+| Edit the method | (in context) | `ace inspect src/auth/oauth.ts --level L2 --symbol refresh` → ~200 tokens |
 | **Total** | **~21,000 tokens** | **~1,250 tokens** |
 
 ## Notes
@@ -150,9 +186,12 @@ the refresh flow.
   Non-code files (configs, docs) still need the standard Read tool.
 - Root precedence is: `--root`, then `ACE_ROOT`, then nearest Git root,
   then `cwd` if no Git repo is found.
-- The budget tracker in the retrieval module is advisory — it prints
-  warnings when you're reading at a level higher than recommended
-  given how many tokens have been served this session.
+- Plain text remains the default output for humans; add `--json` when an
+  agent needs a stable machine-readable envelope.
+- `--quiet` suppresses indexing logs on stderr.
+- `--exact` and `--from` are available on `search`, `refs`, and `query`.
+- `L3` is still available, but it is an escape hatch rather than the
+  recommended agent workflow.
 - Short aliases work: `ace i`, `ace s`, `ace r`, `ace l`.
 
 ## License

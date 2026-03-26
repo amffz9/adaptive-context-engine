@@ -8,11 +8,16 @@ Regardless of skill availability, follow the rules below.
 ### Rules
 
 - Prefer `ace` for supported code files instead of raw file reads.
+- Start with `ace query <concept>` when you know the behavior you want
+  but not the symbol or file name yet.
+- Use `ace search <name>` when you already know the identifier.
+- Use `ace refs <name>` before reading callers, importers, or re-exports.
 - Start with `ace inspect <file>` at the default level before escalating to broader reads.
 - Use `ace inspect <file> --level L0` when you only need a symbol list or quick scout.
-- Use `ace inspect <file> --level L2 --symbols name1,name2` when you need the implementation of specific symbols.
-- Use `ace search <name>` instead of grep when looking for definitions.
-- Use `ace refs <name>` before reading callers or importers.
+- Use `ace inspect <file> --level L2 --symbol name1 --symbol name2` when you need the implementation of specific symbols.
+- Use `--kinds` to narrow broad reads or searches to symbol classes like `class`, `method`, `property`, `constant`, `function`, or `variable`.
+- Use `--from <path>` to bias `search`, `refs`, and `query` toward the area you are already working in.
+- Use `--json` when you need stable machine-readable output and `--quiet` to suppress indexing logs on stderr.
 - Use `ace ls <dir>` or `ace stats` to understand unfamiliar areas before opening files directly.
 - Only fall back to raw file reads or grep for unsupported file types, config/docs, or when `ace` cannot answer the question.
 
@@ -20,4 +25,6 @@ Regardless of skill availability, follow the rules below.
 
 - ACE auto-detects the nearest Git repo root by default.
 - Override the root with `--root <path>` or `ACE_ROOT` when needed.
+- ACE indexes more than just functions and classes; it also surfaces constants, globals, and class properties when the language grammar exposes them.
+- If you are unsure about current flags or examples, run `ace --help` or `ace inspect` with no file to see usage.
 - Supported languages in this repo include TypeScript, JavaScript, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, and Java.
