@@ -4,12 +4,18 @@
   "description": "CLI tool for budget-aware, multi-level codebase retrieval using tree-sitter. Saves AI coding agents 85-95% of context tokens.",
   "type": "module",
   "main": "dist/cli.js",
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "bin": {
     "ace": "dist/cli.js"
   },
   "scripts": {
     "build": "./scripts/ace-npm.sh build",
     "build:raw": "tsc",
+    "prepack": "npm run build:raw",
+    "pack:local": "npm pack --cache ./.npm-pack-cache",
     "start": "./scripts/ace-npm.sh start",
     "start:raw": "node dist/cli.js",
     "dev": "./scripts/ace-npm.sh dev",

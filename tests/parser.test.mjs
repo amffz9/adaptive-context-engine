@@ -64,8 +64,8 @@ test("parses PHP classes, methods, and functions", async () => {
   assert.deepEqual(
     result.symbols.map(({ name, kind, parent }) => ({ name, kind, parent: parent ?? null })),
     [
-      { name: "index", kind: "method", parent: "UserController" },
       { name: "UserController", kind: "class", parent: null },
+      { name: "index", kind: "method", parent: "UserController" },
       { name: "helper", kind: "function", parent: null },
     ]
   );
@@ -128,6 +128,288 @@ Widget.prototype.unmount = (node) => node;
         parent: "Widget",
         children: [],
         signature: "Widget.prototype.unmount = (node)",
+      },
+    ]
+  );
+});
+
+test("preserves owner metadata for prototype methods when the owner is not defined locally", async () => {
+  const result = await parseFile(
+    `Array.prototype.sum = function sum() {
+  return 0;
+};
+Namespace.Widget.prototype.mount = (node) => node;
+`,
+    "builtins.js"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, children, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      children,
+      signature,
+    })),
+    [
+      {
+        name: "sum",
+        kind: "method",
+        parent: "Array",
+        children: [],
+        signature: "Array.prototype.sum = function sum()",
+      },
+      {
+        name: "mount",
+        kind: "method",
+        parent: "Namespace.Widget",
+        children: [],
+        signature: "Namespace.Widget.prototype.mount = (node)",
+      },
+    ]
+  );
+});
+
+test("parses JavaScript constants, variables, and class properties", async () => {
+  const result = await parseFile(
+    `const FOO = 1;
+let bar = 2;
+class Widget {
+  static SIZE = 3;
+  name = "x";
+}
+`,
+    "widget.js"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, children, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      children,
+      signature,
+    })),
+    [
+      {
+        name: "FOO",
+        kind: "constant",
+        parent: null,
+        children: [],
+        signature: "const FOO = 1",
+      },
+      {
+        name: "bar",
+        kind: "variable",
+        parent: null,
+        children: [],
+        signature: "let bar = 2",
+      },
+      {
+        name: "Widget",
+        kind: "class",
+        parent: null,
+        children: ["SIZE", "name"],
+        signature: "class Widget",
+      },
+      {
+        name: "SIZE",
+        kind: "property",
+        parent: "Widget",
+        children: [],
+        signature: "static SIZE = 3",
+      },
+      {
+        name: "name",
+        kind: "property",
+        parent: "Widget",
+        children: [],
+        signature: 'name = "x"',
+      },
+    ]
+  );
+});
+
+test("parses PHP constants and properties", async () => {
+  const result = await parseFile(
+    `<?php
+const TOP = 1;
+class Foo {
+  public const BAR = 2;
+  private int $x = 3;
+  public static string $name = "n";
+}
+`,
+    "foo.php"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, children, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      children,
+      signature,
+    })),
+    [
+      {
+        name: "TOP",
+        kind: "constant",
+        parent: null,
+        children: [],
+        signature: "const TOP = 1",
+      },
+      {
+        name: "Foo",
+        kind: "class",
+        parent: null,
+        children: ["BAR", "$x", "$name"],
+        signature: "class Foo",
+      },
+      {
+        name: "BAR",
+        kind: "constant",
+        parent: "Foo",
+        children: [],
+        signature: "public const BAR = 2",
+      },
+      {
+        name: "$x",
+        kind: "property",
+        parent: "Foo",
+        children: [],
+        signature: "private int $x = 3",
+      },
+      {
+        name: "$name",
+        kind: "property",
+        parent: "Foo",
+        children: [],
+        signature: 'public static string $name = "n"',
+      },
+    ]
+  );
+});
+
+test("parses Go constants, variables, and struct fields", async () => {
+  const result = await parseFile(
+    `package main
+const Pi = 3.14
+var Count = 1
+type Config struct {
+  Name string
+  Age int
+}
+`,
+    "config.go"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, children, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      children,
+      signature,
+    })),
+    [
+      {
+        name: "Pi",
+        kind: "constant",
+        parent: null,
+        children: [],
+        signature: "const Pi = 3.14",
+      },
+      {
+        name: "Count",
+        kind: "variable",
+        parent: null,
+        children: [],
+        signature: "var Count = 1",
+      },
+      {
+        name: "Config",
+        kind: "type",
+        parent: null,
+        children: ["Name", "Age"],
+        signature: "type Config struct",
+      },
+      {
+        name: "Name",
+        kind: "property",
+        parent: "Config",
+        children: [],
+        signature: "Name string",
+      },
+      {
+        name: "Age",
+        kind: "property",
+        parent: "Config",
+        children: [],
+        signature: "Age int",
+      },
+    ]
+  );
+});
+
+test("attaches leading block doc comments to JavaScript symbols", async () => {
+  const result = await parseFile(
+    `/**
+ * Mount a widget.
+ */
+function mountWidget(node) {
+  return node;
+}
+`,
+    "widget.js"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, docComment, signature }) => ({
+      name,
+      docComment: docComment ?? null,
+      signature,
+    })),
+    [
+      {
+        name: "mountWidget",
+        docComment: ["/**", " * Mount a widget.", " */"].join("\n"),
+        signature: "function mountWidget(node)",
+      },
+    ]
+  );
+});
+
+test("attaches leading hash comments to Python symbols", async () => {
+  const result = await parseFile(
+    `# Normalize the incoming name.
+# Keeps punctuation intact.
+def normalize_name(name):
+    return name
+`,
+    "helpers.py"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, docComment, signature }) => ({
+      name,
+      docComment: docComment ?? null,
+      signature,
+    })),
+    [
+      {
+        name: "normalize_name",
+        docComment: [
+          "# Normalize the incoming name.",
+          "# Keeps punctuation intact.",
+        ].join("\n"),
+        signature: "def normalize_name(name)",
       },
     ]
   );
