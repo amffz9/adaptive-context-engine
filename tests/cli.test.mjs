@@ -40,6 +40,48 @@ test("ace search finds fixture PHP symbols", async (t) => {
   assert.match(result.stdout, /api\/index\.php:\d+\s+function helper/);
 });
 
+test("ace locate finds exact basenames before extension-only noise", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "auth.ts"), "export function login() {}\n", "utf-8");
+  await writeFile(join(root, "parser.ts"), "export function parse() {}\n", "utf-8");
+  await writeFile(join(root, "widget.ts"), "export function mount() {}\n", "utf-8");
+
+  const result = await runAce(root, ["locate", "auth.ts"]);
+  assert.equal(result.code, 0);
+  assert.ok(result.stdout.startsWith("auth.ts\n"));
+  assert.match(result.stdout, /ace inspect auth\.ts/);
+  assert.doesNotMatch(result.stdout, /^parser\.ts$/m);
+});
+
+test("ace locate uses --from to bias ambiguous basenames", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await mkdir(join(root, "src", "auth"), { recursive: true });
+  await mkdir(join(root, "src", "ui"), { recursive: true });
+  await writeFile(
+    join(root, "src", "auth", "index.ts"),
+    "export function login() {}\n",
+    "utf-8"
+  );
+  await writeFile(
+    join(root, "src", "ui", "index.ts"),
+    "export function render() {}\n",
+    "utf-8"
+  );
+
+  const result = await runAce(root, ["locate", "index.ts", "--from", "src/auth"]);
+  assert.equal(result.code, 0);
+  assert.ok(result.stdout.startsWith("src/auth/index.ts\n"));
+  assert.match(result.stdout, /^src\/ui\/index\.ts$/m);
+});
+
 test("ace auto-detects the git root from a subdirectory", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   await copyWebFixture(root);
@@ -109,6 +151,19 @@ test("ace ls only returns files within the requested directory", async (t) => {
   const result = await runAce(root, ["ls", "src"]);
   assert.match(result.stdout, /^src\/a\.ts/m);
   assert.doesNotMatch(result.stdout, /^src-other\/b\.ts/m);
+});
+
+test("ace locate --exact requires an exact path or basename match", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "src-auth.ts"), "export function auth() {}\n", "utf-8");
+
+  const result = await runAce(root, ["locate", "src-auth", "--exact"]);
+  assert.equal(result.code, 4);
+  assert.match(result.stdout, /No indexed files matching "src-auth" found\./);
 });
 
 test("ace refs finds TS re-export references", async (t) => {

@@ -67,6 +67,12 @@ ace inspect src/auth/oauth.ts --kinds class,method,property
 # Full file (use sparingly)
 ace inspect src/auth/oauth.ts --level L3
 
+# Find a file when you know the path or basename
+ace locate oauth.ts
+
+# Bias file lookup from your current area
+ace locate handlers/index.ts --from src/auth
+
 # Search for symbols across the codebase
 ace search authenticate
 
@@ -124,6 +130,7 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
   signatures by default, which is usually enough to understand a file.
 - Start with `ace query <concept>` when you know the behavior you want
   but not the symbol name.
+- Use `ace locate <path-fragment>` when you know or suspect the file path or basename.
 - Use `ace search <name>` when you already know the identifier.
 - Use `ace refs <name>` to expand to definitions, imports, exports, and usages.
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
@@ -189,10 +196,10 @@ the refresh flow.
 - Plain text remains the default output for humans; add `--json` when an
   agent needs a stable machine-readable envelope.
 - `--quiet` suppresses indexing logs on stderr.
-- `--exact` and `--from` are available on `search`, `refs`, and `query`.
+- `--exact` and `--from` are available on `locate`, `search`, `refs`, and `query`.
 - `L3` is still available, but it is an escape hatch rather than the
   recommended agent workflow.
-- Short aliases work: `ace i`, `ace s`, `ace r`, `ace l`.
+- Short aliases work: `ace i`, `ace f`, `ace s`, `ace r`, `ace l`, `ace q`.
 
 ## License
 

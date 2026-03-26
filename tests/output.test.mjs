@@ -28,6 +28,26 @@ test("ace search --json returns a structured envelope", async (t) => {
   assert.match(payload.suggestions[0].command, /ace inspect auth\.ts --symbol refreshToken/);
 });
 
+test("ace locate --json returns file matches with inspect suggestions", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "auth.ts"), "export function refreshToken() {}\n", "utf-8");
+
+  const result = await runAce(root, ["locate", "auth.ts", "--json"]);
+  assert.equal(result.code, 0);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.command, "locate");
+  assert.equal(payload.data.query, "auth.ts");
+  assert.equal(payload.data.results[0].file, "auth.ts");
+  assert.match(payload.data.results[0].matchedOn[0], /^exact-(path|basename)$/);
+  assert.equal(payload.data.results[0].suggestedCommand, "ace inspect auth.ts");
+  assert.equal(payload.suggestions[0].command, "ace inspect auth.ts");
+});
+
 test("ace search --exact --json reports no_match with exit code 4", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   t.after(async () => {
@@ -40,6 +60,22 @@ test("ace search --exact --json reports no_match with exit code 4", async (t) =>
   assert.equal(result.code, 4);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.ok, false);
+  assert.equal(payload.error.code, "no_match");
+});
+
+test("ace locate --exact --json reports no_match with exit code 4", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "widget.js"), "export function mount() {}\n", "utf-8");
+
+  const result = await runAce(root, ["locate", "widget", "--exact", "--json"]);
+  assert.equal(result.code, 4);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.ok, false);
+  assert.equal(payload.command, "locate");
   assert.equal(payload.error.code, "no_match");
 });
 

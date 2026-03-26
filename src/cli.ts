@@ -9,6 +9,7 @@ import {
   type CommandEnvelope,
   type ErrorCode,
   type InspectData,
+  type LocateData,
   type LsData,
   type QueryData,
   type RefsData,
@@ -36,6 +37,23 @@ interface StoreInit {
   cached: number;
   elapsed: number;
 }
+
+const commandAliases: Record<string, AceCommand> = {
+  inspect: "inspect",
+  i: "inspect",
+  locate: "locate",
+  f: "locate",
+  search: "search",
+  s: "search",
+  refs: "refs",
+  r: "refs",
+  query: "query",
+  q: "query",
+  ls: "ls",
+  l: "ls",
+  stats: "stats",
+  reindex: "reindex",
+};
 
 class CliError extends Error {
   constructor(
@@ -321,6 +339,56 @@ async function cmdSearch(
   );
 }
 
+async function cmdLocate(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<LocateData>> {
+  const query = args.positional[0];
+  if (!query) {
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace locate <path-fragment> [--max N] [--exact] [--from path] [--json] [--quiet]"
+    );
+  }
+
+  const exact = hasFlag(args, "exact");
+  const from = resolveFrom(root, args);
+  const results = store
+    .searchFilesDetailed(query, { exact, from })
+    .slice(0, parseMax(args));
+
+  if (results.length === 0) {
+    throw new CliError(
+      exact ? "no_match" : "not_found",
+      exact ? 4 : 3,
+      `No indexed files matching "${query}" found.`
+    );
+  }
+
+  return makeEnvelope(
+    root,
+    "locate",
+    {
+      query,
+      exact,
+      from,
+      results: results.map(({ file, score, reasons }) => ({
+        file: file.relativePath,
+        score,
+        matchedOn: reasons,
+        suggestedCommand: `ace inspect ${file.relativePath}`,
+      })),
+    },
+    results.slice(0, 3).map(({ file }) => ({
+      label: `inspect ${file.relativePath}`,
+      command: `ace inspect ${file.relativePath}`,
+    })),
+    { resultCount: results.length }
+  );
+}
+
 async function cmdRefs(
   store: IndexStore,
   root: string,
@@ -529,6 +597,9 @@ Commands:
   ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
       Read a file at the specified detail level (default: L1 signatures).
 
+  ace locate <path-fragment> [--max N] [--exact] [--from path]
+      Find indexed files by relative path, basename, or path segment.
+
   ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path]
       Search for symbols by name, docs, signature, and path.
 
@@ -570,6 +641,9 @@ async function runCommand(
     case "inspect":
     case "i":
       return cmdInspect(store, root, args);
+    case "locate":
+    case "f":
+      return cmdLocate(store, root, args);
     case "search":
     case "s":
       return cmdSearch(store, root, args);
@@ -610,10 +684,7 @@ async function main() {
     process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
   } catch (error) {
     if (error instanceof CliError) {
-      const command = (["inspect", "search", "refs", "ls", "stats", "reindex", "query"] as AceCommand[])
-        .includes(args.command as AceCommand)
-        ? (args.command as AceCommand)
-        : "inspect";
+      const command = commandAliases[args.command] ?? "inspect";
       const envelope = makeErrorEnvelope(fallbackRoot, command, error);
       process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
       process.exit(error.exitCode);

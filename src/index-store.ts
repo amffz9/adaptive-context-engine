@@ -2,11 +2,12 @@ import { readFile, stat } from "fs/promises";
 import { resolve, relative, isAbsolute, sep } from "path";
 import { glob } from "glob";
 import type { FileIndex, SymbolInfo, SymbolKind } from "./types.js";
-import type { ReferenceCandidate, SearchCandidate } from "./contracts.js";
+import type { FileCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
 
 const CACHE_VERSION = 3;
+const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 function normalize(text: string): string {
   return text.toLowerCase();
@@ -23,6 +24,25 @@ function tokenize(text: string): string[] {
     .split(/[^A-Za-z0-9$]+/)
     .map((part) => part.trim().toLowerCase())
     .filter(Boolean);
+}
+
+function normalizePath(text: string): string {
+  return normalize(text).replace(/\\/g, "/");
+}
+
+function lastPathSegment(text: string): string {
+  const parts = normalizePath(text).split("/").filter(Boolean);
+  return parts.at(-1) ?? normalizePath(text);
+}
+
+function pathQueryTokens(query: string): string[] {
+  const tokens = tokenize(query);
+  if (tokens.length <= 1) {
+    return tokens;
+  }
+
+  const filtered = tokens.filter((token) => !extensionTokens.has(token));
+  return filtered.length > 0 ? filtered : tokens;
 }
 
 function pathPrefixSimilarity(a?: string, b?: string): number {
@@ -145,6 +165,80 @@ function referenceScore(
     else if (lowerName.includes(lowerQuery)) score = 60;
   }
   return score + pathPrefixSimilarity(from, filePath) * 10;
+}
+
+function scoreFileCandidate(
+  file: FileIndex,
+  query: string,
+  exact: boolean,
+  from?: string
+): FileCandidate | null {
+  const path = normalizePath(file.relativePath);
+  const base = lastPathSegment(file.relativePath);
+  const lowerQuery = normalizePath(query);
+  const queryTokens = pathQueryTokens(query);
+  const segments = path.split("/").filter(Boolean);
+  const reasons: string[] = [];
+  let score = 0;
+
+  if (path === lowerQuery) {
+    score += 1200;
+    reasons.push("exact-path");
+  } else if (base === lowerQuery) {
+    score += 1000;
+    reasons.push("exact-basename");
+  } else if (exact) {
+    return null;
+  } else {
+    if (path.startsWith(lowerQuery)) {
+      score += 900;
+      reasons.push("prefix-path");
+    } else if (base.startsWith(lowerQuery)) {
+      score += 850;
+      reasons.push("prefix-basename");
+    } else if (base.includes(lowerQuery)) {
+      score += 775;
+      reasons.push("substring-basename");
+    } else if (path.includes(lowerQuery)) {
+      score += 700;
+      reasons.push("substring-path");
+    }
+
+    const basenameHits = queryTokens.filter((token) => base.includes(token));
+    const segmentHits = queryTokens.filter((token) =>
+      segments.some((segment) => segment.includes(token))
+    );
+    const pathHits = queryTokens.filter((token) => path.includes(token));
+
+    if (basenameHits.length > 0) {
+      score += basenameHits.length * 80;
+      reasons.push("basename-token");
+    }
+    if (segmentHits.length > 0) {
+      score += segmentHits.length * 40;
+      reasons.push("segment-token");
+    }
+    if (pathHits.length > 0) {
+      score += pathHits.length * 15;
+      reasons.push("path-token");
+    }
+  }
+
+  if (!reasons.length) {
+    return null;
+  }
+
+  const pathBias = pathPrefixSimilarity(from, file.relativePath);
+  if (pathBias > 0) {
+    score += pathBias * 25;
+    reasons.push("path-bias");
+  }
+
+  return {
+    file,
+    score,
+    reasons: Array.from(new Set(reasons)),
+  };
 }
 
 export class IndexStore {
@@ -330,6 +424,38 @@ export class IndexStore {
       const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       return a.symbol.lineStart - b.symbol.lineStart;
+    });
+
+    return results;
+  }
+
+  searchFilesDetailed(
+    query: string,
+    options: {
+      exact?: boolean;
+      from?: string;
+    } = {}
+  ): FileCandidate[] {
+    const results: FileCandidate[] = [];
+
+    for (const file of this.files.values()) {
+      const candidate = scoreFileCandidate(
+        file,
+        query,
+        options.exact ?? false,
+        options.from
+      );
+      if (candidate) {
+        results.push(candidate);
+      }
+    }
+
+    results.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.file.relativePath.length !== b.file.relativePath.length) {
+        return a.file.relativePath.length - b.file.relativePath.length;
+      }
+      return a.file.relativePath.localeCompare(b.file.relativePath);
     });
 
     return results;

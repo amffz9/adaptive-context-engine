@@ -2,6 +2,7 @@ import type { FileIndex, RetrievalLevel, SymbolInfo, SymbolKind } from "./types.
 
 export type AceCommand =
   | "inspect"
+  | "locate"
   | "search"
   | "refs"
   | "ls"
@@ -73,6 +74,20 @@ export interface SearchData {
   exact: boolean;
   from?: string;
   results: SearchMatch[];
+}
+
+export interface LocateMatch {
+  file: string;
+  score: number;
+  matchedOn: string[];
+  suggestedCommand: string;
+}
+
+export interface LocateData {
+  query: string;
+  exact: boolean;
+  from?: string;
+  results: LocateMatch[];
 }
 
 export interface RefsDefinition {
@@ -158,6 +173,12 @@ export interface QueryData {
 export interface SearchCandidate {
   file: FileIndex;
   symbol: SymbolInfo;
+  score: number;
+  reasons: string[];
+}
+
+export interface FileCandidate {
+  file: FileIndex;
   score: number;
   reasons: string[];
 }

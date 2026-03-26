@@ -1,6 +1,7 @@
 import type {
   CommandEnvelope,
   InspectData,
+  LocateData,
   LsData,
   QueryData,
   RefsData,
@@ -34,6 +35,19 @@ function renderSearch(data: SearchData): string {
     );
     lines.push(`  ${result.signature}`);
     lines.push(`  Lines ${result.lineStart}-${result.lineEnd}, ~${result.tokens} tokens`);
+    lines.push("");
+  }
+
+  return lines.join("\n").trimEnd();
+}
+
+function renderLocate(data: LocateData): string {
+  const lines: string[] = [];
+
+  for (const result of data.results) {
+    lines.push(result.file);
+    lines.push(`  score=${result.score} matched_on=${result.matchedOn.join(",")}`);
+    lines.push(`  ${result.suggestedCommand}`);
     lines.push("");
   }
 
@@ -140,6 +154,9 @@ export function renderText(envelope: CommandEnvelope<unknown>): string {
   switch (envelope.command) {
     case "inspect":
       body = renderInspect(envelope.data as InspectData);
+      break;
+    case "locate":
+      body = renderLocate(envelope.data as LocateData);
       break;
     case "search":
       body = renderSearch(envelope.data as SearchData);

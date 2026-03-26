@@ -11,12 +11,13 @@ Use `ace` as the default navigation tool for supported code files. The goal is t
 
 - Check availability with `ace stats` or `ace --help` if you are unsure the command is installed.
 - Use `ace query <concept>` when you know the behavior but not the symbol name yet.
+- Use `ace locate <path-fragment>` when you know or suspect a file path or basename.
 - Use `ace search <name>` for definitions when you know the identifier.
 - Use `ace refs <name>` to find definitions, imports, exports, and usages.
 - Use `ace inspect <file>` for signatures.
 - Escalate to `ace inspect <file> --level L2 --symbol a --symbol b` for targeted bodies.
 - Use `--kinds` when you want only certain symbol classes such as `class`, `method`, `property`, `constant`, `function`, or `variable`.
-- Use `--from <path>` to bias `search`, `refs`, and `query` toward the area you are already working in.
+- Use `--from <path>` to bias `locate`, `search`, `refs`, and `query` toward the area you are already working in.
 - Use `--json` for machine-readable output and `--quiet` when stderr noise would hurt the agent loop.
 - Use `ace inspect <file> --level L3` only when the full file is genuinely needed.
 
@@ -24,11 +25,12 @@ Use `ace` as the default navigation tool for supported code files. The goal is t
 
 1. Scout the area with `ace ls <dir>` or `ace stats` if the project is unfamiliar.
 2. Use `ace query <concept>` when the agent only knows the intent or behavior.
-3. Use `ace search <symbol-or-term>` when the likely identifier is known.
-4. Inspect candidate files at the default level before opening implementations.
-5. Use `ace refs <symbol>` before reading callers or neighboring modules.
-6. Read only the specific symbol bodies you need with `--level L2 --symbol`.
-7. Narrow noisy output with `--kinds` before escalating to broader reads.
+3. Use `ace locate <path-fragment>` when the agent is looking for a file rather than a symbol.
+4. Use `ace search <symbol-or-term>` when the likely identifier is known.
+5. Inspect candidate files at the default level before opening implementations.
+6. Use `ace refs <symbol>` before reading callers or neighboring modules.
+7. Read only the specific symbol bodies you need with `--level L2 --symbol`.
+8. Narrow noisy output with `--kinds` before escalating to broader reads.
 
 ## Level guidance
 
