@@ -126,10 +126,12 @@ export interface DirectoryFileEntry {
   symbolCount: number;
   totalTokens: number;
   symbols: string[];
+  depth: number;
 }
 
 export interface LsData {
   dir: string;
+  tree: boolean;
   files: DirectoryFileEntry[];
 }
 

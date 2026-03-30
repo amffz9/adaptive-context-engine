@@ -14,6 +14,7 @@ Use `ace` as the default navigation tool for supported code files. The goal is t
 - Use `ace locate <path-fragment>` when you know or suspect a file path or basename.
 - Use `ace search <name>` for definitions when you know the identifier.
 - Use `ace refs <name>` to find definitions, imports, exports, and usages.
+- Use `ace ls --tree` for a full recursive project structure with token counts.
 - Use `ace inspect <file>` for signatures.
 - Escalate to `ace inspect <file> --level L2 --symbol a --symbol b` for targeted bodies.
 - Use `--kinds` when you want only certain symbol classes such as `class`, `method`, `property`, `constant`, `function`, or `variable`.
@@ -23,7 +24,7 @@ Use `ace` as the default navigation tool for supported code files. The goal is t
 
 ## Default workflow
 
-1. Scout the area with `ace ls <dir>` or `ace stats` if the project is unfamiliar.
+1. Scout the area with `ace ls <dir>` or `ace ls --tree` if the project is unfamiliar.
 2. Use `ace query <concept>` when the agent only knows the intent or behavior.
 3. Use `ace locate <path-fragment>` when the agent is looking for a file rather than a symbol.
 4. Use `ace search <symbol-or-term>` when the likely identifier is known.

@@ -1,4 +1,4 @@
 interface:
   display_name: "ACE Navigation"
   short_description: "Prefer the ace CLI for code discovery and targeted reads"
-  default_prompt: "Use the ace CLI for supported code navigation tasks: start with ace query for concepts, ace search for known identifiers, ace refs to expand definitions/imports/exports/usages, keep reads narrow with inspect signatures first, use --kinds and --from when helpful, escalate to targeted --symbol reads only when needed, and fall back to ace --help if flag usage is unclear."
+  default_prompt: "Use the ace CLI for supported code navigation tasks: start with ace ls --tree for project structure, ace query for concepts, ace search for known identifiers, ace refs to expand definitions/imports/exports/usages, keep reads narrow with inspect signatures first, use --kinds and --from when helpful, escalate to targeted --symbol reads only when needed, and fall back to ace --help if flag usage is unclear."

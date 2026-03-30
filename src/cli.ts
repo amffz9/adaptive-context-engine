@@ -465,7 +465,8 @@ async function cmdLs(
   const dirPath = args.positional[0]
     ? resolveProjectPath(root, args.positional[0])
     : store.projectPath;
-  const files = store.listDirectory(dirPath);
+  const tree = hasFlag(args, "tree");
+  const files = store.listDirectory(dirPath, { recursive: tree });
 
   if (files.length === 0) {
     throw new CliError("not_found", 3, `No indexed files in "${dirPath}".`);
@@ -476,6 +477,7 @@ async function cmdLs(
     "ls",
     {
       dir: dirPath,
+      tree,
       files,
     },
     [],
@@ -610,8 +612,9 @@ Commands:
   ace query <text> [--max N] [--exact] [--from path]
       Find likely files and symbols from a natural-language query.
 
-  ace ls [dir]
+  ace ls [dir] [--tree]
       List indexed files and their symbols in a directory.
+      Use --tree for a recursive view of all subdirectories.
 
   ace stats
       Show codebase statistics and token savings.

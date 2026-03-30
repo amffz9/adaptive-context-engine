@@ -12,7 +12,7 @@ files, no running daemon, no protocol handshake. The agent just runs
 `ace inspect src/auth.ts` via Bash and reads stdout. Works today with
 Claude Code, Cursor, Codex — anything with a terminal.
 
-The index is cached to disk (`.ace-index.json`), so subsequent runs only
+The index is cached to disk (`.ace-index.db`), so subsequent runs only
 re-parse changed files. Cold start on a 5K-file project is ~2-3 seconds.
 Warm cache hit is near-instant.
 
@@ -97,6 +97,9 @@ ace search authenticate --quiet
 # Scout a directory
 ace ls src/auth
 
+# Recursive tree view of all subdirectories
+ace ls --tree
+
 # Codebase stats and token savings
 ace stats
 
@@ -155,7 +158,7 @@ types to `src/parser.ts`.
 Agent runs: ace inspect src/auth/oauth.ts
                     │
           ┌─────────▼──────────┐
-          │    Load disk cache  │  (.ace-index.json)
+          │    Load SQLite cache│  (.ace-index.db)
           │    Check file mtime │
           │    Re-parse if stale│  (tree-sitter)
           └─────────┬──────────┘
@@ -171,7 +174,7 @@ Agent runs: ace inspect src/auth/oauth.ts
 Tree-sitter parses source files into ASTs. ACE walks the AST to extract
 symbols (functions, classes, methods, types, enums), builds compact
 signatures by stripping body nodes, and estimates token costs. The index
-is serialized to JSON for persistence across runs.
+is stored in SQLite for persistence across runs.
 
 ## Compared to reading files directly
 
@@ -188,7 +191,7 @@ the refresh flow.
 
 ## Notes
 
-- Add `.ace-index.json` to your `.gitignore`.
+- Add `.ace-index.db` to your `.gitignore`.
 - The index only covers files with supported language extensions.
   Non-code files (configs, docs) still need the standard Read tool.
 - Root precedence is: `--root`, then `ACE_ROOT`, then nearest Git root,

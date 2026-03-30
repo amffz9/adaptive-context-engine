@@ -152,6 +152,36 @@ test("ace ls only returns files within the requested directory", async (t) => {
   assert.doesNotMatch(result.stdout, /^src-other\/b\.ts/m);
 });
 
+test("ace ls --tree shows nested directory structure", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await mkdir(join(root, "src", "auth"), { recursive: true });
+  await mkdir(join(root, "src", "ui"), { recursive: true });
+  await mkdir(join(root, "lib"), { recursive: true });
+  await writeFile(join(root, "src", "auth", "login.ts"), "export function login() {}\n", "utf-8");
+  await writeFile(join(root, "src", "ui", "button.ts"), "export function render() {}\n", "utf-8");
+  await writeFile(join(root, "lib", "utils.ts"), "export function hash() {}\n", "utf-8");
+
+  const tree = await runAce(root, ["ls", "--tree"]);
+  assert.equal(tree.code, 0);
+  assert.match(tree.stdout, /^lib\/$/m);
+  assert.match(tree.stdout, /^\s+utils\.ts/m);
+  assert.match(tree.stdout, /^src\/$/m);
+  assert.match(tree.stdout, /^\s+auth\/$/m);
+  assert.match(tree.stdout, /^\s+login\.ts/m);
+  assert.match(tree.stdout, /^\s+ui\/$/m);
+  assert.match(tree.stdout, /^\s+button\.ts/m);
+
+  // Without --tree, flat listing should not show subdirectory files
+  const flat = await runAce(root, ["ls", "lib"]);
+  assert.equal(flat.code, 0);
+  assert.match(flat.stdout, /^lib\/utils\.ts/m);
+  assert.doesNotMatch(flat.stdout, /^src\//m);
+});
+
 test("ace locate --exact requires an exact path or basename match", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   t.after(async () => {

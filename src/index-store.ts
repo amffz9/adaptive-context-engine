@@ -1082,11 +1082,15 @@ export class IndexStore {
     return { definitions, exports, imports, usages };
   }
 
-  listDirectory(dirPath: string): Array<{
+  listDirectory(
+    dirPath: string,
+    options: { recursive?: boolean } = {}
+  ): Array<{
     relativePath: string;
     symbolCount: number;
     totalTokens: number;
     symbols: string[];
+    depth: number;
   }> {
     const absDir = resolve(dirPath);
     const results: Array<{
@@ -1094,12 +1098,14 @@ export class IndexStore {
       symbolCount: number;
       totalTokens: number;
       symbols: string[];
+      depth: number;
     }> = [];
 
     // Use relative path prefix for SQL filtering
     const relDir = relative(this.projectRoot, absDir);
     const likePattern = relDir ? `${relDir}/%` : "%";
     const fileRows = this.stmts.filesLikeRelPath.all(likePattern) as FileRow[];
+    const baseParts = relDir ? relDir.split(sep).filter(Boolean).length : 0;
 
     for (const row of fileRows) {
       const relativeToDir = relative(absDir, row.filePath);
@@ -1109,17 +1115,24 @@ export class IndexStore {
         !relativeToDir.startsWith(`..${sep}`) &&
         !isAbsolute(relativeToDir);
 
-      if (isWithinDir) {
-        const symbols = (this.stmts.getSymbolsByFileId.all(row.id) as SymbolRow[]).map((s) =>
-          `${s.kind} ${s.name}${s.exported ? " (exported)" : ""}`
-        );
-        results.push({
-          relativePath: row.relativePath,
-          symbolCount: symbols.length,
-          totalTokens: row.totalTokens,
-          symbols,
-        });
-      }
+      if (!isWithinDir) continue;
+
+      const fileParts = row.relativePath.split("/").filter(Boolean).length;
+      const depth = fileParts - baseParts - 1;
+
+      // Non-recursive: only include immediate children (depth 0)
+      if (!options.recursive && depth > 0) continue;
+
+      const symbols = (this.stmts.getSymbolsByFileId.all(row.id) as SymbolRow[]).map((s) =>
+        `${s.kind} ${s.name}${s.exported ? " (exported)" : ""}`
+      );
+      results.push({
+        relativePath: row.relativePath,
+        symbolCount: symbols.length,
+        totalTokens: row.totalTokens,
+        symbols,
+        depth,
+      });
     }
 
     results.sort((a, b) => a.relativePath.localeCompare(b.relativePath));

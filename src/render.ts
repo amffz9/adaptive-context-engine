@@ -80,15 +80,44 @@ function renderRefs(data: RefsData): string {
 }
 
 function renderLs(data: LsData): string {
-  const lines: string[] = [];
-  for (const file of data.files) {
-    lines.push(
-      `${file.relativePath}  (${file.symbolCount} symbols, ~${file.totalTokens} tokens)`
-    );
-    if (file.symbols.length > 0) {
-      lines.push(`  ${file.symbols.join(", ")}`);
+  if (!data.tree) {
+    const lines: string[] = [];
+    for (const file of data.files) {
+      lines.push(
+        `${file.relativePath}  (${file.symbolCount} symbols, ~${file.totalTokens} tokens)`
+      );
+      if (file.symbols.length > 0) {
+        lines.push(`  ${file.symbols.join(", ")}`);
+      }
     }
+    return lines.join("\n").trimEnd();
   }
+
+  // Tree mode: group by directory with headers
+  const lines: string[] = [];
+  const seenDirs = new Set<string>();
+
+  for (const file of data.files) {
+    const parts = file.relativePath.split("/");
+    const fileName = parts.at(-1)!;
+    const dirPath = parts.slice(0, -1).join("/");
+
+    // Emit directory headers for any unseen ancestor directories
+    if (dirPath) {
+      const segments = dirPath.split("/");
+      for (let i = 1; i <= segments.length; i++) {
+        const ancestor = segments.slice(0, i).join("/");
+        if (!seenDirs.has(ancestor)) {
+          seenDirs.add(ancestor);
+          lines.push(`${"  ".repeat(i - 1)}${segments[i - 1]}/`);
+        }
+      }
+    }
+
+    const indent = dirPath ? "  ".repeat(parts.length - 1) : "";
+    lines.push(`${indent}${fileName}  (${file.symbolCount} symbols, ~${file.totalTokens} tokens)`);
+  }
+
   return lines.join("\n").trimEnd();
 }
 

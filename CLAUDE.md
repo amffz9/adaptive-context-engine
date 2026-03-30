@@ -20,6 +20,7 @@ Regardless of skill availability, follow the rules below.
 - Use `--from <path>` to bias `locate`, `search`, `refs`, and `query` toward the area you are already working in.
 - Use `--json` when you need stable machine-readable output and `--quiet` to suppress indexing logs on stderr.
 - Use `ace ls <dir>` or `ace stats` to understand unfamiliar areas before opening files directly.
+- Use `ace ls --tree` for a recursive view of all subdirectories with symbol and token counts.
 - Only fall back to raw file reads or grep for unsupported file types, config/docs, or when `ace` cannot answer the question.
 
 ### Notes
