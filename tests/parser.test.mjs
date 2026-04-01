@@ -356,6 +356,82 @@ type Config struct {
   );
 });
 
+test("parses C# classes, constructors, methods, and properties", async () => {
+  const result = await parseFile(
+    `public class Widget {
+  public Widget(string name) {
+    Name = name;
+  }
+
+  public string Name { get; }
+
+  public void Mount() {}
+}
+`,
+    "Widget.cs"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, children, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      children,
+      signature,
+    })),
+    [
+      {
+        name: "Widget",
+        kind: "class",
+        parent: null,
+        children: ["Widget", "Name", "Mount"],
+        signature: "public class Widget",
+      },
+      {
+        name: "Widget",
+        kind: "method",
+        parent: "Widget",
+        children: [],
+        signature: "public Widget(string name)",
+      },
+      {
+        name: "Name",
+        kind: "property",
+        parent: "Widget",
+        children: [],
+        signature: "public string Name { get; }",
+      },
+      {
+        name: "Mount",
+        kind: "method",
+        parent: "Widget",
+        children: [],
+        signature: "public void Mount()",
+      },
+    ]
+  );
+});
+
+test("supports SQL, JSON, and YAML files even when they expose no extractable symbols", async () => {
+  const sql = await parseFile(
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+    "schema.sql"
+  );
+  const json = await parseFile(
+    '{ "name": "ace", "features": ["query", "inspect"] }\n',
+    "package.json"
+  );
+  const yaml = await parseFile(
+    "name: ace\nfeatures:\n  - query\n  - inspect\n",
+    "ace.yaml"
+  );
+
+  assert.deepEqual(sql, { symbols: [], imports: [], references: [] });
+  assert.deepEqual(json, { symbols: [], imports: [], references: [] });
+  assert.deepEqual(yaml, { symbols: [], imports: [], references: [] });
+});
+
 test("attaches leading block doc comments to JavaScript symbols", async () => {
   const result = await parseFile(
     `/**

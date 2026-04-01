@@ -56,6 +56,30 @@ test("ace locate finds exact basenames before extension-only noise", async (t) =
   assert.doesNotMatch(result.stdout, /^parser\.ts$/m);
 });
 
+test("ace locate and inspect include newly supported non-TS extensions", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "schema.sql"), "CREATE TABLE users (id INTEGER PRIMARY KEY);\n", "utf-8");
+  await writeFile(join(root, "config.yaml"), "name: ace\nmode: test\n", "utf-8");
+  await writeFile(join(root, "widget.cs"), "public class Widget { public void Mount() {} }\n", "utf-8");
+
+  const locate = await runAce(root, ["locate", "schema.sql"]);
+  assert.equal(locate.code, 0);
+  assert.match(locate.stdout, /^schema\.sql$/m);
+
+  const inspectYaml = await runAce(root, ["inspect", "config.yaml", "--level", "L3"]);
+  assert.equal(inspectYaml.code, 0);
+  assert.match(inspectYaml.stdout, /name: ace/);
+
+  const inspectCs = await runAce(root, ["inspect", "widget.cs", "--level", "L1"]);
+  assert.equal(inspectCs.code, 0);
+  assert.match(inspectCs.stdout, /public class Widget/);
+  assert.match(inspectCs.stdout, /public void Mount/);
+});
+
 test("ace locate uses --from to bias ambiguous basenames", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   t.after(async () => {

@@ -11,11 +11,15 @@ import { estimateTokens, getExtension } from "./util.js";
 
 type LanguageModule = unknown;
 
+const rawTextExtensions = new Set(["sql", "yaml", "yml"]);
+
 const languageMap: Record<string, { module: string; sub?: string }> = {
+  cs: { module: "tree-sitter-c-sharp" },
   html: { module: "tree-sitter-html" },
   htm: { module: "tree-sitter-html" },
   css: { module: "tree-sitter-css/bindings/node/index.js" },
   scss: { module: "tree-sitter-scss" },
+  json: { module: "tree-sitter-json" },
   php: { module: "tree-sitter-php", sub: "php" },
   phtml: { module: "tree-sitter-php", sub: "php" },
   ts: { module: "tree-sitter-typescript", sub: "typescript" },
@@ -31,6 +35,9 @@ const languageMap: Record<string, { module: string; sub?: string }> = {
   rs: { module: "tree-sitter-rust" },
   go: { module: "tree-sitter-go" },
   java: { module: "tree-sitter-java" },
+  sql: { module: "tree-sitter-sql" },
+  yaml: { module: "tree-sitter-yaml" },
+  yml: { module: "tree-sitter-yaml" },
 };
 
 const loadedLanguages = new Map<string, LanguageModule>();
@@ -44,7 +51,9 @@ async function getLanguage(ext: string): Promise<LanguageModule | null> {
 
   try {
     const mod = await import(config.module);
-    const lang = config.sub ? mod.default?.[config.sub] ?? mod[config.sub] : mod.default ?? mod;
+    const lang = config.sub
+      ? mod.default?.[config.sub] ?? mod[config.sub]
+      : mod.default ?? mod["module.exports"] ?? mod;
     loadedLanguages.set(cacheKey, lang);
     return lang;
   } catch {
@@ -85,6 +94,9 @@ const symbolKindMap: Record<string, SymbolKind> = {
   type_declaration: "type",
   // Java
   class_body_declaration: "method",
+  // C#
+  constructor_declaration: "method",
+  struct_declaration: "struct",
 };
 
 // Node types that have a body child we want to exclude from signatures
@@ -473,7 +485,22 @@ function extractPropertyDeclarationSymbols(
   exported: boolean,
   parentName?: string
 ): SymbolInfo[] {
-  return declarationElements(node, ["property_element"]).map((element) =>
+  const elements = declarationElements(node, ["property_element"]);
+  if (elements.length === 0) {
+    return [
+      createSymbolInfo(
+        getNodeName(node),
+        "property",
+        node,
+        source,
+        normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
+        exported,
+        parentName
+      ),
+    ];
+  }
+
+  return elements.map((element) =>
     createSymbolInfo(
       getNodeName(element),
       "property",
@@ -1248,10 +1275,22 @@ export async function parseFile(
 ): Promise<{ symbols: SymbolInfo[]; imports: ImportInfo[]; references: ReferenceInfo[] } | null> {
   const ext = getExtension(filePath);
   const language = await getLanguage(ext);
-  if (!language) return null;
+  if (!language) {
+    if (rawTextExtensions.has(ext)) {
+      return { symbols: [], imports: [], references: [] };
+    }
+    return null;
+  }
 
   const parser = new Parser();
-  parser.setLanguage(language as Parameters<typeof parser.setLanguage>[0]);
+  try {
+    parser.setLanguage(language as Parameters<typeof parser.setLanguage>[0]);
+  } catch {
+    if (rawTextExtensions.has(ext)) {
+      return { symbols: [], imports: [], references: [] };
+    }
+    return null;
+  }
 
   const tree = parser.parse(content);
   const symbols = attachChildSymbols(extractSymbols(tree.rootNode, content));

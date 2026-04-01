@@ -147,7 +147,9 @@ Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java.
+TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, C#, SQL, JSON, YAML.
+
+SQL and YAML are currently supported for indexing and file inspection, but do not yet expose symbol extraction.
 
 Adding more: install the tree-sitter grammar package and add its node
 types to `src/parser.ts`.

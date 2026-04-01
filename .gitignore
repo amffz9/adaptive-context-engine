@@ -7,3 +7,5 @@ grammars/*.wasm
 .ace-index.db
 .ace-index.db-wal
 .ace-index.db-shm
+node-compile-cache/
+tsx-501/
