@@ -82,6 +82,15 @@ ace search authenticate --from src/auth
 # Find likely symbols and files from a concept, not an exact identifier
 ace query "refresh token flow" --from src/auth
 
+# Keep query output to symbols only
+ace query "refresh token flow" --symbols-only
+
+# Or ask for files only when you just need a target path
+ace query "refresh token flow" --files-only
+
+# Show compact relevance details for debugging or agent tuning
+ace query "refresh token flow" --explain
+
 # Search only constants or properties
 ace search token --kinds constant,property
 
@@ -201,6 +210,9 @@ the refresh flow.
 - Plain text remains the default output for humans; add `--json` when an
   agent needs a stable machine-readable envelope.
 - `--quiet` suppresses indexing logs on stderr.
+- `ace query` defaults to a short top cluster (up to 5 results) to save context tokens.
+- `ace query --max N` disables the automatic score-drop cutoff and returns up to `N` results.
+- `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, and `--explain`.
 - `--exact` and `--from` are available on `locate`, `search`, `refs`, and `query`.
 - `L3` is still available, but it is an escape hatch rather than the
   recommended agent workflow.

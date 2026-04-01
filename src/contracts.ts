@@ -164,11 +164,18 @@ export interface QueryMatch {
   score: number;
   matchedOn: string[];
   suggestedCommand: string;
+  matchType?: "symbol" | "file";
+  primaryReason?: string;
+  reasons?: string[];
+  matchedTokens?: string[];
+  matchedSemanticTokens?: number;
+  totalSemanticTokens?: number;
 }
 
 export interface QueryData {
   query: string;
   from?: string;
+  explain?: boolean;
   results: QueryMatch[];
 }
 
@@ -194,4 +201,11 @@ export interface ReferenceCandidate {
   source?: string;
   contextSymbol?: string;
   score: number;
+}
+
+export interface QueryCandidate {
+  file: FileIndex;
+  seedScore: number;
+  reasons: string[];
+  matchedTokens: string[];
 }

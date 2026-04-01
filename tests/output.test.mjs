@@ -48,6 +48,34 @@ test("ace locate --json returns file matches with inspect suggestions", async (t
   assert.equal(payload.suggestions[0].command, "ace inspect auth.ts");
 });
 
+test("ace query --json returns additive relevance fields", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(
+    join(root, "auth.ts"),
+    [
+      "/** refresh token flow for API sessions */",
+      "export function refreshTokenFlow() {}",
+      "",
+    ].join("\n"),
+    "utf-8"
+  );
+
+  const result = await runAce(root, ["query", "refresh token flow", "--json"]);
+  assert.equal(result.code, 0);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.command, "query");
+  assert.equal(payload.data.results[0].matchType, "symbol");
+  assert.equal(payload.data.results[0].primaryReason, "name");
+  assert.deepEqual(payload.data.results[0].matchedTokens, ["refresh", "token", "flow"]);
+  assert.equal(payload.data.results[0].matchedSemanticTokens, 3);
+  assert.equal(payload.data.results[0].totalSemanticTokens, 3);
+});
+
 test("ace search --exact --json reports no_match with exit code 4", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   t.after(async () => {
@@ -77,6 +105,19 @@ test("ace locate --exact --json reports no_match with exit code 4", async (t) =>
   assert.equal(payload.ok, false);
   assert.equal(payload.command, "locate");
   assert.equal(payload.error.code, "no_match");
+});
+
+test("ace query rejects conflicting result-shape flags", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "widget.js"), "export function mount() {}\n", "utf-8");
+
+  const result = await runAce(root, ["query", "mount", "--symbols-only", "--files-only"]);
+  assert.equal(result.code, 2);
+  assert.match(result.stdout, /Use either --symbols-only or --files-only/);
 });
 
 test("ace --quiet suppresses indexing logs on stderr", async (t) => {

@@ -551,19 +551,36 @@ async function cmdQuery(
     throw new CliError(
       "usage",
       2,
-      "Usage: ace query <text> [--max N] [--exact] [--from path] [--json] [--quiet]"
+      "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--explain] [--json] [--quiet]"
     );
   }
 
   const from = resolveFrom(root, args);
   const exact = hasFlag(args, "exact");
-  const max = parseMax(args);
+  const kindFilter = parseKindFlags(args);
+  const symbolsOnly = hasFlag(args, "symbols-only");
+  const filesOnly = hasFlag(args, "files-only");
+  const explain = hasFlag(args, "explain");
+  if (symbolsOnly && filesOnly) {
+    throw new CliError(
+      "usage",
+      2,
+      "Use either --symbols-only or --files-only, not both."
+    );
+  }
+
+  const maxWasExplicit = getLastFlagValue(args, "max") !== undefined;
+  const max = parseMax(args, 5);
   const candidateFiles = store.queryCandidates(query, max);
   const results = runQuery(candidateFiles, {
     query,
     from,
     max,
     exact,
+    kindFilter,
+    symbolsOnly,
+    filesOnly,
+    applyScoreCutoff: !maxWasExplicit,
   });
 
   if (results.length === 0) {
@@ -580,6 +597,7 @@ async function cmdQuery(
     {
       query,
       from,
+      explain,
       results,
     },
     results.slice(0, 3).map((result) => ({
@@ -609,7 +627,7 @@ Commands:
   ace refs <symbol> [--exact] [--from path]
       Find definitions, exports, imports, and in-body usages.
 
-  ace query <text> [--max N] [--exact] [--from path]
+  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--explain]
       Find likely files and symbols from a natural-language query.
 
   ace ls [dir] [--tree]
@@ -673,6 +691,7 @@ async function main() {
   const args = parseArgs(process.argv);
   const jsonMode = hasFlag(args, "json");
   const quiet = hasFlag(args, "quiet");
+  let store: IndexStore | null = null;
 
   if (args.command === "help" || args.command === "--help" || args.command === "-h") {
     process.stdout.write(`${cmdHelp()}\n`);
@@ -683,7 +702,9 @@ async function main() {
 
   try {
     const root = await findProjectRoot(args);
-    const { store, init } = await getStore(root, quiet);
+    const storeInit = await getStore(root, quiet);
+    store = storeInit.store;
+    const { init } = storeInit;
     const envelope = await runCommand(store, init, root, args);
     process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
   } catch (error) {
@@ -707,6 +728,8 @@ async function main() {
       process.stderr.write(`[ace] error: ${message}\n`);
     }
     process.exit(1);
+  } finally {
+    store?.close();
   }
 }
 

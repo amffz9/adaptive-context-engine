@@ -4,9 +4,18 @@ import { readFile, stat, unlink } from "fs/promises";
 import { resolve, relative, isAbsolute, sep } from "path";
 import { glob } from "glob";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
-import type { FileCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
+import type { FileCandidate, QueryCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
+import {
+  buildQueryTerms,
+  lastPathSegment as sharedLastPathSegment,
+  lastQualifiedSegment as sharedLastQualifiedSegment,
+  normalizePath as sharedNormalizePath,
+  normalizeText,
+  pathPrefixSimilarity as sharedPathPrefixSimilarity,
+  tokenizeText,
+} from "./relevance.js";
 
 const CACHE_VERSION = 4;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
@@ -93,29 +102,23 @@ END;
 // ── Scoring helpers (unchanged from v3) ───────────────────────────
 
 function normalize(text: string): string {
-  return text.toLowerCase();
+  return normalizeText(text);
 }
 
 function lastQualifiedSegment(text: string): string {
-  const parts = text.split(/[.\\]/).filter(Boolean);
-  return parts.at(-1) ?? text;
+  return sharedLastQualifiedSegment(text);
 }
 
 function tokenize(text: string): string[] {
-  return text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .split(/[^A-Za-z0-9$]+/)
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean);
+  return tokenizeText(text);
 }
 
 function normalizePath(text: string): string {
-  return normalize(text).replace(/\\/g, "/");
+  return sharedNormalizePath(text);
 }
 
 function lastPathSegment(text: string): string {
-  const parts = normalizePath(text).split("/").filter(Boolean);
-  return parts.at(-1) ?? normalizePath(text);
+  return sharedLastPathSegment(text);
 }
 
 function pathQueryTokens(query: string): string[] {
@@ -129,17 +132,7 @@ function pathQueryTokens(query: string): string[] {
 }
 
 function pathPrefixSimilarity(a?: string, b?: string): number {
-  if (!a || !b) return 0;
-
-  const aParts = a.split(/[\\/]+/).filter(Boolean);
-  const bParts = b.split(/[\\/]+/).filter(Boolean);
-  let count = 0;
-
-  while (count < aParts.length && count < bParts.length && aParts[count] === bParts[count]) {
-    count++;
-  }
-
-  return count;
+  return sharedPathPrefixSimilarity(a, b);
 }
 
 function matchesExactName(name: string, query: string): boolean {
@@ -855,49 +848,102 @@ export class IndexStore {
   /**
    * Get candidate files narrowed by FTS5 for query command.
    */
-  queryCandidates(query: string, max: number): FileIndex[] {
-    const queryTokens = tokenize(query);
-    const fileIds = new Set<number>();
+  queryCandidates(query: string, max: number): QueryCandidate[] {
+    const terms = buildQueryTerms(query);
+    const queryTokens = terms.semanticTokens.length > 0 ? terms.semanticTokens : terms.rawTokens;
+    const candidateLimit = Math.max(max * 20, 100);
+    const seeds = new Map<number, { score: number; reasons: Set<string>; matchedTokens: Set<string> }>();
 
-    // FTS5 match
-    const ftsQuery = queryTokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+    const getSeed = (fileId: number) => {
+      let seed = seeds.get(fileId);
+      if (!seed) {
+        seed = { score: 0, reasons: new Set<string>(), matchedTokens: new Set<string>() };
+        seeds.set(fileId, seed);
+      }
+      return seed;
+    };
+
+    const ftsQuery = queryTokens.map((token) => `"${token.replace(/"/g, '""')}"`).join(" OR ");
     if (ftsQuery) {
       try {
-        const ftsRows = this.stmts.ftsMatch.all(ftsQuery, max * 10) as Array<{ rowid: number }>;
+        const ftsRows = this.stmts.ftsMatch.all(ftsQuery, candidateLimit) as Array<{
+          rowid: number;
+          rank: number;
+        }>;
         for (const row of ftsRows) {
-          const symRow = this.db.prepare("SELECT fileId FROM symbols WHERE id = ?").get(row.rowid) as { fileId: number } | undefined;
-          if (symRow) fileIds.add(symRow.fileId);
+          const symRow = this.db
+            .prepare("SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?")
+            .get(row.rowid) as
+            | { fileId: number; name: string; signature: string; docComment: string | null }
+            | undefined;
+          if (!symRow) continue;
+          const seed = getSeed(symRow.fileId);
+          seed.score += seed.reasons.has("seed-fts") ? 12 : 70;
+          seed.reasons.add("seed-fts");
+          const haystack = normalizeText(
+            `${symRow.name} ${symRow.signature} ${symRow.docComment ?? ""}`
+          );
+          for (const token of queryTokens) {
+            if (haystack.includes(token)) {
+              seed.matchedTokens.add(token);
+            }
+          }
         }
       } catch {
         // Fall through
       }
     }
 
-    // Path token matches
     for (const token of queryTokens) {
       const pathRows = this.db.prepare(
         "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
       ).all(`%${token}%`) as Array<{ id: number }>;
-      for (const row of pathRows) fileIds.add(row.id);
+      for (const row of pathRows) {
+        const seed = getSeed(row.id);
+        seed.score += 28;
+        seed.reasons.add("seed-path");
+        seed.matchedTokens.add(token);
+      }
     }
 
-    // Import source matches
     for (const token of queryTokens) {
       const impRows = this.db.prepare(
         "SELECT DISTINCT fileId FROM imports WHERE source LIKE ? COLLATE NOCASE OR names LIKE ? COLLATE NOCASE"
       ).all(`%${token}%`, `%${token}%`) as Array<{ fileId: number }>;
-      for (const row of impRows) fileIds.add(row.fileId);
+      for (const row of impRows) {
+        const seed = getSeed(row.fileId);
+        seed.score += 20;
+        seed.reasons.add("seed-import");
+        seed.matchedTokens.add(token);
+      }
     }
 
-    if (fileIds.size === 0) {
-      return this.getAllFiles();
+    if (seeds.size === 0) {
+      return this.getAllFiles().map((file) => ({
+        file,
+        seedScore: 0,
+        reasons: [],
+        matchedTokens: [],
+      }));
     }
 
-    const results: FileIndex[] = [];
-    for (const id of fileIds) {
+    const results: QueryCandidate[] = [];
+    for (const [id, seed] of seeds) {
       const row = this.stmts.getFileById.get(id) as FileRow | undefined;
-      if (row) results.push(this.reconstructFile(row));
+      if (!row) continue;
+      results.push({
+        file: this.reconstructFile(row),
+        seedScore: seed.score,
+        reasons: Array.from(seed.reasons),
+        matchedTokens: Array.from(seed.matchedTokens),
+      });
     }
+
+    results.sort((a, b) => {
+      if (b.seedScore !== a.seedScore) return b.seedScore - a.seedScore;
+      return a.file.relativePath.localeCompare(b.file.relativePath);
+    });
+
     return results;
   }
 

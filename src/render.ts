@@ -141,14 +141,40 @@ function renderReindex(data: ReindexData): string {
 
 function renderQuery(data: QueryData): string {
   const lines: string[] = [];
+  const reasonLabels: Record<string, string> = {
+    exact: "exact",
+    prefix: "prefix",
+    name: "name",
+    path: "path",
+    doc: "doc",
+    signature: "sig",
+    import: "import",
+    reference: "ref",
+    candidate: "candidate",
+  };
 
   for (const result of data.results) {
     const head = result.symbol
       ? `${result.file}:${result.line}  ${result.kind} ${result.symbol}`
       : result.file;
-    lines.push(head);
-    if (result.signature) {
-      lines.push(`  ${result.signature}`);
+    const reason = result.primaryReason ? reasonLabels[result.primaryReason] ?? result.primaryReason : "";
+    const coverage =
+      result.matchedSemanticTokens !== undefined && result.totalSemanticTokens
+        ? ` ${result.matchedSemanticTokens}/${result.totalSemanticTokens}`
+        : "";
+    const suffix = reason ? `  [${reason}${coverage}]` : "";
+    lines.push(`${head}${suffix}`);
+    if (data.explain) {
+      const explainParts: string[] = [];
+      if (result.matchedTokens && result.matchedTokens.length > 0) {
+        explainParts.push(`matched: ${result.matchedTokens.join(", ")}`);
+      }
+      if (result.reasons && result.reasons.length > 0) {
+        explainParts.push(`reasons: ${result.reasons.join(", ")}`);
+      }
+      if (explainParts.length > 0) {
+        lines.push(`  ${explainParts.join("; ")}`);
+      }
     }
   }
 
