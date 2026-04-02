@@ -1,3 +1,4 @@
+import { relative } from "path";
 import type {
   CommandEnvelope,
   InspectData,
@@ -79,7 +80,11 @@ function renderRefs(data: RefsData): string {
   return lines.join("\n").trimEnd();
 }
 
-function renderLs(data: LsData): string {
+function renderLs(data: LsData, root: string): string {
+  // Compute the prefix to strip so tree output is rooted at data.dir, not the project root.
+  const relDir = relative(root, data.dir).replace(/\\/g, "/");
+  const prefix = relDir ? relDir + "/" : "";
+
   if (!data.tree) {
     const lines: string[] = [];
     for (const file of data.files) {
@@ -93,12 +98,15 @@ function renderLs(data: LsData): string {
     return lines.join("\n").trimEnd();
   }
 
-  // Tree mode: group by directory with headers
+  // Tree mode: group by directory with headers, rooted at the requested dir.
   const lines: string[] = [];
   const seenDirs = new Set<string>();
 
   for (const file of data.files) {
-    const parts = file.relativePath.split("/");
+    const localPath = prefix && file.relativePath.startsWith(prefix)
+      ? file.relativePath.slice(prefix.length)
+      : file.relativePath;
+    const parts = localPath.split("/");
     const fileName = parts.at(-1)!;
     const dirPath = parts.slice(0, -1).join("/");
 
@@ -201,7 +209,7 @@ export function renderText(envelope: CommandEnvelope<unknown>): string {
       body = renderRefs(envelope.data as RefsData);
       break;
     case "ls":
-      body = renderLs(envelope.data as LsData);
+      body = renderLs(envelope.data as LsData, envelope.root);
       break;
     case "stats":
       body = renderStats(envelope.data as StatsData);
