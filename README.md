@@ -106,8 +106,8 @@ ace search authenticate --quiet
 # Scout a directory
 ace ls src/auth
 
-# Recursive tree view of all subdirectories
-ace ls --tree
+# Recursive tree view of all subdirectories (scoped to a directory)
+ace ls src --tree
 
 # Codebase stats and token savings
 ace stats
