@@ -7,6 +7,7 @@ import {
   normalizePath,
   normalizeText,
   pathPrefixSimilarity,
+  requiredSemanticHits,
 } from "./relevance.js";
 
 const MAX_SYMBOLS_PER_FILE = 2;
@@ -41,11 +42,6 @@ function addBucketMatches(
 
 function orderedTokens(tokens: string[], values: Set<string>): string[] {
   return tokens.filter((token) => values.has(token));
-}
-
-function requiredSemanticHits(totalTokens: number): number {
-  if (totalTokens === 0) return 0;
-  return totalTokens >= 3 ? 2 : 1;
 }
 
 function scoreSymbol(

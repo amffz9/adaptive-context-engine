@@ -56,3 +56,21 @@ export interface FileIndex {
 }
 
 export type RetrievalLevel = "L0" | "L1" | "L2" | "L3";
+
+export const VALID_SYMBOL_KINDS: readonly SymbolKind[] = [
+  "function",
+  "class",
+  "method",
+  "property",
+  "component",
+  "element",
+  "interface",
+  "type",
+  "enum",
+  "selector",
+  "variable",
+  "constant",
+  "struct",
+  "trait",
+  "impl",
+];

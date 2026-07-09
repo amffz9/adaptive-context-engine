@@ -35,19 +35,16 @@ const languageMap: Record<string, { module: string; sub?: string }> = {
   rs: { module: "tree-sitter-rust" },
   go: { module: "tree-sitter-go" },
   java: { module: "tree-sitter-java" },
-  sql: { module: "tree-sitter-sql" },
-  yaml: { module: "tree-sitter-yaml" },
-  yml: { module: "tree-sitter-yaml" },
 };
 
-const loadedLanguages = new Map<string, LanguageModule>();
+const loadedLanguages = new Map<string, LanguageModule | null>();
 
 async function getLanguage(ext: string): Promise<LanguageModule | null> {
   const config = languageMap[ext];
   if (!config) return null;
 
   const cacheKey = `${config.module}:${config.sub ?? ""}`;
-  if (loadedLanguages.has(cacheKey)) return loadedLanguages.get(cacheKey)!;
+  if (loadedLanguages.has(cacheKey)) return loadedLanguages.get(cacheKey) ?? null;
 
   try {
     const mod = await import(config.module);
@@ -57,12 +54,13 @@ async function getLanguage(ext: string): Promise<LanguageModule | null> {
     loadedLanguages.set(cacheKey, lang);
     return lang;
   } catch {
+    loadedLanguages.set(cacheKey, null);
     return null;
   }
 }
 
 export function supportedExtensions(): string[] {
-  return Object.keys(languageMap);
+  return [...new Set([...Object.keys(languageMap), ...rawTextExtensions])];
 }
 
 // ── Node type → SymbolKind mapping ─────────────────────────────────
@@ -1213,9 +1211,7 @@ function extractReferences(
         new Set(["export_specifier", "identifier", "property_identifier"])
       )
         .filter((child) => child.type === "export_specifier" || referenceIdentifierTypes.has(child.type))
-        .map((child) =>
-          child.type === "export_specifier" ? child.text : child.text
-        )
+        .map((child) => child.text)
         .filter(Boolean);
 
       const uniqueNames = exportNames.length > 0 ? exportNames : ["*"];

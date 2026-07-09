@@ -19,10 +19,12 @@ import {
   type Suggestion,
 } from "./contracts.js";
 import { IndexStore } from "./index-store.js";
+import { supportedExtensions } from "./parser.js";
 import { runQuery } from "./query.js";
 import { renderJson, renderText } from "./render.js";
-import { Retrieval, BudgetTracker } from "./retrieval.js";
-import type { RetrievalLevel, SymbolKind } from "./types.js";
+import { Retrieval } from "./retrieval.js";
+import { getExtension } from "./util.js";
+import { VALID_SYMBOL_KINDS, type RetrievalLevel, type SymbolKind } from "./types.js";
 
 const execFile = promisify(execFileCb);
 
@@ -65,33 +67,78 @@ class CliError extends Error {
   }
 }
 
+const BOOLEAN_FLAGS = new Set([
+  "json",
+  "quiet",
+  "exact",
+  "tree",
+  "explain",
+  "symbols-only",
+  "files-only",
+]);
+
+const VALUE_FLAGS = new Set([
+  "max",
+  "level",
+  "root",
+  "from",
+  "kinds",
+  "kind",
+  "symbols",
+  "symbol",
+]);
+
 function parseArgs(argv: string[]): Args {
   const args = argv.slice(2);
   const command = args[0] || "help";
   const positional: string[] = [];
   const flags: Record<string, string | string[]> = {};
 
+  const addFlag = (key: string, value: string) => {
+    const current = flags[key];
+    if (current === undefined) {
+      flags[key] = value;
+    } else if (Array.isArray(current)) {
+      current.push(value);
+    } else {
+      flags[key] = [current, value];
+    }
+  };
+
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
-    if (arg.startsWith("--")) {
-      const key = arg.slice(2);
-      const next = args[i + 1];
-      const value = next && !next.startsWith("--") ? next : "true";
-      if (next && !next.startsWith("--")) {
-        i++;
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+
+    const body = arg.slice(2);
+    const eqIndex = body.indexOf("=");
+    const key = eqIndex >= 0 ? body.slice(0, eqIndex) : body;
+    const inlineValue = eqIndex >= 0 ? body.slice(eqIndex + 1) : undefined;
+
+    if (BOOLEAN_FLAGS.has(key)) {
+      addFlag(key, inlineValue !== undefined ? inlineValue : "true");
+      continue;
+    }
+
+    if (VALUE_FLAGS.has(key)) {
+      if (inlineValue !== undefined) {
+        addFlag(key, inlineValue);
+        continue;
       }
 
-      const current = flags[key];
-      if (current === undefined) {
-        flags[key] = value;
-      } else if (Array.isArray(current)) {
-        current.push(value);
-      } else {
-        flags[key] = [current, value];
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith("--")) {
+        throw new CliError("usage", 2, `Missing value for --${key}`);
       }
-    } else {
-      positional.push(arg);
+
+      addFlag(key, next);
+      i++;
+      continue;
     }
+
+    throw new CliError("usage", 2, `Unknown flag: --${key}`);
   }
 
   return { command, positional, flags };
@@ -121,7 +168,20 @@ function parseKindFlags(args: Args): SymbolKind[] | undefined {
     ...getFlagValues(args, "kind").map((kind) => kind.trim().toLowerCase()),
   ].filter(Boolean);
 
-  return values.length > 0 ? (values as SymbolKind[]) : undefined;
+  if (values.length === 0) return undefined;
+
+  const validKinds: readonly string[] = VALID_SYMBOL_KINDS;
+  for (const value of values) {
+    if (!validKinds.includes(value)) {
+      throw new CliError(
+        "usage",
+        2,
+        `Invalid --kinds value: ${value}. Valid kinds: ${VALID_SYMBOL_KINDS.join(", ")}`
+      );
+    }
+  }
+
+  return values as SymbolKind[];
 }
 
 function parseMax(args: Args, fallback = 20): number {
@@ -205,7 +265,7 @@ function makeEnvelope<T>(
 
 function makeErrorEnvelope(
   root: string,
-  command: AceCommand,
+  command: AceCommand | string,
   error: CliError
 ): CommandEnvelope<null> {
   return {
@@ -250,7 +310,11 @@ async function cmdInspect(
     );
   }
 
-  const level = (getLastFlagValue(args, "level") || "L1") as RetrievalLevel;
+  const rawLevel = getLastFlagValue(args, "level");
+  const level = (rawLevel ? rawLevel.toUpperCase() : "L1") as RetrievalLevel;
+  if (!["L0", "L1", "L2", "L3"].includes(level)) {
+    throw new CliError("usage", 2, `Invalid --level value: ${rawLevel}. Must be one of L0, L1, L2, L3.`);
+  }
   const symbols = [
     ...getFlagValues(args, "symbols").flatMap((value) =>
       value.split(",").map((symbol) => symbol.trim())
@@ -258,11 +322,26 @@ async function cmdInspect(
     ...getFlagValues(args, "symbol").map((symbol) => symbol.trim()),
   ].filter(Boolean);
   const kinds = parseKindFlags(args);
-  const retrieval = new Retrieval(store, new BudgetTracker());
+  const retrieval = new Retrieval(store);
+
+  const resolvedPath = resolveProjectPath(root, filePath);
+  let pathInfo;
+  try {
+    pathInfo = await stat(resolvedPath);
+  } catch {
+    throw new CliError("not_found", 3, `File not found: ${resolvedPath}`);
+  }
+  if (!pathInfo.isFile()) {
+    throw new CliError("not_found", 3, `Not a file: ${resolvedPath}`);
+  }
+
+  if (!supportedExtensions().includes(getExtension(resolvedPath))) {
+    throw new CliError("unsupported", 3, `Unsupported file type: ${resolvedPath}`);
+  }
 
   try {
     const result = await retrieval.inspectData(
-      resolveProjectPath(root, filePath),
+      resolvedPath,
       level,
       symbols.length > 0 ? symbols : undefined,
       kinds
@@ -275,7 +354,7 @@ async function cmdInspect(
       { estimatedTokens: result.estimatedTokens, returnedTokens: result.estimatedTokens }
     );
   } catch (error) {
-    throw new CliError("unsupported", 3, (error as Error).message);
+    throw new CliError("internal", 1, (error as Error).message);
   }
 }
 
@@ -645,6 +724,13 @@ Options:
   --quiet        Suppress indexing logs on stderr
   --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
 
+Flag syntax:
+  Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol)
+  require a value: either "--flag value" or "--flag=value".
+  Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
+  --files-only) never consume the next argument as a value; use "--flag=false" to
+  disable one that defaults on. Unknown flags are an error.
+
 Environment:
   ACE_ROOT    Project root directory (used when --root is not set)
 
@@ -688,28 +774,33 @@ async function runCommand(
 }
 
 async function main() {
-  const args = parseArgs(process.argv);
-  const jsonMode = hasFlag(args, "json");
-  const quiet = hasFlag(args, "quiet");
   let store: IndexStore | null = null;
-
-  if (args.command === "help" || args.command === "--help" || args.command === "-h") {
-    process.stdout.write(`${cmdHelp()}\n`);
-    return;
-  }
-
-  const fallbackRoot = resolve(process.cwd());
+  let resolvedRoot: string | null = null;
+  let args: Args | undefined;
 
   try {
+    args = parseArgs(process.argv);
+    const jsonMode = hasFlag(args, "json");
+    const quiet = hasFlag(args, "quiet");
+
+    if (args.command === "help" || args.command === "--help" || args.command === "-h") {
+      process.stdout.write(`${cmdHelp()}\n`);
+      return;
+    }
+
     const root = await findProjectRoot(args);
+    resolvedRoot = root;
     const storeInit = await getStore(root, quiet);
     store = storeInit.store;
     const { init } = storeInit;
     const envelope = await runCommand(store, init, root, args);
     process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
   } catch (error) {
+    const jsonMode = args ? hasFlag(args, "json") : process.argv.includes("--json");
+    const fallbackRoot = resolvedRoot ?? resolve(process.cwd());
+    const command = args ? commandAliases[args.command] ?? args.command : "help";
+
     if (error instanceof CliError) {
-      const command = commandAliases[args.command] ?? "inspect";
       const envelope = makeErrorEnvelope(fallbackRoot, command, error);
       process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
       process.exit(error.exitCode);
@@ -720,7 +811,7 @@ async function main() {
     if (jsonMode) {
       const envelope = makeErrorEnvelope(
         fallbackRoot,
-        "inspect",
+        command,
         new CliError("internal", 1, message)
       );
       process.stdout.write(`${renderJson(envelope)}\n`);

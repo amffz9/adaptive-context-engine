@@ -11,12 +11,6 @@ import type {
   StatsData,
 } from "./contracts.js";
 
-function renderSuggestions(_envelope: CommandEnvelope<unknown>): string[] {
-  // Suggestions remain in the JSON envelope for --json consumers.
-  // Text output omits them to save agent context tokens.
-  return [];
-}
-
 function renderInspect(data: InspectData): string {
   return data.content;
 }
@@ -222,7 +216,7 @@ export function renderText(envelope: CommandEnvelope<unknown>): string {
       break;
   }
 
-  return [body, ...renderSuggestions(envelope)].join("\n").trimEnd();
+  return body.trimEnd();
 }
 
 export function renderJson(envelope: CommandEnvelope<unknown>): string {

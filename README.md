@@ -119,6 +119,20 @@ ace reindex
 By default, ACE scopes itself to the nearest Git repo root. Use `--root`
 or `ACE_ROOT` to override that when you want to target a different path.
 
+### Flag syntax
+
+Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,
+`--symbols`, `--symbol`) accept either `--flag value` or `--flag=value`.
+
+Boolean flags (`--json`, `--quiet`, `--exact`, `--tree`, `--explain`,
+`--symbols-only`, `--files-only`) never consume the next argument as a
+value — `ace ls --tree src` scopes `--tree` to `src` rather than treating
+`src` as the flag's value. Use `--flag=false` to disable a boolean flag
+that defaults on (e.g. `--tree=false`).
+
+Unknown flags are a hard error (exit code 2), including under `--json`,
+which still emits a valid error envelope on stdout.
+
 ## Retrieval levels
 
 | Level | What you get | Cost |
@@ -203,6 +217,9 @@ the refresh flow.
 ## Notes
 
 - Add `.ace-index.db` to your `.gitignore`.
+- Upgrading `ace` rebuilds the on-disk index cache automatically: a cache
+  schema version bump triggers a one-time reindex the first time you run
+  the new version, with no manual cache-clearing step required.
 - The index only covers files with supported language extensions.
   Non-code files (configs, docs) still need the standard Read tool.
 - Root precedence is: `--root`, then `ACE_ROOT`, then nearest Git root,

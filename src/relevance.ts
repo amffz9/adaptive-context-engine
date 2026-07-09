@@ -51,6 +51,11 @@ export function lastPathSegment(text: string): string {
   return parts.at(-1) ?? normalizePath(text);
 }
 
+export function requiredSemanticHits(totalTokens: number): number {
+  if (totalTokens === 0) return 0;
+  return totalTokens >= 3 ? 2 : 1;
+}
+
 export function pathPrefixSimilarity(a?: string, b?: string): number {
   if (!a || !b) return 0;
 

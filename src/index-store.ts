@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { unlinkSync } from "fs";
-import { readFile, stat, unlink } from "fs/promises";
+import { readFile, stat } from "fs/promises";
 import { resolve, relative, isAbsolute, sep } from "path";
 import { glob } from "glob";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
@@ -14,10 +14,11 @@ import {
   normalizePath as sharedNormalizePath,
   normalizeText,
   pathPrefixSimilarity as sharedPathPrefixSimilarity,
+  requiredSemanticHits,
   tokenizeText,
 } from "./relevance.js";
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────
@@ -34,7 +35,9 @@ CREATE TABLE IF NOT EXISTS files (
   relativePath TEXT NOT NULL,
   fileHash     TEXT NOT NULL,
   totalTokens  INTEGER NOT NULL,
-  lastIndexed  REAL NOT NULL
+  lastIndexed  REAL NOT NULL,
+  mtimeMs      REAL NOT NULL DEFAULT 0,
+  size         INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_files_relPath ON files(relativePath);
 
@@ -157,20 +160,25 @@ function scoreSearchCandidate(
   const queryTokens = tokenize(query);
   const reasons: string[] = [];
   let score = 0;
+  let nameHit = false;
 
   if (matchesExactName(symbol.name, query)) {
     score += 1000;
     reasons.push(name === lowerQuery ? "exact-name" : "exact-qualified-segment");
+    nameHit = true;
   } else if (exact) {
     return null;
   } else if (name.startsWith(lowerQuery) || qualified.startsWith(lowerQuery)) {
     score += 900;
     reasons.push("prefix-name");
+    nameHit = true;
   } else if (name.includes(lowerQuery) || qualified.includes(lowerQuery)) {
     score += 800;
     reasons.push("substring-name");
+    nameHit = true;
   }
 
+  const uniqueTokenHits = new Set<string>();
   if (!exact) {
     const signatureHits = queryTokens.filter((token) => signature.includes(token));
     const docHits = queryTokens.filter((token) => doc.includes(token));
@@ -188,6 +196,20 @@ function scoreSearchCandidate(
       score += pathHits.length * 10;
       reasons.push("path-token");
     }
+
+    for (const token of [...signatureHits, ...docHits, ...pathHits]) {
+      uniqueTokenHits.add(token);
+    }
+  }
+
+  // Name-less matches need full coverage for short queries (a lone
+  // "alpha" hit must not satisfy a two-token query like "alphaTwo").
+  const minimumHits = Math.max(
+    requiredSemanticHits(queryTokens.length),
+    Math.min(queryTokens.length, 2)
+  );
+  if (!nameHit && uniqueTokenHits.size < minimumHits) {
+    return null;
   }
 
   if (!reasons.length) {
@@ -326,6 +348,8 @@ interface FileRow {
   fileHash: string;
   totalTokens: number;
   lastIndexed: number;
+  mtimeMs: number;
+  size: number;
 }
 
 interface SymbolRow {
@@ -412,10 +436,10 @@ export class IndexStore {
     getImportsByFileId: Database.Statement;
     getRefsByFileId: Database.Statement;
     insertFile: Database.Statement;
+    updateFileTouch: Database.Statement;
     insertSymbol: Database.Statement;
     insertImport: Database.Statement;
     insertRef: Database.Statement;
-    deleteFileByPath: Database.Statement;
     deleteFileById: Database.Statement;
     allFiles: Database.Statement;
     allSymbolsGrouped: Database.Statement;
@@ -425,6 +449,11 @@ export class IndexStore {
     filesLikeRelPath: Database.Statement;
     refsLikeName: Database.Statement;
     symbolsLikeName: Database.Statement;
+    fileIdBySymbolId: Database.Statement;
+    fileIdsBySymbolNameLike: Database.Statement;
+    fileIdsByRelPathLike: Database.Statement;
+    symbolSeedInfoById: Database.Statement;
+    fileIdsByImportLike: Database.Statement;
   };
 
   constructor(projectRoot: string) {
@@ -487,7 +516,10 @@ export class IndexStore {
       getImportsByFileId: this.db.prepare("SELECT * FROM imports WHERE fileId = ?"),
       getRefsByFileId: this.db.prepare("SELECT * FROM refs WHERE fileId = ?"),
       insertFile: this.db.prepare(
-        "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed, mtimeMs, size) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ),
+      updateFileTouch: this.db.prepare(
+        "UPDATE files SET lastIndexed = ?, mtimeMs = ?, size = ? WHERE id = ?"
       ),
       insertSymbol: this.db.prepare(
         "INSERT INTO symbols (fileId, name, kind, lineStart, lineEnd, docComment, signature, tokens, signatureTokens, children, exported, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -498,7 +530,6 @@ export class IndexStore {
       insertRef: this.db.prepare(
         "INSERT INTO refs (fileId, kind, name, line, col, source, contextSymbol) VALUES (?, ?, ?, ?, ?, ?, ?)"
       ),
-      deleteFileByPath: this.db.prepare("DELETE FROM files WHERE filePath = ?"),
       deleteFileById: this.db.prepare("DELETE FROM files WHERE id = ?"),
       allFiles: this.db.prepare("SELECT * FROM files"),
       allSymbolsGrouped: this.db.prepare("SELECT * FROM symbols ORDER BY fileId, lineStart"),
@@ -510,6 +541,19 @@ export class IndexStore {
       filesLikeRelPath: this.db.prepare("SELECT * FROM files WHERE relativePath LIKE ?"),
       refsLikeName: this.db.prepare("SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.name LIKE ? COLLATE NOCASE"),
       symbolsLikeName: this.db.prepare("SELECT s.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM symbols s JOIN files f ON s.fileId = f.id WHERE s.name LIKE ? COLLATE NOCASE"),
+      fileIdBySymbolId: this.db.prepare("SELECT fileId FROM symbols WHERE id = ?"),
+      fileIdsBySymbolNameLike: this.db.prepare(
+        "SELECT DISTINCT fileId FROM symbols WHERE name LIKE ? COLLATE NOCASE"
+      ),
+      fileIdsByRelPathLike: this.db.prepare(
+        "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
+      ),
+      symbolSeedInfoById: this.db.prepare(
+        "SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?"
+      ),
+      fileIdsByImportLike: this.db.prepare(
+        "SELECT DISTINCT fileId FROM imports WHERE source LIKE ? COLLATE NOCASE OR names LIKE ? COLLATE NOCASE"
+      ),
     };
   }
 
@@ -604,7 +648,7 @@ export class IndexStore {
       return false;
     }
 
-    if (existing && existing.lastIndexed > fileStat.mtimeMs) {
+    if (existing && existing.mtimeMs === fileStat.mtimeMs && existing.size === fileStat.size) {
       return false;
     }
 
@@ -612,14 +656,19 @@ export class IndexStore {
     const hash = hashContent(content);
 
     if (existing && existing.fileHash === hash) {
-      this.db.prepare("UPDATE files SET lastIndexed = ? WHERE id = ?").run(Date.now(), existing.id);
+      this.stmts.updateFileTouch.run(Date.now(), fileStat.mtimeMs, fileStat.size, existing.id);
       return false;
     }
 
     const parsed = await parseFile(content, absPath);
-    if (!parsed) return false;
+    if (!parsed) {
+      if (existing) {
+        this.stmts.deleteFileById.run(existing.id);
+      }
+      return false;
+    }
 
-    const relPath = relative(this.projectRoot, absPath);
+    const relPath = relative(this.projectRoot, absPath).split(sep).join("/");
     const totalTokens = estimateTokens(content);
 
     const insertAll = this.db.transaction(() => {
@@ -627,7 +676,15 @@ export class IndexStore {
         this.stmts.deleteFileById.run(existing.id);
       }
 
-      const result = this.stmts.insertFile.run(absPath, relPath, hash, totalTokens, Date.now());
+      const result = this.stmts.insertFile.run(
+        absPath,
+        relPath,
+        hash,
+        totalTokens,
+        Date.now(),
+        fileStat.mtimeMs,
+        fileStat.size
+      );
       const fileId = result.lastInsertRowid;
 
       for (const sym of parsed.symbols) {
@@ -728,29 +785,6 @@ export class IndexStore {
     }));
   }
 
-  findSymbol(name: string): Array<{ file: FileIndex; symbol: SymbolInfo }> {
-    const rows = this.stmts.symbolsLikeName.all(name) as (SymbolRow & FileRow)[];
-    const results: Array<{ file: FileIndex; symbol: SymbolInfo }> = [];
-    for (const row of rows) {
-      if (row.name.toLowerCase() !== name.toLowerCase()) continue;
-      const file = this.getFile(row.filePath);
-      if (!file) continue;
-      const symbol = file.symbols.find((s) => s.name === row.name && s.lineStart === row.lineStart);
-      if (symbol) results.push({ file, symbol });
-    }
-    return results;
-  }
-
-  searchSymbols(
-    query: string,
-    kindFilter?: SymbolKind[]
-  ): Array<{ file: FileIndex; symbol: SymbolInfo }> {
-    return this.searchSymbolsDetailed(query, { kindFilter }).map(({ file, symbol }) => ({
-      file,
-      symbol,
-    }));
-  }
-
   searchSymbolsDetailed(
     query: string,
     options: {
@@ -809,7 +843,7 @@ export class IndexStore {
         const ftsRows = this.stmts.ftsMatch.all(ftsQuery, 500) as Array<{ rowid: number; rank: number }>;
         // Get fileIds for matched symbols
         for (const row of ftsRows) {
-          const symRow = this.db.prepare("SELECT fileId FROM symbols WHERE id = ?").get(row.rowid) as { fileId: number } | undefined;
+          const symRow = this.stmts.fileIdBySymbolId.get(row.rowid) as { fileId: number } | undefined;
           if (symRow) fileIds.add(symRow.fileId);
         }
       } catch {
@@ -818,16 +852,12 @@ export class IndexStore {
     }
 
     // Also match by symbol name LIKE (catches cases FTS might miss)
-    const likeRows = this.db.prepare(
-      "SELECT DISTINCT fileId FROM symbols WHERE name LIKE ? COLLATE NOCASE"
-    ).all(`%${lowerQuery}%`) as Array<{ fileId: number }>;
+    const likeRows = this.stmts.fileIdsBySymbolNameLike.all(`%${lowerQuery}%`) as Array<{ fileId: number }>;
     for (const row of likeRows) fileIds.add(row.fileId);
 
     // Also match by file path containing query tokens
     for (const token of tokens) {
-      const pathRows = this.db.prepare(
-        "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
-      ).all(`%${token}%`) as Array<{ id: number }>;
+      const pathRows = this.stmts.fileIdsByRelPathLike.all(`%${token}%`) as Array<{ id: number }>;
       for (const row of pathRows) fileIds.add(row.id);
     }
 
@@ -871,9 +901,7 @@ export class IndexStore {
           rank: number;
         }>;
         for (const row of ftsRows) {
-          const symRow = this.db
-            .prepare("SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?")
-            .get(row.rowid) as
+          const symRow = this.stmts.symbolSeedInfoById.get(row.rowid) as
             | { fileId: number; name: string; signature: string; docComment: string | null }
             | undefined;
           if (!symRow) continue;
@@ -895,9 +923,7 @@ export class IndexStore {
     }
 
     for (const token of queryTokens) {
-      const pathRows = this.db.prepare(
-        "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
-      ).all(`%${token}%`) as Array<{ id: number }>;
+      const pathRows = this.stmts.fileIdsByRelPathLike.all(`%${token}%`) as Array<{ id: number }>;
       for (const row of pathRows) {
         const seed = getSeed(row.id);
         seed.score += 28;
@@ -907,9 +933,7 @@ export class IndexStore {
     }
 
     for (const token of queryTokens) {
-      const impRows = this.db.prepare(
-        "SELECT DISTINCT fileId FROM imports WHERE source LIKE ? COLLATE NOCASE OR names LIKE ? COLLATE NOCASE"
-      ).all(`%${token}%`, `%${token}%`) as Array<{ fileId: number }>;
+      const impRows = this.stmts.fileIdsByImportLike.all(`%${token}%`, `%${token}%`) as Array<{ fileId: number }>;
       for (const row of impRows) {
         const seed = getSeed(row.fileId);
         seed.score += 20;
@@ -1000,24 +1024,6 @@ export class IndexStore {
     });
 
     return results;
-  }
-
-  findReferences(
-    symbolName: string
-  ): Array<{ file: FileIndex; importInfo?: { source: string; line: number }; symbol?: SymbolInfo }> {
-    const detailed = this.findReferencesDetailed(symbolName);
-    return [
-      ...detailed.imports.map(({ file, line, source }) => ({
-        file,
-        importInfo: { source: source ?? "", line },
-      })),
-      ...detailed.usages.map(({ file, contextSymbol }) => {
-        const symbol = contextSymbol
-          ? file.symbols.find((candidate) => candidate.name === contextSymbol)
-          : undefined;
-        return { file, symbol };
-      }),
-    ];
   }
 
   findReferencesDetailed(
@@ -1148,10 +1154,10 @@ export class IndexStore {
     }> = [];
 
     // Use relative path prefix for SQL filtering
-    const relDir = relative(this.projectRoot, absDir);
+    const relDir = relative(this.projectRoot, absDir).split(sep).join("/");
     const likePattern = relDir ? `${relDir}/%` : "%";
     const fileRows = this.stmts.filesLikeRelPath.all(likePattern) as FileRow[];
-    const baseParts = relDir ? relDir.split(sep).filter(Boolean).length : 0;
+    const baseParts = relDir ? relDir.split("/").filter(Boolean).length : 0;
 
     for (const row of fileRows) {
       const relativeToDir = relative(absDir, row.filePath);
@@ -1219,15 +1225,5 @@ export class IndexStore {
 
   close(): void {
     this.db.close();
-  }
-
-  // Backward compat: try to clean up old JSON cache
-  async cleanupLegacyCache(): Promise<void> {
-    const jsonPath = resolve(this.projectRoot, ".ace-index.json");
-    try {
-      await unlink(jsonPath);
-    } catch {
-      // Doesn't exist or can't delete — fine
-    }
   }
 }

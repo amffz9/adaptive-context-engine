@@ -39,7 +39,7 @@ export interface ResultStats {
 
 export interface CommandEnvelope<T> {
   ok: boolean;
-  command: AceCommand;
+  command: AceCommand | string;
   root: string;
   data: T | null;
   error?: CommandError;

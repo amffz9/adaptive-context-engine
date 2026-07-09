@@ -89,49 +89,10 @@ function formatL0SymbolName(
   return `${symbol.parent}.${symbol.name}`;
 }
 
-// ── Budget tracker ─────────────────────────────────────────────────
-
-export class BudgetTracker {
-  private tokensServed = 0;
-  private readCount = 0;
-
-  constructor(private budget: number = 200_000) {}
-
-  record(tokens: number): void {
-    this.tokensServed += tokens;
-    this.readCount++;
-  }
-
-  get used(): number {
-    return this.tokensServed;
-  }
-
-  get reads(): number {
-    return this.readCount;
-  }
-
-  recommendedMaxLevel(): RetrievalLevel {
-    const pct = this.tokensServed / this.budget;
-    if (pct < 0.3) return "L3";
-    if (pct < 0.5) return "L2";
-    if (pct < 0.75) return "L1";
-    return "L0";
-  }
-
-  statusLine(): string {
-    const pct = Math.round((this.tokensServed / this.budget) * 100);
-    const rec = this.recommendedMaxLevel();
-    return `Context budget: ~${this.tokensServed}/${this.budget} tokens (${pct}%) | ${this.readCount} reads | recommended max: ${rec}`;
-  }
-}
-
 // ── Retrieval engine ───────────────────────────────────────────────
 
 export class Retrieval {
-  constructor(
-    private index: IndexStore,
-    private budget: BudgetTracker
-  ) {}
+  constructor(private index: IndexStore) {}
 
   formatL0(file: FileIndex, kindFilter?: SymbolKind[]): string {
     const localParents = topLevelSymbolNames(file);
@@ -188,9 +149,7 @@ export class Retrieval {
       );
     }
 
-    const result = lines.join("\n");
-    this.budget.record(estimateTokens(result));
-    return result;
+    return lines.join("\n");
   }
 
   formatL1(
@@ -219,9 +178,7 @@ export class Retrieval {
       lines.push("");
     }
 
-    const result = lines.join("\n").trimEnd();
-    this.budget.record(estimateTokens(result));
-    return result;
+    return lines.join("\n").trimEnd();
   }
 
   async formatL2(
@@ -266,27 +223,13 @@ export class Retrieval {
       }
     }
 
-    const result = lines.join("\n").trimEnd();
-    this.budget.record(estimateTokens(result));
-    return result;
+    return lines.join("\n").trimEnd();
   }
 
   async formatL3(file: FileIndex): Promise<string> {
     const content = await readFile(file.filePath, "utf-8");
     const header = `${file.relativePath}  (~${file.totalTokens} tokens)`;
-    const result = `${header}\n\n${content}`;
-    this.budget.record(estimateTokens(result));
-    return result;
-  }
-
-  async inspect(
-    filePath: string,
-    level?: RetrievalLevel,
-    symbolFilter?: string[],
-    kindFilter?: SymbolKind[]
-  ): Promise<string> {
-    const result = await this.inspectData(filePath, level, symbolFilter, kindFilter);
-    return result.data.content;
+    return `${header}\n\n${content}`;
   }
 
   async inspectData(
@@ -317,7 +260,6 @@ export class Retrieval {
       case "L2":
         if (!symbolFilter?.length) {
           result = formatL2Usage(file);
-          this.budget.record(estimateTokens(result));
         } else {
           result = await this.formatL2(file, symbolFilter, kindFilter);
         }
@@ -326,7 +268,7 @@ export class Retrieval {
         result = await this.formatL3(file);
         break;
       default:
-        result = this.formatL1(file, symbolFilter, kindFilter);
+        throw new Error(`Invalid retrieval level: ${effectiveLevel}`);
     }
 
     return {
