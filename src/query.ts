@@ -1,4 +1,5 @@
-import type { QueryCandidate, QueryMatch } from "./contracts.js";
+import type { QueryCandidate, QueryMatch, QueryMode } from "./contracts.js";
+import type { DenseCandidate } from "./index-store.js";
 import type { SymbolInfo, SymbolKind } from "./types.js";
 import {
   buildQueryTerms,
@@ -12,7 +13,25 @@ import {
 
 const MAX_SYMBOLS_PER_FILE = 2;
 
-interface QueryOptions {
+/**
+ * Reciprocal-rank-fusion constants (hybrid mode). Raw RRF values are tiny
+ * (1/(60+rank) ~ 0.016), so every fused score is multiplied by RRF_SCALE so
+ * the numbers render sensibly next to lexical scores and the relative
+ * score-drop cutoff keeps working unchanged.
+ */
+const RRF_K = 60;
+const RRF_SCALE = 1000;
+const RRF_WEIGHT_LEXICAL = 1.0;
+const RRF_WEIGHT_DENSE = 0.7;
+const RRF_WEIGHT_FILE = 0.8;
+/** Dense-mode symbol scores are cosine similarity scaled into the same range. */
+const DENSE_SCALE = 1000;
+/** File matches derived from a symbol in hybrid/dense mode sit just below it. */
+const COLLAPSE_EPSILON = 0.01;
+
+export type { QueryMode };
+
+export interface QueryOptions {
   query: string;
   from?: string;
   max?: number;
@@ -21,6 +40,79 @@ interface QueryOptions {
   symbolsOnly?: boolean;
   filesOnly?: boolean;
   applyScoreCutoff?: boolean;
+  /** Ranking mode; defaults to "lexical" (output identical to pre-dense behaviour). */
+  mode?: QueryMode;
+  /** Dense (embedding) hits keyed by symbol id; ignored in lexical mode. */
+  dense?: DenseCandidate[];
+}
+
+function rrf(rank: number | undefined, weight: number): number {
+  return rank ? (RRF_SCALE * weight) / (RRF_K + rank) : 0;
+}
+
+interface SymbolMatchFields {
+  score: number;
+  matchedOn: string[];
+  primaryReason: string;
+  reasons: string[];
+  matchedTokens: string[];
+  matchedSemanticTokens: number;
+  totalSemanticTokens: number;
+}
+
+/** Shared QueryMatch constructor for symbol matches (lexical and dense paths). */
+function buildSymbolMatch(
+  candidate: QueryCandidate,
+  symbol: SymbolInfo,
+  fields: SymbolMatchFields
+): QueryMatch {
+  return {
+    file: candidate.file.relativePath,
+    line: symbol.lineStart,
+    kind: symbol.kind,
+    symbol: symbol.name,
+    signature: symbol.signature,
+    score: fields.score,
+    matchedOn: fields.matchedOn,
+    suggestedCommand: `ace inspect ${candidate.file.relativePath} --symbol ${symbol.name}`,
+    matchType: "symbol",
+    primaryReason: fields.primaryReason,
+    reasons: fields.reasons,
+    matchedTokens: fields.matchedTokens,
+    matchedSemanticTokens: fields.matchedSemanticTokens,
+    totalSemanticTokens: fields.totalSemanticTokens,
+  };
+}
+
+/** Symbol match for a dense hit that did not pass the lexical gate. */
+function buildDenseSymbolMatch(
+  candidate: QueryCandidate,
+  symbol: SymbolInfo,
+  hit: DenseCandidate,
+  options: QueryOptions
+): QueryMatch | null {
+  if (options.kindFilter?.length && !options.kindFilter.includes(symbol.kind)) {
+    return null;
+  }
+  const terms = buildQueryTerms(options.query);
+  if (options.exact) {
+    const queryText = terms.normalizedRawQuery;
+    const name = normalizeText(symbol.name);
+    const qualified = normalizeText(lastQualifiedSegment(symbol.name));
+    if (name !== queryText && qualified !== queryText) return null;
+  }
+  const match = buildSymbolMatch(candidate, symbol, {
+    score: 0,
+    matchedOn: ["dense"],
+    primaryReason: "dense",
+    reasons: ["dense"],
+    matchedTokens: [],
+    matchedSemanticTokens: 0,
+    totalSemanticTokens: terms.semanticTokens.length,
+  });
+  match.denseRank = hit.rank;
+  match.denseSimilarity = hit.similarity;
+  return match;
 }
 
 function addBucketMatches(
@@ -155,22 +247,17 @@ function scoreSymbol(
               ? "path"
               : "candidate";
 
-  return {
-    file: candidate.file.relativePath,
-    line: symbol.lineStart,
-    kind: symbol.kind,
-    symbol: symbol.name,
-    signature: symbol.signature,
+  const match = buildSymbolMatch(candidate, symbol, {
     score,
     matchedOn: Array.from(matchedOn),
-    suggestedCommand: `ace inspect ${candidate.file.relativePath} --symbol ${symbol.name}`,
-    matchType: "symbol",
     primaryReason,
     reasons: Array.from(reasons),
     matchedTokens: orderedTokens(terms.semanticTokens, matchedTokens),
     matchedSemanticTokens: matchedTokens.size,
     totalSemanticTokens: terms.semanticTokens.length,
-  };
+  });
+  match.lexicalScore = score;
+  return match;
 }
 
 function scoreFile(candidate: QueryCandidate, options: QueryOptions): QueryMatch | null {
@@ -310,10 +397,13 @@ function shouldStopForScoreDrop(results: QueryMatch[], next: QueryMatch): boolea
   return next.score < previous.score * 0.7 || next.score < top.score * 0.5;
 }
 
-function collapseSymbolToFileMatch(match: QueryMatch): QueryMatch {
-  return {
+function collapseSymbolToFileMatch(match: QueryMatch, mode: QueryMode): QueryMatch {
+  const collapsed: QueryMatch = {
     file: match.file,
-    score: Math.max(match.score - 80, 0),
+    score:
+      mode === "lexical"
+        ? Math.max(match.score - 80, 0)
+        : Math.max(match.score - COLLAPSE_EPSILON, 0),
     matchedOn: match.matchedOn,
     suggestedCommand: `ace inspect ${match.file}`,
     matchType: "file",
@@ -325,20 +415,96 @@ function collapseSymbolToFileMatch(match: QueryMatch): QueryMatch {
     matchedSemanticTokens: match.matchedSemanticTokens,
     totalSemanticTokens: match.totalSemanticTokens,
   };
+  if (mode !== "lexical") {
+    if (match.lexicalScore !== undefined) collapsed.lexicalScore = match.lexicalScore;
+    if (match.lexicalRank !== undefined) collapsed.lexicalRank = match.lexicalRank;
+    if (match.denseRank !== undefined) collapsed.denseRank = match.denseRank;
+    if (match.denseSimilarity !== undefined) collapsed.denseSimilarity = match.denseSimilarity;
+  }
+  return collapsed;
 }
 
-export function runQuery(candidates: QueryCandidate[], options: QueryOptions): QueryMatch[] {
-  const symbolMatches: QueryMatch[] = [];
-  const fileMatches: QueryMatch[] = [];
+/** Sort by a numeric key desc, then by the usual file/line tie-breakers. */
+function sortByKeyDesc(key: (m: QueryMatch) => number) {
+  return (a: QueryMatch, b: QueryMatch): number => {
+    const diff = key(b) - key(a);
+    if (diff !== 0) return diff;
+    const pathCmp = a.file.localeCompare(b.file);
+    if (pathCmp !== 0) return pathCmp;
+    return (a.line ?? 0) - (b.line ?? 0);
+  };
+}
+
+/**
+ * Collect symbol matches for the requested mode.
+ *
+ * - lexical: token-gated lexical scorer only; `score` is the lexical score.
+ * - hybrid:  union of lexical matches and dense hits; `score` is scaled RRF
+ *            over `lexicalRank` (weight 1.0) and `denseRank` (weight 0.7).
+ * - dense:   dense hits only; `score` is cosine similarity * DENSE_SCALE.
+ */
+function collectSymbolMatches(
+  candidates: QueryCandidate[],
+  options: QueryOptions,
+  mode: QueryMode
+): QueryMatch[] {
+  const denseById = new Map<number, DenseCandidate>();
+  if (mode !== "lexical") {
+    for (const hit of options.dense ?? []) {
+      if (!denseById.has(hit.symbolId)) denseById.set(hit.symbolId, hit);
+    }
+  }
+
+  const lexical: QueryMatch[] = [];
+  const denseOnly: QueryMatch[] = [];
 
   for (const candidate of candidates) {
     for (const symbol of candidate.file.symbols) {
-      const match = scoreSymbol(candidate, symbol, options);
+      const hit = symbol.id !== undefined ? denseById.get(symbol.id) : undefined;
+      const match = mode === "dense" ? null : scoreSymbol(candidate, symbol, options);
       if (match) {
-        symbolMatches.push(match);
+        if (hit) {
+          match.denseRank = hit.rank;
+          match.denseSimilarity = hit.similarity;
+          match.reasons = [...(match.reasons ?? []), "dense"];
+          match.matchedOn = [...match.matchedOn, "dense"];
+        }
+        lexical.push(match);
+      } else if (hit) {
+        const denseMatch = buildDenseSymbolMatch(candidate, symbol, hit, options);
+        if (denseMatch) denseOnly.push(denseMatch);
       }
     }
   }
+
+  if (mode === "lexical") {
+    return lexical;
+  }
+
+  if (mode === "dense") {
+    for (const match of denseOnly) {
+      match.score = (match.denseSimilarity ?? 0) * DENSE_SCALE;
+    }
+    return denseOnly;
+  }
+
+  // hybrid: rank lexical matches by their lexical score, then fuse.
+  lexical.sort(sortByKeyDesc((m) => m.lexicalScore ?? m.score));
+  lexical.forEach((match, index) => {
+    match.lexicalRank = index + 1;
+  });
+  const fused = [...lexical, ...denseOnly];
+  for (const match of fused) {
+    match.score =
+      rrf(match.lexicalRank, RRF_WEIGHT_LEXICAL) + rrf(match.denseRank, RRF_WEIGHT_DENSE);
+  }
+  return fused;
+}
+
+export function runQuery(candidates: QueryCandidate[], options: QueryOptions): QueryMatch[] {
+  const mode: QueryMode = options.mode ?? "lexical";
+  const symbolMatches = collectSymbolMatches(candidates, options, mode);
+  const fileMatches: QueryMatch[] = [];
 
   const bestSymbolByFile = new Map<string, QueryMatch>();
   for (const match of symbolMatches) {
@@ -348,17 +514,28 @@ export function runQuery(candidates: QueryCandidate[], options: QueryOptions): Q
     }
   }
 
-  for (const candidate of candidates) {
-    if (!options.symbolsOnly) {
-      const fileMatch =
-        scoreFile(candidate, options) ??
-        (bestSymbolByFile.has(candidate.file.relativePath)
-          ? collapseSymbolToFileMatch(bestSymbolByFile.get(candidate.file.relativePath)!)
-          : null);
+  if (!options.symbolsOnly) {
+    const scoredFiles: QueryMatch[] = [];
+    for (const candidate of candidates) {
+      const fileMatch = mode === "dense" ? null : scoreFile(candidate, options);
       if (fileMatch) {
-        fileMatches.push(fileMatch);
+        scoredFiles.push(fileMatch);
+      } else {
+        const best = bestSymbolByFile.get(candidate.file.relativePath);
+        if (best) fileMatches.push(collapseSymbolToFileMatch(best, mode));
       }
     }
+    if (mode === "hybrid") {
+      // File matches are ranked by their lexical file score and fused with the
+      // same scaled RRF so they are comparable to symbol scores.
+      scoredFiles.sort(sortByKeyDesc((m) => m.score));
+      scoredFiles.forEach((match, index) => {
+        match.lexicalScore = match.score;
+        match.lexicalRank = index + 1;
+        match.score = rrf(index + 1, RRF_WEIGHT_FILE);
+      });
+    }
+    fileMatches.push(...scoredFiles);
   }
 
   const limitedSymbols = applyPerFileCap(symbolMatches);

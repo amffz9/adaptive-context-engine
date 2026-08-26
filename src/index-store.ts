@@ -8,6 +8,16 @@ import type { FileCandidate, QueryCandidate, ReferenceCandidate, SearchCandidate
 import { hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
 import {
+  bitsToBuffer,
+  bufferToFloat32,
+  buildEmbedText,
+  dot,
+  float32ToBuffer,
+  hashText,
+  quantizeBits,
+  type Embedder,
+} from "./embeddings.js";
+import {
   loadMacroConfig,
   macroRulesKey,
   mergeMacroRules,
@@ -26,7 +36,7 @@ import {
   tokenizeText,
 } from "./relevance.js";
 
-const CACHE_VERSION = 7;
+const CACHE_VERSION = 8;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────
@@ -88,6 +98,27 @@ CREATE TABLE IF NOT EXISTS refs (
 );
 CREATE INDEX IF NOT EXISTS idx_ref_fileId ON refs(fileId);
 CREATE INDEX IF NOT EXISTS idx_ref_name ON refs(name COLLATE NOCASE);
+
+-- Dense embeddings. symbol_vectors maps a symbol row to the hash of the text
+-- that was embedded for it; vector_cache holds the actual vectors keyed by
+-- (model, textHash) so re-indexed files reuse embeddings for unchanged symbols.
+-- symbol_vectors.bits is a denormalized copy of vector_cache.bits for the
+-- current model: the Hamming pre-filter scans this small table as a single
+-- blob instead of paging through vector_cache's 1.5 KB float rows.
+CREATE TABLE IF NOT EXISTS symbol_vectors (
+  symbolId INTEGER PRIMARY KEY REFERENCES symbols(id) ON DELETE CASCADE,
+  textHash TEXT NOT NULL,
+  bits     BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vector_cache (
+  model    TEXT NOT NULL,
+  textHash TEXT NOT NULL,
+  dim      INTEGER NOT NULL,
+  bits     BLOB NOT NULL,
+  vec      BLOB NOT NULL,
+  PRIMARY KEY (model, textHash)
+);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
   name, signature, docComment,
@@ -395,8 +426,80 @@ interface RefRow {
   contextSymbol: string | null;
 }
 
+// ── Dense embedding types ─────────────────────────────────────────
+
+const DEFAULT_EMBED_BATCH_SIZE = 32;
+/** Stay well under SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999 on old builds). */
+const SQL_IN_CHUNK = 500;
+
+export interface EmbeddingStatus {
+  model: string | null;
+  dim: number | null;
+  /** symbol_vectors rows for the current model that still point at a live symbol. */
+  embedded: number;
+  /** Total symbols in the index. */
+  total: number;
+}
+
+export interface EmbedProjectOptions {
+  force?: boolean;
+  onProgress?: (done: number, total: number) => void;
+  batchSize?: number;
+}
+
+export interface EmbedProjectResult {
+  /** Symbols whose text was sent to the embedder in this run. */
+  embedded: number;
+  /** Symbols served from vector_cache (or deduped against an identical text in this run). */
+  reused: number;
+  /** Symbols that had no vector at the start of the run. */
+  total: number;
+}
+
+export interface DenseCandidate {
+  symbolId: number;
+  fileId: number;
+  similarity: number;
+  rank: number;
+}
+
+/** Subset of DenseCandidate that queryCandidates needs to seed files. */
+export interface DenseSeed {
+  symbolId: number;
+  fileId: number;
+  rank: number;
+}
+
+function popcount32(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/** Parse a comma-separated list of non-negative integers (group_concat output). */
+function parseIdList(text: string, expected: number): Int32Array {
+  const out = new Int32Array(expected);
+  let count = 0;
+  let current = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 44 /* , */) {
+      out[count++] = current;
+      current = 0;
+    } else {
+      current = current * 10 + (code - 48);
+    }
+  }
+  out[count++] = current;
+  if (count !== expected) {
+    throw new Error(`symbol_vectors id list has ${count} entries; expected ${expected}`);
+  }
+  return out;
+}
+
 function symbolRowToInfo(row: SymbolRow): SymbolInfo {
   return {
+    id: row.id,
     name: row.name,
     kind: row.kind as SymbolKind,
     lineStart: row.lineStart,
@@ -498,6 +601,8 @@ export class IndexStore {
     // Version mismatch or fresh DB — recreate schema
     this.db.exec(`
       DROP TABLE IF EXISTS symbols_fts;
+      DROP TABLE IF EXISTS symbol_vectors;
+      DROP TABLE IF EXISTS vector_cache;
       DROP TABLE IF EXISTS refs;
       DROP TABLE IF EXISTS imports;
       DROP TABLE IF EXISTS symbols;
@@ -688,6 +793,8 @@ export class IndexStore {
   }
 
   async rebuildProject(): Promise<{ indexed: number; skipped: number; removed: number }> {
+    // Cascades through symbols -> symbol_vectors; vector_cache is deliberately
+    // kept so the next `embed` reuses vectors for unchanged symbol texts.
     this.db.exec("DELETE FROM files");
     return this.indexProject();
   }
@@ -939,7 +1046,7 @@ export class IndexStore {
   /**
    * Get candidate files narrowed by FTS5 for query command.
    */
-  queryCandidates(query: string, max: number): QueryCandidate[] {
+  queryCandidates(query: string, max: number, dense?: DenseSeed[]): QueryCandidate[] {
     const terms = buildQueryTerms(query);
     const queryTokens = terms.semanticTokens.length > 0 ? terms.semanticTokens : terms.rawTokens;
     const candidateLimit = Math.max(max * 20, 100);
@@ -980,6 +1087,17 @@ export class IndexStore {
         }
       } catch {
         // Fall through
+      }
+    }
+
+    if (dense && dense.length > 0) {
+      // Mirror seed-fts: first dense hit per file is a strong seed, later
+      // hits in the same file add a little. `dense` is already rank-ordered.
+      const ordered = [...dense].sort((a, b) => a.rank - b.rank);
+      for (const hit of ordered) {
+        const seed = getSeed(hit.fileId);
+        seed.score += seed.reasons.has("seed-dense") ? 12 : 70;
+        seed.reasons.add("seed-dense");
       }
     }
 
@@ -1270,6 +1388,290 @@ export class IndexStore {
   get totalSymbols(): number {
     const row = this.db.prepare("SELECT COUNT(*) as cnt FROM symbols").get() as { cnt: number };
     return row.cnt;
+  }
+
+  // ── Dense embeddings ───────────────────────────────────────────
+
+  private getMeta(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row ? row.value : null;
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value);
+  }
+
+  private currentEmbedModel(): { model: string | null; dim: number | null } {
+    const model = this.getMeta("embedModel");
+    const dimRaw = this.getMeta("embedDim");
+    const dim = dimRaw === null ? null : Number(dimRaw);
+    return { model, dim: dim !== null && Number.isFinite(dim) ? dim : null };
+  }
+
+  getEmbeddingStatus(): EmbeddingStatus {
+    const { model, dim } = this.currentEmbedModel();
+    const total = this.totalSymbols;
+    if (model === null || dim === null) {
+      return { model, dim, embedded: 0, total };
+    }
+    // symbol_vectors only ever holds rows for the current model/dim
+    // (ensureEmbedModel clears it on any switch), so no vector_cache join.
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+           FROM symbol_vectors sv
+           JOIN symbols s ON s.id = sv.symbolId`
+      )
+      .get() as { cnt: number };
+    return { model, dim, embedded: row.cnt, total };
+  }
+
+  /**
+   * Record the active embedding model. Switching model or dimensionality
+   * invalidates every symbol->vector mapping (the cached vectors for other
+   * models stay on disk but are never read).
+   */
+  ensureEmbedModel(model: string, dim: number): void {
+    const current = this.currentEmbedModel();
+    if (current.model === model && current.dim === dim) return;
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM symbol_vectors");
+      this.setMeta("embedModel", model);
+      this.setMeta("embedDim", String(dim));
+    })();
+  }
+
+  /** Drop every stored vector for `model` (used by `embed --force`). */
+  clearVectors(model: string): void {
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM symbol_vectors");
+      this.db.prepare("DELETE FROM vector_cache WHERE model = ?").run(model);
+    })();
+  }
+
+  /**
+   * Embed every symbol that has no vector yet. Texts already present in
+   * vector_cache for this model are mapped without calling the embedder;
+   * identical texts within a run are embedded once.
+   */
+  async embedProject(embedder: Embedder, opts: EmbedProjectOptions = {}): Promise<EmbedProjectResult> {
+    const { model, dim } = embedder;
+    const batchSize = Math.max(1, opts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE);
+
+    this.ensureEmbedModel(model, dim);
+    if (opts.force) this.clearVectors(model);
+
+    const pending = this.db
+      .prepare(
+        `SELECT s.id, s.name, s.kind, s.signature, s.docComment, f.relativePath
+           FROM symbols s
+           JOIN files f ON f.id = s.fileId
+           LEFT JOIN symbol_vectors sv ON sv.symbolId = s.id
+          WHERE sv.symbolId IS NULL
+          ORDER BY s.id`
+      )
+      .all() as Array<{
+      id: number;
+      name: string;
+      kind: string;
+      signature: string;
+      docComment: string | null;
+      relativePath: string;
+    }>;
+
+    const total = pending.length;
+    const report = (done: number) => {
+      if (opts.onProgress) opts.onProgress(done, total);
+    };
+    if (total === 0) {
+      report(0);
+      return { embedded: 0, reused: 0, total };
+    }
+
+    const cacheBits = this.db
+      .prepare("SELECT bits FROM vector_cache WHERE model = ? AND textHash = ? AND dim = ?")
+      .pluck(true);
+    const insertSymbolVector = this.db.prepare(
+      "INSERT OR REPLACE INTO symbol_vectors (symbolId, textHash, bits) VALUES (?, ?, ?)"
+    );
+    const insertCache = this.db.prepare(
+      "INSERT OR REPLACE INTO vector_cache (model, textHash, dim, bits, vec) VALUES (?, ?, ?, ?, ?)"
+    );
+
+    // Group symbols by text hash so identical texts are embedded once.
+    const byHash = new Map<string, { text: string; symbolIds: number[] }>();
+    for (const row of pending) {
+      const text = buildEmbedText(
+        {
+          kind: row.kind,
+          name: row.name,
+          signature: row.signature,
+          docComment: row.docComment,
+          relativePath: row.relativePath,
+        },
+        embedder.maxChars
+      );
+      const hash = hashText(text);
+      const group = byHash.get(hash);
+      if (group) group.symbolIds.push(row.id);
+      else byHash.set(hash, { text, symbolIds: [row.id] });
+    }
+
+    // Phase 1: everything already in the cache is just a mapping insert.
+    let reused = 0;
+    let done = 0;
+    const toEmbed: Array<{ hash: string; text: string; symbolIds: number[] }> = [];
+    this.db.transaction(() => {
+      for (const [hash, group] of byHash) {
+        const bits = cacheBits.get(model, hash, dim) as Buffer | undefined;
+        if (bits) {
+          for (const symbolId of group.symbolIds) insertSymbolVector.run(symbolId, hash, bits);
+          reused += group.symbolIds.length;
+          done += group.symbolIds.length;
+        } else {
+          toEmbed.push({ hash, text: group.text, symbolIds: group.symbolIds });
+        }
+      }
+    })();
+    report(done);
+
+    // Phase 2: embed the rest in batches, one transaction per batch.
+    let embedded = 0;
+    const writeBatch = this.db.transaction(
+      (batch: typeof toEmbed, vectors: Float32Array[]) => {
+        for (let i = 0; i < batch.length; i++) {
+          const entry = batch[i];
+          const vec = vectors[i];
+          if (!vec || vec.length !== dim) {
+            throw new Error(
+              `Embedder returned a ${vec ? vec.length : 0}-dim vector; expected ${dim}`
+            );
+          }
+          const bits = bitsToBuffer(quantizeBits(vec));
+          insertCache.run(model, entry.hash, dim, bits, float32ToBuffer(vec));
+          // First symbol counts as embedded; duplicates of the same text reuse it.
+          for (let j = 0; j < entry.symbolIds.length; j++) {
+            insertSymbolVector.run(entry.symbolIds[j], entry.hash, bits);
+            if (j === 0) embedded++;
+            else reused++;
+          }
+          done += entry.symbolIds.length;
+        }
+      }
+    );
+
+    for (let start = 0; start < toEmbed.length; start += batchSize) {
+      const batch = toEmbed.slice(start, start + batchSize);
+      const vectors = await embedder.embedDocs(batch.map((entry) => entry.text));
+      if (vectors.length !== batch.length) {
+        throw new Error(`Embedder returned ${vectors.length} vectors for ${batch.length} texts`);
+      }
+      writeBatch(batch, vectors);
+      report(done);
+    }
+
+    return { embedded, reused, total };
+  }
+
+  /**
+   * Nearest symbols to `queryVec`: a Hamming pre-filter over sign-quantized
+   * bits, then exact cosine over the survivors. Vectors are unit-normalized
+   * so the dot product is the cosine similarity.
+   */
+  denseCandidates(queryVec: Float32Array, k: number): DenseCandidate[] {
+    if (k <= 0) return [];
+    const { model, dim } = this.currentEmbedModel();
+    if (model === null || dim === null) return [];
+    if (queryVec.length !== dim) {
+      throw new Error(`Query vector is ${queryVec.length}-dim; index is ${dim}-dim`);
+    }
+
+    // Pull every sign-bit signature as ONE blob. Materializing 150k separate
+    // Buffers through the driver costs ~90 ms; a server-side concat is ~10 ms.
+    // The two aggregates are stepped together over the same scan, so the id
+    // list is aligned with the bit rows regardless of scan order (an explicit
+    // ORDER BY would add two temp B-trees for nothing).
+    const packed = this.db
+      .prepare(
+        `SELECT CAST(group_concat(bits, '') AS BLOB) AS bits,
+                group_concat(symbolId, ',') AS ids,
+                COUNT(*) AS n
+           FROM symbol_vectors`
+      )
+      .get() as { bits: Buffer | null; ids: string | null; n: number };
+    const n = packed.n;
+    if (n === 0 || !packed.bits || !packed.ids) return [];
+
+    const qbits = quantizeBits(queryVec);
+    const words = qbits.length;
+    if (packed.bits.byteLength !== n * words * 4) {
+      throw new Error("symbol_vectors bit width does not match the index dim; re-run embed");
+    }
+
+    // Aligned copy so we can walk the blob as 32-bit words.
+    const all = new Uint32Array(n * words);
+    new Uint8Array(all.buffer).set(packed.bits);
+
+    const symbolIds = parseIdList(packed.ids, n);
+
+    // Hamming distance per row, plus a histogram so the top-N cutoff is
+    // found in O(n + dim) without sorting every row.
+    const dist = new Uint16Array(n);
+    const hist = new Int32Array(dim + 2);
+    for (let i = 0, base = 0; i < n; i++, base += words) {
+      let d = 0;
+      for (let w = 0; w < words; w++) d += popcount32((all[base + w] ^ qbits[w]) >>> 0);
+      dist[i] = d;
+      hist[d]++;
+    }
+
+    const shortlist = Math.min(n, Math.max(4 * k, 200));
+    let cutoff = 0;
+    let seen = 0;
+    while (cutoff < hist.length && seen + hist[cutoff] < shortlist) {
+      seen += hist[cutoff];
+      cutoff++;
+    }
+    // Rows with dist < cutoff all survive; rows at exactly `cutoff` fill the rest.
+    let slotsAtCutoff = shortlist - seen;
+    const survivors: number[] = [];
+    for (let i = 0; i < n && survivors.length < shortlist; i++) {
+      const d = dist[i];
+      if (d < cutoff) survivors.push(symbolIds[i]);
+      else if (d === cutoff && slotsAtCutoff > 0) {
+        survivors.push(symbolIds[i]);
+        slotsAtCutoff--;
+      }
+    }
+
+    // Exact cosine over the survivors only: fetch fileId + full vector, chunked
+    // to stay under SQLite's bound-parameter limit.
+    const scored: Array<{ symbolId: number; fileId: number; similarity: number }> = [];
+    for (let start = 0; start < survivors.length; start += SQL_IN_CHUNK) {
+      const chunk = survivors.slice(start, start + SQL_IN_CHUNK);
+      const placeholders = chunk.map(() => "?").join(",");
+      const vecRows = this.db
+        .prepare(
+          `SELECT sv.symbolId, s.fileId, vc.vec
+             FROM symbol_vectors sv
+             JOIN symbols s ON s.id = sv.symbolId
+             JOIN vector_cache vc ON vc.model = ? AND vc.dim = ? AND vc.textHash = sv.textHash
+            WHERE sv.symbolId IN (${placeholders})`
+        )
+        .raw(true)
+        .all(model, dim, ...chunk) as Array<[number, number, Buffer]>;
+      for (const [symbolId, fileId, vec] of vecRows) {
+        scored.push({ symbolId, fileId, similarity: dot(queryVec, bufferToFloat32(vec)) });
+      }
+    }
+    scored.sort((a, b) => {
+      if (b.similarity !== a.similarity) return b.similarity - a.similarity;
+      return a.symbolId - b.symbolId;
+    });
+
+    return scored.slice(0, k).map((entry, index) => ({ ...entry, rank: index + 1 }));
   }
 
   // ── Lifecycle ───────────────────────────────────────────────────

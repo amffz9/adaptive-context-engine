@@ -1,24 +1,35 @@
 #!/usr/bin/env node
 
 import { execFile as execFileCb } from "child_process";
+import { readFileSync } from "fs";
 import { stat } from "fs/promises";
 import { relative, resolve } from "path";
 import { promisify } from "util";
 import {
   type AceCommand,
   type CommandEnvelope,
+  type EmbedData,
   type ErrorCode,
+  type StatsData,
   type InspectData,
   type LocateData,
   type LsData,
   type QueryData,
+  type QueryMode,
   type RefsData,
   type ReindexData,
   type SearchData,
-  type StatsData,
   type Suggestion,
 } from "./contracts.js";
-import { IndexStore } from "./index-store.js";
+import {
+  EMBED_MODEL_UNAVAILABLE,
+  createFakeEmbedder,
+  createTransformersEmbedder,
+  defaultModelCacheDir,
+  resolveEmbedModel,
+  type EmbedderFactory,
+} from "./embeddings.js";
+import { IndexStore, type DenseCandidate } from "./index-store.js";
 import { supportedExtensions } from "./parser.js";
 import { runQuery } from "./query.js";
 import { renderJson, renderText } from "./render.js";
@@ -40,7 +51,17 @@ interface StoreInit {
   elapsed: number;
 }
 
+// Embedder used by `ace embed` and hybrid `ace query`. Test-only override:
+// ACE_EMBEDDER=fake swaps in a deterministic, model-free embedder (16 dims,
+// model name "fake") so the CLI can be exercised without downloading a model.
+let embedderFactory: EmbedderFactory = createTransformersEmbedder;
+if (process.env.ACE_EMBEDDER === "fake") {
+  embedderFactory = async () => createFakeEmbedder(16);
+}
+const useFakeEmbedder = process.env.ACE_EMBEDDER === "fake";
+
 const commandAliases: Record<string, AceCommand> = {
+  embed: "embed",
   inspect: "inspect",
   i: "inspect",
   locate: "locate",
@@ -75,6 +96,9 @@ const BOOLEAN_FLAGS = new Set([
   "explain",
   "symbols-only",
   "files-only",
+  "no-embed",
+  "embed-only",
+  "force",
 ]);
 
 const VALUE_FLAGS = new Set([
@@ -86,6 +110,7 @@ const VALUE_FLAGS = new Set([
   "kind",
   "symbols",
   "symbol",
+  "model",
 ]);
 
 function parseArgs(argv: string[]): Args {
@@ -253,6 +278,44 @@ function resolveFrom(root: string, args: Args): string | undefined {
   const from = getLastFlagValue(args, "from");
   if (!from) return undefined;
   return relative(root, resolveProjectPath(root, from));
+}
+
+// Reads the optional `embedModel` string from `<root>/.ace.json`. Sibling of
+// macros.ts `loadMacroConfig`; a missing or unparsable file yields undefined
+// (the macro loader reports invalid JSON on its own path).
+function loadEmbedModelConfig(projectRoot: string): string | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(resolve(projectRoot, ".ace.json"), "utf-8");
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const value = (parsed as { embedModel?: unknown })?.embedModel;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new CliError("usage", 2, ".ace.json: embedModel must be a non-empty string");
+  }
+  return value.trim();
+}
+
+function isEmbedModelUnavailable(error: unknown): error is Error {
+  return error instanceof Error && error.message.startsWith(EMBED_MODEL_UNAVAILABLE);
+}
+
+function embedUnavailableError(error: Error): CliError {
+  return new CliError(
+    "embed_unavailable",
+    5,
+    `${error.message}\nHint: the model is downloaded from huggingface.co on first use and cached in ` +
+      `${defaultModelCacheDir()} (override with ACE_MODEL_CACHE). Check network access, or copy a ` +
+      `populated cache directory to an offline machine.`
+  );
 }
 
 function makeEnvelope<T>(
@@ -603,20 +666,29 @@ async function cmdStats(
     ? Math.round((1 - totalSigTokens / totalTokens) * 100)
     : 0;
 
+  const vectors = store.getEmbeddingStatus();
+  const data: StatsData = {
+    project: store.projectPath,
+    indexedFiles: files.length,
+    totalSymbols: store.totalSymbols,
+    fullReadTokens: totalTokens,
+    signatureTokens: totalSigTokens,
+    savingsPct,
+    languages: [...langCount.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([extension, count]) => ({ extension, files: count })),
+    vectors: {
+      model: vectors.model,
+      dim: vectors.dim,
+      embedded: vectors.embedded,
+      total: vectors.total,
+    },
+  };
+
   return makeEnvelope(
     root,
     "stats",
-    {
-      project: store.projectPath,
-      indexedFiles: files.length,
-      totalSymbols: store.totalSymbols,
-      fullReadTokens: totalTokens,
-      signatureTokens: totalSigTokens,
-      savingsPct,
-      languages: [...langCount.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .map(([extension, count]) => ({ extension, files: count })),
-    },
+    data,
     [],
     {
       indexedFiles: files.length,
@@ -646,7 +718,7 @@ async function cmdQuery(
     throw new CliError(
       "usage",
       2,
-      "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--explain] [--json] [--quiet]"
+      "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain] [--json] [--quiet]"
     );
   }
 
@@ -656,6 +728,9 @@ async function cmdQuery(
   const symbolsOnly = hasFlag(args, "symbols-only");
   const filesOnly = hasFlag(args, "files-only");
   const explain = hasFlag(args, "explain");
+  const quiet = hasFlag(args, "quiet");
+  const noEmbed = hasFlag(args, "no-embed");
+  const embedOnly = hasFlag(args, "embed-only");
   if (symbolsOnly && filesOnly) {
     throw new CliError(
       "usage",
@@ -663,10 +738,56 @@ async function cmdQuery(
       "Use either --symbols-only or --files-only, not both."
     );
   }
+  if (noEmbed && embedOnly) {
+    throw new CliError("usage", 2, "Use either --no-embed or --embed-only, not both.");
+  }
+  if (embedOnly && exact) {
+    throw new CliError("usage", 2, "--exact is a lexical match; it cannot be combined with --embed-only.");
+  }
 
   const maxWasExplicit = getLastFlagValue(args, "max") !== undefined;
   const max = parseMax(args, 5);
-  const candidateFiles = store.queryCandidates(query, max);
+
+  // Exact identifier matching is lexical by definition; otherwise use the
+  // stored vectors when (most of) the index has been embedded.
+  let mode: QueryMode = "lexical";
+  let dense: DenseCandidate[] = [];
+  if (!noEmbed && !exact) {
+    const status = store.getEmbeddingStatus();
+    const hasVectors =
+      status.model !== null && status.total > 0 && status.embedded / status.total >= 0.5;
+    if (!hasVectors) {
+      if (embedOnly) {
+        throw new CliError(
+          "embed_unavailable",
+          5,
+          status.model === null
+            ? 'No embeddings in the index. Run "ace embed" first.'
+            : `Only ${status.embedded}/${status.total} symbols are embedded. Run "ace embed" to finish.`
+        );
+      }
+      if (!quiet) {
+        process.stderr.write('ace: run "ace embed" to enable semantic results\n');
+      }
+    } else {
+      try {
+        const embedder = await embedderFactory(status.model as string, { allowDownload: false });
+        const queryVec = await embedder.embedQuery(query);
+        dense = store.denseCandidates(queryVec, Math.max(4 * max, 200));
+        mode = embedOnly ? "dense" : "hybrid";
+      } catch (error) {
+        if (!isEmbedModelUnavailable(error)) throw error;
+        if (embedOnly) throw embedUnavailableError(error);
+        if (!quiet) {
+          process.stderr.write(
+            'ace: embedding model unavailable, using lexical search (run "ace embed")\n'
+          );
+        }
+      }
+    }
+  }
+
+  const candidateFiles = store.queryCandidates(query, max, dense.length > 0 ? dense : undefined);
   const results = runQuery(candidateFiles, {
     query,
     from,
@@ -676,6 +797,8 @@ async function cmdQuery(
     symbolsOnly,
     filesOnly,
     applyScoreCutoff: !maxWasExplicit,
+    mode,
+    dense,
   });
 
   if (results.length === 0) {
@@ -693,6 +816,7 @@ async function cmdQuery(
       query,
       from,
       explain,
+      mode,
       results,
     },
     results.slice(0, 3).map((result) => ({
@@ -700,6 +824,68 @@ async function cmdQuery(
       command: result.suggestedCommand,
     })),
     { resultCount: results.length }
+  );
+}
+
+async function cmdEmbed(
+  store: IndexStore,
+  root: string,
+  args: Args
+): Promise<CommandEnvelope<EmbedData>> {
+  if (args.positional.length > 0) {
+    throw new CliError("usage", 2, "Usage: ace embed [--model name] [--force] [--json] [--quiet]");
+  }
+  const quiet = hasFlag(args, "quiet");
+  const force = hasFlag(args, "force");
+
+  // --model > .ace.json embedModel > ACE_EMBED_MODEL > default. The fake
+  // embedder ignores the name entirely, so skip registry validation for it.
+  const requested = getLastFlagValue(args, "model") ?? loadEmbedModelConfig(root);
+  let model: string;
+  if (useFakeEmbedder) {
+    model = "fake";
+  } else {
+    try {
+      model = resolveEmbedModel(requested);
+    } catch (error) {
+      throw new CliError("usage", 2, (error as Error).message);
+    }
+  }
+
+  const start = Date.now();
+  let embedder;
+  try {
+    embedder = await embedderFactory(model, { allowDownload: true });
+  } catch (error) {
+    if (isEmbedModelUnavailable(error)) throw embedUnavailableError(error);
+    throw error;
+  }
+
+  let lastReport = 0;
+  const result = await store.embedProject(embedder, {
+    force,
+    onProgress: (done, total) => {
+      if (quiet) return;
+      const now = Date.now();
+      if (done < total && now - lastReport < 2000) return;
+      lastReport = now;
+      process.stderr.write(`Embedding ${done}/${total}…\n`);
+    },
+  });
+
+  return makeEnvelope(
+    root,
+    "embed",
+    {
+      model: embedder.model,
+      dim: embedder.dim,
+      embedded: result.embedded,
+      reused: result.reused,
+      total: result.total,
+      elapsedMs: Date.now() - start,
+    },
+    [],
+    { indexedSymbols: store.totalSymbols }
   );
 }
 
@@ -722,8 +908,14 @@ Commands:
   ace refs <symbol> [--exact] [--from path]
       Find definitions, exports, imports, in-body usages, and member accesses (obj.method()).
 
-  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--explain]
+  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain]
       Find likely files and symbols from a natural-language query.
+      Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;
+      --no-embed forces lexical-only, --embed-only uses dense vectors only, --exact is lexical.
+
+  ace embed [--model name] [--force] [--quiet]
+      Compute embeddings for every indexed symbol (incremental; --force recomputes all).
+      Model precedence: --model, then "embedModel" in .ace.json, then ACE_EMBED_MODEL.
 
   ace ls [dir] [--tree]
       List indexed files and their symbols in a directory.
@@ -741,14 +933,18 @@ Options:
   --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
 
 Flag syntax:
-  Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol)
-  require a value: either "--flag value" or "--flag=value".
+  Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
+  --model) require a value: either "--flag value" or "--flag=value".
   Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
-  --files-only) never consume the next argument as a value; use "--flag=false" to
-  disable one that defaults on. Unknown flags are an error.
+  --files-only, --no-embed, --embed-only, --force) never consume the next argument as a
+  value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
 
 Environment:
-  ACE_ROOT    Project root directory (used when --root is not set)
+  ACE_ROOT         Project root directory (used when --root is not set)
+  ACE_EMBED_MODEL  Default embedding model for "ace embed"
+  ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
+
+Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 
 The index is cached to .ace-index.db at the resolved project root.
 Relative paths are resolved from that root. Only changed files are re-parsed.
@@ -784,6 +980,8 @@ async function runCommand(
       return cmdStats(store, root, init);
     case "reindex":
       return cmdReindex(store, root);
+    case "embed":
+      return cmdEmbed(store, root, args);
     default:
       throw new CliError("usage", 2, `Unknown command: ${args.command}\n\n${cmdHelp()}`);
   }

@@ -18,6 +18,11 @@ export type SymbolKind =
   | "macro";
 
 export interface SymbolInfo {
+  /**
+   * Internal: index DB row id. Populated only when the symbol was read back
+   * from the index (never set by the parser) and never rendered in output.
+   */
+  id?: number;
   name: string;
   kind: SymbolKind;
   lineStart: number;

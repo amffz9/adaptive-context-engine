@@ -8,7 +8,8 @@ export type AceCommand =
   | "ls"
   | "stats"
   | "reindex"
-  | "query";
+  | "query"
+  | "embed";
 
 export type ErrorCode =
   | "usage"
@@ -16,7 +17,8 @@ export type ErrorCode =
   | "not_found"
   | "unsupported"
   | "no_match"
-  | "ambiguous";
+  | "ambiguous"
+  | "embed_unavailable";
 
 export interface CommandError {
   code: ErrorCode;
@@ -151,6 +153,15 @@ export interface StatsData {
   signatureTokens: number;
   savingsPct: number;
   languages: StatsLanguageEntry[];
+  /** Embedding coverage; absent when the index was never embedded. */
+  vectors?: StatsVectorsInfo;
+}
+
+export interface StatsVectorsInfo {
+  model: string | null;
+  dim: number | null;
+  embedded: number;
+  total: number;
 }
 
 export interface ReindexData {
@@ -173,13 +184,34 @@ export interface QueryMatch {
   matchedTokens?: string[];
   matchedSemanticTokens?: number;
   totalSemanticTokens?: number;
+  /** Lexical (token/name) score before fusion; absent for dense-only hits. */
+  lexicalScore?: number;
+  /** 1-based rank among lexical symbol matches (hybrid mode). */
+  lexicalRank?: number;
+  /** 1-based rank among dense (embedding) hits (hybrid/dense mode). */
+  denseRank?: number;
+  /** Cosine similarity to the query embedding (hybrid/dense mode). */
+  denseSimilarity?: number;
 }
+
+export type QueryMode = "lexical" | "hybrid" | "dense";
 
 export interface QueryData {
   query: string;
   from?: string;
   explain?: boolean;
+  /** How results were ranked: lexical only, hybrid RRF, or dense only. */
+  mode?: QueryMode;
   results: QueryMatch[];
+}
+
+export interface EmbedData {
+  model: string;
+  dim: number;
+  embedded: number;
+  reused: number;
+  total: number;
+  elapsedMs: number;
 }
 
 export interface SearchCandidate {

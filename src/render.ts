@@ -1,6 +1,7 @@
 import { relative } from "path";
 import type {
   CommandEnvelope,
+  EmbedData,
   InspectData,
   LocateData,
   LsData,
@@ -126,10 +127,16 @@ function renderLs(data: LsData, root: string): string {
 }
 
 function renderStats(data: StatsData): string {
+  const vectors = data.vectors;
+  const vectorLine =
+    vectors && vectors.model !== null && vectors.embedded > 0
+      ? `Vectors: ${vectors.embedded}/${vectors.total} symbols (${vectors.model}, dim ${vectors.dim})`
+      : 'Vectors: none (run "ace embed")';
   return [
     `Project: ${data.project}`,
     `Files indexed: ${data.indexedFiles}`,
     `Total symbols: ${data.totalSymbols}`,
+    vectorLine,
     `Token estimates:`,
     `  Full reads (L3): ~${data.fullReadTokens} tokens`,
     `  Signatures (L1): ~${data.signatureTokens} tokens`,
@@ -143,8 +150,16 @@ function renderReindex(data: ReindexData): string {
   return `Reindexed ${data.indexed} files in ${data.elapsedMs}ms. Cache saved.`;
 }
 
+function renderEmbed(data: EmbedData): string {
+  const seconds = (data.elapsedMs / 1000).toFixed(1);
+  return `Embedded ${data.embedded} symbols (${data.reused} reused from cache) with ${data.model} [dim ${data.dim}] in ${seconds}s`;
+}
+
 function renderQuery(data: QueryData): string {
   const lines: string[] = [];
+  if (data.explain && data.mode) {
+    lines.push(`query "${data.query}" (${data.mode})`);
+  }
   const reasonLabels: Record<string, string> = {
     exact: "exact",
     prefix: "prefix",
@@ -175,6 +190,15 @@ function renderQuery(data: QueryData): string {
       }
       if (result.reasons && result.reasons.length > 0) {
         explainParts.push(`reasons: ${result.reasons.join(", ")}`);
+      }
+      if (result.lexicalRank !== undefined) {
+        explainParts.push(`lexical rank: ${result.lexicalRank}`);
+      }
+      if (result.denseRank !== undefined) {
+        explainParts.push(`dense rank: ${result.denseRank}`);
+      }
+      if (result.denseSimilarity !== undefined) {
+        explainParts.push(`dense sim: ${result.denseSimilarity.toFixed(2)}`);
       }
       if (explainParts.length > 0) {
         lines.push(`  ${explainParts.join("; ")}`);
@@ -215,6 +239,9 @@ export function renderText(envelope: CommandEnvelope<unknown>): string {
       break;
     case "query":
       body = renderQuery(envelope.data as QueryData);
+      break;
+    case "embed":
+      body = renderEmbed(envelope.data as EmbedData);
       break;
   }
 

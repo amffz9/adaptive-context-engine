@@ -131,16 +131,77 @@ or `ACE_ROOT` to override that when you want to target a different path.
 ### Flag syntax
 
 Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,
-`--symbols`, `--symbol`) accept either `--flag value` or `--flag=value`.
+`--symbols`, `--symbol`, `--model`) accept either `--flag value` or `--flag=value`.
 
 Boolean flags (`--json`, `--quiet`, `--exact`, `--tree`, `--explain`,
-`--symbols-only`, `--files-only`) never consume the next argument as a
+`--symbols-only`, `--files-only`, `--no-embed`, `--embed-only`, `--force`) never consume the next argument as a
 value — `ace ls --tree src` scopes `--tree` to `src` rather than treating
 `src` as the flag's value. Use `--flag=false` to disable a boolean flag
 that defaults on (e.g. `--tree=false`).
 
 Unknown flags are a hard error (exit code 2), including under `--json`,
 which still emits a valid error envelope on stdout.
+
+## Semantic search
+
+`ace query` is lexical (FTS over names, docs, signatures, paths) out of the box.
+Run `ace embed` once per repository to add dense embeddings; after that
+`ace query` automatically becomes **hybrid**: the lexical hit list and the
+nearest-neighbour list from the embeddings are fused with reciprocal-rank
+fusion (RRF), so concept questions ("where is the retry backoff computed")
+find symbols that share no tokens with the query.
+
+```bash
+ace embed                 # embed every indexed symbol (incremental afterwards)
+ace embed --force         # recompute everything
+ace embed --model BAAI/bge-small-en-v1.5
+ace query "retry backoff" --explain     # header shows (hybrid); lexical/dense ranks per hit
+ace query "retry backoff" --no-embed    # lexical only
+ace query "retry backoff" --embed-only  # dense only
+ace stats                               # "Vectors: N/M symbols (model, dim ...)"
+```
+
+`ace embed` is incremental: symbols whose text is unchanged are reused from
+the vector cache in `.ace-index.db`, so re-running it after edits only embeds
+what changed. If fewer than half of the symbols are embedded, `ace query` stays
+lexical and prints `ace: run "ace embed" to enable semantic results` on stderr
+(`--quiet` silences it). `--exact` is always lexical.
+
+### Models
+
+Models run locally on the CPU through `@huggingface/transformers` (ONNX, q8
+quantized). The default is `Snowflake/snowflake-arctic-embed-xs`.
+
+| Model | Dims stored | Pooling | Doc prefix | Query prefix |
+| --- | --- | --- | --- | --- |
+| `Snowflake/snowflake-arctic-embed-xs` (default) | 384 | cls | none | `Represent this sentence for searching relevant passages: ` |
+| `BAAI/bge-small-en-v1.5` | 384 | cls | none | `Represent this sentence for searching relevant passages: ` |
+| `nomic-ai/nomic-embed-text-v1.5` | 256 (of 768, Matryoshka) | mean | `search_document: ` | `search_query: ` |
+| `jinaai/jina-embeddings-v2-base-code` | 768 | mean | none | none |
+
+Model precedence: `ace embed --model <name>`, then `"embedModel"` in
+`.ace.json` at the project root (`{ "embedModel": "BAAI/bge-small-en-v1.5" }`),
+then the `ACE_EMBED_MODEL` environment variable, then the default. Switching
+models drops the old vectors and re-embeds on the next `ace embed`.
+
+The BGE option transparently uses the `onnx-community/bge-small-en-v1.5-ONNX`
+artifact repository, which supplies the quantized Transformers.js weights.
+
+Model files are downloaded from the Hugging Face Hub on the first
+`ace embed` (about 25 MB for arctic-xs) and cached in `~/.cache/ace/models`
+(override with `ACE_MODEL_CACHE`). `ace query` never downloads: if the model
+is not cached it falls back to lexical search with a stderr hint.
+
+Approximate cost: arctic-xs embeds ~150k symbols in 5–10 minutes on a laptop
+CPU; queries embed one short string, which takes a few milliseconds.
+`ace embed` prints `Embedding N/M…` progress on stderr (every ~2 s; hidden by
+`--quiet`) and exits with code 5 (`embed_unavailable`) if the model cannot be
+downloaded or loaded.
+
+Offline / air-gapped installs: `onnxruntime-node` bundles the CPU execution
+provider, so you can skip its post-install download with
+`npm install --onnxruntime-node-install=skip`, then copy a populated
+`ACE_MODEL_CACHE` directory from a machine that has run `ace embed`.
 
 ## Retrieval levels
 
@@ -166,6 +227,8 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - Start with `ace query <concept>` when you know the behavior you want
   but not the symbol name.
 - Use `ace locate <path-fragment>` when you know or suspect the file path or basename.
+- Run `ace embed` once per repo (it is incremental afterwards) so `ace query` can use embeddings.
+- `ace query` is hybrid (lexical + embedding) once embeddings exist — use it for concept questions; use `ace search` for known identifiers. Add `--no-embed` for lexical-only results.
 - Use `ace search <name>` when you already know the identifier.
 - Use `ace refs <name>` to expand to definitions, imports, exports, and usages.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
@@ -250,7 +313,8 @@ the refresh flow.
   extracted symbol name when they break the parse.
 - `ace query` defaults to a short top cluster (up to 5 results) to save context tokens.
 - `ace query --max N` disables the automatic score-drop cutoff and returns up to `N` results.
-- `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, and `--explain`.
+- `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, `--explain`,
+  `--no-embed`, and `--embed-only`; see "Semantic search" above.
 - `--exact` and `--from` are available on `locate`, `search`, `refs`, and `query`.
 - `L3` is still available, but it is an escape hatch rather than the
   recommended agent workflow.
