@@ -6,6 +6,7 @@ import type {
   LsData,
   QueryData,
   RefsData,
+  RefsReference,
   ReindexData,
   SearchData,
   StatsData,
@@ -51,10 +52,11 @@ function renderRefs(data: RefsData): string {
     }
   }
 
-  const groups: Array<["Exports", typeof data.exports] | ["Imports", typeof data.imports] | ["Usages", typeof data.usages]> = [
+  const groups: Array<[string, RefsReference[]]> = [
     ["Exports", data.exports],
     ["Imports", data.imports],
     ["Usages", data.usages],
+    ["Member references", data.members ?? []],
   ];
 
   for (const [label, entries] of groups) {
@@ -62,7 +64,7 @@ function renderRefs(data: RefsData): string {
     lines.push(`${label}:`);
     for (const entry of entries) {
       const suffix =
-        entry.kind === "usage" && entry.contextSymbol
+        (entry.kind === "usage" || entry.kind === "member") && entry.contextSymbol
           ? ` used in ${entry.contextSymbol}`
           : entry.source
             ? ` from "${entry.source}"`

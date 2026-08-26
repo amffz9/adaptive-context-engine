@@ -49,6 +49,8 @@ test("ace refs --exact links C++ declarations to out-of-line definitions without
   assert.match(result.stdout, /widget\.cpp:\d+\s+function Widget::draw/);
   assert.match(result.stdout, /widget\.h:\d+\s+method draw/);
   assert.doesNotMatch(result.stdout, /used in Widget::draw/);
+  assert.match(result.stdout, /Member references:/);
+  assert.match(result.stdout, /widget\.cpp:\d+\s+member draw used in fileLocal/);
 
   const typeUsage = await runAce(root, ["refs", "Widget", "--exact", "--quiet"]);
   assert.match(typeUsage.stdout, /usage Widget used in fileLocal/);

@@ -26,7 +26,7 @@ import {
   tokenizeText,
 } from "./relevance.js";
 
-const CACHE_VERSION = 6;
+const CACHE_VERSION = 7;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────
@@ -1098,12 +1098,14 @@ export class IndexStore {
     exports: ReferenceCandidate[];
     imports: ReferenceCandidate[];
     usages: ReferenceCandidate[];
+    members: ReferenceCandidate[];
   } {
     const exact = options.exact ?? false;
     const definitions: Array<{ file: FileIndex; symbol: SymbolInfo }> = [];
     const exports: ReferenceCandidate[] = [];
     const imports: ReferenceCandidate[] = [];
     const usages: ReferenceCandidate[] = [];
+    const members: ReferenceCandidate[] = [];
 
     // Pre-filter candidates from SQL
     const lowerName = normalize(symbolName);
@@ -1175,6 +1177,7 @@ export class IndexStore {
 
       if (row.kind === "export") exports.push(candidate);
       else if (row.kind === "import") imports.push(candidate);
+      else if (row.kind === "member") members.push(candidate);
       else usages.push(candidate);
     }
 
@@ -1193,8 +1196,9 @@ export class IndexStore {
     exports.sort(sortReferences);
     imports.sort(sortReferences);
     usages.sort(sortReferences);
+    members.sort(sortReferences);
 
-    return { definitions, exports, imports, usages };
+    return { definitions, exports, imports, usages, members };
   }
 
   listDirectory(

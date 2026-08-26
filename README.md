@@ -168,6 +168,7 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - Use `ace locate <path-fragment>` when you know or suspect the file path or basename.
 - Use `ace search <name>` when you already know the identifier.
 - Use `ace refs <name>` to expand to definitions, imports, exports, and usages.
+- `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
   or `ace inspect <file> --level L2 --symbol name1 --symbol name2`
   when you need to see implementation details of specific functions.

@@ -500,7 +500,8 @@ async function cmdRefs(
     results.definitions.length +
     results.exports.length +
     results.imports.length +
-    results.usages.length;
+    results.usages.length +
+    results.members.length;
 
   if (total === 0) {
     throw new CliError(
@@ -535,6 +536,10 @@ async function cmdRefs(
         file: entry.file.relativePath,
       })),
       usages: results.usages.map((entry) => ({
+        ...entry,
+        file: entry.file.relativePath,
+      })),
+      members: results.members.map((entry) => ({
         ...entry,
         file: entry.file.relativePath,
       })),
@@ -715,7 +720,7 @@ Commands:
       Search for symbols by name, docs, signature, and path.
 
   ace refs <symbol> [--exact] [--from path]
-      Find definitions, exports, imports, and in-body usages.
+      Find definitions, exports, imports, in-body usages, and member accesses (obj.method()).
 
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--explain]
       Find likely files and symbols from a natural-language query.

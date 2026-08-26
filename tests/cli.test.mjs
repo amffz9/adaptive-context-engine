@@ -235,6 +235,29 @@ test("ace refs finds TS re-export references", async (t) => {
   assert.match(result.stdout, /index\.ts:1\s+import foo from "\.\/foo"/);
 });
 
+test("ace refs lists TS member accesses under Member references", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(
+    join(root, "svc.ts"),
+    "class Svc { refresh() {} }\nexport function run(svc: Svc) { svc.refresh(); }\n",
+    "utf-8"
+  );
+
+  const result = await runAce(root, ["refs", "refresh", "--exact"]);
+  assert.match(result.stdout, /Definitions:/);
+  assert.match(result.stdout, /Member references:/);
+  assert.match(result.stdout, /svc\.ts:2\s+member refresh used in run/);
+
+  const json = await runAce(root, ["refs", "refresh", "--exact", "--json"]);
+  const envelope = JSON.parse(json.stdout);
+  assert.ok(Array.isArray(envelope.data.members));
+  assert.ok(envelope.data.members.some((m) => m.kind === "member" && m.name === "refresh"));
+});
+
 test("ace refs finds Go import references", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   t.after(async () => {

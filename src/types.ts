@@ -38,7 +38,7 @@ export interface ImportInfo {
 }
 
 export interface ReferenceInfo {
-  kind: "import" | "export" | "usage";
+  kind: "import" | "export" | "usage" | "member";
   name: string;
   line: number;
   column: number;

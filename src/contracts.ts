@@ -104,7 +104,8 @@ export interface RefsReference {
   file: string;
   line: number;
   column: number;
-  kind: "export" | "import" | "usage";
+  /** "member" = member access such as `obj.method()`, `p->draw()`, `Foo::bar()`. */
+  kind: "export" | "import" | "usage" | "member";
   name: string;
   source?: string;
   contextSymbol?: string;
@@ -119,6 +120,8 @@ export interface RefsData {
   exports: RefsReference[];
   imports: RefsReference[];
   usages: RefsReference[];
+  /** Member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`); JSON kind "member". */
+  members: RefsReference[];
 }
 
 export interface DirectoryFileEntry {
@@ -196,7 +199,7 @@ export interface ReferenceCandidate {
   file: FileIndex;
   line: number;
   column: number;
-  kind: "export" | "import" | "usage";
+  kind: "export" | "import" | "usage" | "member";
   name: string;
   source?: string;
   contextSymbol?: string;

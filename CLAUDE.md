@@ -12,7 +12,7 @@ Regardless of skill availability, follow the rules below.
   but not the symbol or file name yet.
 - Use `ace locate <path-fragment>` when you know or suspect the file path or basename.
 - Use `ace search <name>` when you already know the identifier.
-- Use `ace refs <name>` before reading callers, importers, or re-exports.
+- Use `ace refs <name>` before reading callers, importers, or re-exports. It also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON kind `member`).
 - Start with `ace inspect <file>` at the default level before escalating to broader reads.
 - Use `ace inspect <file> --level L0` when you only need a symbol list or quick scout.
 - Use `ace inspect <file> --level L2 --symbol name1 --symbol name2` when you need the implementation of specific symbols.

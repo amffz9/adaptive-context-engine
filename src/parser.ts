@@ -89,14 +89,15 @@ const symbolKindMap: Record<string, SymbolKind> = {
   // Python
   function_definition: "function",
   class_definition: "class",
+  internal_module: "namespace", // TS `namespace X {}`
   // Rust
   function_item: "function",
   struct_item: "struct",
   impl_item: "impl",
   trait_item: "trait",
   enum_item: "enum",
+  mod_item: "namespace",
   // Go
-  function_declaration_go: "function", // handled specially
   method_declaration: "method",
   type_declaration: "type",
   // Java
@@ -115,6 +116,8 @@ const symbolKindMap: Record<string, SymbolKind> = {
   // C#
   constructor_declaration: "method",
   struct_declaration: "struct",
+  namespace_declaration: "namespace",
+  file_scoped_namespace_declaration: "namespace",
 };
 
 // Node types that have a body child we want to exclude from signatures
@@ -132,8 +135,8 @@ const wrapperTypes = new Set([
   "export_declaration",
   "decorated_definition", // Python decorators
   "program",
-  "module",
   "source_file",
+  "ambient_declaration", // TS `declare namespace X {}` / `declare module Y {}`
   // C/C++ preprocessor conditionals and linkage blocks
   "preproc_ifdef",
   "preproc_ifndef",
@@ -944,6 +947,27 @@ function extractDeclarationSymbols(
   }
 }
 
+/**
+ * Go: `func (w *Widget) Mount()` → "Widget". Unwraps pointer and generic
+ * receiver types so methods attach to their receiver type by name.
+ */
+function getGoReceiverTypeName(node: Parser.SyntaxNode): string | undefined {
+  const receiver = node.childForFieldName("receiver");
+  if (!receiver) return undefined;
+  const param = receiver.namedChildren.find((c) => c.type === "parameter_declaration");
+  let typeNode = param?.childForFieldName("type") ?? undefined;
+  while (typeNode && (typeNode.type === "pointer_type" || typeNode.type === "generic_type")) {
+    typeNode =
+      typeNode.childForFieldName("type") ??
+      typeNode.namedChildren.find((c) => c.type === "type_identifier" || c.type === "generic_type" || c.type === "pointer_type") ??
+      undefined;
+  }
+  if (!typeNode) return undefined;
+  if (typeNode.type === "type_identifier") return typeNode.text;
+  const inner = typeNode.descendantsOfType("type_identifier")[0];
+  return inner?.text;
+}
+
 function getMemberContainer(
   node: Parser.SyntaxNode,
   kind: SymbolKind
@@ -969,6 +993,7 @@ function getMemberContainer(
         "field_declaration_list",
         "class_body",
         "block",
+        "statement_block",
       ].includes(child.type)
     )
   );
@@ -1099,11 +1124,14 @@ function extractSymbols(
   containerKind?: SymbolKind
 ): SymbolInfo[] {
   const symbols: SymbolInfo[] = [];
+  // C# `namespace A.B;` (file-scoped) owns every sibling that follows it.
+  let effectiveParent = parentName;
 
   for (const child of node.children) {
     // Track exports
     let exported = isExported;
     let target = child;
+    const parentName = effectiveParent;
 
     if (child.type === "export_statement" || child.type === "export_declaration") {
       exported = true;
@@ -1253,7 +1281,34 @@ function extractSymbols(
           symbols.push(assignedValue);
           continue;
         }
+
+        // TS `namespace X { ... }` parses as expression_statement → internal_module.
+        if (expression.type === "internal_module") {
+          target = expression;
+          kind = "namespace";
+        }
       }
+    }
+
+    // TS `module X { ... }` is a namespace; `declare module "pkg" { ... }`
+    // (string name) is an ambient declaration that defines nothing here.
+    // Python's root node is also `module` but has no name → stays a wrapper.
+    if (target.type === "module") {
+      const nameNode = target.childForFieldName("name");
+      if (nameNode?.type === "string") {
+        continue;
+      }
+      if (nameNode) {
+        kind = "namespace";
+      } else {
+        symbols.push(...extractSymbols(target, source, parentName, exported, containerKind));
+        continue;
+      }
+    }
+
+    // Rust `mod foo;` is a forward declaration, not a definition.
+    if (target.type === "mod_item" && !target.childForFieldName("body")) {
+      continue;
     }
 
     const declarationSymbols = extractDeclarationSymbols(
@@ -1269,14 +1324,31 @@ function extractSymbols(
     }
 
     if (kind) {
-      const name = getNodeName(target);
+      // Dotted namespace names (C# `namespace A.B`, TS `module A.B`) keep
+      // their full path; getNodeName would drill into the last segment.
+      const namespaceNameNode =
+        kind === "namespace" ? target.childForFieldName("name") : null;
+      const name =
+        namespaceNameNode &&
+        ["qualified_name", "nested_identifier"].includes(namespaceNameNode.type)
+          ? normalizeWhitespace(namespaceNameNode.text)
+          : getNodeName(target);
       const sig =
         target.type === "enumerator"
           ? normalizeWhitespace(target.text)
           : extractSignature(target, source);
+      const owner =
+        target.type === "method_declaration"
+          ? getGoReceiverTypeName(target) ?? parentName
+          : parentName;
       symbols.push(
-        createSymbolInfo(name, kind, target, source, sig, exported, parentName)
+        createSymbolInfo(name, kind, target, source, sig, exported, owner)
       );
+
+      if (target.type === "file_scoped_namespace_declaration" && name !== "<anonymous>") {
+        effectiveParent = name;
+        continue;
+      }
 
       const bodyNode = getMemberContainer(target, kind);
       if (bodyNode && name !== "<anonymous>") {
@@ -1393,7 +1465,67 @@ const referenceIdentifierTypes = new Set([
   "type_identifier",
   "variable_name",
   "package_identifier",
+  "namespace_identifier",
 ]);
+
+// Parent node type -> field name that holds the member/property side of a
+// member access (`obj.method`, `p->field`, `$this->prop`, ...).
+const memberAccessFields: Record<string, string> = {
+  member_expression: "property", // JS/TS
+  field_expression: "field", // C/C++/Rust
+  attribute: "attribute", // Python
+  member_access_expression: "name", // C#, PHP
+  selector_expression: "field", // Go
+  member_call_expression: "name", // PHP
+  scoped_call_expression: "name", // PHP `Foo::bar()`
+};
+
+// `Foo::bar()` — the `name` side of a qualified identifier whose chain is
+// the callee of a call expression.
+function isQualifiedCallName(node: Parser.SyntaxNode): boolean {
+  const parent = node.parent;
+  if (!parent || parent.type !== "qualified_identifier") return false;
+  if (parent.childForFieldName("name") !== node) return false;
+  let chainTop: Parser.SyntaxNode = parent;
+  while (chainTop.parent && chainTop.parent.type === "qualified_identifier") {
+    chainTop = chainTop.parent;
+  }
+  const call = chainTop.parent;
+  return (
+    !!call &&
+    call.type === "call_expression" &&
+    call.childForFieldName("function") === chainTop
+  );
+}
+
+// Returns "member" when `node` is the member/property side of a member
+// access or scoped call; null otherwise.
+function memberAccessRole(node: Parser.SyntaxNode): "member" | null {
+  const parent = node.parent;
+  if (!parent) return null;
+  if (node.type === "name") {
+    // PHP: bare `name` nodes are not usages, only member/scoped positions.
+    if (
+      ["member_call_expression", "member_access_expression", "scoped_call_expression"].includes(
+        parent.type
+      ) &&
+      parent.childForFieldName("name") === node
+    ) {
+      return "member";
+    }
+    return null;
+  }
+  if (!referenceIdentifierTypes.has(node.type)) return null;
+  if (node.text === "prototype") return null;
+  const field = memberAccessFields[parent.type];
+  if (field && parent.childForFieldName(field) === node) {
+    return "member";
+  }
+  if (isQualifiedCallName(node) && !isPartOfDefinitionName(node)) {
+    return "member";
+  }
+  return null;
+}
 
 const referenceSkipParentTypes = new Set([
   "function_declaration",
@@ -1504,21 +1636,11 @@ function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
     return true;
   }
 
-  if (
-    parent.type === "member_expression" &&
-    parent.childForFieldName("property") === node
-  ) {
-    return true;
-  }
+  return hasImportAncestor(node);
+}
 
-  if (
-    parent.type === "field_expression" &&
-    parent.childForFieldName("field") === node
-  ) {
-    return true;
-  }
-
-  let ancestor: Parser.SyntaxNode | null = parent;
+function hasImportAncestor(node: Parser.SyntaxNode): boolean {
+  let ancestor: Parser.SyntaxNode | null = node.parent;
   while (ancestor) {
     if (
       ancestor.type === "import_statement" ||
@@ -1530,7 +1652,6 @@ function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
     }
     ancestor = ancestor.parent;
   }
-
   return false;
 }
 
@@ -1677,11 +1798,13 @@ function extractReferences(
       }
     }
 
-    if (!shouldSkipUsageNode(current)) {
+    const memberRole =
+      memberAccessRole(current) && !hasImportAncestor(current) ? "member" : null;
+    if (memberRole || !shouldSkipUsageNode(current)) {
       const line = current.startPosition.row + 1;
       const column = current.startPosition.column + 1;
       references.push({
-        kind: "usage",
+        kind: memberRole ?? "usage",
         name: current.text,
         line,
         column,
