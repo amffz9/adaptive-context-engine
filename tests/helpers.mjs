@@ -8,13 +8,23 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export const repoRoot = resolve(__dirname, "..");
 export const fixturesRoot = resolve(__dirname, "fixtures");
 export const webFixtureRoot = resolve(fixturesRoot, "web-project");
+export const cppFixtureRoot = resolve(fixturesRoot, "cpp-project");
 
 export async function readFixture(relativePath) {
   return readFile(resolve(webFixtureRoot, relativePath), "utf-8");
 }
 
+export async function readCppFixture(relativePath) {
+  return readFile(resolve(cppFixtureRoot, relativePath), "utf-8");
+}
+
 export async function copyWebFixture(destination) {
   await cp(webFixtureRoot, destination, { recursive: true });
+  return destination;
+}
+
+export async function copyCppFixture(destination) {
+  await cp(cppFixtureRoot, destination, { recursive: true });
   return destination;
 }
 

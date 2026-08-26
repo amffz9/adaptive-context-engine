@@ -13,7 +13,9 @@ export type SymbolKind =
   | "constant"
   | "struct"
   | "trait"
-  | "impl";
+  | "impl"
+  | "namespace"
+  | "macro";
 
 export interface SymbolInfo {
   name: string;
@@ -73,4 +75,6 @@ export const VALID_SYMBOL_KINDS: readonly SymbolKind[] = [
   "struct",
   "trait",
   "impl",
+  "namespace",
+  "macro",
 ];

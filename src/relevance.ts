@@ -25,9 +25,16 @@ export function normalizeText(text: string): string {
   return text.toLowerCase();
 }
 
+// Splits on `.` (JS/TS/Python), `\` (PHP namespaces), and `::` (C++/Rust/PHP static).
 export function lastQualifiedSegment(text: string): string {
-  const parts = text.split(/[.\\]/).filter(Boolean);
+  const parts = text.split(/\.|\\|::/).filter(Boolean);
   return parts.at(-1) ?? text;
+}
+
+// Escapes SQL LIKE wildcards so user queries containing `_` or `%` match
+// literally. Pair with `ESCAPE '\'` in the statement.
+export function escapeLikePattern(text: string): string {
+  return text.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
 export function tokenizeText(text: string): string[] {

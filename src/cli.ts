@@ -90,7 +90,9 @@ const VALUE_FLAGS = new Set([
 
 function parseArgs(argv: string[]): Args {
   const args = argv.slice(2);
-  const command = args[0] || "help";
+  // The command is the first positional argument; flags (including global
+  // ones like --root/--json/--quiet) may appear before or after it.
+  let command: string | undefined;
   const positional: string[] = [];
   const flags: Record<string, string | string[]> = {};
 
@@ -105,10 +107,14 @@ function parseArgs(argv: string[]): Args {
     }
   };
 
-  for (let i = 1; i < args.length; i++) {
+  for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith("--")) {
-      positional.push(arg);
+      if (command === undefined) {
+        command = arg;
+      } else {
+        positional.push(arg);
+      }
       continue;
     }
 
@@ -116,6 +122,11 @@ function parseArgs(argv: string[]): Args {
     const eqIndex = body.indexOf("=");
     const key = eqIndex >= 0 ? body.slice(0, eqIndex) : body;
     const inlineValue = eqIndex >= 0 ? body.slice(eqIndex + 1) : undefined;
+
+    if (key === "help" && command === undefined) {
+      command = "help";
+      continue;
+    }
 
     if (BOOLEAN_FLAGS.has(key)) {
       addFlag(key, inlineValue !== undefined ? inlineValue : "true");
@@ -141,7 +152,7 @@ function parseArgs(argv: string[]): Args {
     throw new CliError("usage", 2, `Unknown flag: --${key}`);
   }
 
-  return { command, positional, flags };
+  return { command: command ?? "help", positional, flags };
 }
 
 function getFlagValues(args: Args, key: string): string[] {

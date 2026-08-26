@@ -24,6 +24,15 @@ cd adaptive-context-engine
 npm run setup     # install, build, and npm link
 ```
 
+Works the same on Windows, macOS, and Linux — run the commands above in
+PowerShell, cmd.exe, or any POSIX shell.
+
+`better-sqlite3` compiles a native addon if no prebuilt binary matches your
+platform, so on Windows you'll need the "Desktop development with C++"
+workload from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+plus Python 3 (used by `node-gyp`). macOS and Linux need the platform's
+usual C++ toolchain (Xcode Command Line Tools / `build-essential`).
+
 To make a single file you can copy to another machine:
 
 ```bash
@@ -170,7 +179,7 @@ Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, C#, SQL, JSON, YAML.
+TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, C#, C++, SQL, JSON, YAML.
 
 SQL and YAML are currently supported for indexing and file inspection, but do not yet expose symbol extraction.
 
@@ -227,6 +236,17 @@ the refresh flow.
 - Plain text remains the default output for humans; add `--json` when an
   agent needs a stable machine-readable envelope.
 - `--quiet` suppresses indexing logs on stderr.
+- C/C++ macros that wrap declarations (`STDMETHODCALLTYPE`, `CALLBACK`,
+  `CPP_11(: Int)`) can't be expanded by tree-sitter. `ace` blanks them before
+  parsing, like ctags `-I`: macros the project itself defines as empty or
+  identity (`#define X`, `#define X(a)`, `#define X(a) a`) are detected
+  automatically; for macros from external SDK headers, list them in
+  `.ace.json` at the project root:
+  `{ "ignoreMacros": ["STDMETHODCALLTYPE", "CALLBACK", "DECLSPEC_NOTHROW()", "CPP_11(=)"] }`
+  (`NAME` = expands to nothing, `NAME()` = whole call expands to nothing,
+  `NAME(=)` = expands to its argument). Changing the list reindexes the project.
+  Unknown ALL_CAPS macros in front of a name are also stripped from the
+  extracted symbol name when they break the parse.
 - `ace query` defaults to a short top cluster (up to 5 results) to save context tokens.
 - `ace query --max N` disables the automatic score-drop cutoff and returns up to `N` results.
 - `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, and `--explain`.

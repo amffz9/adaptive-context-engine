@@ -413,6 +413,130 @@ test("parses C# classes, constructors, methods, and properties", async () => {
   );
 });
 
+test("parses C++ namespaces, classes, structs, enums, and templates", async () => {
+  const result = await parseFile(
+    `namespace app {
+
+struct Point {
+  int x;
+  int y;
+};
+
+enum class Color { Red, Green, Blue };
+
+class Widget {
+ public:
+  Widget(int id);
+  void mount(int node);
+
+ private:
+  int id_;
+};
+
+Widget::Widget(int id) : id_(id) {}
+
+void Widget::mount(int node) {
+  id_ = node;
+}
+
+template <typename T>
+T add(T a, T b) {
+  return a + b;
+}
+
+const int kMaxWidgets = 10;
+
+}  // namespace app
+`,
+    "widget.cpp"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, kind, parent, signature }) => ({
+      name,
+      kind,
+      parent: parent ?? null,
+      signature,
+    })),
+    [
+      { name: "app", kind: "namespace", parent: null, signature: "namespace app" },
+      { name: "Point", kind: "struct", parent: "app", signature: "struct Point" },
+      { name: "x", kind: "property", parent: "Point", signature: "int x" },
+      { name: "y", kind: "property", parent: "Point", signature: "int y" },
+      { name: "Color", kind: "enum", parent: "app", signature: "enum class Color" },
+      { name: "Red", kind: "constant", parent: "Color", signature: "Red" },
+      { name: "Green", kind: "constant", parent: "Color", signature: "Green" },
+      { name: "Blue", kind: "constant", parent: "Color", signature: "Blue" },
+      { name: "Widget", kind: "class", parent: "app", signature: "class Widget" },
+      { name: "Widget", kind: "method", parent: "Widget", signature: "Widget(int id)" },
+      { name: "mount", kind: "method", parent: "Widget", signature: "void mount(int node)" },
+      { name: "id_", kind: "property", parent: "Widget", signature: "int id_" },
+      {
+        name: "Widget::Widget",
+        kind: "method",
+        parent: "app",
+        signature: "Widget::Widget(int id) : id_(id)",
+      },
+      {
+        name: "Widget::mount",
+        kind: "function",
+        parent: "app",
+        signature: "void Widget::mount(int node)",
+      },
+      { name: "add", kind: "function", parent: "app", signature: "T add(T a, T b)" },
+      {
+        name: "kMaxWidgets",
+        kind: "variable",
+        parent: "app",
+        signature: "const int kMaxWidgets = 10",
+      },
+    ]
+  );
+});
+
+test("attaches leading doc comments to C++ symbols", async () => {
+  const result = await parseFile(
+    `// Adds two numbers together.
+int add(int a, int b) {
+  return a + b;
+}
+`,
+    "math.cpp"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(
+    result.symbols.map(({ name, docComment, signature }) => ({
+      name,
+      docComment: docComment ?? null,
+      signature,
+    })),
+    [
+      {
+        name: "add",
+        docComment: "// Adds two numbers together.",
+        signature: "int add(int a, int b)",
+      },
+    ]
+  );
+});
+
+test("recognizes #include directives as C++ imports", async () => {
+  const result = await parseFile(
+    `#include <vector>
+#include "widget.h"
+`,
+    "widget.cpp"
+  );
+
+  assert.ok(result);
+  assert.deepEqual(result.imports, [
+    { source: "vector", names: ["*"], line: 1 },
+    { source: "widget.h", names: ["*"], line: 2 },
+  ]);
+});
+
 test("supports SQL, JSON, and YAML files even when they expose no extractable symbols", async () => {
   const sql = await parseFile(
     "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",

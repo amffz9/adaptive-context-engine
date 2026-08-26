@@ -8,7 +8,15 @@ import type { FileCandidate, QueryCandidate, ReferenceCandidate, SearchCandidate
 import { hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
 import {
+  loadMacroConfig,
+  macroRulesKey,
+  mergeMacroRules,
+  seedMacroRules,
+  type MacroRule,
+} from "./macros.js";
+import {
   buildQueryTerms,
+  escapeLikePattern,
   lastPathSegment as sharedLastPathSegment,
   lastQualifiedSegment as sharedLastQualifiedSegment,
   normalizePath as sharedNormalizePath,
@@ -18,7 +26,7 @@ import {
   tokenizeText,
 } from "./relevance.js";
 
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────
@@ -539,11 +547,13 @@ export class IndexStore {
         "SELECT rowid, rank FROM symbols_fts WHERE symbols_fts MATCH ? ORDER BY rank LIMIT ?"
       ),
       filesLikeRelPath: this.db.prepare("SELECT * FROM files WHERE relativePath LIKE ?"),
-      refsLikeName: this.db.prepare("SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.name LIKE ? COLLATE NOCASE"),
-      symbolsLikeName: this.db.prepare("SELECT s.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM symbols s JOIN files f ON s.fileId = f.id WHERE s.name LIKE ? COLLATE NOCASE"),
+      // Two patterns: the query itself, and `%::query` so C++-style qualified
+      // names (`Widget::mount`) match a bare `mount` in exact mode.
+      refsLikeName: this.db.prepare("SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR r.name LIKE ? ESCAPE '\\' COLLATE NOCASE"),
+      symbolsLikeName: this.db.prepare("SELECT s.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM symbols s JOIN files f ON s.fileId = f.id WHERE s.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.name LIKE ? ESCAPE '\\' COLLATE NOCASE"),
       fileIdBySymbolId: this.db.prepare("SELECT fileId FROM symbols WHERE id = ?"),
       fileIdsBySymbolNameLike: this.db.prepare(
-        "SELECT DISTINCT fileId FROM symbols WHERE name LIKE ? COLLATE NOCASE"
+        "SELECT DISTINCT fileId FROM symbols WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE"
       ),
       fileIdsByRelPathLike: this.db.prepare(
         "SELECT id FROM files WHERE relativePath LIKE ? COLLATE NOCASE"
@@ -578,23 +588,71 @@ export class IndexStore {
 
   // ── Indexing ───────────────────────────────────────────────────
 
+  private static readonly globIgnore = [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/.git/**",
+    "**/vendor/**",
+    "**/__pycache__/**",
+    "**/target/**",
+    "**/venv/**",
+    "**/.venv/**",
+  ];
+
+  private static readonly cFamilyExtensions = ["c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"];
+
+  private macroRules: MacroRule[] | null = null;
+
+  // C/C++ macro rules = explicit `.ace.json` ignoreMacros + macros the
+  // project itself defines as empty/identity. Computed once per store; a
+  // changed rule set invalidates every cached file because it changes how
+  // sources parse.
+  private async ensureMacroRules(): Promise<MacroRule[]> {
+    if (this.macroRules) return this.macroRules;
+
+    const configured = loadMacroConfig(this.projectRoot);
+    const seeded: MacroRule[] = [];
+    const headerPaths = await glob(
+      IndexStore.cFamilyExtensions.map((e) => `**/*.${e}`),
+      { cwd: this.projectRoot, ignore: IndexStore.globIgnore, absolute: true }
+    );
+    for (const filePath of headerPaths) {
+      try {
+        const content = await readFile(filePath, "utf-8");
+        if (content.includes("#define")) seeded.push(...seedMacroRules(content));
+      } catch {
+        // unreadable file: skip
+      }
+    }
+
+    this.macroRules = mergeMacroRules(configured, seeded);
+
+    const key = macroRulesKey(this.macroRules);
+    const stored = this.db.prepare("SELECT value FROM meta WHERE key = 'macroRules'").get() as
+      | { value: string }
+      | undefined;
+    if (stored?.value !== key) {
+      // Rules changed (or were never recorded for an existing cache):
+      // everything must re-parse.
+      this.db.exec("DELETE FROM files");
+      this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('macroRules', ?)").run(key);
+    }
+
+    return this.macroRules;
+  }
+
+  getMacroRules(): MacroRule[] {
+    return this.macroRules ?? [];
+  }
+
   async indexProject(): Promise<{ indexed: number; skipped: number; removed: number }> {
     const exts = supportedExtensions();
     const patterns = exts.map((e) => `**/*.${e}`);
 
     const paths = await glob(patterns, {
       cwd: this.projectRoot,
-      ignore: [
-        "**/node_modules/**",
-        "**/dist/**",
-        "**/build/**",
-        "**/.git/**",
-        "**/vendor/**",
-        "**/__pycache__/**",
-        "**/target/**",
-        "**/venv/**",
-        "**/.venv/**",
-      ],
+      ignore: IndexStore.globIgnore,
       absolute: true,
     });
 
@@ -637,6 +695,9 @@ export class IndexStore {
   async indexFile(filePath: string): Promise<boolean> {
     const absPath = resolve(filePath);
 
+    // Must run before the cache lookup: a changed rule set clears the cache.
+    const macroRules = await this.ensureMacroRules();
+
     const existing = this.stmts.getFileByPath.get(absPath) as FileRow | undefined;
     let fileStat;
     try {
@@ -660,7 +721,7 @@ export class IndexStore {
       return false;
     }
 
-    const parsed = await parseFile(content, absPath);
+    const parsed = await parseFile(content, absPath, { macroRules });
     if (!parsed) {
       if (existing) {
         this.stmts.deleteFileById.run(existing.id);
@@ -852,7 +913,7 @@ export class IndexStore {
     }
 
     // Also match by symbol name LIKE (catches cases FTS might miss)
-    const likeRows = this.stmts.fileIdsBySymbolNameLike.all(`%${lowerQuery}%`) as Array<{ fileId: number }>;
+    const likeRows = this.stmts.fileIdsBySymbolNameLike.all(`%${escapeLikePattern(lowerQuery)}%`) as Array<{ fileId: number }>;
     for (const row of likeRows) fileIds.add(row.fileId);
 
     // Also match by file path containing query tokens
@@ -1046,10 +1107,12 @@ export class IndexStore {
 
     // Pre-filter candidates from SQL
     const lowerName = normalize(symbolName);
-    const likePattern = exact ? lowerName : `%${lowerName}%`;
+    const escapedName = escapeLikePattern(lowerName);
+    const likePattern = exact ? escapedName : `%${escapedName}%`;
+    const qualifiedPattern = exact ? `%::${escapedName}` : likePattern;
 
     // Find definitions from symbols table
-    const symRows = this.stmts.symbolsLikeName.all(likePattern) as (SymbolRow & { filePath: string; relativePath: string; fileHash: string; totalTokens: number; lastIndexed: number })[];
+    const symRows = this.stmts.symbolsLikeName.all(likePattern, qualifiedPattern) as (SymbolRow & { filePath: string; relativePath: string; fileHash: string; totalTokens: number; lastIndexed: number })[];
     const fileCache = new Map<string, FileIndex>();
 
     for (const row of symRows) {
@@ -1065,11 +1128,11 @@ export class IndexStore {
     }
 
     // Find references from refs table
-    const refRows = this.stmts.refsLikeName.all(likePattern) as (RefRow & { filePath: string; relativePath: string; fileHash: string; totalTokens: number; lastIndexed: number })[];
+    const refRows = this.stmts.refsLikeName.all(likePattern, qualifiedPattern) as (RefRow & { filePath: string; relativePath: string; fileHash: string; totalTokens: number; lastIndexed: number })[];
 
     // Also check source field
     const sourceRefRows = this.db.prepare(
-      "SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.source LIKE ? COLLATE NOCASE"
+      "SELECT r.*, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM refs r JOIN files f ON r.fileId = f.id WHERE r.source LIKE ? ESCAPE '\\' COLLATE NOCASE"
     ).all(likePattern) as typeof refRows;
 
     const allRefRows = [...refRows];

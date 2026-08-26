@@ -2,13 +2,30 @@ import { readFile } from "fs/promises";
 import { resolve } from "path";
 import type { FileIndex, RetrievalLevel, SymbolInfo, SymbolKind } from "./types.js";
 import type { InspectData } from "./contracts.js";
-import { extractLines, estimateTokens } from "./util.js";
+import { extractLines, estimateTokens, getExtension } from "./util.js";
+import { lastQualifiedSegment } from "./relevance.js";
 import { IndexStore } from "./index-store.js";
 
+// Every symbol defined in the file can own members, not just parent-less
+// ones — a class nested in a C++ namespace is a local owner too.
 function topLevelSymbolNames(file: FileIndex): Set<string> {
-  return new Set(
-    file.symbols.filter((symbol) => !symbol.parent).map((symbol) => symbol.name)
-  );
+  return new Set(file.symbols.map((symbol) => symbol.name));
+}
+
+const cFamilyExtensions = new Set(["c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"]);
+
+function qualifiedSeparator(file: FileIndex): string {
+  return cFamilyExtensions.has(getExtension(file.relativePath)) ? "::" : ".";
+}
+
+// `--symbol foo` matches a symbol named `foo` or `Widget::foo`.
+function matchesSymbolName(symbol: SymbolInfo, requested: string[]): boolean {
+  const name = symbol.name.toLowerCase();
+  const segment = lastQualifiedSegment(symbol.name).toLowerCase();
+  return requested.some((wanted) => {
+    const lower = wanted.toLowerCase();
+    return lower === name || lower === segment;
+  });
 }
 
 function hasLocalParent(symbol: SymbolInfo, localParents: Set<string>): boolean {
@@ -40,10 +57,7 @@ function filteredSymbols(
   kindFilter?: SymbolKind[]
 ): SymbolInfo[] {
   return file.symbols.filter((symbol) => {
-    if (
-      symbolFilter?.length &&
-      !symbolFilter.some((name) => symbol.name.toLowerCase() === name.toLowerCase())
-    ) {
+    if (symbolFilter?.length && !matchesSymbolName(symbol, symbolFilter)) {
       return false;
     }
 
@@ -72,21 +86,25 @@ function formatL2Usage(file: FileIndex): string {
 
 function formatL0SymbolName(
   symbol: SymbolInfo,
-  localParents: Set<string>
+  localParents: Set<string>,
+  file: FileIndex
 ): string {
   if (!symbol.parent) {
     return symbol.name;
   }
 
+  const separator = qualifiedSeparator(file);
+
   if (hasLocalParent(symbol, localParents)) {
-    return `${symbol.parent}.${symbol.name}`;
+    return `${symbol.parent}${separator}${symbol.name}`;
   }
 
-  if (symbol.kind === "method") {
+  // `.prototype.` is a JS/TS idiom; C-family files use `Owner::member`.
+  if (symbol.kind === "method" && separator === ".") {
     return `${symbol.parent}.prototype.${symbol.name}`;
   }
 
-  return `${symbol.parent}.${symbol.name}`;
+  return `${symbol.parent}${separator}${symbol.name}`;
 }
 
 // ── Retrieval engine ───────────────────────────────────────────────
@@ -111,19 +129,25 @@ export class Retrieval {
               ? ` -> { ${sym.children.join(", ")} }`
               : "";
           lines.push(
-            `  ${sym.kind} ${formatL0SymbolName(sym, localParents)}${exp}${children}`
+            `  ${sym.kind} ${formatL0SymbolName(sym, localParents, file)}${exp}${children}`
           );
         }
       } else {
+        // Top-level symbols, plus nested containers that own members of
+        // their own (e.g. a class inside a C++ namespace).
         for (const sym of file.symbols) {
-          if (!sym.parent) {
-            const exp = sym.exported ? " [exported]" : "";
-            const children =
-              sym.children.length > 0
-                ? ` -> { ${sym.children.join(", ")} }`
-                : "";
-            lines.push(`  ${sym.kind} ${sym.name}${exp}${children}`);
-          }
+          const nestedContainer =
+            sym.parent && hasLocalParent(sym, localParents) && sym.children.length > 0;
+          if (sym.parent && !nestedContainer) continue;
+
+          const exp = sym.exported ? " [exported]" : "";
+          const children =
+            sym.children.length > 0
+              ? ` -> { ${sym.children.join(", ")} }`
+              : "";
+          lines.push(
+            `  ${sym.kind} ${formatL0SymbolName(sym, localParents, file)}${exp}${children}`
+          );
         }
 
         const unresolvedSymbols = file.symbols.filter(
@@ -135,7 +159,7 @@ export class Retrieval {
           for (const sym of unresolvedSymbols) {
             const exp = sym.exported ? " [exported]" : "";
             lines.push(
-              `  ${sym.kind} ${formatL0SymbolName(sym, localParents)}${exp}`
+              `  ${sym.kind} ${formatL0SymbolName(sym, localParents, file)}${exp}`
             );
           }
         }
@@ -170,10 +194,20 @@ export class Retrieval {
         `${sym.exported ? "export " : ""}${sym.signature}${unresolvedOwnerNote(sym, localParents)}`
       );
       if (!symbolFilter?.length && !kindFilter?.length && sym.children.length > 0) {
-        const childSyms = file.symbols.filter((s) => s.parent === sym.name);
-        for (const child of childSyms) {
-          lines.push(`  ${child.signature}`);
-        }
+        // Render members recursively so nested containers (a class inside a
+        // namespace, a struct inside a class) show their own members indented.
+        const visited = new Set<string>([sym.name]);
+        const renderChildren = (parentName: string, depth: number): void => {
+          for (const child of file.symbols) {
+            if (child.parent !== parentName) continue;
+            lines.push(`${"  ".repeat(depth)}${child.signature}`);
+            if (child.children.length > 0 && !visited.has(child.name)) {
+              visited.add(child.name);
+              renderChildren(child.name, depth + 1);
+            }
+          }
+        };
+        renderChildren(sym.name, 1);
       }
       lines.push("");
     }
@@ -193,13 +227,8 @@ export class Retrieval {
       "",
     ];
 
-    const lowerNames = symbolNames.map((n) => n.toLowerCase());
-
     for (const sym of file.symbols) {
-      if (
-        lowerNames.includes(sym.name.toLowerCase()) &&
-        matchesKinds(sym, kindFilter)
-      ) {
+      if (matchesSymbolName(sym, symbolNames) && matchesKinds(sym, kindFilter)) {
         const source = extractLines(content, sym.lineStart, sym.lineEnd);
         lines.push(`// ${sym.kind} ${sym.name} L${sym.lineStart}-${sym.lineEnd}`);
         if (sym.docComment) {
@@ -217,7 +246,7 @@ export class Retrieval {
       for (const sym of filteredSymbols(file, localParents, undefined, kindFilter)) {
         if (!sym.parent || !hasLocalParent(sym, localParents) || kindFilter?.length) {
           lines.push(
-            `  ${sym.kind} ${formatL0SymbolName(sym, localParents)} (L${sym.lineStart}-${sym.lineEnd})${unresolvedOwnerNote(sym, localParents)}`
+            `  ${sym.kind} ${formatL0SymbolName(sym, localParents, file)} (L${sym.lineStart}-${sym.lineEnd})${unresolvedOwnerNote(sym, localParents)}`
           );
         }
       }

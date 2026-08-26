@@ -6,6 +6,8 @@ import type {
   ReferenceInfo,
 } from "./types.js";
 import { estimateTokens, getExtension } from "./util.js";
+import { lastQualifiedSegment } from "./relevance.js";
+import { stripMacros, type MacroRule } from "./macros.js";
 
 // ── Language loading ───────────────────────────────────────────────
 
@@ -35,6 +37,13 @@ const languageMap: Record<string, { module: string; sub?: string }> = {
   rs: { module: "tree-sitter-rust" },
   go: { module: "tree-sitter-go" },
   java: { module: "tree-sitter-java" },
+  cpp: { module: "tree-sitter-cpp" },
+  cc: { module: "tree-sitter-cpp" },
+  cxx: { module: "tree-sitter-cpp" },
+  hpp: { module: "tree-sitter-cpp" },
+  hh: { module: "tree-sitter-cpp" },
+  hxx: { module: "tree-sitter-cpp" },
+  h: { module: "tree-sitter-cpp" },
 };
 
 const loadedLanguages = new Map<string, LanguageModule | null>();
@@ -92,6 +101,17 @@ const symbolKindMap: Record<string, SymbolKind> = {
   type_declaration: "type",
   // Java
   class_body_declaration: "method",
+  // C/C++
+  class_specifier: "class",
+  struct_specifier: "struct",
+  union_specifier: "struct",
+  enum_specifier: "enum",
+  namespace_definition: "namespace",
+  alias_declaration: "type",
+  type_definition: "type",
+  preproc_def: "macro",
+  preproc_function_def: "macro",
+  enumerator: "constant",
   // C#
   constructor_declaration: "method",
   struct_declaration: "struct",
@@ -114,6 +134,13 @@ const wrapperTypes = new Set([
   "program",
   "module",
   "source_file",
+  // C/C++ preprocessor conditionals and linkage blocks
+  "preproc_ifdef",
+  "preproc_ifndef",
+  "preproc_if",
+  "preproc_else",
+  "preproc_elif",
+  "linkage_specification",
 ]);
 
 const recursiveContainerTypes = new Set([
@@ -124,16 +151,32 @@ const recursiveContainerTypes = new Set([
   "element",
 ]);
 
+const cPreprocessorLine = /^#\s*(include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line)\b/;
+
 function isLineComment(text: string): boolean {
   if (text.startsWith("//")) {
     return true;
   }
 
   if (text.startsWith("#")) {
-    return !text.startsWith("#!") && !text.startsWith("#[");
+    // `#` starts a comment in Python/shell but a directive in C/C++.
+    return !text.startsWith("#!") && !text.startsWith("#[") && !cPreprocessorLine.test(text);
   }
 
   return false;
+}
+
+// `//------`, `/////////`, `//=====`, `/*********/`: visual separators, not docs.
+function isRulerComment(text: string): boolean {
+  return /^(\/\/|\/\*|#)[-=*\/#~_+ ]*(\*\/)?$/.test(text) && text.length > 2;
+}
+
+// Trailing Doxygen (`int x; ///< The x coordinate.`) on the symbol's own line.
+function extractTrailingDocComment(line: string | undefined): string | undefined {
+  if (!line) return undefined;
+  const match = line.match(/\/\/[!\/]<\s*(.*?)\s*$|\/\*[!*]<\s*(.*?)\s*\*\//);
+  const text = match?.[1] ?? match?.[2];
+  return text ? text.trim() : undefined;
 }
 
 function isBlockCommentEnd(text: string): boolean {
@@ -166,7 +209,14 @@ function extractLeadingDocComment(
       return undefined;
     }
 
-    return lines.slice(start, end + 1).join("\n").trimEnd();
+    const docLines = lines
+      .slice(start, end + 1)
+      .filter((line) => !isRulerComment(line.trim()));
+    if (docLines.length === 0) {
+      return undefined;
+    }
+
+    return docLines.join("\n").trimEnd();
   }
 
   if (isBlockCommentEnd(lines[end].trim())) {
@@ -226,6 +276,148 @@ function extractSignature(node: Parser.SyntaxNode, source: string): string {
   return firstLine.replace(/\s*[{:]\s*$/, "").trim();
 }
 
+// C/C++ declarators nest through pointer/reference/array/function wrappers
+// (e.g. `int *foo(int x)` is pointer_declarator -> function_declarator ->
+// identifier "foo") before reaching the actual name.
+const cDeclaratorWrapperTypes = new Set([
+  "pointer_declarator",
+  "reference_declarator",
+  "array_declarator",
+  "function_declarator",
+  "parenthesized_declarator",
+  "init_declarator",
+]);
+
+// Leaf node types that can name a C/C++ declarator.
+const cDeclaratorLeafTypes = new Set([
+  "identifier",
+  "field_identifier",
+  "type_identifier",
+  "qualified_identifier",
+  "operator_name",
+  "destructor_name",
+  "template_function",
+  "template_method",
+]);
+
+// `reference_declarator` and `parenthesized_declarator` expose their inner
+// declarator as an unnamed child rather than a `declarator` field, so fall
+// back to the first plausible child when the field is missing.
+function innerDeclarator(node: Parser.SyntaxNode): Parser.SyntaxNode | null {
+  const field = node.childForFieldName("declarator");
+  if (field) return field;
+  return (
+    node.namedChildren.find(
+      (child) => cDeclaratorWrapperTypes.has(child.type) || cDeclaratorLeafTypes.has(child.type)
+    ) ?? null
+  );
+}
+
+// `CALLBACK`, `STDMETHODCALLTYPE`, `WINAPI`: calling-convention / compat
+// macros are conventionally ALL_CAPS.
+function isMacroLikeName(text: string): boolean {
+  return /^[A-Z][A-Z0-9_]*$/.test(text) && text.length > 1;
+}
+
+// When tree-sitter hits an unexpanded macro before a name
+// (`HRESULT STDMETHODCALLTYPE Foo::bar(...)`), it recovers by treating the
+// macro as an outer scope: `STDMETHODCALLTYPE::Foo::bar`. Drop such
+// ALL_CAPS leading segments, but only from error-recovered nodes.
+function cleanDeclaratorLeafName(leaf: Parser.SyntaxNode): string {
+  if (leaf.type !== "qualified_identifier" || !leaf.hasError) return leaf.text;
+  // The recovered text reads `MACRO Foo::bar` (whitespace, no `::`).
+  const parts = leaf.text.split(/::|\s+/).filter(Boolean);
+  while (parts.length > 1 && isMacroLikeName(parts[0])) parts.shift();
+  return parts.join("::");
+}
+
+function unwrapDeclaratorName(node: Parser.SyntaxNode): string | null {
+  if (!cDeclaratorWrapperTypes.has(node.type)) return null;
+  const inner = innerDeclarator(node);
+  if (!inner) return null;
+  return cDeclaratorWrapperTypes.has(inner.type)
+    ? unwrapDeclaratorName(inner)
+    : cleanDeclaratorLeafName(inner);
+}
+
+// `enum Foo MACRO(: Int) { A, B };` parses as an enum type plus a phantom
+// `init_declarator` named MACRO whose "initializer" holds the enumerators.
+// Returns the enumerator-bearing initializer_list when that shape is seen.
+function phantomEnumInitializer(node: Parser.SyntaxNode): Parser.SyntaxNode | null {
+  if (node.type !== "declaration" || !node.hasError) return null;
+  const typeNode = node.childForFieldName("type");
+  if (!typeNode || typeNode.type !== "enum_specifier" || typeNode.childForFieldName("body")) {
+    return null;
+  }
+  const declarators = node.childrenForFieldName("declarator");
+  if (declarators.length !== 1 || declarators[0].type !== "init_declarator") return null;
+  const init = declarators[0];
+  const fn = init.childForFieldName("declarator");
+  const value = init.childForFieldName("value");
+  if (!fn || fn.type !== "function_declarator" || !value || value.type !== "initializer_list") {
+    return null;
+  }
+  const fnName = fn.childForFieldName("declarator");
+  return fnName && isMacroLikeName(fnName.text) ? value : null;
+}
+
+function isFunctionDeclarator(node: Parser.SyntaxNode): boolean {
+  if (["pointer_declarator", "reference_declarator", "array_declarator"].includes(node.type)) {
+    const inner = innerDeclarator(node);
+    return inner ? isFunctionDeclarator(inner) : false;
+  }
+  if (node.type !== "function_declarator") return false;
+
+  // A parenthesized inner declarator (e.g. `void (*fp)(int)`) means this
+  // function_declarator describes a function-pointer variable, not a
+  // named function/method.
+  const inner = innerDeclarator(node);
+  return inner ? inner.type !== "parenthesized_declarator" : false;
+}
+
+// Walks a declarator chain down to its naming leaf (qualified_identifier,
+// identifier, ...), or null when the chain ends in something else.
+function declaratorLeaf(node: Parser.SyntaxNode | null): Parser.SyntaxNode | null {
+  let current = node;
+  while (current && cDeclaratorWrapperTypes.has(current.type)) {
+    current = innerDeclarator(current);
+  }
+  return current;
+}
+
+// `Widget::Widget(...)` / `Widget::~Widget()` defined out of line are the one
+// case where an out-of-line definition is provably a member: the name
+// repeats the innermost scope segment.
+function isOutOfLineCtorOrDtor(node: Parser.SyntaxNode): boolean {
+  if (node.type !== "function_definition") return false;
+  const leaf = declaratorLeaf(node.childForFieldName("declarator"));
+  if (!leaf || leaf.type !== "qualified_identifier") return false;
+
+  let scope = leaf.childForFieldName("scope");
+  let name = leaf.childForFieldName("name");
+  while (name && name.type === "qualified_identifier") {
+    scope = name.childForFieldName("scope") ?? scope;
+    name = name.childForFieldName("name");
+  }
+  if (!scope || !name) return false;
+
+  const scopeName = lastQualifiedSegment(scope.text).replace(/<.*$/, "");
+  const memberName = name.text.replace(/^~/, "");
+  return scopeName.length > 0 && scopeName === memberName;
+}
+
+const cTypeSpecifierTypes = new Set([
+  "class_specifier",
+  "struct_specifier",
+  "union_specifier",
+  "enum_specifier",
+]);
+
+// `class Foo;` / `struct Bar;` — a forward declaration, not a definition.
+function isForwardDeclaration(node: Parser.SyntaxNode): boolean {
+  return cTypeSpecifierTypes.has(node.type) && !node.childForFieldName("body");
+}
+
 function getNodeName(node: Parser.SyntaxNode): string {
   // Try common field names for the name
   for (const field of ["name", "declarator"]) {
@@ -233,7 +425,9 @@ function getNodeName(node: Parser.SyntaxNode): string {
     if (nameNode) {
       // For variable_declarator, get the name inside it
       const inner = nameNode.childForFieldName("name");
-      return inner?.text ?? nameNode.text;
+      if (inner) return inner.text;
+
+      return unwrapDeclaratorName(nameNode) ?? nameNode.text;
     }
   }
 
@@ -316,7 +510,9 @@ function createSymbolInfo(
     kind,
     lineStart: node.startPosition.row + 1,
     lineEnd: node.endPosition.row + 1,
-    docComment: extractLeadingDocComment(source, node.startPosition.row + 1),
+    docComment:
+      extractLeadingDocComment(source, node.startPosition.row + 1) ??
+      extractTrailingDocComment(source.split(/\r?\n/)[node.startPosition.row]),
     signature,
     tokens: estimateTokens(node.text),
     signatureTokens: estimateTokens(signature),
@@ -530,6 +726,67 @@ function extractVarDeclarationSymbols(
   );
 }
 
+function classifyCppValueKind(name: string): SymbolKind {
+  return isConstantStyleName(name) ? "constant" : "variable";
+}
+
+// C/C++ `declaration` nodes cover file/namespace-scope function
+// prototypes, extern declarations, and variable declarations/definitions,
+// with one or more comma-separated declarators (e.g. `int a, b;`).
+function extractCppDeclarationSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string,
+  containerKind?: SymbolKind
+): SymbolInfo[] {
+  // Constructors/destructors have no return type, so they parse as a bare
+  // `declaration` rather than `field_declaration` even inside a class body.
+  // (union_specifier shares the "struct" kind, so this also covers unions.)
+  const isMember = containerKind === "class" || containerKind === "struct";
+
+  return node.childrenForFieldName("declarator").map((declarator) => {
+    const name = unwrapDeclaratorName(declarator) ?? declarator.text;
+    const kind: SymbolKind = isFunctionDeclarator(declarator)
+      ? isMember
+        ? "method"
+        : "function"
+      : classifyCppValueKind(name);
+    // Use the whole declaration for the span so doc comments and enclosing-
+    // symbol attribution see the statement, not just the declarator.
+    return createSymbolInfo(
+      name,
+      kind,
+      node,
+      source,
+      declarationSignature(node, declarator, source),
+      exported,
+      parentName
+    );
+  });
+}
+
+// `typedef unsigned int WidgetId, *WidgetPtr;` — one `type` symbol per declarator.
+function extractCppTypedefSymbols(
+  node: Parser.SyntaxNode,
+  source: string,
+  exported: boolean,
+  parentName?: string
+): SymbolInfo[] {
+  return node.childrenForFieldName("declarator").map((declarator) => {
+    const name = unwrapDeclaratorName(declarator) ?? declarator.text;
+    return createSymbolInfo(
+      name,
+      "type",
+      node,
+      source,
+      normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
+      exported,
+      parentName
+    );
+  });
+}
+
 function extractFieldSymbols(
   node: Parser.SyntaxNode,
   source: string,
@@ -571,10 +828,42 @@ function extractFieldSymbols(
       );
     }
 
+    // C/C++ field_declaration has no variable_declarator children; its own
+    // declarator(s) directly name the field(s) (`int x, y;`), or an inline
+    // method prototype.
+    const cppDeclarators = node.childrenForFieldName("declarator");
+    if (cppDeclarators.length > 1) {
+      return cppDeclarators.map((declarator) =>
+        createSymbolInfo(
+          unwrapDeclaratorName(declarator) ?? declarator.text,
+          isFunctionDeclarator(declarator) ? "method" : "property",
+          node,
+          source,
+          declarationSignature(node, declarator, source),
+          exported,
+          parentName
+        )
+      );
+    }
+
+    const declarator = cppDeclarators[0];
+
+    // `HRESULT STDMETHODCALLTYPE foo(int);` in a class body splits into a
+    // bogus field named after the macro plus the real method; drop the field.
+    if (
+      node.hasError &&
+      declarator &&
+      declarator.type === "field_identifier" &&
+      isMacroLikeName(declarator.text)
+    ) {
+      return [];
+    }
+
+    const fieldKind: SymbolKind = declarator && isFunctionDeclarator(declarator) ? "method" : "property";
     return [
       createSymbolInfo(
         getNodeName(node),
-        "property",
+        fieldKind,
         node,
         source,
         normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
@@ -609,7 +898,8 @@ function extractDeclarationSymbols(
   node: Parser.SyntaxNode,
   source: string,
   exported: boolean,
-  parentName?: string
+  parentName?: string,
+  containerKind?: SymbolKind
 ): SymbolInfo[] {
   switch (node.type) {
     case "lexical_declaration":
@@ -619,6 +909,10 @@ function extractDeclarationSymbols(
       return extractConstDeclarationSymbols(node, source, exported, parentName);
     case "var_declaration":
       return extractVarDeclarationSymbols(node, source, exported, parentName);
+    case "declaration":
+      return extractCppDeclarationSymbols(node, source, exported, parentName, containerKind);
+    case "type_definition":
+      return extractCppTypedefSymbols(node, source, exported, parentName);
     case "property_declaration":
       return extractPropertyDeclarationSymbols(node, source, exported, parentName);
     case "field_definition":
@@ -662,7 +956,7 @@ function getMemberContainer(
     );
   }
 
-  if (!["class", "struct", "trait", "impl", "type"].includes(kind)) {
+  if (!["class", "struct", "trait", "impl", "type", "namespace", "enum"].includes(kind)) {
     return undefined;
   }
 
@@ -801,7 +1095,8 @@ function extractSymbols(
   node: Parser.SyntaxNode,
   source: string,
   parentName?: string,
-  isExported = false
+  isExported = false,
+  containerKind?: SymbolKind
 ): SymbolInfo[] {
   const symbols: SymbolInfo[] = [];
 
@@ -829,7 +1124,86 @@ function extractSymbols(
       if (inner) target = inner;
     }
 
-    const kind = symbolKindMap[target.type];
+    // Handle template declarations (C++) — unwrap to the templated
+    // function/class/struct/union/declaration.
+    if (child.type === "template_declaration") {
+      const inner = child.children.find((c) =>
+        [
+          "function_definition",
+          "class_specifier",
+          "struct_specifier",
+          "union_specifier",
+          "declaration",
+          "alias_declaration",
+        ].includes(c.type)
+      );
+      if (inner) target = inner;
+    }
+
+    // C++ classes/structs/unions/enums at statement scope are wrapped in a
+    // bare `declaration` node (e.g. `class Foo { ... };`); unwrap to the
+    // type itself so it flows through the generic symbol/member-container
+    // path below instead of the value-declaration path.
+    // The same applies to `field_declaration` inside a class body, so nested
+    // `struct Bounds { ... };` / `class Inner { ... };` become real types.
+    if (target.type === "declaration" || target.type === "field_declaration") {
+      const typeNode = target.childForFieldName("type");
+      if (
+        target.childrenForFieldName("declarator").length === 0 &&
+        typeNode &&
+        cTypeSpecifierTypes.has(typeNode.type) &&
+        typeNode.childForFieldName("body")
+      ) {
+        target = typeNode;
+      }
+    }
+
+    // `class Foo;` forward declarations define nothing.
+    if (isForwardDeclaration(target)) {
+      continue;
+    }
+
+    // Salvage `enum Foo MACRO(...) { A, B };` — emit the enum and its
+    // enumerators instead of a phantom function named after the macro.
+    const phantomInit = phantomEnumInitializer(target);
+    if (phantomInit) {
+      const enumNode = target.childForFieldName("type")!;
+      const enumName = getNodeName(enumNode);
+      const signature = normalizeWhitespace(
+        source.slice(target.startIndex, phantomInit.startIndex).replace(/\s*=?\s*$/, "")
+      );
+      symbols.push(createSymbolInfo(enumName, "enum", target, source, signature, exported, parentName));
+      if (enumName !== "<anonymous>") {
+        for (const entry of phantomInit.namedChildren) {
+          const nameNode = entry.type === "assignment_expression" ? entry.childForFieldName("left") : entry;
+          if (!nameNode || nameNode.type !== "identifier") continue;
+          symbols.push(
+            createSymbolInfo(
+              nameNode.text,
+              "constant",
+              entry,
+              source,
+              normalizeWhitespace(entry.text),
+              exported,
+              enumName
+            )
+          );
+        }
+      }
+      continue;
+    }
+
+    let kind = symbolKindMap[target.type];
+
+    // C++ member functions defined inline in a class body (including
+    // templates) are methods, as are out-of-line ctors/dtors.
+    if (
+      target.type === "function_definition" &&
+      ((containerKind === "class" || containerKind === "struct") ||
+        isOutOfLineCtorOrDtor(target))
+    ) {
+      kind = "method";
+    }
 
     if (target.type === "rule_set") {
       const name = extractCssSelector(target);
@@ -886,7 +1260,8 @@ function extractSymbols(
       target,
       source,
       exported,
-      parentName
+      parentName,
+      containerKind
     );
     if (declarationSymbols.length > 0) {
       symbols.push(...declarationSymbols);
@@ -895,14 +1270,17 @@ function extractSymbols(
 
     if (kind) {
       const name = getNodeName(target);
-      const sig = extractSignature(target, source);
+      const sig =
+        target.type === "enumerator"
+          ? normalizeWhitespace(target.text)
+          : extractSignature(target, source);
       symbols.push(
         createSymbolInfo(name, kind, target, source, sig, exported, parentName)
       );
 
       const bodyNode = getMemberContainer(target, kind);
       if (bodyNode && name !== "<anonymous>") {
-        symbols.push(...extractSymbols(bodyNode, source, name, exported));
+        symbols.push(...extractSymbols(bodyNode, source, name, exported, kind));
       }
 
       continue;
@@ -910,12 +1288,12 @@ function extractSymbols(
 
     // Recurse into wrapper types we haven't handled
     if (wrapperTypes.has(target.type)) {
-      symbols.push(...extractSymbols(target, source, parentName, exported));
+      symbols.push(...extractSymbols(target, source, parentName, exported, containerKind));
       continue;
     }
 
     if (recursiveContainerTypes.has(target.type)) {
-      symbols.push(...extractSymbols(target, source, parentName, exported));
+      symbols.push(...extractSymbols(target, source, parentName, exported, containerKind));
     }
   }
 
@@ -923,19 +1301,22 @@ function extractSymbols(
 }
 
 function attachChildSymbols(symbols: SymbolInfo[]): SymbolInfo[] {
-  const topLevelSymbols = new Map<string, SymbolInfo>();
+  // Any symbol can own members (a class nested in a namespace, a struct
+  // nested in a class), so index every symbol by name — first one wins, which
+  // keeps a class ahead of its same-named constructor.
+  const ownersByName = new Map<string, SymbolInfo>();
 
   for (const symbol of symbols) {
-    if (!symbol.parent && !topLevelSymbols.has(symbol.name)) {
-      topLevelSymbols.set(symbol.name, symbol);
+    if (!ownersByName.has(symbol.name)) {
+      ownersByName.set(symbol.name, symbol);
     }
   }
 
   for (const symbol of symbols) {
     if (!symbol.parent) continue;
 
-    const parent = topLevelSymbols.get(symbol.parent);
-    if (!parent) {
+    const parent = ownersByName.get(symbol.parent);
+    if (!parent || parent === symbol) {
       continue;
     }
 
@@ -951,9 +1332,8 @@ function stripStringQuotes(text: string): string {
   return text.replace(/^['"`]/, "").replace(/['"`]$/, "");
 }
 
-function lastQualifiedSegment(text: string): string {
-  const parts = text.split(/[.\\]/).filter(Boolean);
-  return parts.at(-1) ?? text;
+function stripIncludeDelimiters(text: string): string {
+  return text.replace(/^["<]/, "").replace(/[">]$/, "");
 }
 
 function findDescendants(
@@ -1049,7 +1429,58 @@ const referenceSkipParentTypes = new Set([
   "shorthand_property_identifier_pattern",
   "shorthand_property_identifier",
   "property_identifier",
+  // C/C++
+  "declaration",
+  "function_declarator",
+  "pointer_declarator",
+  "reference_declarator",
+  "array_declarator",
+  "init_declarator",
+  "parameter_declaration",
+  "optional_parameter_declaration",
+  "class_specifier",
+  "struct_specifier",
+  "union_specifier",
+  "enum_specifier",
+  "namespace_definition",
+  "alias_declaration",
+  "type_definition",
+  "enumerator",
+  "preproc_def",
+  "preproc_function_def",
+  "type_parameter_declaration",
+  "template_parameter_list",
+  "destructor_name",
+  "operator_name",
 ]);
+
+// `void Widget::draw()` — the identifiers inside the definition's own
+// qualified name are not usages. Walk up through the qualified/template
+// wrappers and check whether the chain is the declarator of a definition.
+function isPartOfDefinitionName(node: Parser.SyntaxNode): boolean {
+  let chainTop: Parser.SyntaxNode = node;
+  let current: Parser.SyntaxNode | null = node.parent;
+  while (
+    current &&
+    ["qualified_identifier", "template_function", "template_method", "destructor_name"].includes(
+      current.type
+    )
+  ) {
+    chainTop = current;
+    current = current.parent;
+  }
+  if (!current || chainTop === node) return false;
+
+  // Only the *declarator* side counts; `ui::Widget w;` names a type in the
+  // `type` field and is a real usage.
+  if (cDeclaratorWrapperTypes.has(current.type)) {
+    return innerDeclarator(current) === chainTop;
+  }
+  if (["function_definition", "declaration", "field_declaration"].includes(current.type)) {
+    return current.childrenForFieldName("declarator").includes(chainTop);
+  }
+  return false;
+}
 
 function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
   if (!referenceIdentifierTypes.has(node.type)) {
@@ -1069,9 +1500,20 @@ function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
     return true;
   }
 
+  if (isPartOfDefinitionName(node)) {
+    return true;
+  }
+
   if (
     parent.type === "member_expression" &&
     parent.childForFieldName("property") === node
+  ) {
+    return true;
+  }
+
+  if (
+    parent.type === "field_expression" &&
+    parent.childForFieldName("field") === node
   ) {
     return true;
   }
@@ -1164,6 +1606,15 @@ function extractImports(node: Parser.SyntaxNode): ImportInfo[] {
           source: clause.text,
           names: [lastQualifiedSegment(clause.text)],
           line: clause.startPosition.row + 1,
+        });
+      }
+    } else if (current.type === "preproc_include") {
+      const pathNode = current.childForFieldName("path");
+      if (pathNode) {
+        imports.push({
+          source: stripIncludeDelimiters(pathNode.text),
+          names: ["*"],
+          line: current.startPosition.row + 1,
         });
       }
     }
@@ -1265,11 +1716,23 @@ function extractReferences(
 
 // ── Public API ─────────────────────────────────────────────────────
 
+export interface ParseOptions {
+  // C/C++ macros to blank out before parsing (see src/macros.ts).
+  macroRules?: MacroRule[];
+}
+
+const cFamilyExtensions = new Set(["c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"]);
+
 export async function parseFile(
-  content: string,
-  filePath: string
+  rawContent: string,
+  filePath: string,
+  options: ParseOptions = {}
 ): Promise<{ symbols: SymbolInfo[]; imports: ImportInfo[]; references: ReferenceInfo[] } | null> {
   const ext = getExtension(filePath);
+  const content =
+    options.macroRules?.length && cFamilyExtensions.has(ext)
+      ? stripMacros(rawContent, options.macroRules)
+      : rawContent;
   const language = await getLanguage(ext);
   if (!language) {
     if (rawTextExtensions.has(ext)) {
