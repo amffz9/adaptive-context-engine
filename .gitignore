@@ -10,3 +10,4 @@ grammars/*.wasm
 .ace-index.db-shm
 node-compile-cache/
 tsx-501/
+.claude/settings.local.json

@@ -12,25 +12,26 @@
     "ace": "dist/cli.js"
   },
   "scripts": {
-    "build": "./scripts/ace-npm.sh build",
+    "build": "node scripts/ace-npm.mjs build",
     "build:raw": "tsc",
     "prepack": "npm run build:raw",
     "pack:local": "npm pack --cache ./.npm-pack-cache",
-    "start": "./scripts/ace-npm.sh start",
+    "start": "node scripts/ace-npm.mjs start",
     "start:raw": "node dist/cli.js",
-    "dev": "./scripts/ace-npm.sh dev",
+    "dev": "node scripts/ace-npm.mjs dev",
     "dev:raw": "tsx src/cli.ts",
-    "test": "./scripts/ace-npm.sh test",
-    "test:raw": "node --test tests/*.test.mjs",
-    "link": "./scripts/ace-npm.sh link",
-    "setup": "./scripts/ace-npm.sh all"
+    "test": "node scripts/ace-npm.mjs test",
+    "test:raw": "node scripts/run-tests.mjs",
+    "link": "node scripts/ace-npm.mjs link",
+    "setup": "node scripts/ace-npm.mjs all"
   },
   "dependencies": {
     "better-sqlite3": "^12.8.0",
     "glob": "^13.0.6",
-    "tree-sitter": "0.25.0",
+    "tree-sitter": "0.25.1",
     "tree-sitter-bash": "^0.25.1",
     "tree-sitter-c-sharp": "0.23.1",
+    "tree-sitter-cpp": "0.23.4",
     "tree-sitter-css": "0.25.0",
     "tree-sitter-go": "0.25.0",
     "tree-sitter-html": "0.23.2",
@@ -49,5 +50,28 @@
     "@types/node": "^22.0.0",
     "tsx": "^4.21.0",
     "typescript": "^5.7.0"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.8.0": true,
+    "esbuild@0.27.4": true,
+    "tree-sitter@0.25.1": true,
+    "tree-sitter-bash@0.25.1": true,
+    "tree-sitter-c-sharp@0.23.1": true,
+    "tree-sitter-css@0.25.0": true,
+    "tree-sitter-css@0.20.0": true,
+    "tree-sitter-go@0.25.0": true,
+    "tree-sitter-html@0.23.2": true,
+    "tree-sitter-java@0.23.5": true,
+    "tree-sitter-javascript@0.25.0": true,
+    "tree-sitter-javascript@0.23.1": true,
+    "tree-sitter-jsdoc@0.25.0": true,
+    "tree-sitter-json@0.24.8": true,
+    "tree-sitter-php@0.24.2": true,
+    "tree-sitter-python@0.25.0": true,
+    "tree-sitter-rust@0.24.0": true,
+    "tree-sitter-scss@1.0.0": true,
+    "tree-sitter-typescript@0.23.2": true,
+    "tree-sitter-c@0.23.6": true,
+    "tree-sitter-cpp@0.23.4": true
   }
 }
