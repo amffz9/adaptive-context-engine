@@ -192,11 +192,21 @@ Model files are downloaded from the Hugging Face Hub on the first
 (override with `ACE_MODEL_CACHE`). `ace query` never downloads: if the model
 is not cached it falls back to lexical search with a stderr hint.
 
-Approximate cost: arctic-xs embeds ~150k symbols in 5–10 minutes on a laptop
-CPU; queries embed one short string, which takes a few milliseconds.
-`ace embed` prints `Embedding N/M…` progress on stderr (every ~2 s; hidden by
-`--quiet`) and exits with code 5 (`embed_unavailable`) if the model cannot be
-downloaded or loaded.
+Approximate measured costs for arctic-xs on a laptop CPU (hardware and storage
+speed will vary):
+
+| Workload | Observed cost |
+| --- | --- |
+| Cold embed, ~143k symbols | ~4m50s (~494 symbols/s) |
+| Incremental embed, no changes | <1s |
+| Added index storage | ~2.1 KiB/symbol (~296 MiB for 143k) |
+| Warm hybrid query, 143k symbols | ~0.8s end to end |
+
+The model inference for one query is only a few milliseconds; repository cache
+validation and candidate loading account for most CLI latency. `ace embed`
+prints `Embedding N/M…` progress on stderr (every ~2 s; hidden by `--quiet`)
+and exits with code 5 (`embed_unavailable`) if the model cannot be downloaded
+or loaded.
 
 Offline / air-gapped installs: `onnxruntime-node` bundles the CPU execution
 provider, so you can skip its post-install download with

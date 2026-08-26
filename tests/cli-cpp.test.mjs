@@ -105,3 +105,36 @@ test("ace strips macros from .ace.json and auto-seeded #defines, and reindexes w
   const bad = await runAce(root, ["inspect", "player.h", "--quiet"], {});
   assert.equal(bad.code, 0);
 });
+
+test("changing an auto-seeded macro invalidates dependent cached files", async (t) => {
+  const root = await cppRoot(t);
+  const { writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+
+  const macroPath = join(root, "compat.h");
+  await writeFile(macroPath, "#define Cpp11(x) x\n", "utf-8");
+  await writeFile(
+    join(root, "consumer.h"),
+    "enum class Other Cpp11(: int) { A, B };\n",
+    "utf-8"
+  );
+
+  const before = await runAce(root, ["search", "Other", "--exact", "--kinds", "enum", "--quiet"]);
+  assert.equal(before.code, 0, before.stderr);
+  assert.match(before.stdout, /enum Other/);
+
+  // This body is no longer an empty/identity compatibility macro. The macro
+  // snapshot must change and force consumer.h to be reparsed without stripping.
+  await writeFile(macroPath, "#define Cpp11(x) int x\n", "utf-8");
+  const after = await runAce(root, [
+    "search",
+    "Other",
+    "--exact",
+    "--kinds",
+    "enum",
+    "--json",
+    "--quiet",
+  ]);
+  assert.equal(after.code, 4, after.stderr);
+  assert.equal(JSON.parse(after.stdout).error.code, "no_match");
+});

@@ -431,6 +431,17 @@ interface RefRow {
 const DEFAULT_EMBED_BATCH_SIZE = 32;
 /** Stay well under SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999 on old builds). */
 const SQL_IN_CHUNK = 500;
+/** Bound filesystem concurrency so large repositories avoid serial I/O without flooding the OS. */
+const FILE_IO_BATCH_SIZE = 64;
+
+interface FileStatSnapshot {
+  mtimeMs: number;
+  size: number;
+}
+
+interface MacroSourceSnapshot extends FileStatSnapshot {
+  rules: MacroRule[];
+}
 
 export interface EmbeddingStatus {
   model: string | null;
@@ -674,10 +685,12 @@ export class IndexStore {
 
   // ── File reconstruction ─────────────────────────────────────────
 
-  private reconstructFile(row: FileRow): FileIndex {
+  private reconstructFile(row: FileRow, includeReferences = true): FileIndex {
     const symbols = (this.stmts.getSymbolsByFileId.all(row.id) as SymbolRow[]).map(symbolRowToInfo);
     const imports = (this.stmts.getImportsByFileId.all(row.id) as ImportRow[]).map(importRowToInfo);
-    const references = (this.stmts.getRefsByFileId.all(row.id) as RefRow[]).map(refRowToInfo);
+    const references = includeReferences
+      ? (this.stmts.getRefsByFileId.all(row.id) as RefRow[]).map(refRowToInfo)
+      : [];
 
     return {
       filePath: row.filePath,
@@ -713,22 +726,90 @@ export class IndexStore {
   // project itself defines as empty/identity. Computed once per store; a
   // changed rule set invalidates every cached file because it changes how
   // sources parse.
-  private async ensureMacroRules(): Promise<MacroRule[]> {
+  private async ensureMacroRules(
+    knownPaths?: string[],
+    knownStats?: Map<string, FileStatSnapshot | null>
+  ): Promise<MacroRule[]> {
     if (this.macroRules) return this.macroRules;
 
     const configured = loadMacroConfig(this.projectRoot);
     const seeded: MacroRule[] = [];
-    const headerPaths = await glob(
-      IndexStore.cFamilyExtensions.map((e) => `**/*.${e}`),
-      { cwd: this.projectRoot, ignore: IndexStore.globIgnore, absolute: true }
-    );
-    for (const filePath of headerPaths) {
+    const headerExtensions = new Set(IndexStore.cFamilyExtensions);
+    const headerPaths = (
+      knownPaths?.filter((filePath) => headerExtensions.has(getExtension(filePath))) ??
+      await glob(
+        IndexStore.cFamilyExtensions.map((e) => `**/*.${e}`),
+        { cwd: this.projectRoot, ignore: IndexStore.globIgnore, absolute: true }
+      )
+    ).map((filePath) => resolve(filePath)).sort((a, b) => a.localeCompare(b));
+
+    const storedSnapshotText = this.db
+      .prepare("SELECT value FROM meta WHERE key = 'macroSourceSnapshot'")
+      .pluck(true)
+      .get() as string | undefined;
+    let storedSnapshot: Record<string, MacroSourceSnapshot> = {};
+    if (storedSnapshotText) {
       try {
-        const content = await readFile(filePath, "utf-8");
-        if (content.includes("#define")) seeded.push(...seedMacroRules(content));
+        const parsed = JSON.parse(storedSnapshotText) as Record<string, MacroSourceSnapshot>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) storedSnapshot = parsed;
       } catch {
-        // unreadable file: skip
+        // Invalid cache metadata is recoverable: rescan headers below.
       }
+    }
+
+    const nextSnapshot: Record<string, MacroSourceSnapshot> = {};
+    for (let start = 0; start < headerPaths.length; start += FILE_IO_BATCH_SIZE) {
+      const batch = headerPaths.slice(start, start + FILE_IO_BATCH_SIZE);
+      const sources = await Promise.all(
+        batch.map(async (filePath) => {
+          let fileStat = knownStats?.get(filePath);
+          if (fileStat === undefined) {
+            try {
+              const current = await stat(filePath);
+              fileStat = { mtimeMs: current.mtimeMs, size: current.size };
+            } catch {
+              fileStat = null;
+            }
+          }
+          if (!fileStat) return null;
+
+          const cached = storedSnapshot[filePath];
+          if (
+            cached &&
+            typeof cached.mtimeMs === "number" &&
+            typeof cached.size === "number" &&
+            Array.isArray(cached.rules) &&
+            cached.mtimeMs === fileStat.mtimeMs &&
+            cached.size === fileStat.size
+          ) {
+            return { filePath, ...cached };
+          }
+
+          try {
+            const content = await readFile(filePath, "utf-8");
+            const rules = content.includes("#define") ? seedMacroRules(content) : [];
+            return { filePath, ...fileStat, rules };
+          } catch {
+            return null;
+          }
+        })
+      );
+      for (const source of sources) {
+        if (!source) continue;
+        nextSnapshot[source.filePath] = {
+          mtimeMs: source.mtimeMs,
+          size: source.size,
+          rules: source.rules,
+        };
+        seeded.push(...source.rules);
+      }
+    }
+
+    const nextSnapshotText = JSON.stringify(nextSnapshot);
+    if (nextSnapshotText !== storedSnapshotText) {
+      this.db.prepare(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('macroSourceSnapshot', ?)"
+      ).run(nextSnapshotText);
     }
 
     this.macroRules = mergeMacroRules(configured, seeded);
@@ -761,6 +842,26 @@ export class IndexStore {
       absolute: true,
     });
 
+    // One bounded-concurrency stat pass feeds both macro discovery and normal
+    // cache validation. This avoids two full filesystem walks per CLI call.
+    const fileStats = new Map<string, FileStatSnapshot | null>();
+    for (let start = 0; start < paths.length; start += FILE_IO_BATCH_SIZE) {
+      const batch = paths.slice(start, start + FILE_IO_BATCH_SIZE);
+      const stats = await Promise.all(
+        batch.map(async (filePath): Promise<FileStatSnapshot | null> => {
+          try {
+            const current = await stat(filePath);
+            return { mtimeMs: current.mtimeMs, size: current.size };
+          } catch {
+            return null;
+          }
+        })
+      );
+      for (let i = 0; i < batch.length; i++) {
+        fileStats.set(resolve(batch[i]), stats[i]);
+      }
+    }
+
     const currentPaths = new Set(paths.map((filePath) => resolve(filePath)));
 
     // Remove files no longer on disk
@@ -776,12 +877,17 @@ export class IndexStore {
     });
     removeTransaction();
 
+    // Resolve macro rules once before file checks. indexFile also
+    // calls this method, but it is then an immediate in-memory return.
+    await this.ensureMacroRules(paths, fileStats);
+
     let indexed = 0;
     let skipped = 0;
-
+    // File stats above are parallel; parsing stays sequential because several
+    // tree-sitter native grammars are not reliable under concurrent parsing.
     for (const filePath of paths) {
       try {
-        const updated = await this.indexFile(filePath);
+        const updated = await this.indexFile(filePath, fileStats.get(resolve(filePath)) ?? null);
         if (updated) indexed++;
         else skipped++;
       } catch {
@@ -799,17 +905,23 @@ export class IndexStore {
     return this.indexProject();
   }
 
-  async indexFile(filePath: string): Promise<boolean> {
+  async indexFile(filePath: string, knownStat?: FileStatSnapshot | null): Promise<boolean> {
     const absPath = resolve(filePath);
 
     // Must run before the cache lookup: a changed rule set clears the cache.
     const macroRules = await this.ensureMacroRules();
 
     const existing = this.stmts.getFileByPath.get(absPath) as FileRow | undefined;
-    let fileStat;
-    try {
-      fileStat = await stat(absPath);
-    } catch {
+    let fileStat = knownStat;
+    if (fileStat === undefined) {
+      try {
+        const current = await stat(absPath);
+        fileStat = { mtimeMs: current.mtimeMs, size: current.size };
+      } catch {
+        fileStat = null;
+      }
+    }
+    if (!fileStat) {
       if (existing) {
         this.stmts.deleteFileById.run(existing.id);
       }
@@ -1135,7 +1247,9 @@ export class IndexStore {
       const row = this.stmts.getFileById.get(id) as FileRow | undefined;
       if (!row) continue;
       results.push({
-        file: this.reconstructFile(row),
+        // Query ranking uses symbols and imports, never the often much larger
+        // reference list. Avoiding that read matters on large C++ projects.
+        file: this.reconstructFile(row, false),
         seedScore: seed.score,
         reasons: Array.from(seed.reasons),
         matchedTokens: Array.from(seed.matchedTokens),

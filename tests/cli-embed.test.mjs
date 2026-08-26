@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
+import { DEFAULT_EMBED_MODEL, createFakeEmbedder } from "../dist/embeddings.js";
+import { IndexStore } from "../dist/index-store.js";
 import { copyCppFixture, tempFixturePrefix } from "./helpers.mjs";
 import { runAce } from "./cli-helpers.mjs";
 
@@ -100,4 +103,28 @@ test("ace query without embeddings stays lexical and hints at ace embed", async 
   const payload = JSON.parse(denseOnly.stdout);
   assert.equal(payload.ok, false);
   assert.equal(payload.error.code, "embed_unavailable");
+});
+
+test("ace query falls back to lexical when vectors exist but the model cache is missing", async (t) => {
+  const root = await cppRoot(t);
+  const store = new IndexStore(root);
+  await store.init();
+  const fake = createFakeEmbedder(16);
+  await store.embedProject({ ...fake, model: DEFAULT_EMBED_MODEL });
+  store.close();
+
+  const env = { ACE_MODEL_CACHE: join(root, "missing-model-cache") };
+  const noisy = await runAce(root, ["query", "draw", "--json"], env);
+  assert.equal(noisy.code, 0, noisy.stderr);
+  assert.match(noisy.stderr, /embedding model unavailable, using lexical search/);
+  assert.equal(JSON.parse(noisy.stdout).data.mode, "lexical");
+
+  const silent = await runAce(root, ["query", "draw", "--json", "--quiet"], env);
+  assert.equal(silent.code, 0, silent.stderr);
+  assert.equal(silent.stderr, "");
+  assert.equal(JSON.parse(silent.stdout).data.mode, "lexical");
+
+  const denseOnly = await runAce(root, ["query", "draw", "--embed-only", "--json", "--quiet"], env);
+  assert.equal(denseOnly.code, 5);
+  assert.equal(JSON.parse(denseOnly.stdout).error.code, "embed_unavailable");
 });
