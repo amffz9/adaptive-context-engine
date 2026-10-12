@@ -52,6 +52,9 @@ Run the test suite with:
 npm test
 ```
 
+The [language coverage matrix](docs/language-test-coverage.md) describes the
+conformance tests, supported features, and pending parser capabilities.
+
 ## Usage
 
 ```bash
@@ -103,7 +106,7 @@ ace query "refresh token flow" --explain
 # Search only constants or properties
 ace search token --kinds constant,property
 
-# Trace definitions, exports, imports, and usages
+# Find name-based candidate definitions, exports, imports, and usages
 ace refs OAuthClient
 
 # Get a machine-readable envelope
@@ -240,7 +243,9 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - Run `ace embed` once per repo (it is incremental afterwards) so `ace query` can use embeddings.
 - `ace query` is hybrid (lexical + embedding) once embeddings exist — use it for concept questions; use `ace search` for known identifiers. Add `--no-embed` for lexical-only results.
 - Use `ace search <name>` when you already know the identifier.
-- Use `ace refs <name>` to expand to definitions, imports, exports, and usages.
+- Use `ace refs <name>` to find candidate definitions, imports, exports, and usages by name.
+  Results are syntactic name matches, not resolved binding identities. `--exact` is
+  case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
   or `ace inspect <file> --level L2 --symbol name1 --symbol name2`

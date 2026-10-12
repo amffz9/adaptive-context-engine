@@ -1,6 +1,7 @@
 import type { QueryCandidate, QueryMatch, QueryMode } from "./contracts.js";
 import type { DenseCandidate } from "./index-store.js";
 import type { SymbolInfo, SymbolKind } from "./types.js";
+import type { QueryTerms } from "./relevance.js";
 import {
   buildQueryTerms,
   lastPathSegment,
@@ -46,6 +47,37 @@ export interface QueryOptions {
   dense?: DenseCandidate[];
 }
 
+interface PreparedQuery {
+  terms: QueryTerms;
+  normalizedPathQuery: string;
+  minimumSemanticHits: number;
+}
+
+interface PreparedCandidate {
+  candidate: QueryCandidate;
+  normalizedPath: string;
+  basename: string;
+  pathBias: number;
+}
+
+function prepareQuery(options: QueryOptions): PreparedQuery {
+  const terms = buildQueryTerms(options.query);
+  return {
+    terms,
+    normalizedPathQuery: normalizePath(options.query.trim()),
+    minimumSemanticHits: requiredSemanticHits(terms.semanticTokens.length),
+  };
+}
+
+function prepareCandidate(candidate: QueryCandidate, options: QueryOptions): PreparedCandidate {
+  return {
+    candidate,
+    normalizedPath: normalizePath(candidate.file.relativePath),
+    basename: lastPathSegment(candidate.file.relativePath),
+    pathBias: pathPrefixSimilarity(options.from, candidate.file.relativePath),
+  };
+}
+
 function rrf(rank: number | undefined, weight: number): number {
   return rank ? (RRF_SCALE * weight) / (RRF_K + rank) : 0;
 }
@@ -89,12 +121,13 @@ function buildDenseSymbolMatch(
   candidate: QueryCandidate,
   symbol: SymbolInfo,
   hit: DenseCandidate,
-  options: QueryOptions
+  options: QueryOptions,
+  preparedQuery: PreparedQuery
 ): QueryMatch | null {
   if (options.kindFilter?.length && !options.kindFilter.includes(symbol.kind)) {
     return null;
   }
-  const terms = buildQueryTerms(options.query);
+  const terms = preparedQuery.terms;
   if (options.exact) {
     const queryText = terms.normalizedRawQuery;
     const name = normalizeText(symbol.name);
@@ -137,15 +170,17 @@ function orderedTokens(tokens: string[], values: Set<string>): string[] {
 }
 
 function scoreSymbol(
-  candidate: QueryCandidate,
+  preparedCandidate: PreparedCandidate,
   symbol: SymbolInfo,
-  options: QueryOptions
+  options: QueryOptions,
+  preparedQuery: PreparedQuery
 ): QueryMatch | null {
   if (options.kindFilter?.length && !options.kindFilter.includes(symbol.kind)) {
     return null;
   }
 
-  const terms = buildQueryTerms(options.query);
+  const candidate = preparedCandidate.candidate;
+  const terms = preparedQuery.terms;
   const matchedOn = new Set<string>();
   const matchedTokens = new Set<string>();
   const reasons = new Set<string>();
@@ -153,7 +188,7 @@ function scoreSymbol(
   const qualified = normalizeText(lastQualifiedSegment(symbol.name));
   const signature = normalizeText(symbol.signature);
   const doc = normalizeText(symbol.docComment ?? "");
-  const path = normalizePath(candidate.file.relativePath);
+  const path = preparedCandidate.normalizedPath;
   const queryText = terms.normalizedRawQuery;
 
   const exactName = name === queryText;
@@ -185,8 +220,7 @@ function scoreSymbol(
     return null;
   }
 
-  const minimumHits = requiredSemanticHits(terms.semanticTokens.length);
-  if (!options.exact && matchedTokens.size < minimumHits) {
+  if (!options.exact && matchedTokens.size < preparedQuery.minimumSemanticHits) {
     return null;
   }
 
@@ -227,7 +261,7 @@ function scoreSymbol(
     reasons.add("exported");
   }
 
-  const pathBias = pathPrefixSimilarity(options.from, candidate.file.relativePath);
+  const pathBias = preparedCandidate.pathBias;
   if (pathBias > 0) {
     score += pathBias * 12;
     reasons.add("path-bias");
@@ -260,14 +294,19 @@ function scoreSymbol(
   return match;
 }
 
-function scoreFile(candidate: QueryCandidate, options: QueryOptions): QueryMatch | null {
-  const terms = buildQueryTerms(options.query);
+function scoreFile(
+  preparedCandidate: PreparedCandidate,
+  options: QueryOptions,
+  preparedQuery: PreparedQuery
+): QueryMatch | null {
+  const candidate = preparedCandidate.candidate;
+  const terms = preparedQuery.terms;
   const matchedOn = new Set<string>();
   const matchedTokens = new Set<string>();
   const reasons = new Set<string>(candidate.reasons);
-  const path = normalizePath(candidate.file.relativePath);
-  const basename = lastPathSegment(candidate.file.relativePath);
-  const normalizedQuery = normalizePath(options.query.trim());
+  const path = preparedCandidate.normalizedPath;
+  const basename = preparedCandidate.basename;
+  const normalizedQuery = preparedQuery.normalizedPathQuery;
   const importHaystack = normalizeText(
     candidate.file.imports.map((entry) => `${entry.source} ${entry.names.join(" ")}`).join(" ")
   );
@@ -297,8 +336,7 @@ function scoreFile(candidate: QueryCandidate, options: QueryOptions): QueryMatch
     return null;
   }
 
-  const minimumHits = requiredSemanticHits(terms.semanticTokens.length);
-  if (!options.exact && matchedTokens.size < minimumHits) {
+  if (!options.exact && matchedTokens.size < preparedQuery.minimumSemanticHits) {
     return null;
   }
 
@@ -327,7 +365,7 @@ function scoreFile(candidate: QueryCandidate, options: QueryOptions): QueryMatch
     reasons.add("import-token");
   }
 
-  const pathBias = pathPrefixSimilarity(options.from, candidate.file.relativePath);
+  const pathBias = preparedCandidate.pathBias;
   if (pathBias > 0) {
     score += pathBias * 10;
     reasons.add("path-bias");
@@ -444,9 +482,10 @@ function sortByKeyDesc(key: (m: QueryMatch) => number) {
  * - dense:   dense hits only; `score` is cosine similarity * DENSE_SCALE.
  */
 function collectSymbolMatches(
-  candidates: QueryCandidate[],
+  preparedCandidates: PreparedCandidate[],
   options: QueryOptions,
-  mode: QueryMode
+  mode: QueryMode,
+  preparedQuery: PreparedQuery
 ): QueryMatch[] {
   const denseById = new Map<number, DenseCandidate>();
   if (mode !== "lexical") {
@@ -458,10 +497,13 @@ function collectSymbolMatches(
   const lexical: QueryMatch[] = [];
   const denseOnly: QueryMatch[] = [];
 
-  for (const candidate of candidates) {
+  for (const preparedCandidate of preparedCandidates) {
+    const candidate = preparedCandidate.candidate;
     for (const symbol of candidate.file.symbols) {
       const hit = symbol.id !== undefined ? denseById.get(symbol.id) : undefined;
-      const match = mode === "dense" ? null : scoreSymbol(candidate, symbol, options);
+      const match = mode === "dense"
+        ? null
+        : scoreSymbol(preparedCandidate, symbol, options, preparedQuery);
       if (match) {
         if (hit) {
           match.denseRank = hit.rank;
@@ -471,7 +513,7 @@ function collectSymbolMatches(
         }
         lexical.push(match);
       } else if (hit) {
-        const denseMatch = buildDenseSymbolMatch(candidate, symbol, hit, options);
+        const denseMatch = buildDenseSymbolMatch(candidate, symbol, hit, options, preparedQuery);
         if (denseMatch) denseOnly.push(denseMatch);
       }
     }
@@ -503,7 +545,9 @@ function collectSymbolMatches(
 
 export function runQuery(candidates: QueryCandidate[], options: QueryOptions): QueryMatch[] {
   const mode: QueryMode = options.mode ?? "lexical";
-  const symbolMatches = collectSymbolMatches(candidates, options, mode);
+  const preparedQuery = prepareQuery(options);
+  const preparedCandidates = candidates.map((candidate) => prepareCandidate(candidate, options));
+  const symbolMatches = collectSymbolMatches(preparedCandidates, options, mode, preparedQuery);
   const fileMatches: QueryMatch[] = [];
 
   const bestSymbolByFile = new Map<string, QueryMatch>();
@@ -516,8 +560,11 @@ export function runQuery(candidates: QueryCandidate[], options: QueryOptions): Q
 
   if (!options.symbolsOnly) {
     const scoredFiles: QueryMatch[] = [];
-    for (const candidate of candidates) {
-      const fileMatch = mode === "dense" ? null : scoreFile(candidate, options);
+    for (const preparedCandidate of preparedCandidates) {
+      const candidate = preparedCandidate.candidate;
+      const fileMatch = mode === "dense"
+        ? null
+        : scoreFile(preparedCandidate, options, preparedQuery);
       if (fileMatch) {
         scoredFiles.push(fileMatch);
       } else {

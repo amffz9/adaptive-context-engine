@@ -218,9 +218,10 @@ export class Retrieval {
   async formatL2(
     file: FileIndex,
     symbolNames: string[],
-    kindFilter?: SymbolKind[]
+    kindFilter?: SymbolKind[],
+    validatedSource?: string
   ): Promise<string> {
-    const content = await readFile(file.filePath, "utf-8");
+    const content = validatedSource ?? (await readFile(file.filePath, "utf-8"));
     const localParents = topLevelSymbolNames(file);
     const lines: string[] = [
       `${file.relativePath}  (targeted read: ${symbolNames.join(", ")})`,
@@ -255,8 +256,8 @@ export class Retrieval {
     return lines.join("\n").trimEnd();
   }
 
-  async formatL3(file: FileIndex): Promise<string> {
-    const content = await readFile(file.filePath, "utf-8");
+  async formatL3(file: FileIndex, validatedSource?: string): Promise<string> {
+    const content = validatedSource ?? (await readFile(file.filePath, "utf-8"));
     const header = `${file.relativePath}  (~${file.totalTokens} tokens)`;
     return `${header}\n\n${content}`;
   }
@@ -268,7 +269,7 @@ export class Retrieval {
     kindFilter?: SymbolKind[]
   ): Promise<{ data: InspectData; estimatedTokens: number }> {
     const absPath = resolve(filePath);
-    await this.index.indexFile(absPath);
+    const { source: validatedSource } = await this.index.validateFile(absPath);
     const file = this.index.getFile(absPath);
 
     if (!file) {
@@ -290,11 +291,11 @@ export class Retrieval {
         if (!symbolFilter?.length) {
           result = formatL2Usage(file);
         } else {
-          result = await this.formatL2(file, symbolFilter, kindFilter);
+          result = await this.formatL2(file, symbolFilter, kindFilter, validatedSource);
         }
         break;
       case "L3":
-        result = await this.formatL3(file);
+        result = await this.formatL3(file, validatedSource);
         break;
       default:
         throw new Error(`Invalid retrieval level: ${effectiveLevel}`);

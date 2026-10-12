@@ -108,7 +108,232 @@ test("prototype is never recorded as a reference", async () => {
   assert.ok(has(list, "usage", "Widget"));
 });
 
-test("bare PHP names do not produce references", async () => {
-  const list = await refs("<?php foo();\n", "x.php");
-  assert.ok(!list.some((reference) => reference.name === "foo"));
+test("PHP global calls are recorded without definition or qualified-name duplicates", async () => {
+  const list = await refs(
+    [
+      "before html",
+      "<?php",
+      "function localHelper() {}",
+      "localHelper();",
+      "Vendor\\formatValue();",
+      "\\GlobalFns\\formatValue();",
+      "?>",
+      "<?= templateHelper() ?>",
+    ].join("\n"),
+    "view.phtml"
+  );
+
+  assert.deepEqual(
+    list
+      .filter((reference) => reference.kind === "usage")
+      .map(({ name, line, column }) => ({ name, line, column })),
+    [
+      { name: "localHelper", line: 4, column: 1 },
+      { name: "Vendor\\formatValue", line: 5, column: 1 },
+      { name: "\\GlobalFns\\formatValue", line: 6, column: 1 },
+      { name: "templateHelper", line: 8, column: 5 },
+    ]
+  );
+  assert.equal(list.filter((reference) => reference.name === "localHelper").length, 1);
+  assert.ok(!list.some((reference) => ["Vendor", "GlobalFns", "formatValue"].includes(reference.name)));
+});
+
+test("JavaScript imports expose structured imported and local bindings", async () => {
+  const result = await parseFile(
+    [
+      'import defaultThing, { probeTarget as aliased, other } from "./definition.js";',
+      'import * as helpers from "./helpers.js";',
+      'import "./setup.js";',
+      'export { sourceName as publicName, stable } from "./source.js";',
+    ].join("\n"),
+    "calls.js"
+  );
+  assert.ok(result);
+
+  assert.deepEqual(result.imports, [
+    {
+      source: "./definition.js",
+      names: ["default", "defaultThing", "probeTarget", "aliased", "other"],
+      line: 1,
+      bindings: [
+        { importedName: "default", localName: "defaultThing", line: 1, column: 8, kind: "default" },
+        {
+          importedName: "probeTarget",
+          localName: "aliased",
+          line: 1,
+          column: 24,
+          localLine: 1,
+          localColumn: 39,
+          kind: "named",
+        },
+        { importedName: "other", localName: "other", line: 1, column: 48, kind: "named" },
+      ],
+    },
+    {
+      source: "./helpers.js",
+      names: ["*", "helpers"],
+      line: 2,
+      bindings: [
+        { importedName: "*", localName: "helpers", line: 2, column: 13, kind: "namespace" },
+      ],
+    },
+    {
+      source: "./setup.js",
+      names: ["*"],
+      line: 3,
+      bindings: [
+        { importedName: "*", localName: "*", line: 3, column: 1, kind: "side-effect" },
+      ],
+    },
+    {
+      source: "./source.js",
+      names: ["sourceName", "publicName", "stable"],
+      line: 4,
+      bindings: [
+        {
+          importedName: "sourceName",
+          localName: "publicName",
+          line: 4,
+          column: 10,
+          localLine: 4,
+          localColumn: 24,
+          kind: "named",
+        },
+        { importedName: "stable", localName: "stable", line: 4, column: 36, kind: "named" },
+      ],
+    },
+  ]);
+
+  for (const name of ["probeTarget", "aliased", "other"]) {
+    assert.ok(has(result.references, "import", name), `missing import reference ${name}`);
+  }
+  assert.deepEqual(
+    result.references
+      .filter((reference) => reference.kind === "import" && ["probeTarget", "aliased"].includes(reference.name))
+      .map(({ name, line, column }) => ({ name, line, column })),
+    [
+      { name: "probeTarget", line: 1, column: 24 },
+      { name: "aliased", line: 1, column: 39 },
+    ]
+  );
+  assert.equal(
+    result.references.filter((reference) => reference.kind === "import" && reference.name === "other").length,
+    1
+  );
+  for (const name of ["sourceName", "publicName", "stable"]) {
+    assert.ok(has(result.references, "export", name), `missing re-export reference ${name}`);
+  }
+});
+
+test("TypeScript type imports retain binding kind and aliases", async () => {
+  const result = await parseFile(
+    [
+      'import type { Remote as Local, Shared } from "./types.js";',
+      'import { type Inline, runtime } from "./mixed.js";',
+    ].join("\n"),
+    "types.ts"
+  );
+  assert.ok(result);
+  assert.deepEqual(
+    result.imports.flatMap((entry) => entry.bindings ?? []),
+    [
+      { importedName: "Remote", localName: "Local", line: 1, column: 15, localLine: 1, localColumn: 25, kind: "named", typeOnly: true },
+      { importedName: "Shared", localName: "Shared", line: 1, column: 32, kind: "named", typeOnly: true },
+      { importedName: "Inline", localName: "Inline", line: 2, column: 15, kind: "named", typeOnly: true },
+      { importedName: "runtime", localName: "runtime", line: 2, column: 23, kind: "named" },
+    ]
+  );
+});
+
+test("TypeScript runtime imports named type are not type-only", async () => {
+  const result = await parseFile('import { type, type as renamed } from "./runtime.js";\n', "runtime.ts");
+  assert.ok(result);
+  assert.deepEqual(result.imports[0].bindings, [
+    { importedName: "type", localName: "type", line: 1, column: 10, kind: "named" },
+    {
+      importedName: "type",
+      localName: "renamed",
+      line: 1,
+      column: 16,
+      localLine: 1,
+      localColumn: 24,
+      kind: "named",
+    },
+  ]);
+});
+
+test("star and namespace re-exports remain import candidates", async () => {
+  const result = await parseFile(
+    ['export * from "./all.js";', 'export * as namespace from "./namespace.js";'].join("\n"),
+    "index.js"
+  );
+  assert.ok(result);
+  assert.deepEqual(
+    result.imports.map(({ source, names, bindings }) => ({ source, names, bindings })),
+    [
+      {
+        source: "./all.js",
+        names: ["*"],
+        bindings: [
+          { importedName: "*", localName: "*", line: 1, column: 1, kind: "namespace" },
+        ],
+      },
+      {
+        source: "./namespace.js",
+        names: ["*", "namespace"],
+        bindings: [
+          { importedName: "*", localName: "namespace", line: 2, column: 13, kind: "namespace" },
+        ],
+      },
+    ]
+  );
+  assert.ok(!result.references.some((reference) => reference.kind === "usage" && reference.name === "namespace"));
+});
+
+test("string-named module bindings use the exported name without quotes", async () => {
+  const imported = await parseFile('import { "a-b" as value } from "./source.js";\n', "import.js");
+  const exported = await parseFile('export { value as "a-b" } from "./source.js";\n', "export.js");
+  assert.ok(imported);
+  assert.ok(exported);
+  assert.equal(imported.imports[0].bindings[0].importedName, "a-b");
+  assert.equal(exported.imports[0].bindings[0].localName, "a-b");
+  assert.ok(has(imported.references, "import", "a-b"));
+  assert.ok(has(exported.references, "export", "a-b"));
+});
+
+test("non-JavaScript import extraction remains compatible", async () => {
+  const cases = [
+    ["from pkg import thing as alias\n", "x.py", [{
+      source: "pkg",
+      names: ["thing", "alias"],
+      line: 1,
+      bindings: [{
+        importedName: "thing",
+        localName: "alias",
+        line: 1,
+        column: 17,
+        localLine: 1,
+        localColumn: 26,
+        kind: "other",
+      }],
+    }]],
+    ['package x\nimport f "fmt"\n', "x.go", [{
+      source: "fmt",
+      names: ["f"],
+      line: 2,
+      bindings: [{ importedName: "f", localName: "f", line: 2, column: 8, kind: "other" }],
+    }]],
+    ['#include "widget.h"\n', "x.cpp", [{ source: "widget.h", names: ["*"], line: 1 }]],
+    ["<?php use Vendor\\Package\\Thing;\n", "x.php", [{
+      source: "Vendor\\Package\\Thing",
+      names: ["Thing"],
+      line: 1,
+      bindings: [{ importedName: "Thing", localName: "Thing", line: 1, column: 26, kind: "named" }],
+    }]],
+  ];
+  for (const [source, file, expected] of cases) {
+    const result = await parseFile(source, file);
+    assert.ok(result);
+    assert.deepEqual(result.imports, expected, file);
+  }
 });

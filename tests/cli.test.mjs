@@ -272,7 +272,7 @@ test("ace refs finds Go import references", async (t) => {
 
   const result = await runAce(root, ["refs", "fmt"]);
   assert.match(result.stdout, /Imports:/);
-  assert.match(result.stdout, /main\.go:2\s+import \* from "fmt"/);
+  assert.match(result.stdout, /main\.go:2\s+import fmt from "fmt"/);
 });
 
 test("ace refs finds PHP use references", async (t) => {

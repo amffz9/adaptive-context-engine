@@ -114,10 +114,21 @@ export interface RefsReference {
   score: number;
 }
 
+/** Describes the syntactic matching performed by `ace refs`. */
+export interface RefsMatchSemantics {
+  /** Results are occurrences with matching names, not resolved binding identities. */
+  kind: "name-based-candidates";
+  bindingResolution: false;
+  caseSensitive: false;
+  /** Exact matching accepts either a complete qualified name or its last segment. */
+  qualifiedNameMatching: "full-or-last-segment";
+}
+
 export interface RefsData {
   symbol: string;
   exact: boolean;
   from?: string;
+  matchSemantics: RefsMatchSemantics;
   definitions: RefsDefinition[];
   exports: RefsReference[];
   imports: RefsReference[];
@@ -221,14 +232,23 @@ export interface SearchCandidate {
   reasons: string[];
 }
 
+/** File metadata carried by query results that do not hydrate child rows. */
+export interface FileIdentity {
+  filePath: string;
+  relativePath: string;
+  fileHash: string;
+  totalTokens: number;
+  lastIndexed: number;
+}
+
 export interface FileCandidate {
-  file: FileIndex;
+  file: FileIdentity;
   score: number;
   reasons: string[];
 }
 
 export interface ReferenceCandidate {
-  file: FileIndex;
+  file: FileIdentity;
   line: number;
   column: number;
   kind: "export" | "import" | "usage" | "member";

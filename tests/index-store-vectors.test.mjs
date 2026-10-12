@@ -93,16 +93,14 @@ test("embedProject embeds every symbol and reports status", async (t) => {
   assert.equal(embedder.calls.length, callsBefore);
 });
 
-test("re-indexing one file only re-embeds its symbols and reuses cached texts", async (t) => {
+test("re-indexing one file relinks unchanged cached texts and embeds only new symbols", async (t) => {
   const { root, store } = await makeProject(t);
   const embedder = spyEmbedder(8);
   await store.embedProject(embedder);
   const total = store.getEmbeddingStatus().total;
 
   const headerPath = join(root, "widget.h");
-  const headerSymbols = store.getFile(headerPath).symbols.length;
-  assert.ok(headerSymbols > 0);
-  const cppSymbols = store.getFile(join(root, "widget.cpp")).symbols.length;
+  assert.ok(store.getFile(headerPath).symbols.length > 0);
 
   // Append a brand-new symbol; the existing ones keep identical embed text.
   const original = await readFile(headerPath, "utf-8");
@@ -111,13 +109,13 @@ test("re-indexing one file only re-embeds its symbols and reuses cached texts", 
 
   const status = store.getEmbeddingStatus();
   assert.equal(status.total, total + 1);
-  // widget.h rows were recreated (cascade), widget.cpp rows are untouched.
-  assert.equal(status.embedded, cppSymbols);
+  // Recreated rows with unchanged embedding text are relinked immediately.
+  assert.equal(status.embedded, total);
 
   embedder.calls.length = 0;
   const result = await store.embedProject(embedder);
-  assert.equal(result.total, headerSymbols + 1);
-  assert.ok(result.reused >= headerSymbols, `expected cache reuse, got ${JSON.stringify(result)}`);
+  assert.equal(result.total, 1);
+  assert.equal(result.reused, 0);
   assert.equal(result.embedded, 1);
   assert.equal(textsEmbedded(embedder), 1);
   assert.match(embedder.calls[0][0], /addedLater/);
@@ -170,19 +168,19 @@ test("force clears the cache for the model and re-embeds everything", async (t) 
   assert.deepEqual(store.denseCandidates(new Float32Array(8), 5), []);
 });
 
-test("rebuildProject keeps vector_cache so the next embed reuses it", async (t) => {
+test("rebuildProject relinks every unchanged vector from vector_cache", async (t) => {
   const { store } = await makeProject(t);
   const embedder = spyEmbedder(8);
   const first = await store.embedProject(embedder);
 
   await store.rebuildProject();
-  assert.equal(store.getEmbeddingStatus().embedded, 0);
+  assert.equal(store.getEmbeddingStatus().embedded, first.total);
 
   embedder.calls.length = 0;
   const again = await store.embedProject(embedder);
-  assert.equal(again.total, first.total);
+  assert.equal(again.total, 0);
   assert.equal(again.embedded, 0);
-  assert.equal(again.reused, first.total);
+  assert.equal(again.reused, 0);
   assert.equal(embedder.calls.length, 0);
 });
 

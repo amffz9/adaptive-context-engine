@@ -3,6 +3,7 @@ import type {
   SymbolInfo,
   SymbolKind,
   ImportInfo,
+  ImportBinding,
   ReferenceInfo,
 } from "./types.js";
 import { estimateTokens, getExtension } from "./util.js";
@@ -1466,6 +1467,7 @@ const referenceIdentifierTypes = new Set([
   "variable_name",
   "package_identifier",
   "namespace_identifier",
+  "function_name",
 ]);
 
 // Parent node type -> field name that holds the member/property side of a
@@ -1485,7 +1487,7 @@ const memberAccessFields: Record<string, string> = {
 function isQualifiedCallName(node: Parser.SyntaxNode): boolean {
   const parent = node.parent;
   if (!parent || parent.type !== "qualified_identifier") return false;
-  if (parent.childForFieldName("name") !== node) return false;
+  if (parent.childForFieldName("name")?.id !== node.id) return false;
   let chainTop: Parser.SyntaxNode = parent;
   while (chainTop.parent && chainTop.parent.type === "qualified_identifier") {
     chainTop = chainTop.parent;
@@ -1494,14 +1496,16 @@ function isQualifiedCallName(node: Parser.SyntaxNode): boolean {
   return (
     !!call &&
     call.type === "call_expression" &&
-    call.childForFieldName("function") === chainTop
+    call.childForFieldName("function")?.id === chainTop.id
   );
 }
 
 // Returns "member" when `node` is the member/property side of a member
 // access or scoped call; null otherwise.
-function memberAccessRole(node: Parser.SyntaxNode): "member" | null {
-  const parent = node.parent;
+function memberAccessRole(
+  node: Parser.SyntaxNode,
+  parent: Parser.SyntaxNode | null = node.parent
+): "member" | null {
   if (!parent) return null;
   if (node.type === "name") {
     // PHP: bare `name` nodes are not usages, only member/scoped positions.
@@ -1509,7 +1513,7 @@ function memberAccessRole(node: Parser.SyntaxNode): "member" | null {
       ["member_call_expression", "member_access_expression", "scoped_call_expression"].includes(
         parent.type
       ) &&
-      parent.childForFieldName("name") === node
+      parent.childForFieldName("name")?.id === node.id
     ) {
       return "member";
     }
@@ -1518,7 +1522,7 @@ function memberAccessRole(node: Parser.SyntaxNode): "member" | null {
   if (!referenceIdentifierTypes.has(node.type)) return null;
   if (node.text === "prototype") return null;
   const field = memberAccessFields[parent.type];
-  if (field && parent.childForFieldName(field) === node) {
+  if (field && parent.childForFieldName(field)?.id === node.id) {
     return "member";
   }
   if (isQualifiedCallName(node) && !isPartOfDefinitionName(node)) {
@@ -1528,31 +1532,6 @@ function memberAccessRole(node: Parser.SyntaxNode): "member" | null {
 }
 
 const referenceSkipParentTypes = new Set([
-  "function_declaration",
-  "generator_function_declaration",
-  "function_definition",
-  "class_declaration",
-  "class_definition",
-  "method_definition",
-  "method_declaration",
-  "interface_declaration",
-  "type_alias_declaration",
-  "enum_declaration",
-  "type_declaration",
-  "type_spec",
-  "variable_declarator",
-  "lexical_declaration",
-  "variable_declaration",
-  "const_declaration",
-  "var_declaration",
-  "property_declaration",
-  "field_definition",
-  "public_field_definition",
-  "field_declaration",
-  "formal_parameter",
-  "required_parameter",
-  "optional_parameter",
-  "parameter",
   "import_specifier",
   "import_clause",
   "named_imports",
@@ -1568,8 +1547,6 @@ const referenceSkipParentTypes = new Set([
   "reference_declarator",
   "array_declarator",
   "init_declarator",
-  "parameter_declaration",
-  "optional_parameter_declaration",
   "class_specifier",
   "struct_specifier",
   "union_specifier",
@@ -1614,7 +1591,90 @@ function isPartOfDefinitionName(node: Parser.SyntaxNode): boolean {
   return false;
 }
 
-function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
+const namedDeclarationTypes = new Set([
+  "function_declaration",
+  "generator_function_declaration",
+  "function_definition",
+  "class_declaration",
+  "class_definition",
+  "record_declaration",
+  "method_definition",
+  "method_declaration",
+  "interface_declaration",
+  "type_alias_declaration",
+  "enum_declaration",
+  "type_declaration",
+  "type_spec",
+  "variable_declarator",
+  "const_declaration",
+  "var_declaration",
+  "property_declaration",
+  "field_definition",
+  "public_field_definition",
+  "field_declaration",
+  "formal_parameter",
+  "required_parameter",
+  "optional_parameter",
+  "parameter",
+  "parameter_declaration",
+  "optional_parameter_declaration",
+  // Rust declarations whose name nodes are not covered by the shared grammar names.
+  "mod_item",
+  "struct_item",
+  "enum_item",
+  "union_item",
+  "trait_item",
+  "function_item",
+  "type_item",
+  "const_item",
+  "static_item",
+  "macro_definition",
+  "associated_type",
+  "function_signature_item",
+  "enum_variant",
+  // Java/C# enum members, namespaces, and SCSS callable definitions.
+  "enum_constant",
+  "enum_member_declaration",
+  "namespace_declaration",
+  "file_scoped_namespace_declaration",
+  "mixin_statement",
+  "function_statement",
+]);
+
+function childIsDeclarationName(
+  parent: Parser.SyntaxNode,
+  child: Parser.SyntaxNode,
+  inherited: boolean
+): boolean {
+  if (inherited) return true;
+  if (["package_clause", "package_declaration"].includes(parent.type)) return true;
+
+  // Static CSS selector names are declarations. Interpolations remain live so
+  // variables and function calls inside dynamic SCSS selectors are retained.
+  if (["class_name", "id_name", "tag_name"].includes(parent.type)) {
+    return child.type === "identifier";
+  }
+
+  if (parent.type === "type_parameter") {
+    const name = parent.childForFieldName("name") ?? parent.namedChildren[0];
+    return name?.id === child.id;
+  }
+  if (parent.type === "let_declaration") {
+    return parent.childForFieldName("pattern")?.id === child.id;
+  }
+  if (!namedDeclarationTypes.has(parent.type)) return false;
+  return [
+    ...parent.childrenForFieldName("name"),
+    ...parent.childrenForFieldName("pattern"),
+  ].some((name) => name.id === child.id);
+}
+
+function shouldSkipUsageNode(
+  node: Parser.SyntaxNode,
+  parent: Parser.SyntaxNode | null = node.parent,
+  inImport = false,
+  inDeclarationName = false
+): boolean {
   if (!referenceIdentifierTypes.has(node.type)) {
     return true;
   }
@@ -1623,7 +1683,6 @@ function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
     return true;
   }
 
-  const parent = node.parent;
   if (!parent) {
     return false;
   }
@@ -1636,103 +1695,337 @@ function shouldSkipUsageNode(node: Parser.SyntaxNode): boolean {
     return true;
   }
 
-  return hasImportAncestor(node);
+  return inImport || inDeclarationName;
 }
 
-function hasImportAncestor(node: Parser.SyntaxNode): boolean {
-  let ancestor: Parser.SyntaxNode | null = node.parent;
-  while (ancestor) {
-    if (
-      ancestor.type === "import_statement" ||
-      ancestor.type === "import_from_statement" ||
-      ancestor.type === "import_declaration" ||
-      ancestor.type === "namespace_use_declaration"
-    ) {
-      return true;
-    }
-    ancestor = ancestor.parent;
-  }
-  return false;
-}
+// ── Import and reference extraction ───────────────────────────────
 
-// ── Import extraction ──────────────────────────────────────────────
+const importNodeTypes = new Set([
+  "import_statement",
+  "import_from_statement",
+  "import_declaration",
+  "namespace_use_declaration",
+]);
 
-function extractImports(node: Parser.SyntaxNode): ImportInfo[] {
-  const imports: ImportInfo[] = [];
-
-  function visit(current: Parser.SyntaxNode): void {
-    if (
-      current.type === "import_statement" ||
-      current.type === "import_from_statement"
-    ) {
-      const sourceNode =
-        current.childForFieldName("source") ??
-        current.childForFieldName("module_name");
-      const source = sourceNode ? stripStringQuotes(sourceNode.text) : "";
-      const names: string[] = [];
-
-      for (const child of current.children) {
-        if (
-          child.type === "import_clause" ||
-          child.type === "named_imports" ||
-          child.type === "import_specifier" ||
-          child.type === "dotted_name" ||
-          child.type === "aliased_import"
-        ) {
-          names.push(child.text);
+function bindingAt(
+  node: Parser.SyntaxNode,
+  importedName: string,
+  localName: string,
+  kind: ImportBinding["kind"],
+  typeOnly = false,
+  localNode: Parser.SyntaxNode = node
+): ImportBinding {
+  return {
+    importedName,
+    localName,
+    line: node.startPosition.row + 1,
+    column: node.startPosition.column + 1,
+    ...(localNode.id !== node.id
+      ? {
+          localLine: localNode.startPosition.row + 1,
+          localColumn: localNode.startPosition.column + 1,
         }
-      }
+      : {}),
+    kind,
+    ...(typeOnly ? { typeOnly: true } : {}),
+  };
+}
 
-      imports.push({
-        source,
-        names: names.length > 0 ? names : ["*"],
-        line: current.startPosition.row + 1,
-      });
-    } else if (current.type === "export_statement") {
-      const sourceNode = current.children.find((child) => child.type === "string");
-      const clauseNode = current.children.find((child) => child.type === "export_clause");
-      if (sourceNode && clauseNode) {
-        const names = clauseNode.children
-          .filter((child) => child.type === "export_specifier")
+function uniqueBindingNames(bindings: ImportBinding[]): string[] {
+  return [...new Set(bindings.flatMap(({ importedName, localName }) => [importedName, localName]))];
+}
+
+function bindingName(node: Parser.SyntaxNode): string {
+  return node.type === "string" ? stripStringQuotes(node.text) : node.text;
+}
+
+function extractJsImportBindings(current: Parser.SyntaxNode): ImportBinding[] {
+  const clause = current.children.find((child) => child.type === "import_clause");
+  if (!clause) return [bindingAt(current, "*", "*", "side-effect")];
+
+  const declarationTypeOnly = /^import\s+type\b/.test(current.text);
+  const bindings: ImportBinding[] = [];
+  for (const child of clause.children) {
+    if (child.type === "identifier") {
+      bindings.push(
+        bindingAt(
+          child,
+          "default",
+          child.text,
+          "default",
+          declarationTypeOnly
+        )
+      );
+    } else if (child.type === "namespace_import") {
+      const local = child.children.find((candidate) => candidate.type === "identifier");
+      if (local) bindings.push(bindingAt(local, "*", local.text, "namespace", declarationTypeOnly));
+    } else if (child.type === "named_imports") {
+      for (const specifier of child.children) {
+        if (specifier.type !== "import_specifier") continue;
+        const imported = specifier.childForFieldName("name");
+        if (!imported) continue;
+        const local = specifier.childForFieldName("alias") ?? imported;
+        const typeOnly =
+          declarationTypeOnly || specifier.children.some((node) => !node.isNamed && node.type === "type");
+        bindings.push(
+          bindingAt(imported, bindingName(imported), bindingName(local), "named", typeOnly, local)
+        );
+      }
+    }
+  }
+  return bindings;
+}
+
+function extractJsReexportBindings(current: Parser.SyntaxNode): ImportBinding[] {
+  const clause = current.children.find((child) => child.type === "export_clause");
+  if (!clause) return [];
+  const declarationTypeOnly = /^export\s+type\b/.test(current.text);
+  const bindings: ImportBinding[] = [];
+  for (const specifier of clause.children) {
+    if (specifier.type !== "export_specifier") continue;
+    const imported = specifier.childForFieldName("name");
+    if (!imported) continue;
+    const exported = specifier.childForFieldName("alias") ?? imported;
+    const typeOnly =
+      declarationTypeOnly || specifier.children.some((node) => !node.isNamed && node.type === "type");
+    bindings.push(
+      bindingAt(imported, bindingName(imported), bindingName(exported), "named", typeOnly, exported)
+    );
+  }
+  return bindings;
+}
+
+function addImportReferences(references: ReferenceInfo[], imp: ImportInfo): void {
+  if (imp.bindings) {
+    for (const binding of imp.bindings) {
+      const seenLocations = new Set<string>();
+      for (const [name, line, column] of [
+        [binding.importedName, binding.line, binding.column] as const,
+        [
+          binding.localName,
+          binding.localLine ?? binding.line,
+          binding.localColumn ?? binding.column,
+        ] as const,
+      ]) {
+        const key = `${name}:${line}:${column}`;
+        if (seenLocations.has(key)) continue;
+        seenLocations.add(key);
+        references.push({
+          kind: "import",
+          name,
+          line,
+          column,
+          source: imp.source,
+        });
+      }
+    }
+    return;
+  }
+  for (const name of imp.names) {
+    references.push({ kind: "import", name, line: imp.line, column: 1, source: imp.source });
+  }
+}
+
+function extractImportsAndReferences(
+  node: Parser.SyntaxNode,
+  symbols: SymbolInfo[]
+): { imports: ImportInfo[]; references: ReferenceInfo[] } {
+  const imports: ImportInfo[] = [];
+  const references: ReferenceInfo[] = [];
+
+  function recordImport(imp: ImportInfo): void {
+    imports.push(imp);
+    addImportReferences(references, imp);
+  }
+
+  function visit(
+    current: Parser.SyntaxNode,
+    parent: Parser.SyntaxNode | null,
+    inImport: boolean,
+    inDeclarationName: boolean
+  ): void {
+    const currentType = current.type;
+    const sourceReexport =
+      currentType === "export_statement" &&
+      !!(current.childForFieldName("source") ?? current.children.find((child) => child.type === "string"));
+    const childInImport = inImport || importNodeTypes.has(currentType) || sourceReexport;
+
+    if (currentType === "import_statement" || currentType === "import_from_statement") {
+      const sourceNode =
+        current.childForFieldName("source") ?? current.childForFieldName("module_name");
+      const source = sourceNode ? stripStringQuotes(sourceNode.text) : "";
+      if (currentType === "import_statement" && sourceNode?.type === "string") {
+        const bindings = extractJsImportBindings(current);
+        recordImport({
+          source,
+          names: uniqueBindingNames(bindings),
+          line: current.startPosition.row + 1,
+          bindings,
+        });
+      } else if (currentType === "import_from_statement") {
+        const importedNodes = current.childrenForFieldName("name");
+        const wildcard = current.namedChildren.find((child) => child.type === "wildcard_import");
+        const bindings = (wildcard ? [wildcard] : importedNodes).map((entry) => {
+          if (entry.type === "wildcard_import") {
+            return bindingAt(entry, "*", "*", "namespace");
+          }
+          const importedNode = entry.childForFieldName("name") ?? entry;
+          const localNode = entry.childForFieldName("alias") ?? importedNode;
+          return bindingAt(
+            importedNode,
+            importedNode.text,
+            localNode.text,
+            "other",
+            false,
+            localNode
+          );
+        });
+        recordImport({
+          source,
+          names: uniqueBindingNames(bindings),
+          line: current.startPosition.row + 1,
+          bindings,
+        });
+      } else if (currentType === "import_statement") {
+        for (const entry of current.childrenForFieldName("name")) {
+          const importedNode = entry.childForFieldName("name") ?? entry;
+          const localNode = entry.childForFieldName("alias");
+          const importedName = importedNode.text;
+          const localName = localNode?.text ?? importedName.split(".")[0];
+          const bindings = [
+            bindingAt(
+              importedNode,
+              importedName,
+              localName,
+              "other",
+              false,
+              localNode ?? importedNode
+            ),
+          ];
+          recordImport({
+            source: importedName,
+            names: uniqueBindingNames(bindings),
+            line: entry.startPosition.row + 1,
+            bindings,
+          });
+        }
+      } else {
+        const names = current.children
+          .filter((child) =>
+            ["import_clause", "named_imports", "import_specifier", "dotted_name", "aliased_import"].includes(
+              child.type
+            )
+          )
           .map((child) => child.text);
-        imports.push({
-          source: stripStringQuotes(sourceNode.text),
+        recordImport({
+          source,
           names: names.length > 0 ? names : ["*"],
           line: current.startPosition.row + 1,
         });
       }
-    } else if (current.type === "import_declaration") {
-      const importSpecs = findDescendants(current, new Set(["import_spec"]));
-      for (const spec of importSpecs) {
-        const sourceNode = spec.children.find((child) =>
-          child.type.includes("string_literal")
-        );
-        if (!sourceNode) continue;
-
-        const aliasNode = spec.children.find((child) =>
-          child.type === "identifier" ||
-          child.type === "package_identifier" ||
-          child.type === "."
-        );
-        imports.push({
+    } else if (currentType === "export_statement") {
+      const sourceNode = current.children.find((child) => child.type === "string");
+      const clauseNode = current.children.find((child) => child.type === "export_clause");
+      if (sourceNode) {
+        const bindings = extractJsReexportBindings(current);
+        const namespaceExport = current.children.find((child) => child.type === "namespace_export");
+        const namespaceName = namespaceExport?.children.find((child) => child.type === "identifier");
+        if (!clauseNode) {
+          bindings.push(
+            namespaceName
+              ? bindingAt(namespaceName, "*", namespaceName.text, "namespace")
+              : bindingAt(current, "*", "*", "namespace")
+          );
+        }
+        recordImport({
           source: stripStringQuotes(sourceNode.text),
-          names: aliasNode ? [aliasNode.text] : ["*"],
+          names: bindings.length > 0 ? uniqueBindingNames(bindings) : ["*"],
+          line: current.startPosition.row + 1,
+          bindings,
+        });
+      }
+    } else if (currentType === "import_declaration") {
+      const specs = findDescendants(current, new Set(["import_spec"]));
+      for (const spec of specs) {
+        const sourceNode = spec.children.find((child) => child.type.includes("string_literal"));
+        if (!sourceNode) continue;
+        const aliasNode = spec.childForFieldName("name") ?? spec.children.find((child) => child.type === ".");
+        const source = stripStringQuotes(sourceNode.text);
+        const lookupName = aliasNode?.text ?? source.split("/").at(-1) ?? source;
+        const locationNode =
+          aliasNode ??
+          sourceNode.namedChildren.find((child) => child.type.includes("string_literal_content")) ??
+          sourceNode;
+        const bindings = [bindingAt(locationNode, lookupName, lookupName, "other")];
+        recordImport({
+          source,
+          names: [lookupName],
           line: spec.startPosition.row + 1,
+          bindings,
         });
       }
-    } else if (current.type === "namespace_use_declaration") {
-      const clauses = findDescendants(current, new Set(["namespace_use_clause"]));
-      for (const clause of clauses) {
-        imports.push({
-          source: clause.text,
-          names: [lastQualifiedSegment(clause.text)],
+      if (specs.length === 0) {
+        const importedNode = current.namedChildren.find(
+          (child) => child.type === "scoped_identifier"
+        );
+        if (importedNode) {
+          const wildcard = current.namedChildren.find((child) => child.type === "asterisk");
+          const nameNode = wildcard ?? importedNode.childForFieldName("name") ?? importedNode;
+          const importedName = wildcard ? "*" : lastQualifiedSegment(importedNode.text);
+          const bindings = [
+            bindingAt(
+              nameNode,
+              importedName,
+              importedName,
+              wildcard ? "namespace" : "other"
+            ),
+          ];
+          recordImport({
+            source: importedNode.text,
+            names: uniqueBindingNames(bindings),
+            line: current.startPosition.row + 1,
+            bindings,
+          });
+        }
+      }
+    } else if (currentType === "namespace_use_declaration") {
+      const group = current.childForFieldName("body");
+      const groupPrefix = group
+        ? current.namedChildren.find((child) => child.type === "namespace_name")?.text
+        : undefined;
+      for (const clause of findDescendants(current, new Set(["namespace_use_clause"]))) {
+        const aliasNode = clause.childForFieldName("alias");
+        const importedNode = clause.namedChildren.find((child) => child.id !== aliasNode?.id);
+        if (!importedNode) continue;
+        const importedLeaf = importedNode.type === "name"
+          ? importedNode
+          : findDescendants(importedNode, new Set(["name"])).at(-1) ?? importedNode;
+        const importedName = lastQualifiedSegment(importedNode.text);
+        const localName = aliasNode?.text ?? importedName;
+        const source = groupPrefix
+          ? `${groupPrefix}\\${importedNode.text}`
+          : importedNode.text;
+        const bindings = [
+          bindingAt(
+            importedLeaf,
+            importedName,
+            localName,
+            "named",
+            false,
+            aliasNode ?? importedLeaf
+          ),
+        ];
+        recordImport({
+          source,
+          names: uniqueBindingNames(bindings),
           line: clause.startPosition.row + 1,
+          bindings,
         });
       }
-    } else if (current.type === "preproc_include") {
+    } else if (currentType === "preproc_include") {
       const pathNode = current.childForFieldName("path");
       if (pathNode) {
-        imports.push({
+        recordImport({
           source: stripIncludeDelimiters(pathNode.text),
           names: ["*"],
           line: current.startPosition.row + 1,
@@ -1740,54 +2033,18 @@ function extractImports(node: Parser.SyntaxNode): ImportInfo[] {
       }
     }
 
-    for (const child of current.children) {
-      visit(child);
-    }
-  }
-
-  visit(node);
-
-  return imports;
-}
-
-function extractReferences(
-  node: Parser.SyntaxNode,
-  symbols: SymbolInfo[],
-  imports: ImportInfo[]
-): ReferenceInfo[] {
-  const references: ReferenceInfo[] = [];
-
-  for (const imp of imports) {
-    for (const name of imp.names) {
-      references.push({
-        kind: "import",
-        name,
-        line: imp.line,
-        column: 1,
-        source: imp.source,
-      });
-    }
-  }
-
-  function visit(current: Parser.SyntaxNode): void {
-    if (
-      current.type === "export_statement" ||
-      current.type === "export_declaration"
-    ) {
+    if (currentType === "export_statement" || currentType === "export_declaration") {
       const sourceNode =
         current.childForFieldName("source") ??
         current.children.find((child) => child.type === "string");
       const source = sourceNode ? stripStringQuotes(sourceNode.text) : undefined;
-      const exportNames = findDescendants(
-        current,
-        new Set(["export_specifier", "identifier", "property_identifier"])
-      )
-        .filter((child) => child.type === "export_specifier" || referenceIdentifierTypes.has(child.type))
-        .map((child) => child.text)
-        .filter(Boolean);
-
-      const uniqueNames = exportNames.length > 0 ? exportNames : ["*"];
-      for (const name of uniqueNames) {
+      const bindings = extractJsReexportBindings(current);
+      const exportNames = bindings.length > 0
+        ? uniqueBindingNames(bindings)
+        : findDescendants(current, new Set(["identifier", "property_identifier"]))
+            .map((child) => child.text)
+            .filter(Boolean);
+      for (const name of exportNames.length > 0 ? exportNames : ["*"]) {
         references.push({
           kind: "export",
           name,
@@ -1798,9 +2055,21 @@ function extractReferences(
       }
     }
 
-    const memberRole =
-      memberAccessRole(current) && !hasImportAncestor(current) ? "member" : null;
-    if (memberRole || !shouldSkipUsageNode(current)) {
+    // PHP uses `name` rather than `identifier` for global call targets. Record
+    // only the direct function field, so definition names and the descendants
+    // of qualified callees never become duplicate usages.
+    const phpCall =
+      parent?.type === "function_call_expression" &&
+      parent.childForFieldName("function")?.id === current.id &&
+      ["name", "qualified_name", "relative_name"].includes(currentType);
+    const memberRole = !childInImport && !inDeclarationName
+      ? memberAccessRole(current, parent)
+      : null;
+    if (
+      phpCall ||
+      memberRole ||
+      !shouldSkipUsageNode(current, parent, childInImport, inDeclarationName)
+    ) {
       const line = current.startPosition.row + 1;
       const column = current.startPosition.column + 1;
       references.push({
@@ -1813,14 +2082,19 @@ function extractReferences(
     }
 
     for (const child of current.children) {
-      visit(child);
+      visit(
+        child,
+        current,
+        childInImport,
+        childIsDeclarationName(current, child, inDeclarationName)
+      );
     }
   }
 
-  visit(node);
+  visit(node, null, false, false);
 
   const seen = new Set<string>();
-  return references.filter((reference) => {
+  const dedupedReferences = references.filter((reference) => {
     const key = [
       reference.kind,
       reference.name,
@@ -1829,12 +2103,11 @@ function extractReferences(
       reference.source ?? "",
       reference.contextSymbol ?? "",
     ].join(":");
-    if (seen.has(key)) {
-      return false;
-    }
+    if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+  return { imports, references: dedupedReferences };
 }
 
 // ── Public API ─────────────────────────────────────────────────────
@@ -1876,8 +2149,7 @@ export async function parseFile(
 
   const tree = parser.parse(content);
   const symbols = attachChildSymbols(extractSymbols(tree.rootNode, content));
-  const imports = extractImports(tree.rootNode);
-  const references = extractReferences(tree.rootNode, symbols, imports);
+  const { imports, references } = extractImportsAndReferences(tree.rootNode, symbols);
 
   return { symbols, imports, references };
 }

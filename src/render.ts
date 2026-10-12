@@ -41,7 +41,10 @@ function renderLocate(data: LocateData): string {
 }
 
 function renderRefs(data: RefsData): string {
-  const lines: string[] = [];
+  const lines: string[] = [
+    "Name-based reference candidates (binding identity is not resolved).",
+    "",
+  ];
 
   if (data.definitions.length > 0) {
     lines.push("Definitions:");

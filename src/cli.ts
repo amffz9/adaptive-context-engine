@@ -357,9 +357,21 @@ function makeErrorEnvelope(
   };
 }
 
-async function getStore(root: string, quiet: boolean): Promise<{ store: IndexStore; init: StoreInit }> {
+async function getStore(
+  root: string,
+  quiet: boolean,
+  initialize = true
+): Promise<{ store: IndexStore; init: StoreInit }> {
   const store = new IndexStore(root);
-  const init = await store.init();
+  let init: StoreInit;
+  try {
+    init = initialize
+      ? await store.init()
+      : { indexed: 0, cached: store.fileCount, elapsed: 0 };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
 
   if (!quiet && init.indexed > 0) {
     process.stderr.write(
@@ -581,6 +593,12 @@ async function cmdRefs(
       symbol,
       exact,
       from,
+      matchSemantics: {
+        kind: "name-based-candidates",
+        bindingResolution: false,
+        caseSensitive: false,
+        qualifiedNameMatching: "full-or-last-segment",
+      },
       definitions: results.definitions.map(({ file, symbol: definition }) => ({
         file: file.relativePath,
         lineStart: definition.lineStart,
@@ -648,35 +666,21 @@ async function cmdStats(
   root: string,
   init: StoreInit
 ): Promise<CommandEnvelope<StatsData>> {
-  const files = store.getAllFiles();
-  let totalTokens = 0;
-  let totalSigTokens = 0;
-  const langCount = new Map<string, number>();
+  const summary = store.getStatsSummary();
 
-  for (const file of files) {
-    totalTokens += file.totalTokens;
-    for (const symbol of file.symbols) {
-      totalSigTokens += symbol.signatureTokens;
-    }
-    const ext = file.relativePath.split(".").pop() || "?";
-    langCount.set(ext, (langCount.get(ext) || 0) + 1);
-  }
-
-  const savingsPct = totalTokens > 0
-    ? Math.round((1 - totalSigTokens / totalTokens) * 100)
+  const savingsPct = summary.fullReadTokens > 0
+    ? Math.round((1 - summary.signatureTokens / summary.fullReadTokens) * 100)
     : 0;
 
   const vectors = store.getEmbeddingStatus();
   const data: StatsData = {
     project: store.projectPath,
-    indexedFiles: files.length,
-    totalSymbols: store.totalSymbols,
-    fullReadTokens: totalTokens,
-    signatureTokens: totalSigTokens,
+    indexedFiles: summary.indexedFiles,
+    totalSymbols: summary.totalSymbols,
+    fullReadTokens: summary.fullReadTokens,
+    signatureTokens: summary.signatureTokens,
     savingsPct,
-    languages: [...langCount.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([extension, count]) => ({ extension, files: count })),
+    languages: summary.languages,
     vectors: {
       model: vectors.model,
       dim: vectors.dim,
@@ -691,8 +695,8 @@ async function cmdStats(
     data,
     [],
     {
-      indexedFiles: files.length,
-      indexedSymbols: store.totalSymbols,
+      indexedFiles: summary.indexedFiles,
+      indexedSymbols: summary.totalSymbols,
       cacheElapsedMs: init.elapsed,
     }
   );
@@ -906,7 +910,9 @@ Commands:
       Search for symbols by name, docs, signature, and path.
 
   ace refs <symbol> [--exact] [--from path]
-      Find definitions, exports, imports, in-body usages, and member accesses (obj.method()).
+      Find name-based candidate definitions, exports, imports, in-body usages, and member
+      accesses (obj.method()). Bindings are not resolved; --exact matches names
+      case-insensitively, including a qualified name's last segment.
 
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain]
       Find likely files and symbols from a natural-language query.
@@ -1004,10 +1010,13 @@ async function main() {
 
     const root = await findProjectRoot(args);
     resolvedRoot = root;
-    const storeInit = await getStore(root, quiet);
+    const command = commandAliases[args.command] ?? args.command;
+    const storeInit = await getStore(root, quiet, command !== "inspect");
     store = storeInit.store;
+    const effectiveRoot = store.projectPath;
+    resolvedRoot = effectiveRoot;
     const { init } = storeInit;
-    const envelope = await runCommand(store, init, root, args);
+    const envelope = await runCommand(store, init, effectiveRoot, args);
     process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
   } catch (error) {
     const jsonMode = args ? hasFlag(args, "json") : process.argv.includes("--json");

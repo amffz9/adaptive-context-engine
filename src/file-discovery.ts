@@ -1,0 +1,85 @@
+import { readdir } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+
+const IGNORED_DIRECTORY_NAMES = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  ".git",
+  "vendor",
+  "__pycache__",
+  "target",
+  "venv",
+  ".venv",
+]);
+
+const READDIR_CONCURRENCY = 32;
+const CASE_INSENSITIVE_EXTENSIONS = process.platform === "darwin" || process.platform === "win32";
+
+function extensionMatcher(extensions: readonly string[]): Set<string> {
+  return new Set(
+    extensions.map((extension) =>
+      CASE_INSENSITIVE_EXTENSIONS ? extension.toLowerCase() : extension
+    )
+  );
+}
+
+function hasSupportedExtension(name: string, extensions: Set<string>): boolean {
+  const extension = extname(name).slice(1);
+  return extensions.has(CASE_INSENSITIVE_EXTENSIONS ? extension.toLowerCase() : extension);
+}
+
+function isIgnoredDirectory(name: string): boolean {
+  return IGNORED_DIRECTORY_NAMES.has(CASE_INSENSITIVE_EXTENSIONS ? name.toLowerCase() : name);
+}
+
+/**
+ * Discover source paths with the same traversal semantics as the project's
+ * previous recursive glob call: dot paths and ignored directories are
+ * skipped, directory symlinks are not followed, and matching leaf symlinks
+ * are retained for the validation pass.
+ */
+export async function discoverSourceFiles(
+  root: string,
+  extensions: readonly string[]
+): Promise<string[]> {
+  const supportedExtensions = extensionMatcher(extensions);
+  if (supportedExtensions.size === 0) return [];
+
+  const pendingDirectories = [resolve(root)];
+  const discovered: string[] = [];
+
+  while (pendingDirectories.length > 0) {
+    const batch = pendingDirectories.splice(0, READDIR_CONCURRENCY);
+    const listings = await Promise.all(
+      batch.map(async (directory) => {
+        try {
+          return await readdir(directory, { withFileTypes: true });
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "ENOENT" || code === "ENOTDIR") return [];
+          throw error;
+        }
+      })
+    );
+
+    for (let index = 0; index < batch.length; index++) {
+      const directory = batch[index];
+      for (const entry of listings[index]) {
+        if (entry.name.startsWith(".")) continue;
+
+        const entryPath = join(directory, entry.name);
+        if (entry.isDirectory()) {
+          if (isIgnoredDirectory(entry.name)) continue;
+          pendingDirectories.push(entryPath);
+        }
+
+        if (hasSupportedExtension(entry.name, supportedExtensions)) {
+          discovered.push(entryPath);
+        }
+      }
+    }
+  }
+
+  return discovered.sort();
+}

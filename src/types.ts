@@ -40,6 +40,19 @@ export interface ImportInfo {
   source: string;
   names: string[];
   line: number;
+  /** Structured bindings for JavaScript/TypeScript imports and re-exports. */
+  bindings?: ImportBinding[];
+}
+
+export interface ImportBinding {
+  importedName: string;
+  localName: string;
+  line: number;
+  column: number;
+  localLine?: number;
+  localColumn?: number;
+  kind: "default" | "named" | "namespace" | "side-effect" | "other";
+  typeOnly?: boolean;
 }
 
 export interface ReferenceInfo {
