@@ -27,11 +27,11 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
-    "better-sqlite3": "^12.8.0",
+    "better-sqlite3": "^13.0.3",
     "glob": "^13.0.6",
     "tree-sitter": "0.25.1",
     "tree-sitter-bash": "^0.25.1",
-    "tree-sitter-c-sharp": "0.23.1",
+    "tree-sitter-c-sharp": "0.23.5",
     "tree-sitter-cpp": "0.23.4",
     "tree-sitter-css": "0.25.0",
     "tree-sitter-go": "0.25.0",
@@ -47,17 +47,17 @@
     "tree-sitter-typescript": "0.23.2"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.0.0",
-    "tsx": "^4.21.0",
-    "typescript": "^5.7.0"
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.0.0",
+    "tsx": "^4.23.13",
+    "typescript": "^7.0.2"
   },
   "allowScripts": {
-    "better-sqlite3@12.8.0": true,
-    "esbuild@0.27.4": true,
+    "better-sqlite3@13.0.3": true,
+    "esbuild@0.28.2": true,
     "tree-sitter@0.25.1": true,
     "tree-sitter-bash@0.25.1": true,
-    "tree-sitter-c-sharp@0.23.1": true,
+    "tree-sitter-c-sharp@0.23.5": true,
     "tree-sitter-css@0.25.0": true,
     "tree-sitter-css@0.20.0": true,
     "tree-sitter-go@0.25.0": true,
