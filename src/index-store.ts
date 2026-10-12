@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { resolveIndexLocation, prepareIndexLocation } from "./index-location.js";
 import { realpathSync, unlinkSync } from "fs";
 import { readFile, stat } from "fs/promises";
 import { resolve, relative, isAbsolute, dirname, basename, sep } from "path";
@@ -596,7 +597,9 @@ export class IndexStore {
     insertSymbolVector: Database.Statement;
   };
 
-  constructor(projectRoot: string) {
+  private readonly indexPath: string;
+
+  constructor(projectRoot: string, options: { quiet?: boolean } = {}) {
     const resolvedRoot = resolve(projectRoot);
     this.requestedRoot = resolvedRoot;
     try {
@@ -604,7 +607,9 @@ export class IndexStore {
     } catch {
       this.projectRoot = resolvedRoot;
     }
-    const dbPath = resolve(this.projectRoot, ".ace-index.db");
+    const location = resolveIndexLocation(this.projectRoot);
+    prepareIndexLocation(location, options.quiet);
+    const dbPath = this.indexPath = location.indexPath;
     try {
       this.db = new Database(dbPath);
     } catch {
@@ -2074,7 +2079,7 @@ export class IndexStore {
   // ── Lifecycle ───────────────────────────────────────────────────
 
   get cachePath(): string {
-    return resolve(this.projectRoot, ".ace-index.db");
+    return this.indexPath;
   }
 
   /**

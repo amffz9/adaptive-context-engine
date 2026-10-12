@@ -1,5 +1,6 @@
 import { relative } from "path";
 import type {
+  CacheData,
   CommandEnvelope,
   EmbedData,
   InspectData,
@@ -219,6 +220,13 @@ export function renderText(envelope: CommandEnvelope<unknown>): string {
 
   let body = "";
   switch (envelope.command) {
+    case "cache": {
+      const data = envelope.data as CacheData;
+      body = data.action === "list"
+        ? data.indexes.map(entry => `${entry.root}\n  ${entry.indexPath}  ${entry.sizeBytes} bytes  last used ${entry.lastUsedAt}  root ${entry.rootExists ? "exists" : "missing"}`).join("\n")
+        : `Removed ${data.removed.length} cached index(es).`;
+      break;
+    }
     case "inspect":
       body = renderInspect(envelope.data as InspectData);
       break;

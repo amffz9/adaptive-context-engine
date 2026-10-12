@@ -1,3 +1,4 @@
+import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ test("legacy v8 schema upgrades additively while preserving ids and vectors", as
       "",
     ].join("\n"),
   });
-  const dbPath = join(root, ".ace-index.db");
+  const dbPath = resolveIndexLocation(root).indexPath;
 
   let store = new IndexStore(root);
   await store.init();
@@ -120,7 +121,7 @@ test("failed extractor refresh retains its version and succeeds on retry", async
     "alpha.ts": "export function alpha() { return alpha(); }\n",
     "beta.ts": "export function beta() { return beta(); }\n",
   });
-  const dbPath = join(root, ".ace-index.db");
+  const dbPath = resolveIndexLocation(root).indexPath;
 
   let store = new IndexStore(root);
   await store.init();

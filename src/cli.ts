@@ -29,6 +29,7 @@ import {
   resolveEmbedModel,
   type EmbedderFactory,
 } from "./embeddings.js";
+import { canonicalRoot, resolveIndexLocation, listCachedIndexes, removeCachedIndexes, clearAllCachedIndexes, IndexLocationUsageError } from "./index-location.js";
 import { IndexStore, type DenseCandidate } from "./index-store.js";
 import { supportedExtensions } from "./parser.js";
 import { runQuery } from "./query.js";
@@ -61,6 +62,7 @@ if (process.env.ACE_EMBEDDER === "fake") {
 const useFakeEmbedder = process.env.ACE_EMBEDDER === "fake";
 
 const commandAliases: Record<string, AceCommand> = {
+  cache: "cache",
   embed: "embed",
   inspect: "inspect",
   i: "inspect",
@@ -99,6 +101,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-embed",
   "embed-only",
   "force",
+  "all",
 ]);
 
 const VALUE_FLAGS = new Set([
@@ -111,6 +114,7 @@ const VALUE_FLAGS = new Set([
   "symbols",
   "symbol",
   "model",
+  "older-than",
 ]);
 
 function parseArgs(argv: string[]): Args {
@@ -362,7 +366,7 @@ async function getStore(
   quiet: boolean,
   initialize = true
 ): Promise<{ store: IndexStore; init: StoreInit }> {
-  const store = new IndexStore(root);
+  const store = new IndexStore(root, { quiet });
   let init: StoreInit;
   try {
     init = initialize
@@ -930,6 +934,13 @@ Commands:
   ace stats
       Show codebase statistics and token savings.
 
+  ace cache list [--json]
+      List cached indexes, sizes, last use, and root existence.
+  ace cache prune [--older-than <N>d]
+      Remove indexes unused for 30 days (default) and missing roots.
+  ace cache clear [--root <path> | --all]
+      Remove the current root's cached index, or every cached index.
+
   ace reindex
       Force a full reindex and save cache.
 
@@ -940,21 +951,24 @@ Options:
 
 Flag syntax:
   Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
-  --model) require a value: either "--flag value" or "--flag=value".
+  --model, --older-than) require a value: either "--flag value" or "--flag=value".
   Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
-  --files-only, --no-embed, --embed-only, --force) never consume the next argument as a
+  --files-only, --no-embed, --embed-only, --force, --all) never consume the next argument as a
   value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
 
 Environment:
+  ACE_INDEX_DIR    Override the index cache base directory
   ACE_ROOT         Project root directory (used when --root is not set)
   ACE_EMBED_MODEL  Default embedding model for "ace embed"
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
 
 Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 
-The index is cached to .ace-index.db at the resolved project root.
-Relative paths are resolved from that root. Only changed files are re-parsed.
-Add .ace-index.db to .gitignore.`;
+Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/index.db (default
+~/.cache/ace/indexes) on macOS/Linux, or %LOCALAPPDATA%\\ace\\indexes on Windows.
+ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
+.ace.json keeps .ace-index.db at the root. Existing root indexes migrate automatically.
+Relative paths are resolved from the project root. Only changed files are re-parsed.`;
 }
 
 async function runCommand(
@@ -1008,6 +1022,36 @@ async function main() {
       return;
     }
 
+    if (args.command === "cache") {
+      const action = args.positional[0];
+      if (!["list", "prune", "clear"].includes(action ?? "") || args.positional.length !== 1) {
+        throw new CliError("usage", 2, "Usage: ace cache list | prune [--older-than <N>d] | clear [--root <path> | --all]");
+      }
+      if (hasFlag(args, "all") && (action !== "clear" || getLastFlagValue(args, "root"))) {
+        throw new CliError("usage", 2, "--all is only valid for cache clear, without --root");
+      }
+      const age = getLastFlagValue(args, "older-than");
+      if (age !== undefined && (action !== "prune" || !/^\d+d$/.test(age) || !Number.isSafeInteger(Number(age.slice(0, -1))))) {
+        throw new CliError("usage", 2, "--older-than requires a non-negative integer followed by d, for cache prune");
+      }
+      const root = canonicalRoot(action === "clear" && !hasFlag(args, "all") ? await findProjectRoot(args) : process.cwd());
+      resolvedRoot = root;
+      const entries = listCachedIndexes();
+      let selected = entries;
+      if (action === "prune") {
+        const cutoff = Date.now() - Number((age ?? "30d").slice(0, -1)) * 86400_000;
+        selected = entries.filter(entry => !entry.rootExists || Date.parse(entry.lastUsedAt) < cutoff);
+      } else if (action === "clear" && !hasFlag(args, "all")) {
+        const location = resolveIndexLocation(root);
+        selected = entries.filter(entry => !location.repoLocal && entry.indexPath === location.indexPath);
+      }
+      const removed = action === "clear" && hasFlag(args, "all")
+        ? clearAllCachedIndexes() : action === "list" ? [] : selected.map(entry => entry.indexPath);
+      if (action !== "list" && !hasFlag(args, "all")) removeCachedIndexes(selected);
+      const envelope = makeEnvelope(root, "cache", { action, indexes: action === "list" ? entries : [], removed });
+      process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
+      return;
+    }
     const root = await findProjectRoot(args);
     resolvedRoot = root;
     const command = commandAliases[args.command] ?? args.command;
@@ -1023,6 +1067,7 @@ async function main() {
     const fallbackRoot = resolvedRoot ?? resolve(process.cwd());
     const command = args ? commandAliases[args.command] ?? args.command : "help";
 
+    if (error instanceof IndexLocationUsageError) error = new CliError("usage", 2, error.message);
     if (error instanceof CliError) {
       const envelope = makeErrorEnvelope(fallbackRoot, command, error);
       process.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);

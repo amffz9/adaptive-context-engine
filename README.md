@@ -12,7 +12,7 @@ files, no running daemon, no protocol handshake. The agent just runs
 `ace inspect src/auth.ts` via Bash and reads stdout. Works today with
 Claude Code, Cursor, Codex — anything with a terminal.
 
-The index is cached to disk (`.ace-index.db`), so subsequent runs only
+The index is cached per user, so subsequent runs only
 re-parse changed files. Cold start on a 5K-file project is ~2-3 seconds.
 Warm cache hit is near-instant.
 
@@ -165,7 +165,7 @@ ace stats                               # "Vectors: N/M symbols (model, dim ...)
 ```
 
 `ace embed` is incremental: symbols whose text is unchanged are reused from
-the vector cache in `.ace-index.db`, so re-running it after edits only embeds
+the vector cache in `index.db`, so re-running it after edits only embeds
 what changed. If fewer than half of the symbols are embedded, `ace query` stays
 lexical and prints `ace: run "ace embed" to enable semantic results` on stderr
 (`--quiet` silences it). `--exact` is always lexical.
@@ -271,7 +271,7 @@ types to `src/parser.ts`.
 Agent runs: ace inspect src/auth/oauth.ts
                     │
           ┌─────────▼──────────┐
-          │    Load SQLite cache│  (.ace-index.db)
+          │    Load SQLite cache│  (user cache/index.db)
           │    Check file mtime │
           │    Re-parse if stale│  (tree-sitter)
           └─────────┬──────────┘
@@ -304,7 +304,7 @@ the refresh flow.
 
 ## Notes
 
-- Add `.ace-index.db` to your `.gitignore`.
+- Indexes are stored outside the source tree by default; no `.gitignore` entry is needed.
 - Upgrading `ace` rebuilds the on-disk index cache automatically: a cache
   schema version bump triggers a one-time reindex the first time you run
   the new version, with no manual cache-clearing step required.
@@ -338,3 +338,32 @@ the refresh flow.
 ## License
 
 MIT
+
+### Index location and cache management
+
+Indexes live at `$XDG_CACHE_HOME/ace/indexes/<root-hash>/index.db` on macOS
+and Linux (default `~/.cache/ace/indexes`), and at
+`%LOCALAPPDATA%\ace\indexes\<root-hash>\index.db` on Windows.
+The key is the first 16 hexadecimal characters of SHA-256 of the canonical
+project root, so symlink aliases share an index. Moving a repository creates a
+new key. `root.json` records its root, creation time, and last use; last use is
+updated at most once per hour.
+
+Set `ACE_INDEX_DIR` to override the base directory (`<ACE_INDEX_DIR>/<root-hash>/index.db`).
+Otherwise, `"indexDir": "."` in the root's `.ace.json` keeps the index at
+`<root>/.ace-index.db`. Other `indexDir` values are currently rejected.
+An existing root index migrates automatically, preserving embeddings. If both
+indexes exist, ACE uses the cached one and leaves the root index untouched.
+
+```sh
+ace cache list --json
+ace cache prune --older-than 30d
+ace cache clear --root /path/to/project
+ace cache clear --all
+```
+
+`list` reports the root, index path, bytes including WAL, last use, and whether
+the root exists. `prune` defaults to 30 days and also removes indexes whose
+roots no longer exist. `clear` defaults to the current root. These commands
+manage only indexes in the selected user cache; they never remove repo-local
+indexes. `ace reindex` continues to reset the active index in place.

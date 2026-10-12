@@ -1,3 +1,4 @@
+import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -94,7 +95,7 @@ test("explicit ordinary-file inspect refreshes only the requested file", async (
   // Query SQLite through the already-installed driver to observe cache freshness without
   // running another global ACE command (which would intentionally validate the corpus).
   const sqlite = (await import("better-sqlite3")).default;
-  const db = new sqlite(join(root, ".ace-index.db"), { readonly: true });
+  const db = new sqlite(resolveIndexLocation(root).indexPath, { readonly: true });
   t.after(() => db.close());
   const target = db.prepare("SELECT fileHash FROM files WHERE relativePath = ?").get("target.ts");
   const other = db.prepare("SELECT fileHash FROM files WHERE relativePath = ?").get("other.ts");

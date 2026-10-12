@@ -9,7 +9,8 @@ export type AceCommand =
   | "stats"
   | "reindex"
   | "query"
-  | "embed";
+  | "embed"
+  | "cache";
 
 export type ErrorCode =
   | "usage"
@@ -263,4 +264,10 @@ export interface QueryCandidate {
   seedScore: number;
   reasons: string[];
   matchedTokens: string[];
+}
+
+export interface CacheData {
+  action: "list" | "prune" | "clear";
+  indexes: import("./index-location.js").CacheEntry[];
+  removed: string[];
 }

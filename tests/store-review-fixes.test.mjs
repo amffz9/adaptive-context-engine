@@ -1,3 +1,4 @@
+import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,7 +32,7 @@ test("canonical root aliases preserve indexed ids and vector coverage", async (t
   store.close();
 
   // Simulate a v8 cache written before root canonicalization.
-  const legacy = new Database(join(root, ".ace-index.db"));
+  const legacy = new Database(resolveIndexLocation(root).indexPath);
   legacy.prepare("UPDATE meta SET value = ? WHERE key = 'projectRoot'").run(alias);
   legacy.prepare("UPDATE files SET filePath = ? || '/' || relativePath").run(alias);
   legacy.close();
@@ -55,7 +56,7 @@ test("additive extraction migration preserves symbol ids and vectors", async (t)
   const status = store.getEmbeddingStatus();
   store.close();
 
-  const db = new Database(join(root, ".ace-index.db"));
+  const db = new Database(resolveIndexLocation(root).indexPath);
   db.prepare("UPDATE meta SET value = '1' WHERE key = 'referenceExtractorVersion'").run();
   db.close();
 
@@ -115,7 +116,7 @@ test("exact ref lookups use indexed name, baseName, and source seeks", async (t)
   assert.ok(result.definitions.length + result.usages.length + result.members.length > 0);
   store.close();
 
-  const db = new Database(join(root, ".ace-index.db"), { readonly: true });
+  const db = new Database(resolveIndexLocation(root).indexPath, { readonly: true });
   const details = (sql, ...params) =>
     db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params).map((row) => row.detail).join(" | ");
   assert.match(details("SELECT * FROM refs WHERE name = ? COLLATE NOCASE UNION SELECT * FROM refs WHERE baseName = ? COLLATE NOCASE", "mount", "mount"), /SEARCH refs USING INDEX idx_ref_name/);

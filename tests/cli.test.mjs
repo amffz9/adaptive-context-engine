@@ -1,3 +1,4 @@
+import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
 import { execFile as execFileCb } from "node:child_process";
 import { access, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
@@ -117,7 +118,7 @@ test("ace auto-detects the git root from a subdirectory", async (t) => {
   const result = await runAce(cwd, ["inspect", "src/index.html", "--level", "L0"]);
 
   assert.match(result.stdout, /element #app/);
-  await access(join(root, ".ace-index.db"));
+  await access(resolveIndexLocation(root).indexPath);
   await assert.rejects(access(join(root, "src", ".ace-index.db")));
 });
 

@@ -1,3 +1,4 @@
+import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ test("nonfiles and broken symlinks do not block indexing or extractor migration"
   assert.equal(store.fileCount, 1);
   store.close();
 
-  const db = new Database(join(root, ".ace-index.db"));
+  const db = new Database(resolveIndexLocation(root).indexPath);
   db.prepare("UPDATE meta SET value = '1' WHERE key = 'referenceExtractorVersion'").run();
   db.close();
 
