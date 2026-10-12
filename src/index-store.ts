@@ -452,6 +452,27 @@ interface MacroSourceSnapshot extends FileStatSnapshot {
   rules: MacroRule[];
 }
 
+export interface IndexStoreOptions {
+  quiet?: boolean;
+  /** Request-scoped environment used when resolving the index location. */
+  env?: NodeJS.ProcessEnv;
+  /** Base directory for relative index-location environment values. */
+  cwd?: string;
+  /** Destination for request diagnostics emitted by store-facing callers. */
+  stderr?: IndexStoreOutput;
+  /** Retain the packed sign-bit scan buffer between dense searches. */
+  cacheDense?: boolean;
+}
+
+export interface IndexStoreRequestOptions {
+  quiet?: boolean;
+  stderr?: IndexStoreOutput;
+}
+
+export interface IndexStoreOutput {
+  write(chunk: string | Uint8Array): unknown;
+}
+
 export interface EmbeddingStatus {
   model: string | null;
   dim: number | null;
@@ -597,9 +618,18 @@ export class IndexStore {
     insertSymbolVector: Database.Statement;
   };
 
-  private readonly indexPath: string;
+  private readonly dbPath: string;
+  private readonly cacheDense: boolean;
+  private requestOptions: IndexStoreRequestOptions;
+  private densePackedCache: {
+    model: string;
+    dim: number;
+    bits: Buffer;
+    ids: string;
+    n: number;
+  } | null = null;
 
-  constructor(projectRoot: string, options: { quiet?: boolean } = {}) {
+  constructor(projectRoot: string, options: IndexStoreOptions = {}) {
     const resolvedRoot = resolve(projectRoot);
     this.requestedRoot = resolvedRoot;
     try {
@@ -607,9 +637,15 @@ export class IndexStore {
     } catch {
       this.projectRoot = resolvedRoot;
     }
-    const location = resolveIndexLocation(this.projectRoot);
-    prepareIndexLocation(location, options.quiet);
-    const dbPath = this.indexPath = location.indexPath;
+    const location = resolveIndexLocation(this.projectRoot, {
+      env: options.env,
+      home: options.env?.HOME,
+      cwd: options.cwd,
+    });
+    prepareIndexLocation(location, options.quiet, options.stderr);
+    const dbPath = this.dbPath = location.indexPath;
+    this.cacheDense = options.cacheDense ?? false;
+    this.requestOptions = { quiet: options.quiet, stderr: options.stderr };
     try {
       this.db = new Database(dbPath);
     } catch {
@@ -619,6 +655,7 @@ export class IndexStore {
     }
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
+    this.db.pragma("busy_timeout = 5000");
     this.ensureSchema();
     this.migrateCanonicalRoot();
     this.extractionRefreshPending =
@@ -959,6 +996,7 @@ export class IndexStore {
       // everything must re-parse.
       this.db.exec("DELETE FROM files");
       this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('macroRules', ?)").run(key);
+      this.invalidateCaches();
     }
 
     return this.macroRules;
@@ -1029,6 +1067,7 @@ export class IndexStore {
       }
     });
     removeTransaction();
+    if (removed > 0) this.invalidateCaches();
 
     // Resolve macro rules once before file checks. indexFile also
     // calls this method, but it is then an immediate in-memory return.
@@ -1067,6 +1106,7 @@ export class IndexStore {
     // Cascades through symbols -> symbol_vectors; vector_cache is deliberately
     // kept so indexFile can relink unchanged symbol texts as rows are rebuilt.
     this.db.exec("DELETE FROM files");
+    this.invalidateCaches();
     return this.indexProject();
   }
 
@@ -1100,6 +1140,7 @@ export class IndexStore {
     if (!fileStat) {
       if (existing) {
         this.stmts.deleteFileById.run(existing.id);
+        this.invalidateCaches();
       }
       return false;
     }
@@ -1160,6 +1201,7 @@ export class IndexStore {
       }
       if (existing) {
         this.stmts.deleteFileById.run(existing.id);
+        this.invalidateCaches();
       }
       return false;
     }
@@ -1230,6 +1272,7 @@ export class IndexStore {
       }
     });
     insertAll();
+    this.invalidateCaches();
 
     return true;
   }
@@ -1840,7 +1883,7 @@ export class IndexStore {
       this.setMeta("embedModel", model);
       this.setMeta("embedDim", String(dim));
     })();
-    this.vectorRelinkConfig = undefined;
+    this.invalidateCaches();
   }
 
   /** Drop every stored vector for `model` (used by `embed --force`). */
@@ -1849,6 +1892,7 @@ export class IndexStore {
       this.db.exec("DELETE FROM symbol_vectors");
       this.db.prepare("DELETE FROM vector_cache WHERE model = ?").run(model);
     })();
+    this.invalidateCaches();
   }
 
   /**
@@ -1937,6 +1981,7 @@ export class IndexStore {
         }
       }
     })();
+    if (reused > 0) this.invalidateCaches();
     report(done);
 
     // Phase 2: embed the rest in batches, one transaction per batch.
@@ -1971,6 +2016,7 @@ export class IndexStore {
         throw new Error(`Embedder returned ${vectors.length} vectors for ${batch.length} texts`);
       }
       writeBatch(batch, vectors);
+      this.invalidateCaches();
       report(done);
     }
 
@@ -1995,14 +2041,23 @@ export class IndexStore {
     // The two aggregates are stepped together over the same scan, so the id
     // list is aligned with the bit rows regardless of scan order (an explicit
     // ORDER BY would add two temp B-trees for nothing).
-    const packed = this.db
-      .prepare(
-        `SELECT CAST(group_concat(bits, '') AS BLOB) AS bits,
-                group_concat(symbolId, ',') AS ids,
-                COUNT(*) AS n
-           FROM symbol_vectors`
-      )
-      .get() as { bits: Buffer | null; ids: string | null; n: number };
+    let packed: { bits: Buffer | null; ids: string | null; n: number };
+    const cached = this.densePackedCache;
+    if (this.cacheDense && cached && cached.model === model && cached.dim === dim) {
+      packed = cached;
+    } else {
+      packed = this.db
+        .prepare(
+          `SELECT CAST(group_concat(bits, '') AS BLOB) AS bits,
+                  group_concat(symbolId, ',') AS ids,
+                  COUNT(*) AS n
+             FROM symbol_vectors`
+        )
+        .get() as { bits: Buffer | null; ids: string | null; n: number };
+      if (this.cacheDense && packed.bits && packed.ids) {
+        this.densePackedCache = { model, dim, bits: packed.bits, ids: packed.ids, n: packed.n };
+      }
+    }
     const n = packed.n;
     if (n === 0 || !packed.bits || !packed.ids) return [];
 
@@ -2078,8 +2133,28 @@ export class IndexStore {
 
   // ── Lifecycle ───────────────────────────────────────────────────
 
+  /** Update per-request output settings while this root's serialized lease is held. */
+  configureRequest(options: IndexStoreRequestOptions): void {
+    this.requestOptions = { ...this.requestOptions, ...options };
+  }
+
+  /** SQLite generation for commits made by other connections. */
+  get dataVersion(): number {
+    return this.db.pragma("data_version", { simple: true }) as number;
+  }
+
+  /** Drop all state derived from database contents after an external or local write. */
+  invalidateCaches(): void {
+    this.densePackedCache = null;
+    this.vectorRelinkConfig = undefined;
+  }
+
+  get indexPath(): string {
+    return this.dbPath;
+  }
+
   get cachePath(): string {
-    return this.indexPath;
+    return this.dbPath;
   }
 
   /**

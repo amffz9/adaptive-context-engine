@@ -18,11 +18,17 @@ export interface Embedder {
   embedDocs(texts: string[]): Promise<Float32Array[]>;
   /** Embed a single query (query prefix applied internally). Returns a normalized vector. */
   embedQuery(text: string): Promise<Float32Array>;
+  /** Release native/model resources held by this embedder. Safe to call once it is idle. */
+  dispose(): Promise<void>;
 }
 
 export interface EmbedderOptions {
   /** Allow downloading the model from the Hugging Face Hub if not cached. */
   allowDownload: boolean;
+  /** Request-scoped environment used to resolve ACE_MODEL_CACHE. */
+  env?: NodeJS.ProcessEnv;
+  /** Explicit cache directory, taking precedence over env and the default. */
+  modelCacheDir?: string;
 }
 
 export type EmbedderFactory = (model: string, options: EmbedderOptions) => Promise<Embedder>;
@@ -88,8 +94,8 @@ export const EMBED_MODELS: Record<string, EmbedModelConfig> = {
 };
 
 /** Resolve the model name: explicit argument > ACE_EMBED_MODEL env > default. */
-export function resolveEmbedModel(name?: string): string {
-  const resolved = name?.trim() || process.env.ACE_EMBED_MODEL?.trim() || DEFAULT_EMBED_MODEL;
+export function resolveEmbedModel(name?: string, env: NodeJS.ProcessEnv = process.env): string {
+  const resolved = name?.trim() || env.ACE_EMBED_MODEL?.trim() || DEFAULT_EMBED_MODEL;
   if (!(resolved in EMBED_MODELS)) {
     throw new Error(
       `Unknown embedding model "${resolved}". Supported: ${Object.keys(EMBED_MODELS).join(", ")}`
@@ -108,8 +114,8 @@ export function getEmbedModelConfig(name: string): EmbedModelConfig {
   return config;
 }
 
-export function defaultModelCacheDir(): string {
-  return process.env.ACE_MODEL_CACHE || path.join(os.homedir(), ".cache", "ace", "models");
+export function defaultModelCacheDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ACE_MODEL_CACHE || path.join(env.HOME || os.homedir(), ".cache", "ace", "models");
 }
 
 // ---------------------------------------------------------------------------
@@ -211,11 +217,12 @@ export interface PipelineTensor {
 
 export type PipelineRunOptions = { pooling: "cls" | "mean"; normalize: boolean };
 export type PipelineRun = (texts: string[], options: PipelineRunOptions) => Promise<PipelineTensor>;
+export type DisposablePipelineRun = PipelineRun & { dispose?: () => void | Promise<void> };
 export type PipelineFn = (
   task: "feature-extraction",
   model: string,
   options: { dtype: string }
-) => Promise<PipelineRun>;
+) => Promise<DisposablePipelineRun>;
 
 export interface TransformersEnv {
   cacheDir?: string;
@@ -262,14 +269,14 @@ export async function createEmbedderWithPipeline(
   model: string,
   options: EmbedderOptions
 ): Promise<Embedder> {
-  const name = resolveEmbedModel(model);
+  const name = resolveEmbedModel(model, options.env);
   const config = getEmbedModelConfig(name);
 
-  envObj.cacheDir = defaultModelCacheDir();
+  envObj.cacheDir = options.modelCacheDir ?? defaultModelCacheDir(options.env);
   envObj.allowRemoteModels = options.allowDownload;
   envObj.allowLocalModels = true;
 
-  let run: PipelineRun;
+  let run: DisposablePipelineRun;
   try {
     run = await pipelineFn("feature-extraction", config.sourceModel ?? name, { dtype: "q8" });
   } catch (error) {
@@ -307,6 +314,9 @@ export async function createEmbedderWithPipeline(
       const [vec] = await embedBatch([truncateText(config.queryPrefix + text, config.maxChars)]);
       return vec;
     },
+    async dispose() {
+      await run.dispose?.();
+    },
   };
 }
 
@@ -322,7 +332,12 @@ export const createTransformersEmbedder: EmbedderFactory = async (model, options
   }
   const pipelineFn: PipelineFn = async (task, name, opts) => {
     const extractor = await mod.pipeline(task, name, opts as never);
-    return (texts, runOptions) => extractor(texts, runOptions) as unknown as Promise<PipelineTensor>;
+    const run = ((texts, runOptions) => extractor(texts, runOptions)) as DisposablePipelineRun;
+    const disposable = extractor as unknown as { dispose?: () => void | Promise<void> };
+    if (typeof disposable.dispose === "function") {
+      run.dispose = () => disposable.dispose!();
+    }
+    return run;
   };
   return createEmbedderWithPipeline(pipelineFn, mod.env as unknown as TransformersEnv, model, options);
 };
@@ -355,6 +370,9 @@ export function createFakeEmbedder(dim = 8): Embedder {
     },
     async embedQuery(text) {
       return embedOne(text);
+    },
+    async dispose() {
+      // The fake owns no native resources, but follows the same lifecycle contract.
     },
   };
 }

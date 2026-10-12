@@ -20,6 +20,7 @@ if (files.length === 0) {
 const temporaryCache = process.env.ACE_INDEX_DIR === undefined
   ? mkdtempSync(resolve(tmpdir(), "ace-test-indexes-")) : undefined;
 if (temporaryCache) process.env.ACE_INDEX_DIR = temporaryCache;
+if (process.env.ACE_NO_DAEMON === undefined) process.env.ACE_NO_DAEMON = "1";
 
 const result = spawnSync(process.execPath, ["--test", ...files, ...process.argv.slice(2)], {
   cwd: rootDir,

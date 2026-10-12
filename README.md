@@ -7,8 +7,8 @@ agents run `ace inspect` and get only what they need — typically saving
 
 ## Why CLI instead of MCP?
 
-Every AI coding agent already knows how to run shell commands. No config
-files, no running daemon, no protocol handshake. The agent just runs
+Every AI coding agent already knows how to run shell commands. No MCP config
+or manually managed server is required. The agent just runs
 `ace inspect src/auth.ts` via Bash and reads stdout. Works today with
 Claude Code, Cursor, Codex — anything with a terminal.
 
@@ -130,6 +130,52 @@ ace reindex
 
 By default, ACE scopes itself to the nearest Git repo root. Use `--root`
 or `ACE_ROOT` to override that when you want to target a different path.
+
+### Persistent service
+
+On macOS and Linux, commands that use the index (`query`, `search`, `refs`,
+`locate`, `inspect`, `ls`, `stats`, `embed`, and `reindex`) automatically use a
+per-user background daemon. The first such command starts it; later commands
+reuse its open SQLite state and lazily loaded embedding model. Results and
+freshness checks are the same as one-shot execution. Windows currently runs
+these commands in-process.
+
+No setup is required. Use either opt-out when you need one-shot execution:
+
+```sh
+ace --no-daemon stats
+ACE_NO_DAEMON=1 ace stats
+```
+
+The daemon exits after 30 minutes without requests. These commands inspect or
+stop it, and foreground mode is available for debugging:
+
+```sh
+ace daemon status
+ace daemon status --json
+ace daemon stop
+ace serve --foreground
+```
+
+Detached daemon output is appended to `~/.cache/ace/daemon.log`; the file is
+truncated after it grows beyond 5 MiB. The service endpoint is normally
+`~/.cache/ace/run/<config-hash>.sock` on macOS. On Linux it is
+`$XDG_RUNTIME_DIR/ace/<config-hash>.sock` when `XDG_RUNTIME_DIR` is set, or the
+same cache location otherwise. `ace daemon status` prints the selected
+endpoint. `ACE_SOCKET` overrides its full path for unusual setups and tests;
+its existing parent directory must be private to the user (mode `0700`). ACE
+does not change permissions on an existing override directory.
+
+The configuration hash separates daemons whose resolved index base, model
+cache, embedder, or embedding model differs. A random token stored beside the
+socket with user-only permissions authenticates every connection; the runtime
+directory is also user-only. Rebuilding or upgrading ACE causes an incompatible
+daemon to drain active requests and restart automatically.
+
+A routed request may run for up to 30 minutes by default, allowing long
+reindexes and embedding jobs to finish. Set `ACE_DAEMON_REQUEST_TIMEOUT_MS` to
+change that response timeout. Connection and handshake attempts use a
+500-millisecond timeout, while first-use auto-start retries for up to 2 seconds.
 
 ### Flag syntax
 
@@ -253,7 +299,7 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - Use the built-in Read tool only for non-code files (JSON, YAML, markdown, etc.)
 ```
 
-**2. That's it.** No MCP config, no daemon, no settings.json changes.
+**2. That's it.** No MCP config, daemon setup, or settings.json changes.
 Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
 
 ## Supported languages

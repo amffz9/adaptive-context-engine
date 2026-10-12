@@ -9,6 +9,8 @@ export interface LocationOptions {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   home?: string;
+  /** Base for relative environment-provided cache paths. */
+  cwd?: string;
 }
 export interface IndexLocation { root: string; indexPath: string; repoLocal: boolean }
 export interface RootMetadata { root: string; createdAt: string; lastUsedAt: string }
@@ -25,9 +27,14 @@ export function cacheDirectory(options: LocationOptions = {}): string {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const home = options.home ?? homedir();
-  if (env.ACE_INDEX_DIR !== undefined) return resolve(env.ACE_INDEX_DIR);
-  if (platform === "win32") return win32.join(env.LOCALAPPDATA ?? win32.join(home, "AppData", "Local"), "ace", "indexes");
-  return join(env.XDG_CACHE_HOME || join(home, ".cache"), "ace", "indexes");
+  const cwd = options.cwd ?? process.cwd();
+  if (env.ACE_INDEX_DIR !== undefined) {
+    return platform === "win32" ? win32.resolve(cwd, env.ACE_INDEX_DIR) : resolve(cwd, env.ACE_INDEX_DIR);
+  }
+  if (platform === "win32") {
+    return win32.resolve(cwd, win32.join(env.LOCALAPPDATA ?? win32.join(home, "AppData", "Local"), "ace", "indexes"));
+  }
+  return resolve(cwd, join(env.XDG_CACHE_HOME || join(home, ".cache"), "ace", "indexes"));
 }
 export function resolveIndexLocation(root: string, options: LocationOptions = {}): IndexLocation {
   root = canonicalRoot(root);
@@ -56,11 +63,19 @@ export function touchRootMetadata(location: IndexLocation, now = Date.now()): vo
 }
 
 /** Checkpoint before relocating; retain the source until every copy succeeds. */
-export function prepareIndexLocation(location: IndexLocation, quiet = false): void {
+export function prepareIndexLocation(
+  location: IndexLocation,
+  quiet = false,
+  stderr?: { write(chunk: string): unknown }
+): void {
   if (location.repoLocal) return;
   mkdirSync(dirname(location.indexPath), { recursive: true, mode: 0o700 });
   const legacy = join(location.root, ".ace-index.db");
-  const notice = (message: string) => { if (!quiet) console.error(`[ace] ${message}`); };
+  const notice = (message: string) => {
+    if (quiet) return;
+    if (stderr) stderr.write(`[ace] ${message}\n`);
+    else console.error(`[ace] ${message}`);
+  };
   if (existsSync(legacy)) {
     if (existsSync(location.indexPath)) {
       notice(`Using cached index ${location.indexPath}; leaving ${legacy} untouched.`);

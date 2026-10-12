@@ -11,6 +11,7 @@ import {
   createEmbedderWithPipeline,
   createFakeEmbedder,
   createTransformersEmbedder,
+  defaultModelCacheDir,
   dot,
   float32ToBuffer,
   hamming,
@@ -66,6 +67,30 @@ test("resolveEmbedModel precedence and unknown model", () => {
     if (saved === undefined) delete process.env.ACE_EMBED_MODEL;
     else process.env.ACE_EMBED_MODEL = saved;
   }
+});
+
+test("embedding model and cache resolution honor an explicit request environment", async () => {
+  const requestEnv = {
+    HOME: "/request/home",
+    ACE_EMBED_MODEL: "BAAI/bge-small-en-v1.5",
+    ACE_MODEL_CACHE: "/request/models",
+  };
+  assert.equal(resolveEmbedModel(undefined, requestEnv), "BAAI/bge-small-en-v1.5");
+  assert.equal(defaultModelCacheDir(requestEnv), "/request/models");
+
+  let disposed = 0;
+  const run = async (texts) => ({ data: new Float32Array(texts.length * 384), dims: [texts.length, 384] });
+  run.dispose = async () => { disposed++; };
+  const transformersEnv = {};
+  const embedder = await createEmbedderWithPipeline(
+    async () => run,
+    transformersEnv,
+    "Snowflake/snowflake-arctic-embed-xs",
+    { allowDownload: false, env: requestEnv }
+  );
+  assert.equal(transformersEnv.cacheDir, "/request/models");
+  await embedder.dispose();
+  assert.equal(disposed, 1);
 });
 
 function makeSpy(dim, fill = (row, i) => (i === row ? 1 : 0.01)) {

@@ -1,0 +1,212 @@
+import { createServer, connect, type Socket } from 'node:net';
+import { chmodSync, mkdirSync, statSync, unlinkSync, writeFileSync, renameSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { runAce, resolveRequestRoot } from './engine.js';
+import { IndexStore } from './index-store.js';
+import { ModelPool } from './model-pool.js';
+import { createFakeEmbedder, createTransformersEmbedder } from './embeddings.js';
+import { endpoint, getBuildId, PROTOCOL_VERSION, readMessages, send } from './daemon-protocol.js';
+
+interface RootState {store: IndexStore; identity: string; version: number; lastUsed: number; active: boolean}
+function identity(path: string): string {
+  try { const info = statSync(path); return `${info.dev}:${info.ino}`; } catch { return ''; }
+}
+function duration(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
+  const value = Number(env[key]);
+  return Number.isFinite(value) && value >= 0 && env[key] !== undefined ? value : fallback;
+}
+function probe(path: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = connect(path);
+    const timer = setTimeout(() => finish(false),250);
+    function finish(live: boolean) {clearTimeout(timer);socket.destroy();resolve(live);}
+    socket.once('connect',()=>finish(true)); socket.once('error',()=>finish(false));
+  });
+}
+export async function serve(env: NodeJS.ProcessEnv, cwd: string, foreground = false, options: { buildId?: string } = {}): Promise<void> {
+  const location = endpoint(env,cwd);
+  mkdirSync(dirname(location.socket),{recursive:true,mode:0o700});
+  if (!env.ACE_SOCKET) chmodSync(dirname(location.socket),0o700);
+  else if ((statSync(dirname(location.socket)).mode & 0o077) !== 0) throw new Error('ACE socket directory must be private (mode 0700)');
+  const token = randomBytes(32).toString('hex');
+  const roots = new Map<string,RootState>();
+  const queues = new Map<string,Promise<void>>();
+  const sockets = new Set<Socket>();
+  const activeSockets = new Set<Socket>();
+  const model = new ModelPool({env,factory:async(name,options)=>options.env?.ACE_EMBEDDER === 'fake' ? createFakeEmbedder(16) : createTransformersEmbedder(name,options),idleMs:duration(env,'ACE_DAEMON_MODEL_IDLE_MS',300000)});
+  const buildId = options.buildId ?? getBuildId();
+  const started = Date.now();
+  let lastRequest = started;
+  let active = 0;
+  let pending = 0;
+  let stopping = false;
+  let boundIdentity = '';
+  let maxActivePerRoot = 0;
+  const rootActiveCounts = new Map<string,number>();
+  let validationEntries = 0;
+  let validationExits = 0;
+  const maxPending = duration(env,'ACE_DAEMON_MAX_PENDING',64);
+  let complete!: () => void;
+  const done = new Promise<void>(resolve => complete = resolve);
+  function log(message: string) { if (foreground || env.ACE_DEBUG) process.stderr.write(`[ace daemon] ${message}\n`); }
+  function reply(socket: Socket, value: unknown) { if (!socket.destroyed) { try { send(socket,value); } catch(error) {try {send(socket,{type:'error',code:'message_too_large',message:(error as Error).message});socket.end();} catch {socket.destroy();}} } }
+  function status() {return {running:true,endpoint:location.socket,pid:process.pid,buildId,uptimeMs:Date.now()-started,rootsOpen:roots.size,rss:process.memoryUsage().rss,...model.status(),activeRequests:active,pendingRequests:pending,maxActivePerRoot,validationEntries,validationExits};}
+  async function finalize() {
+    if (!stopping || active || pending) return;
+    for (const socket of sockets) socket.end();
+    for (const state of roots.values()) state.store.close();
+    roots.clear();
+    await model.close();
+    try { if (identity(location.socket) === boundIdentity) unlinkSync(location.socket); } catch { /* already closed */ }
+    // A replacement daemon may already own the token, so retain the user-only file.
+    clearInterval(sweepTimer);
+    process.off('SIGTERM',shutdown);process.off('SIGINT',shutdown);
+    complete();
+  }
+  function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    log('draining');
+    server.close();
+    for (const socket of sockets) if (!activeSockets.has(socket)) socket.end();
+    void finalize();
+  }
+  const server = createServer(socket => {
+    sockets.add(socket);
+    let authenticated = false;
+    let used = false;
+    const timer = setTimeout(()=>socket.destroy(),2000);
+    socket.on('error',()=>{});
+    socket.on('close',()=>{clearTimeout(timer);sockets.delete(socket);});
+    readMessages(socket,message=> {
+      if (!authenticated) {
+        const supplied = typeof message.token === 'string' ? Buffer.from(message.token) : Buffer.alloc(0);
+        const expected = Buffer.from(token);
+        if (message.type !== 'hello' || message.version !== PROTOCOL_VERSION || supplied.length !== expected.length || !timingSafeEqual(supplied,expected)) {
+          reply(socket,{type:'error',code:'auth',message:'invalid handshake or token'});socket.end();return;
+        }
+        if (message.buildId !== buildId) {reply(socket,{type:'restart',code:'restart'});socket.end();shutdown();return;}
+        if (stopping) {reply(socket,{type:'restart',code:'restart'});socket.end();return;}
+        authenticated = true;reply(socket,{type:'ready'});return;
+      }
+      if (used) {reply(socket,{type:'error',code:'protocol',message:'one request per connection'});socket.end();return;}
+      used = true;clearTimeout(timer);lastRequest=Date.now();
+      if (message.type === 'status' || message.type === 'stop') {
+        reply(socket,{type:'response',id:message.id,data:status()});socket.end();
+        if (message.type === 'stop') shutdown();
+        return;
+      }
+      if (message.type !== 'request' || typeof message.id !== 'string' || !Array.isArray(message.argv) || !message.argv.every((arg:unknown)=>typeof arg === 'string') || typeof message.cwd !== 'string' || !message.env || typeof message.env !== 'object' || Array.isArray(message.env) || !Object.values(message.env).every(value=>typeof value === 'string')) {
+        reply(socket,{type:'error',code:'protocol',message:'invalid request'});socket.end();return;
+      }
+      if (stopping) {reply(socket,{type:'restart'});socket.end();return;}
+      if (pending >= maxPending) {reply(socket,{type:'error',code:'busy',retryable:true});socket.end();return;}
+      lastRequest = Date.now();pending++;activeSockets.add(socket);
+      void execute(socket,message).catch(error=> {log((error as Error).stack || String(error));reply(socket,{type:'error',code:'internal',message:String(error)});socket.end();});
+    },error=>{reply(socket,{type:'error',code:'protocol',message:error.message});socket.destroySoon();});
+  });
+  async function execute(socket: Socket, request: any) {
+    const requestEnvironment: NodeJS.ProcessEnv = request.env;
+    let key = `invalid:${request.id}`;
+    try { const resolved = await resolveRequestRoot(request);key = `${resolved.root}\0${resolved.indexPath}`; } catch { /* engine renders errors */ }
+    const previous = queues.get(key) || Promise.resolve();
+    let releaseQueue!: () => void;
+    const tail = new Promise<void>(resolve=>releaseQueue=resolve);
+    queues.set(key,tail);
+    await previous;
+    pending--;
+    if (socket.destroyed) {
+      activeSockets.delete(socket);releaseQueue();
+      if(queues.get(key)===tail) queues.delete(key);
+      if(stopping) await finalize();
+      return;
+    }
+    active++;
+    const rootActive = (rootActiveCounts.get(key) || 0) + 1;
+    rootActiveCounts.set(key,rootActive);
+    maxActivePerRoot = Math.max(maxActivePerRoot,rootActive);
+    let stdout = '';let stderr = '';
+    const out = {write(text:string){stdout+=text;},isTTY:!!request.stdoutTTY};
+    const err = {write(text:string){stderr+=text;},isTTY:!!request.stderrTTY};
+    const leases: Array<{release():void}> = [];
+    try {
+      // Test-only delay makes queue saturation/validation ownership observable.
+      if (env.ACE_EMBEDDER === 'fake' && env.ACE_DAEMON_TEST_REQUEST_DELAY_MS) await new Promise(resolve=>setTimeout(resolve,duration(env,'ACE_DAEMON_TEST_REQUEST_DELAY_MS',0)));
+      const exitCode = await runAce({...request,env:requestEnvironment,stdout:out,stderr:err,runtime:{
+        getStore: async (root,quiet,initialize,requestEnv) => {
+          let state = roots.get(key);
+          if (state && (!identity(state.store.indexPath) || identity(state.store.indexPath) !== state.identity)) {state.store.close();roots.delete(key);state=undefined;}
+          if (!state) {
+            const store = new IndexStore(root,{quiet,env:requestEnv,cwd:request.cwd,cacheDense:true,stderr:err});
+            state = {store,identity:identity(store.indexPath),version:store.dataVersion,lastUsed:Date.now(),active:true};roots.set(key,state);
+          }
+          state.active = true;
+          state.lastUsed = Date.now();
+          const version = state.store.dataVersion;
+          if (version !== state.version) state.store.invalidateCaches();
+          state.version = version;
+          state.store.configureRequest({quiet,stderr:err});
+          validationEntries++;
+          try {
+            const init = initialize ? await state.store.init() : {indexed:0,cached:state.store.fileCount,elapsed:0};
+            return {store:state.store,init};
+          } finally {validationExits++;}
+        },
+        embedderFactory: async (name,options) => {const lease=await model.acquire(name,{...options,env:options.env ?? requestEnvironment});leases.push(lease);return lease.embedder;}
+      }});
+      reply(socket,{type:'response',id:request.id,stdout,stderr,exitCode});
+    } finally {
+      try {
+        for (const lease of leases) lease.release();
+        const state=roots.get(key);
+        if (state) {
+          state.active=false;state.lastUsed=Date.now();
+          try {
+            const version=state.store.dataVersion;
+            if(version!==state.version) state.store.invalidateCaches();
+            state.version=version;
+          } catch(error) {
+            roots.delete(key);
+            try {state.store.close();} catch { /* failed connection */ }
+            log(`discarding failed root: ${String(error)}`);
+          }
+        }
+      } finally {
+        rootActiveCounts.set(key,(rootActiveCounts.get(key) || 1)-1);
+        if(!rootActiveCounts.get(key)) rootActiveCounts.delete(key);
+        active--;lastRequest=Date.now();activeSockets.delete(socket);socket.end();
+        releaseQueue();if(queues.get(key)===tail) queues.delete(key);
+        if(stopping) await finalize();
+      }
+    }
+  }
+  async function bind(): Promise<boolean> {
+    try {await new Promise<void>((resolve,reject)=> {server.once('error',reject);server.listen(location.socket,()=>{server.removeListener('error',reject);resolve();});});return true;}
+    catch(error) {
+      if((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+      const staleIdentity=identity(location.socket);
+      if(await probe(location.socket)) return false;
+      if(identity(location.socket) === staleIdentity) {try {unlinkSync(location.socket);}catch{}}
+      return bind();
+    }
+  }
+  const sweepTimer = setInterval(()=> {
+    const now=Date.now();
+    for (const [key,state] of roots) if (!state.active && !queues.has(key) && now-state.lastUsed >= duration(env,'ACE_DAEMON_ROOT_IDLE_MS',600000)) {state.store.close();roots.delete(key);}
+    void model.sweep().catch(error=>log(String(error)));
+    if(!active && !pending && now-lastRequest>=duration(env,'ACE_DAEMON_IDLE_MS',1800000)) shutdown();
+  },Math.max(10,Math.min(1000,duration(env,'ACE_DAEMON_MODEL_IDLE_MS',300000),duration(env,'ACE_DAEMON_ROOT_IDLE_MS',600000),duration(env,'ACE_DAEMON_IDLE_MS',1800000))));
+  try {
+    if(!await bind()) {clearInterval(sweepTimer);return;}
+    boundIdentity=identity(location.socket);
+    chmodSync(location.socket,0o600);
+    const tokenTemporary = `${location.token}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {writeFileSync(tokenTemporary,token+'\n',{mode:0o600,flag:'wx'});renameSync(tokenTemporary,location.token);}
+    finally {try {unlinkSync(tokenTemporary);} catch { /* renamed */ }}
+    server.on('error',error=>{log(String(error));shutdown();});
+    process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
+    log(`listening ${location.socket}`);
+    await done;
+  } catch(error) {clearInterval(sweepTimer);server.close();await model.close();throw error;}
+}

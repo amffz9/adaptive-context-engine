@@ -49,6 +49,8 @@ export interface CommandEnvelope<T> {
   warnings: string[];
   suggestions: Suggestion[];
   stats: ResultStats;
+  /** Present only for JSON output when daemon routing fell back in-process. */
+  diagnostics?: { daemonFallback?: string };
 }
 
 export interface InspectData {
