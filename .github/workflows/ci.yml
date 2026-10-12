@@ -1,0 +1,19 @@
+# Runs the test suite on Linux for every push to main and every pull request.
+# macOS is covered by running `npm test` locally.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: node scripts/ace-npm.mjs ci
+      - run: node scripts/ace-npm.mjs test
