@@ -2,6 +2,8 @@
 
 The [2026-10-12 correctness and performance plan](FIX_PLAN_2026-10-12.md) covers the reported bugs, profiling results, service architecture, Go migration options, and parser alternatives. It is a draft for review.
 
+The [2026-10-12 work plan](WORK_PLAN_2026-10-12.md) is the ordered checklist of queued work: CI, index location, a full baseline, the persistent service, retrieval quality, and the Rust decision.
+
 ## Output Improvements
 
 - [ ] Add terminal colorization to text output (file paths, symbol names, scores, section headers)
