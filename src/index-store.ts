@@ -42,7 +42,7 @@ const REFERENCE_EXTRACTOR_VERSION = 4;
 // Bump when symbol extraction changes. Unlike the reference refresh, this
 // reparses every file in full: symbol ids change, and vectors relink from
 // vector_cache wherever a symbol's embed text is unchanged.
-const SYMBOL_EXTRACTOR_VERSION = 1;
+const SYMBOL_EXTRACTOR_VERSION = 2;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────

@@ -147,3 +147,28 @@ test("short query words match whole words, longer ones may prefix", async (t) =>
   const { body: prefix } = await aceJson(root, ["search", "split statement"]);
   assert.equal(prefix.data.results[0].name, "splitBatches");
 });
+
+test("PHP traits and their members are indexed", async (t) => {
+  const root = await project(t, {
+    "src/DB/DBMethods.php": [
+      "<?php",
+      "namespace COC\\DB;",
+      "",
+      "trait DBMethods",
+      "{",
+      "    protected static function db_fetchAll($query, $bindings = []) { return []; }",
+      "    public $connection;",
+      "}",
+      "",
+    ].join("\n"),
+    "src/Report.php": "<?php\nfunction fetchReport() { return []; }\n",
+  });
+
+  const { body: trait } = await aceJson(root, ["search", "DBMethods", "--exact"]);
+  assert.equal(trait.data.results[0].kind, "trait");
+  const { body: method } = await aceJson(root, ["search", "db_fetchAll"]);
+  assert.equal(method.data.results[0].name, "db_fetchAll");
+  assert.equal(method.data.results[0].file, "src/DB/DBMethods.php");
+  const { body: property } = await aceJson(root, ["search", "connection", "--kinds", "property"]);
+  assert.equal(property.data.results[0].name, "$connection");
+});

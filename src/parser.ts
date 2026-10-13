@@ -96,6 +96,7 @@ const symbolKindMap: Record<string, SymbolKind> = {
   struct_item: "struct",
   impl_item: "impl",
   trait_item: "trait",
+  trait_declaration: "trait", // PHP
   enum_item: "enum",
   mod_item: "namespace",
   // Go
@@ -1624,6 +1625,7 @@ const namedDeclarationTypes = new Set([
   "enum_item",
   "union_item",
   "trait_item",
+  "trait_declaration",
   "function_item",
   "type_item",
   "const_item",
