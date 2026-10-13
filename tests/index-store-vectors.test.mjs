@@ -246,3 +246,37 @@ test("SymbolInfo.id is set from getFile and getAllFiles", async (t) => {
   const ids = all.flatMap((f) => f.symbols.map((s) => s.id));
   assert.equal(new Set(ids).size, ids.length, "ids are unique across the index");
 });
+
+test("a vector computed for text that changed meanwhile is not attached", async (t) => {
+  const { root, store } = await makeProject(t);
+  const { buildEmbedText, hashText } = await import("../dist/embeddings.js");
+  const embedder = spyEmbedder(8);
+  const inner = embedder.embedDocs;
+  let rewritten = false;
+  // Simulate another process re-indexing a file while the first batch is embedded.
+  embedder.embedDocs = async (texts) => {
+    if (!rewritten) {
+      rewritten = true;
+      await rewrite(join(root, "widget.h"), "int replacedDuringEmbed(int value);\n");
+      const other = new IndexStore(root);
+      await other.init();
+      other.close();
+    }
+    return inner(texts);
+  };
+
+  await store.embedProject(embedder);
+
+  const rows = store.db.prepare(
+    `SELECT sv.textHash, s.name, s.kind, s.signature, s.docComment, f.relativePath
+       FROM symbol_vectors sv
+       JOIN symbols s ON s.id = sv.symbolId
+       JOIN files f ON f.id = s.fileId`
+  ).all();
+  assert.ok(rows.length > 0);
+  for (const row of rows) {
+    assert.equal(row.textHash, hashText(buildEmbedText(row, embedder.maxChars)), `stale vector for ${row.name}`);
+  }
+  const second = await store.embedProject(spyEmbedder(8));
+  assert.ok(second.embedded > 0, "the rewritten file's symbols stay pending");
+});

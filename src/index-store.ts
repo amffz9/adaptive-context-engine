@@ -1989,6 +1989,19 @@ export class IndexStore {
     report(done);
 
     // Phase 2: embed the rest in batches, one transaction per batch.
+    // Another process may rewrite a symbol while its text is being embedded, and
+    // symbol ids can be reused, so only attach a vector to a symbol whose current
+    // text still hashes the same. A skipped symbol stays pending for the next run.
+    const currentSymbol = this.db.prepare(
+      `SELECT s.name, s.kind, s.signature, s.docComment, f.relativePath
+         FROM symbols s
+         JOIN files f ON f.id = s.fileId
+        WHERE s.id = ?`
+    );
+    const isCurrent = (symbolId: number, hash: string): boolean => {
+      const row = currentSymbol.get(symbolId) as Parameters<typeof buildEmbedText>[0] | undefined;
+      return !!row && hashText(buildEmbedText(row, embedder.maxChars)) === hash;
+    };
     let embedded = 0;
     const writeBatch = this.db.transaction(
       (batch: typeof toEmbed, vectors: Float32Array[]) => {
@@ -2003,10 +2016,13 @@ export class IndexStore {
           const bits = bitsToBuffer(quantizeBits(vec));
           insertCache.run(model, entry.hash, dim, bits, float32ToBuffer(vec));
           // First symbol counts as embedded; duplicates of the same text reuse it.
-          for (let j = 0; j < entry.symbolIds.length; j++) {
-            insertSymbolVector.run(entry.symbolIds[j], entry.hash, bits);
-            if (j === 0) embedded++;
+          let first = true;
+          for (const symbolId of entry.symbolIds) {
+            if (!isCurrent(symbolId, entry.hash)) continue;
+            insertSymbolVector.run(symbolId, entry.hash, bits);
+            if (first) embedded++;
             else reused++;
+            first = false;
           }
           done += entry.symbolIds.length;
         }
