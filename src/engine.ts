@@ -1,7 +1,7 @@
 import { execFile as execFileCb } from "child_process";
-import { readFileSync } from "fs";
+import { readFileSync, realpathSync, statSync } from "fs";
 import { stat } from "fs/promises";
-import { relative, resolve } from "path";
+import { dirname, join, relative, resolve } from "path";
 import { promisify } from "util";
 import {
   type AceCommand,
@@ -162,7 +162,55 @@ async function ensureDirectory(path: string, source: string, cwd: string): Promi
   return root;
 }
 
+/**
+ * The enclosing Git work tree, found by walking up to a `.git` entry instead of
+ * spawning `git rev-parse` (~10 ms per call). Returns undefined whenever Git
+ * itself could answer differently, so the caller asks Git: GIT_* variables,
+ * a repository owned by another user (safe.directory), or a filesystem boundary
+ * (GIT_DISCOVERY_ACROSS_FILESYSTEM).
+ */
+export function findGitWorkTree(cwd: string, env: NodeJS.ProcessEnv): string | null | undefined {
+  if (Object.keys(env).some((key) => key.startsWith("GIT_"))) return undefined;
+  // Git starts from the physical working directory, as the OS reports it.
+  let directory: string;
+  let device: number;
+  try {
+    directory = realpathSync.native(resolve(cwd));
+    device = statSync(directory).dev;
+  } catch {
+    return undefined;
+  }
+  for (;;) {
+    const marker = join(directory, ".git");
+    let info;
+    try {
+      info = statSync(marker);
+    } catch { /* keep walking */ }
+    if (info) {
+      let valid = false;
+      try {
+        valid = info.isDirectory()
+          ? statSync(join(marker, "HEAD")).isFile()
+          : readFileSync(marker, "utf8").startsWith("gitdir:");
+      } catch { /* not a repository */ }
+      if (!valid) return undefined;
+      if (info.uid !== process.getuid?.()) return undefined;
+      return directory;
+    }
+    const parent = dirname(directory);
+    if (parent === directory) return null;
+    try {
+      if (statSync(parent).dev !== device) return undefined;
+    } catch {
+      return undefined;
+    }
+    directory = parent;
+  }
+}
+
 async function detectGitRoot(cwd: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const found = findGitWorkTree(cwd, env);
+  if (found !== undefined) return found;
   try {
     const { stdout } = await execFile("git", ["rev-parse", "--show-toplevel"], { cwd, env });
     const root = stdout.trim();
