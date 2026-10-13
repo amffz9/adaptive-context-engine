@@ -88,3 +88,62 @@ test("long parameter lists keep their full signature", async (t) => {
   const { body } = await aceJson(root, ["search", "Card", "--exact"]);
   assert.match(body.data.results[0].signature, /\$parameterNumber19 = ''\): string$/);
 });
+
+test("a search with no name match says so before the partial matches", async (t) => {
+  const root = await project(t, {
+    "src/pm.php": [
+      "<?php",
+      "",
+      "/** Paginate a query. */",
+      "function pm_paginate($query, $bindings, $tiebreaker_column) { return []; }",
+      "",
+      "/** Mark the query row as tracked. */",
+      "function markRow($queryRow, $trackId) { return 1; }",
+      "",
+    ].join("\n"),
+  });
+
+  // "$tQ" splits into "$t" and "q"; neither is a whole word in pm_paginate.
+  const none = await runAce(root, ["search", "$tQ", "--quiet"]);
+  assert.equal(none.code, 3, none.stdout);
+
+  const partial = await runAce(root, ["search", "query tracked", "--quiet"]);
+  assert.equal(partial.code, 0);
+  assert.match(partial.stdout, /^No symbol named "query tracked"\. Partial matches:\n/);
+  assert.match(partial.stdout, /function markRow/);
+  const { body } = await aceJson(root, ["search", "query tracked"]);
+  assert.equal(body.data.nameMatched, false);
+  assert.equal(body.data.results[0].nameMatch, false);
+});
+
+test("a search that matches a name has no partial-match header", async (t) => {
+  const root = await project(t, {
+    "src/rows.js": "export function rowStatus(row) { return row.status; }\n",
+  });
+
+  const found = await runAce(root, ["search", "rowStatus", "--quiet"]);
+  assert.equal(found.code, 0);
+  assert.doesNotMatch(found.stdout, /No symbol named/);
+  const { body } = await aceJson(root, ["search", "rowStat"]);
+  assert.equal(body.data.nameMatched, true);
+  assert.equal(body.data.results[0].nameMatch, true);
+});
+
+test("short query words match whole words, longer ones may prefix", async (t) => {
+  const root = await project(t, {
+    "src/db.php": [
+      "<?php",
+      "function runQuery($query) { return 1; }",
+      "",
+      "/** Split a script into statements. */",
+      "function splitBatches($sql) { return []; }",
+      "",
+    ].join("\n"),
+  });
+
+  // Before, "q" matched inside "$query" and "run" in the signature: a hit.
+  const { code: shortWord } = await aceJson(root, ["search", "q run"]);
+  assert.equal(shortWord, 3, "q is not a word anywhere");
+  const { body: prefix } = await aceJson(root, ["search", "split statement"]);
+  assert.equal(prefix.data.results[0].name, "splitBatches");
+});

@@ -72,12 +72,16 @@ export interface SearchMatch {
   score: number;
   reasons: string[];
   tokens: number;
+  /** The symbol's name matched the query (exact, prefix, or substring). */
+  nameMatch: boolean;
 }
 
 export interface SearchData {
   query: string;
   exact: boolean;
   from?: string;
+  /** Some result matched by name; false means every result is a partial match. */
+  nameMatched: boolean;
   results: SearchMatch[];
 }
 

@@ -416,6 +416,13 @@ async function cmdInspect(
   }
 }
 
+const NAME_MATCH_REASONS = new Set([
+  "exact-name",
+  "exact-qualified-segment",
+  "prefix-name",
+  "substring-name",
+]);
+
 async function cmdSearch(
   store: IndexStore,
   root: string,
@@ -448,6 +455,20 @@ async function cmdSearch(
     );
   }
 
+  const matches = results.map(({ file, symbol, score, reasons }) => ({
+    file: file.relativePath,
+    lineStart: symbol.lineStart,
+    lineEnd: symbol.lineEnd,
+    kind: symbol.kind,
+    name: symbol.name,
+    signature: symbol.signature,
+    exported: symbol.exported,
+    score,
+    reasons,
+    tokens: symbol.tokens,
+    nameMatch: reasons.some((reason) => NAME_MATCH_REASONS.has(reason)),
+  }));
+
   return makeEnvelope(
     root,
     "search",
@@ -455,18 +476,8 @@ async function cmdSearch(
       query,
       exact,
       from,
-      results: results.map(({ file, symbol, score, reasons }) => ({
-        file: file.relativePath,
-        lineStart: symbol.lineStart,
-        lineEnd: symbol.lineEnd,
-        kind: symbol.kind,
-        name: symbol.name,
-        signature: symbol.signature,
-        exported: symbol.exported,
-        score,
-        reasons,
-        tokens: symbol.tokens,
-      })),
+      nameMatched: matches.some((match) => match.nameMatch),
+      results: matches,
     },
     results.slice(0, 3).map(({ file, symbol }) => ({
       label: `inspect ${symbol.name}`,

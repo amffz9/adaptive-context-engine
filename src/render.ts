@@ -20,6 +20,9 @@ function renderInspect(data: InspectData): string {
 
 function renderSearch(data: SearchData): string {
   const lines: string[] = [];
+  if (!data.nameMatched) {
+    lines.push(`No symbol named "${data.query}". Partial matches:`);
+  }
 
   for (const result of data.results) {
     lines.push(

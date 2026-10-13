@@ -175,6 +175,19 @@ function lastPathSegment(text: string): string {
   return sharedLastPathSegment(text);
 }
 
+// Query tokens found as words of `text`. Short tokens must equal a word, so a
+// "q" or "$t" from `$tQ` no longer matches inside `$query` or `$tiebreaker`;
+// longer ones may also prefix a word ("statement" finds "statements"). A
+// PHP-style `$query` word also counts as "query".
+function matchingWords(queryTokens: string[], text: string): string[] {
+  const words = tokenize(text).flatMap((word) =>
+    word.startsWith("$") && word.length > 1 ? [word, word.slice(1)] : [word]
+  );
+  return queryTokens.filter((token) =>
+    words.some((word) => word === token || (token.length >= 4 && word.startsWith(token)))
+  );
+}
+
 function pathQueryTokens(query: string): string[] {
   const tokens = tokenize(query);
   if (tokens.length <= 1) {
@@ -205,9 +218,6 @@ function scoreSearchCandidate(
   const lowerQuery = normalize(query);
   const name = normalize(symbol.name);
   const qualified = normalize(lastQualifiedSegment(symbol.name));
-  const signature = normalize(symbol.signature);
-  const doc = normalize(symbol.docComment ?? "");
-  const path = normalize(file.relativePath);
   const queryTokens = tokenize(query);
   const reasons: string[] = [];
   let score = 0;
@@ -231,9 +241,9 @@ function scoreSearchCandidate(
 
   const uniqueTokenHits = new Set<string>();
   if (!exact) {
-    const signatureHits = queryTokens.filter((token) => signature.includes(token));
-    const docHits = queryTokens.filter((token) => doc.includes(token));
-    const pathHits = queryTokens.filter((token) => path.includes(token));
+    const signatureHits = matchingWords(queryTokens, symbol.signature);
+    const docHits = matchingWords(queryTokens, symbol.docComment ?? "");
+    const pathHits = matchingWords(queryTokens, file.relativePath);
 
     if (!reasons.length && signatureHits.length > 0) {
       score += 700 + signatureHits.length * 5;
