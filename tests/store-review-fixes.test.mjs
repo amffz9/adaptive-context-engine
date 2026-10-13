@@ -96,6 +96,28 @@ test("a symbol extractor upgrade reparses unchanged files and relinks their vect
   store.close();
 });
 
+test("a symbol extractor upgrade relinks vectors embedded before embedMaxChars was recorded", async (t) => {
+  const root = await project(t, { "main.ts": "export function alpha() { return 1; }\n" });
+  // A real model id, so its configured maxChars is known without the meta row.
+  const embedder = { ...createFakeEmbedder(8), model: "Snowflake/snowflake-arctic-embed-xs" };
+  let store = new IndexStore(root);
+  await store.init();
+  await store.embedProject(embedder);
+  const status = store.getEmbeddingStatus();
+  assert.equal(status.embedded, 1);
+  store.close();
+
+  const db = new Database(resolveIndexLocation(root).indexPath);
+  db.prepare("DELETE FROM meta WHERE key = 'embedMaxChars'").run();
+  db.prepare("UPDATE meta SET value = '0' WHERE key = 'symbolExtractorVersion'").run();
+  db.close();
+
+  store = new IndexStore(root);
+  assert.equal((await store.init()).indexed, 1);
+  assert.deepEqual(store.getEmbeddingStatus(), status);
+  store.close();
+});
+
 test("root aliases preserve file symlink identities across validation and removal", async (t) => {
   const root = await project(t, { "source.txt": "export function linked() { return 1; }\n" });
   await symlink("source.txt", join(root, "linked.ts"));

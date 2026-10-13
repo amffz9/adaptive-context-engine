@@ -13,6 +13,7 @@ import {
   bufferToFloat32,
   buildEmbedText,
   dot,
+  EMBED_MODELS,
   float32ToBuffer,
   hashText,
   quantizeBits,
@@ -2004,8 +2005,12 @@ export class IndexStore {
   private relinkCachedVector(symbolId: number, symbol: SymbolInfo, relativePath: string): void {
     if (this.vectorRelinkConfig === undefined) {
       const { model, dim } = this.currentEmbedModel();
+      // Indexes embedded before embedMaxChars was recorded used the model's
+      // configured limit, so fall back to it rather than dropping every link.
       const maxCharsRaw = this.getMeta("embedMaxChars");
-      const maxChars = maxCharsRaw === null ? null : Number(maxCharsRaw);
+      const maxChars = maxCharsRaw !== null
+        ? Number(maxCharsRaw)
+        : (model !== null ? EMBED_MODELS[model]?.maxChars ?? null : null);
       this.vectorRelinkConfig =
         model !== null && dim !== null && maxChars !== null && Number.isFinite(maxChars)
           ? { model, dim, maxChars }
