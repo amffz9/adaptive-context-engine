@@ -643,6 +643,16 @@ test("ACE_NO_DAEMON and --no-daemon bypass auto-start", async (t) => {
   await assert.rejects(stat(h.socket));
 });
 
+test("an over-long ACE_SOCKET falls back in-process without auto-start", async (t) => {
+  const h = await makeHarness(t);
+  const socket = join(dirname(h.socket), "x".repeat(120), "ace.sock");
+  const result = await h.run(["stats", "--json", "--quiet"], { env: { ACE_SOCKET: socket } });
+  assert.equal(result.code, 0, result.stderr);
+  const debug = await h.run(["stats"], { env: { ACE_SOCKET: socket, ACE_DEBUG: "1" } });
+  assert.match(debug.stderr, /daemon fallback: socket path exceeds 103 bytes/);
+  await assert.rejects(stat(dirname(socket)));
+});
+
 test("Windows platform routing is disabled", async () => {
   const client = await import("../dist/daemon-client.js");
   assert.equal(client.shouldRoute([process.execPath, cliPath, "stats"], {}, "win32"), false);

@@ -7,6 +7,8 @@ import type { Socket } from "node:net";
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+// sun_path holds 104 bytes on macOS (108 on Linux), including the terminating NUL.
+export const MAX_SOCKET_PATH_BYTES = 103;
 const distDir = dirname(decodeURIComponent(new URL(import.meta.url).pathname));
 export const cliPath = join(distDir, "cli.js");
 
@@ -34,7 +36,7 @@ export function endpoint(env: NodeJS.ProcessEnv, cwd = process.cwd(), platform =
   let socket = env.ACE_SOCKET
     ? resolve(cwd, env.ACE_SOCKET)
     : join(runtimeDir ? env.XDG_RUNTIME_DIR! : join(home, ".cache", "ace", "run"), ...(runtimeDir ? ["ace"] : []), `${hash}.sock`);
-  // Unix socket paths are limited to ~104 bytes; fall back to a short per-user temp path.
+  // Keep default paths well under MAX_SOCKET_PATH_BYTES; fall back to a short per-user temp path.
   if (!env.ACE_SOCKET && Buffer.byteLength(socket) > 100) {
     socket = join(tmpdir(), `ace-${process.getuid?.() ?? "user"}-${hash}`, `${hash}.sock`);
   }

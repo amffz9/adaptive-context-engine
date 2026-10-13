@@ -5,7 +5,9 @@ import { dirname } from "node:path";
 import { homedir } from "node:os";
 import { parseArgs, hasFlag, getLastFlagValue, getFlagValues, ROUTED_COMMANDS } from "./arguments.js";
 import { VALID_SYMBOL_KINDS } from "./types.js";
-import { cliPath, endpoint, getBuildId, PROTOCOL_VERSION, readMessages, requestEnv, send } from "./daemon-protocol.js";
+import {
+  cliPath, endpoint, getBuildId, MAX_SOCKET_PATH_BYTES, PROTOCOL_VERSION, readMessages, requestEnv, send,
+} from "./daemon-protocol.js";
 
 class DaemonClientError extends Error {
   constructor(readonly kind: "busy" | "protocol" | "auth" | "restart" | "response_timeout", message: string) {
@@ -274,6 +276,10 @@ export async function tryDaemon(
 
   if (!shouldRoute(argv, env)) return { handled: false };
   try {
+    // A daemon cannot bind an over-long path; fail now instead of waiting out the auto-start retries.
+    if (Buffer.byteLength(endpoint(env, cwd).socket) > MAX_SOCKET_PATH_BYTES) {
+      throw new Error(`socket path exceeds ${MAX_SOCKET_PATH_BYTES} bytes; shorten ACE_SOCKET`);
+    }
     const response = await routedExchange(env, cwd, {
       type: "request",
       id: "command",
