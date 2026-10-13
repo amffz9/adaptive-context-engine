@@ -267,3 +267,30 @@ test("keyword and qualified forms fall back to plain search when nothing matches
   const { body } = await aceJson(root, ["search", "function openDialo"]);
   assert.equal(body.data.results[0].name, "openDialog");
 });
+
+test("definitions inside if-guards are indexed, their locals are not", async (t) => {
+  const root = await project(t, {
+    "src/dom.ts": [
+      "if (!HTMLElement.prototype.templateQuery) {",
+      "    Document.prototype.$tQ =",
+      "        HTMLElement.prototype.$tQ =",
+      "            HTMLElement.prototype.templateQuery = function (selector: string) {",
+      "                return this.querySelector(selector);",
+      "            };",
+      "} else {",
+      "    function fallbackQuery() {}",
+      "}",
+      "if (ready) { const guardedLocal = 2; }",
+      "",
+    ].join("\n"),
+    "src/helpers.php": "<?php\nif (!function_exists('hsc')) {\n    function hsc($value) { return $value; }\n}\n",
+  });
+
+  for (const name of ["$tQ", "templateQuery", "fallbackQuery", "hsc"]) {
+    const { code, body } = await aceJson(root, ["search", name, "--exact"]);
+    assert.equal(code, 0, name);
+    assert.equal(body.data.results[0].name, name);
+  }
+  const { code } = await aceJson(root, ["search", "guardedLocal", "--exact"]);
+  assert.equal(code, 4);
+});

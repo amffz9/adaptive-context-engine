@@ -1136,6 +1136,22 @@ function extractHtmlSymbol(
 
 // ── Main parsing ───────────────────────────────────────────────────
 
+const guardedBlockTypes = new Set(["statement_block", "compound_statement", "block"]);
+const guardedDefinitionKinds = new Set<SymbolKind>(["function", "method", "class", "interface", "trait"]);
+
+/** The bodies of an `if`, its `else`, and any `else if` chain. */
+function guardedBlocks(node: Parser.SyntaxNode): Parser.SyntaxNode[] {
+  const blocks: Parser.SyntaxNode[] = [];
+  for (const child of node.namedChildren) {
+    if (guardedBlockTypes.has(child.type)) {
+      blocks.push(child);
+    } else if (["else_clause", "else_if_clause", "if_statement"].includes(child.type)) {
+      blocks.push(...guardedBlocks(child));
+    }
+  }
+  return blocks;
+}
+
 function extractSymbols(
   node: Parser.SyntaxNode,
   source: string,
@@ -1162,6 +1178,20 @@ function extractSymbols(
       } else {
         continue;
       }
+    }
+
+    // Guarded definitions: `if (!X.prototype.y) { X.prototype.y = function () {} }`
+    // and PHP's `if (!function_exists('f')) { function f() {} }`. Only
+    // definitions come out of the block, never its local variables.
+    if (child.type === "if_statement") {
+      for (const block of guardedBlocks(child)) {
+        symbols.push(
+          ...extractSymbols(block, source, parentName, exported, containerKind).filter((symbol) =>
+            guardedDefinitionKinds.has(symbol.kind)
+          )
+        );
+      }
+      continue;
     }
 
     // Handle decorated definitions (Python)
