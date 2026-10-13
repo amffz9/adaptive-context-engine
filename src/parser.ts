@@ -2119,6 +2119,21 @@ export interface ParseOptions {
 
 const cFamilyExtensions = new Set(["c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"]);
 
+// A signature is a one-line summary for search results and L1 reads. Some
+// extractors take a declaration's whole text, which for `var X = (() => {...})()`
+// is the entire module. Callables keep room for long parameter lists; values
+// keep only the start of their initializer. The full text stays in the source.
+const CALLABLE_SIGNATURE_MAX_CHARS = 1000;
+const VALUE_SIGNATURE_MAX_CHARS = 200;
+const callableKinds = new Set<SymbolKind>(["function", "method", "class", "interface"]);
+
+function capSignature(symbol: SymbolInfo): SymbolInfo {
+  const max = callableKinds.has(symbol.kind) ? CALLABLE_SIGNATURE_MAX_CHARS : VALUE_SIGNATURE_MAX_CHARS;
+  if (symbol.signature.length <= max) return symbol;
+  const signature = `${symbol.signature.slice(0, max).trimEnd()} …`;
+  return { ...symbol, signature, signatureTokens: estimateTokens(signature) };
+}
+
 export async function parseFile(
   rawContent: string,
   filePath: string,
@@ -2148,7 +2163,7 @@ export async function parseFile(
   }
 
   const tree = parser.parse(content);
-  const symbols = attachChildSymbols(extractSymbols(tree.rootNode, content));
+  const symbols = attachChildSymbols(extractSymbols(tree.rootNode, content)).map(capSignature);
   const { imports, references } = extractImportsAndReferences(tree.rootNode, symbols);
 
   return { symbols, imports, references };

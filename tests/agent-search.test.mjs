@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { tempFixturePrefix } from "./helpers.mjs";
+import { runAce } from "./cli-helpers.mjs";
+
+// Searches agents actually ran against a real PHP/JS codebase, reduced to
+// fixtures. Each case once sent an agent back to grep.
+
+async function project(t, files) {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content, "utf-8");
+  }
+  return root;
+}
+
+async function aceJson(root, args) {
+  const result = await runAce(root, [...args, "--json", "--quiet"]);
+  assert.ok(result.stdout, `no output for ${args.join(" ")}: ${result.stderr}`);
+  return { code: result.code, body: JSON.parse(result.stdout) };
+}
+
+async function indexedFiles(root) {
+  const { body } = await aceJson(root, ["ls", "--tree"]);
+  return JSON.stringify(body.data);
+}
+
+const minifiedLine = `var a=1;${"function f(){return 1};".repeat(250)}\n`;
+
+test("generated and minified files are not indexed", async (t) => {
+  const root = await project(t, {
+    "src/app.js": "export function appMain() { return 1; }\n",
+    "src/vendor.min.js": "function vendorMin(){return 1}\n",
+    "src/style.min.css": ".vendor-min { color: red; }\n",
+    "src/editor.bundle.js": "var Editor=(()=>{function bundled(){}return{bundled}})();\n",
+    "src/huge.js": minifiedLine.repeat(3),
+  });
+
+  const listing = await indexedFiles(root);
+  assert.match(listing, /app\.js/);
+  for (const skipped of ["vendor.min.js", "style.min.css", "editor.bundle.js", "huge.js"]) {
+    assert.doesNotMatch(listing, new RegExp(skipped.replace(/\./g, "\\.")), skipped);
+  }
+  const { code } = await aceJson(root, ["search", "vendorMin"]);
+  assert.equal(code, 3);
+});
+
+test("a hand-written file with one long line is still indexed", async (t) => {
+  const body = Array.from({ length: 40 }, (_, i) => `export function helper${i}() { return ${i}; }`).join("\n");
+  const root = await project(t, {
+    "src/data.js": `export const TABLE = "${"x".repeat(5000)}";\n${body}\n`,
+  });
+
+  const { code, body: result } = await aceJson(root, ["search", "helper7", "--exact"]);
+  assert.equal(code, 0);
+  assert.equal(result.data.results[0].name, "helper7");
+});
+
+test("signatures of large values are capped but the body stays inspectable", async (t) => {
+  const inner = Array.from({ length: 50 }, (_, i) => `  function part${i}() { return ${i}; }`).join("\n");
+  const root = await project(t, {
+    "src/big.js": `var Big = (function () {\n${inner}\n  return { part0: part0 };\n})();\n`,
+  });
+
+  const { body: search } = await aceJson(root, ["search", "Big", "--exact"]);
+  const signature = search.data.results[0].signature;
+  assert.ok(signature.length <= 202, `signature is ${signature.length} chars`);
+  assert.match(signature, /^var Big = \(function \(\) \{/);
+  assert.ok(signature.endsWith("…"));
+
+  const inspect = await runAce(root, ["inspect", "src/big.js", "--level", "L2", "--symbol", "Big", "--quiet"]);
+  assert.equal(inspect.code, 0);
+  assert.match(inspect.stdout, /function part49\(\)/);
+});
+
+test("long parameter lists keep their full signature", async (t) => {
+  const params = Array.from({ length: 20 }, (_, i) => `string $parameterNumber${i} = ''`).join(", ");
+  const root = await project(t, {
+    "src/Component.php": `<?php\nclass Component {\n    public static function Card(${params}): string { return ''; }\n}\n`,
+  });
+
+  const { body } = await aceJson(root, ["search", "Card", "--exact"]);
+  assert.match(body.data.results[0].signature, /\$parameterNumber19 = ''\): string$/);
+});

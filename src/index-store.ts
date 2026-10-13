@@ -3,7 +3,7 @@ import { resolveIndexLocation, prepareIndexLocation } from "./index-location.js"
 import { realpathSync, unlinkSync } from "fs";
 import { readFile, stat } from "fs/promises";
 import { resolve, relative, isAbsolute, dirname, basename, sep } from "path";
-import { discoverSourceFiles, isDiscoverablePath } from "./file-discovery.js";
+import { discoverSourceFiles, isDiscoverablePath, isGeneratedFileName, looksMinified } from "./file-discovery.js";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
 import type { FileCandidate, FileIdentity, QueryCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
@@ -39,6 +39,10 @@ import {
 
 const CACHE_VERSION = 8;
 const REFERENCE_EXTRACTOR_VERSION = 4;
+// Bump when symbol extraction changes. Unlike the reference refresh, this
+// reparses every file in full: symbol ids change, and vectors relink from
+// vector_cache wherever a symbol's embed text is unchanged.
+const SYMBOL_EXTRACTOR_VERSION = 1;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────
@@ -582,6 +586,7 @@ export class IndexStore {
   private projectRoot: string;
   private requestedRoot: string;
   private extractionRefreshPending = false;
+  private symbolRefreshPending = false;
   private vectorRelinkConfig: { model: string; dim: number; maxChars: number } | null | undefined;
 
   // Prepared statements (initialized lazily after schema is ready)
@@ -660,6 +665,8 @@ export class IndexStore {
     this.migrateCanonicalRoot();
     this.extractionRefreshPending =
       this.getMeta("referenceExtractorVersion") !== String(REFERENCE_EXTRACTOR_VERSION);
+    this.symbolRefreshPending =
+      this.getMeta("symbolExtractorVersion") !== String(SYMBOL_EXTRACTOR_VERSION);
     this.prepareStatements();
   }
 
@@ -725,6 +732,9 @@ export class IndexStore {
     this.db.prepare(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('referenceExtractorVersion', ?)"
     ).run(String(REFERENCE_EXTRACTOR_VERSION));
+    this.db.prepare(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES ('symbolExtractorVersion', ?)"
+    ).run(String(SYMBOL_EXTRACTOR_VERSION));
   }
 
   /** Additive migrations preserve file/symbol ids and the vector cache. */
@@ -1102,6 +1112,11 @@ export class IndexStore {
       this.setMeta("referenceExtractorVersion", String(REFERENCE_EXTRACTOR_VERSION));
       this.extractionRefreshPending = false;
     }
+    if (this.symbolRefreshPending) {
+      // Files that failed keep their old rows and reparse when they next change.
+      this.setMeta("symbolExtractorVersion", String(SYMBOL_EXTRACTOR_VERSION));
+      this.symbolRefreshPending = false;
+    }
 
     return { indexed, skipped, removed };
   }
@@ -1112,7 +1127,7 @@ export class IndexStore {
    * that appeared or vanished, pending extractor refreshes, or unexpected errors.
    */
   async refreshPaths(filePaths: string[]): Promise<{ indexed: number } | null> {
-    if (this.extractionRefreshPending) return null;
+    if (this.extractionRefreshPending || this.symbolRefreshPending) return null;
     const extensions = supportedExtensions();
     let indexed = 0;
     for (const filePath of filePaths) {
@@ -1189,6 +1204,7 @@ export class IndexStore {
     if (
       suppliedContent === undefined &&
       !this.extractionRefreshPending &&
+      !this.symbolRefreshPending &&
       existing &&
       existing.mtimeMs === fileStat.mtimeMs &&
       existing.size === fileStat.size
@@ -1197,9 +1213,16 @@ export class IndexStore {
     }
 
     const content = suppliedContent ?? await readFile(absPath, "utf-8");
+    if (isGeneratedFileName(basename(absPath)) || looksMinified(getExtension(absPath), content)) {
+      if (existing) {
+        this.stmts.deleteFileById.run(existing.id);
+        this.invalidateCaches();
+      }
+      return false;
+    }
     const hash = hashContent(content);
 
-    if (existing && existing.fileHash === hash) {
+    if (existing && existing.fileHash === hash && !this.symbolRefreshPending) {
       if (this.extractionRefreshPending) {
         const parsed = await parseFile(content, absPath, { macroRules });
         if (!parsed) throw new Error(`Unable to refresh extracted references for ${absPath}`);

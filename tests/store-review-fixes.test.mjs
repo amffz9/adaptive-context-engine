@@ -68,6 +68,34 @@ test("additive extraction migration preserves symbol ids and vectors", async (t)
   store.close();
 });
 
+test("a symbol extractor upgrade reparses unchanged files and relinks their vectors", async (t) => {
+  const root = await project(t, {
+    "main.ts": "export function alpha() { return 1; }\nexport const beta = 2;\n",
+  });
+  let store = new IndexStore(root);
+  await store.init();
+  await store.embedProject(createFakeEmbedder(8));
+  const status = store.getEmbeddingStatus();
+  store.close();
+
+  // Simulate rows written by an older extractor: a stale signature and an
+  // older version stamp, with the file itself untouched.
+  const db = new Database(resolveIndexLocation(root).indexPath);
+  db.prepare("UPDATE symbols SET signature = 'stale' WHERE name = 'alpha'").run();
+  db.prepare("UPDATE meta SET value = '0' WHERE key = 'symbolExtractorVersion'").run();
+  db.close();
+
+  store = new IndexStore(root);
+  const refreshed = await store.init();
+  assert.equal(refreshed.indexed, 1);
+  const alpha = store.getFile(join(root, "main.ts")).symbols.find((symbol) => symbol.name === "alpha");
+  assert.equal(alpha.signature, "function alpha()");
+  assert.deepEqual(store.getEmbeddingStatus(), status, "vectors relink from the cache");
+  assert.equal(store.getMeta("symbolExtractorVersion"), "1");
+  assert.equal((await store.init()).indexed, 0, "the refresh runs once");
+  store.close();
+});
+
 test("root aliases preserve file symlink identities across validation and removal", async (t) => {
   const root = await project(t, { "source.txt": "export function linked() { return 1; }\n" });
   await symlink("source.txt", join(root, "linked.ts"));
