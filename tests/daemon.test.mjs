@@ -453,6 +453,20 @@ test("concurrent hybrid requests initialize once, unload, and reload", async (t)
   assert.equal((await h.status()).modelLoads, 2);
 });
 
+test("a long-lived daemon store notices changed macro rules", async (t) => {
+  const h = await makeHarness(t);
+  await writeFile(join(h.root, "compat.h"), "#define Cpp11(x) x\n");
+  await writeFile(join(h.root, "consumer.h"), "enum class Other Cpp11(: int) { A, B };\n");
+  const args = ["search", "Other", "--exact", "--kinds", "enum", "--quiet"];
+  const before = await h.run(args);
+  assert.equal(before.code, 0, before.stderr);
+  assert.match(before.stdout, /enum Other/);
+
+  await writeFile(join(h.root, "compat.h"), "#define Cpp11(x) int x\n");
+  const after = await h.run(args);
+  assert.equal(after.code, 4, after.stdout);
+});
+
 test("client recovers when the daemon is killed mid-session", async (t) => {
   const h = await makeHarness(t, { ACE_DAEMON_TEST_REQUEST_DELAY_MS: "400" });
   await h.run(["stats", "--quiet"]);

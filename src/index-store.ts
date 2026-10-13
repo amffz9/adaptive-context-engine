@@ -1007,6 +1007,10 @@ export class IndexStore {
   }
 
   async indexProject(): Promise<{ indexed: number; skipped: number; removed: number }> {
+    // A long-lived store (the daemon) must notice header and .ace.json changes, so
+    // recompute macro rules on every full validation. The header snapshot keeps
+    // this cheap: unchanged headers are not re-read.
+    this.macroRules = null;
     const discoveredPaths = await discoverSourceFiles(this.projectRoot, supportedExtensions());
     const paths: string[] = [];
     const currentPaths = new Set<string>();
