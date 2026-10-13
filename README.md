@@ -91,6 +91,11 @@ ace search authenticate
 # Search with a path bias from your current area
 ace search authenticate --from src/auth
 
+# Qualified names and declaration keywords work the way you would write them
+ace search Component::Select     # also Component.Select, Component->Select
+ace search "class Asset"         # keyword becomes a kind filter
+ace search 'App\Models\Asset'
+
 # Find likely symbols and files from a concept, not an exact identifier
 ace query "refresh token flow" --from src/auth
 
@@ -367,6 +372,17 @@ the refresh flow.
   the new version, with no manual cache-clearing step required.
 - The index only covers files with supported language extensions.
   Non-code files (configs, docs) still need the standard Read tool.
+- Generated files are skipped: `*.min.*`, `*.bundle.*`, and JS/CSS whose
+  first 64 KB looks minified (a 2,000+ character line and a 500+ character
+  average). Signatures are capped at 1,000 characters for functions, methods,
+  classes, and interfaces and 200 for values; `ace inspect` still shows the
+  full text.
+- When no result matches a search by name, the text output starts with
+  `No symbol named "<query>". Partial matches:` and JSON sets `nameMatched`
+  to false.
+- Upgrades that change symbol extraction reparse every file once (about 45 s
+  on a 3,000-file repository). Embeddings reattach from the vector cache;
+  only symbols whose text changed need `ace embed` again.
 - Root precedence is: `--root`, then `ACE_ROOT`, then nearest Git root,
   then `cwd` if no Git repo is found.
 - Plain text remains the default output for humans; add `--json` when an
