@@ -172,3 +172,29 @@ test("PHP traits and their members are indexed", async (t) => {
   const { body: property } = await aceJson(root, ["search", "connection", "--kinds", "property"]);
   assert.equal(property.data.results[0].name, "$connection");
 });
+
+test("chained prototype assignments index every link", async (t) => {
+  const root = await project(t, {
+    "src/dom.js": [
+      "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector) {",
+      "  return this.querySelector(selector);",
+      "};",
+      "",
+      "Element.prototype.$empty = function () {",
+      "  this.replaceChildren();",
+      "};",
+      "",
+    ].join("\n"),
+  });
+
+  const { body: chained } = await aceJson(root, ["search", "$tQ", "--exact"]);
+  const owners = chained.data.results.map((result) => result.signature.length < 120 && result.lineStart);
+  assert.equal(chained.data.results.length, 2, JSON.stringify(chained.data.results));
+  assert.deepEqual(owners, [1, 1]);
+  assert.match(chained.data.results[0].signature, /= function \(selector\)$/);
+  const { body: alias } = await aceJson(root, ["search", "templateQuery", "--exact"]);
+  assert.equal(alias.data.results[0].kind, "method");
+
+  const outline = await runAce(root, ["inspect", "src/dom.js", "--level", "L0", "--quiet"]);
+  assert.match(outline.stdout, /\$empty/, "a plain prototype assignment still works");
+});

@@ -1001,58 +1001,76 @@ function getMemberContainer(
   );
 }
 
-function extractPrototypeMethodSymbol(
+/**
+ * `Owner.prototype.method = function () {}`, including chains that assign one
+ * function to several prototypes: `A.prototype.$q = B.prototype.$q = B.prototype.query = function () {}`.
+ * Each link becomes a method on its own owner, sharing the statement's lines.
+ */
+function extractPrototypeMethodSymbols(
   node: Parser.SyntaxNode,
   source: string,
   exported: boolean
-): SymbolInfo | null {
-  if (node.type !== "assignment_expression") return null;
+): SymbolInfo[] {
+  if (node.type !== "assignment_expression") return [];
 
-  const left = node.childForFieldName("left");
-  const right = node.childForFieldName("right");
-  if (
-    !left ||
-    !right ||
-    left.type !== "member_expression" ||
-    !["function_expression", "function", "arrow_function"].includes(right.type)
-  ) {
-    return null;
+  const targets: Parser.SyntaxNode[] = [];
+  let current: Parser.SyntaxNode = node;
+  while (current.type === "assignment_expression") {
+    const left = current.childForFieldName("left");
+    const right = current.childForFieldName("right");
+    if (!left || !right) return [];
+    targets.push(left);
+    current = right;
+  }
+  if (!["function_expression", "function", "arrow_function"].includes(current.type)) {
+    return [];
   }
 
-  const methodNode = left.childForFieldName("property");
-  const prototypeTarget = left.childForFieldName("object");
-  if (
-    !methodNode ||
-    methodNode.type !== "property_identifier" ||
-    !prototypeTarget ||
-    prototypeTarget.type !== "member_expression"
-  ) {
-    return null;
-  }
+  const body = current.childForFieldName("body");
+  const signature = body
+    ? normalizeWhitespace(
+      source.slice(node.startIndex, body.startIndex).trim().replace(/\s*=>\s*$/, "")
+    )
+    : extractAssignmentSignature(node, source);
+  const symbols: SymbolInfo[] = [];
+  for (const left of targets) {
+    if (left.type !== "member_expression") return [];
+    const methodNode = left.childForFieldName("property");
+    const prototypeTarget = left.childForFieldName("object");
+    if (
+      !methodNode ||
+      methodNode.type !== "property_identifier" ||
+      !prototypeTarget ||
+      prototypeTarget.type !== "member_expression"
+    ) {
+      return [];
+    }
 
-  const prototypeProperty = prototypeTarget.childForFieldName("property");
-  const ownerNode = prototypeTarget.childForFieldName("object");
-  if (
-    !prototypeProperty ||
-    prototypeProperty.text !== "prototype" ||
-    !ownerNode
-  ) {
-    return null;
-  }
+    const prototypeProperty = prototypeTarget.childForFieldName("property");
+    const ownerNode = prototypeTarget.childForFieldName("object");
+    if (
+      !prototypeProperty ||
+      prototypeProperty.text !== "prototype" ||
+      !ownerNode
+    ) {
+      return [];
+    }
 
-  return {
-    name: methodNode.text,
-    kind: "method",
-    lineStart: node.startPosition.row + 1,
-    lineEnd: node.endPosition.row + 1,
-    docComment: extractLeadingDocComment(source, node.startPosition.row + 1),
-    signature: extractAssignmentSignature(node, source),
-    tokens: estimateTokens(node.text),
-    signatureTokens: estimateTokens(extractAssignmentSignature(node, source)),
-    children: [],
-    exported,
-    parent: ownerNode.text,
-  };
+    symbols.push({
+      name: methodNode.text,
+      kind: "method",
+      lineStart: node.startPosition.row + 1,
+      lineEnd: node.endPosition.row + 1,
+      docComment: extractLeadingDocComment(source, node.startPosition.row + 1),
+      signature,
+      tokens: estimateTokens(node.text),
+      signatureTokens: estimateTokens(signature),
+      children: [],
+      exported,
+      parent: ownerNode.text,
+    });
+  }
+  return symbols;
 }
 
 function extractCssSelector(node: Parser.SyntaxNode): string {
@@ -1263,13 +1281,13 @@ function extractSymbols(
     if (target.type === "expression_statement") {
       const expression = target.children.find((child) => child.type !== ";");
       if (expression) {
-        const prototypeMethod = extractPrototypeMethodSymbol(
+        const prototypeMethods = extractPrototypeMethodSymbols(
           expression,
           source,
           exported
         );
-        if (prototypeMethod) {
-          symbols.push(prototypeMethod);
+        if (prototypeMethods.length > 0) {
+          symbols.push(...prototypeMethods);
           continue;
         }
 
