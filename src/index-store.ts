@@ -180,10 +180,14 @@ function lastPathSegment(text: string): string {
 // longer ones may also prefix a word ("statement" finds "statements"). A
 // PHP-style `$query` word also counts as "query".
 function matchingWords(queryTokens: string[], text: string): string[] {
+  // Every word match is also a substring match, so most texts skip tokenizing.
+  const lowerText = text.toLowerCase();
+  const candidates = queryTokens.filter((token) => lowerText.includes(token.replace(/^\$/, "")));
+  if (candidates.length === 0) return [];
   const words = tokenize(text).flatMap((word) =>
     word.startsWith("$") && word.length > 1 ? [word, word.slice(1)] : [word]
   );
-  return queryTokens.filter((token) =>
+  return candidates.filter((token) =>
     words.some((word) => word === token || (token.length >= 4 && word.startsWith(token)))
   );
 }
