@@ -206,7 +206,11 @@ export function truncateText(text: string, maxChars: number): string {
 // transformers.js loader
 // ---------------------------------------------------------------------------
 
-export const EMBED_BATCH_SIZE = 32;
+// One text per model call. Batches pad every text to the longest one in the batch,
+// and on CPU that padding costs more than batching saves: on 2,000 CppSample symbols
+// with arctic-embed-xs, batch 1 took 4.6 s and 257 MB RSS, batch 32 took 16.2 s
+// and 956 MB. Re-measure for other models and for GPU execution providers.
+export const EMBED_BATCH_SIZE = 1;
 export const EMBED_MODEL_UNAVAILABLE = "embed_model_unavailable:";
 
 /** Minimal shape of a transformers.js feature-extraction output tensor. */

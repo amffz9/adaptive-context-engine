@@ -126,13 +126,13 @@ test("spy pipeline: arctic-xs uses q8, cls pooling, and query prefix", async () 
 
   const docs = await embedder.embedDocs(["a", "b", "c"]);
   assert.equal(docs.length, 3);
-  assert.deepEqual(calls.run[1].texts, ["a", "b", "c"]);
+  // One text per model call: padding to the longest text in a batch costs more than batching saves.
+  assert.deepEqual(calls.run.slice(1, 4).map((c) => c.texts), [["a"], ["b"], ["c"]]);
   assert.deepEqual(calls.run[1].runOptions, { pooling: "cls", normalize: true });
   assert.ok(Math.abs(norm(docs[1]) - 1) < 1e-5);
 
-  // Batching: 70 docs -> 32 + 32 + 6.
   await embedder.embedDocs(Array.from({ length: 70 }, (_, i) => `d${i}`));
-  assert.deepEqual(calls.run.slice(2).map((c) => c.texts.length), [32, 32, 6]);
+  assert.deepEqual(calls.run.slice(4).map((c) => c.texts.length), Array(70).fill(1));
 
   // maxChars truncation.
   await embedder.embedDocs(["x".repeat(2000)]);
