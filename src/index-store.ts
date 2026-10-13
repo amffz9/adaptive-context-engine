@@ -3,7 +3,7 @@ import { resolveIndexLocation, prepareIndexLocation } from "./index-location.js"
 import { realpathSync, unlinkSync } from "fs";
 import { readFile, stat } from "fs/promises";
 import { resolve, relative, isAbsolute, dirname, basename, sep } from "path";
-import { discoverSourceFiles } from "./file-discovery.js";
+import { discoverSourceFiles, isDiscoverablePath } from "./file-discovery.js";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
 import type { FileCandidate, FileIdentity, QueryCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
@@ -1104,6 +1104,43 @@ export class IndexStore {
     }
 
     return { indexed, skipped, removed };
+  }
+
+  /**
+   * Revalidate only the paths a file watcher reported. Returns null when the
+   * change needs a full validation instead: C/C++ macro inputs, directories
+   * that appeared or vanished, pending extractor refreshes, or unexpected errors.
+   */
+  async refreshPaths(filePaths: string[]): Promise<{ indexed: number } | null> {
+    if (this.extractionRefreshPending) return null;
+    const extensions = supportedExtensions();
+    let indexed = 0;
+    for (const filePath of filePaths) {
+      const absPath = resolve(filePath);
+      let current: Awaited<ReturnType<typeof stat>> | null = null;
+      try {
+        current = await stat(absPath);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+      }
+      if (current?.isDirectory()) return null;
+      if (!current && this.hasIndexedFilesUnder(absPath)) return null;
+      if (!isDiscoverablePath(this.projectRoot, absPath, extensions)) continue;
+      if (IndexStore.cFamilyExtensions.includes(getExtension(absPath))) return null;
+      const snapshot = current?.isFile() ? { mtimeMs: current.mtimeMs, size: current.size } : null;
+      if (await this.indexFile(absPath, snapshot)) indexed++;
+    }
+    return { indexed };
+  }
+
+  private hasIndexedFilesUnder(directory: string): boolean {
+    const prefix = this.canonicalFilePath(directory) + sep;
+    // Every path below `prefix` sorts between it and the next separator byte.
+    const upper = prefix.slice(0, -1) + String.fromCharCode(sep.charCodeAt(0) + 1);
+    return !!this.db
+      .prepare("SELECT 1 FROM files WHERE filePath >= ? AND filePath < ? LIMIT 1")
+      .get(prefix, upper);
   }
 
   async rebuildProject(): Promise<{ indexed: number; skipped: number; removed: number }> {

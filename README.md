@@ -136,9 +136,20 @@ or `ACE_ROOT` to override that when you want to target a different path.
 On macOS and Linux, commands that use the index (`query`, `search`, `refs`,
 `locate`, `inspect`, `ls`, `stats`, `embed`, and `reindex`) automatically use a
 per-user background daemon. The first such command starts it; later commands
-reuse its open SQLite state and lazily loaded embedding model. Results and
-freshness checks are the same as one-shot execution. Windows currently runs
-these commands in-process.
+reuse its open SQLite state and lazily loaded embedding model. Results are the
+same as one-shot execution. Windows currently runs these commands in-process.
+
+On macOS the daemon also watches each project it serves, so it re-reads only
+the files that changed instead of checking every file on each command. Results
+stay exact: before answering, the daemon writes a short-lived marker file
+(`.ace-cookie-*`, inside `.git` when the project has one, otherwise at the
+project root) and waits for its change event, which proves every earlier edit
+has been seen. Directory moves, `.ace.json` and C/C++ header changes, watcher
+errors, and a periodic reconcile fall back to a full check, as do projects small
+enough that a full check is faster. Linux uses the full check on every command
+for now. Set `ACE_FRESHNESS=strict` for one command, or `ACE_DAEMON_WATCH=0`
+for the daemon (then `ace daemon stop` so it restarts), to always check every
+file.
 
 No setup is required. Use either opt-out when you need one-shot execution:
 

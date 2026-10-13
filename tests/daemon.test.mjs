@@ -672,3 +672,136 @@ test("Windows platform routing is disabled", async () => {
   assert.equal(client.shouldRoute([process.execPath, cliPath, "stats"], {}, "win32"), false);
 });
 
+
+// Fast freshness: macOS only (Linux stays on full validation for now).
+const watchSkip = process.platform !== "darwin" && "file watching is enabled on macOS only";
+
+async function fastHarness(t, extraEnv = {}) {
+  // Small fixtures walk faster than the event round trip, so force the fast path.
+  const h = await makeHarness(t, { ACE_DAEMON_FAST_MIN_FILES: "0", ...extraEnv });
+  const warm = await h.run(["stats", "--quiet"]);
+  assert.equal(warm.code, 0, warm.stderr);
+  return h;
+}
+
+async function findsExact(h, name) {
+  const result = await h.run(["search", name, "--exact", "--quiet"]);
+  assert.ok(result.code === 0 || result.code === 4, result.stderr);
+  return result.code === 0;
+}
+
+/** Daemon output must equal a fresh in-process run over the same tree. */
+async function assertMatchesOneShot(h, args) {
+  const local = join(h.base, `oneshot-${Date.now()}-${Math.random()}`);
+  await mkdir(local);
+  const daemon = await h.run([...args, "--json", "--quiet"]);
+  const oneShot = await h.run([...args, "--json", "--quiet"], { env: { ACE_NO_DAEMON: "1", ACE_INDEX_DIR: local } });
+  assert.equal(daemon.code, oneShot.code, daemon.stderr);
+  const strip = (text) => {
+    const value = JSON.parse(text);
+    delete value.stats;
+    return value;
+  };
+  assert.deepEqual(strip(daemon.stdout), strip(oneShot.stdout));
+}
+
+test("fast freshness: edits, deletes, and atomic saves are visible immediately", { skip: watchSkip }, async (t) => {
+  const h = await fastHarness(t);
+  const file = join(h.root, "fresh.ts");
+  for (let i = 0; i < 15; i++) {
+    await writeFile(file, `export function freshEdit${i}() {}\n`);
+    assert.ok(await findsExact(h, `freshEdit${i}`), `edit ${i} not visible`);
+    if (i > 0) assert.ok(!(await findsExact(h, `freshEdit${i - 1}`)), `edit ${i - 1} still visible`);
+  }
+  await unlink(file);
+  assert.ok(!(await findsExact(h, "freshEdit14")), "deleted file still indexed");
+
+  // Atomic save: write a temporary file, then rename it over the target.
+  const target = join(h.root, "atomic.ts");
+  await writeFile(target, "export function beforeAtomic() {}\n");
+  assert.ok(await findsExact(h, "beforeAtomic"));
+  await writeFile(`${target}.tmp~`, "export function afterAtomic() {}\n");
+  await rename(`${target}.tmp~`, target);
+  assert.ok(await findsExact(h, "afterAtomic"));
+  assert.ok(!(await findsExact(h, "beforeAtomic")));
+
+  const status = await h.status();
+  assert.equal(status.rootsWatched, 1);
+  assert.ok(status.fastValidations >= 15, `fast path not used: ${JSON.stringify(status)}`);
+});
+
+test("fast freshness: a write just before validation is seen (cookie wait)", { skip: watchSkip }, async (t) => {
+  const h = await fastHarness(t);
+  for (let i = 0; i < 10; i++) {
+    const write = JSON.stringify({ path: join(h.root, "racy.ts"), content: `export function racyWrite${i}() {}\n` });
+    const result = await h.run(["search", `racyWrite${i}`, "--exact", "--quiet"], {
+      env: { ACE_TEST_WRITE_BEFORE_VALIDATE: write },
+    });
+    assert.equal(result.code, 0, `write ${i} not seen: ${result.stdout}`);
+  }
+  const status = await h.status();
+  assert.ok(status.fastValidations >= 10);
+  // Read commands answer during the cookie wait and rerun when it reveals a change.
+  assert.ok(status.speculativeReruns >= 10, JSON.stringify(status));
+});
+
+test("fast freshness: directories created, moved in, and removed", { skip: watchSkip }, async (t) => {
+  const h = await fastHarness(t);
+  const nested = join(h.root, "a", "b", "c");
+  await mkdir(nested, { recursive: true });
+  await writeFile(join(nested, "deep.ts"), "export function deepNested() {}\n");
+  assert.ok(await findsExact(h, "deepNested"));
+
+  const outside = join(h.base, "outside", "moved");
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(outside, "moved.ts"), "export function movedIn() {}\n");
+  await rename(outside, join(h.root, "moved"));
+  assert.ok(await findsExact(h, "movedIn"), "directory moved into the tree not indexed");
+
+  await rm(join(h.root, "a"), { recursive: true });
+  assert.ok(!(await findsExact(h, "deepNested")), "removed directory still indexed");
+  await rename(join(h.root, "moved"), join(h.base, "moved-out"));
+  assert.ok(!(await findsExact(h, "movedIn")), "directory moved out still indexed");
+  await assertMatchesOneShot(h, ["ls", "--tree"]);
+});
+
+test("fast freshness: a burst of edits matches a fresh one-shot run", { skip: watchSkip }, async (t) => {
+  const h = await fastHarness(t);
+  await mkdir(join(h.root, "burst"));
+  await Promise.all(Array.from({ length: 50 }, (_, i) =>
+    writeFile(join(h.root, "burst", `f${i}.ts`), `export function burst${i}() {}\n`)));
+  await assertMatchesOneShot(h, ["stats"]);
+  await assertMatchesOneShot(h, ["ls", "--tree"]);
+  // Branch-switch-like rewrite of every file, then concurrent readers.
+  await Promise.all(Array.from({ length: 50 }, (_, i) =>
+    writeFile(join(h.root, "burst", `f${i}.ts`), `export function switched${i}() {}\n`)));
+  const results = await Promise.all(Array.from({ length: 5 }, () => findsExact(h, "switched49")));
+  assert.deepEqual(results, [true, true, true, true, true]);
+  await assertMatchesOneShot(h, ["search", "burst", "--max", "100"]);
+  await assertMatchesOneShot(h, ["stats"]);
+});
+
+test("fast freshness: Git directory cookies, strict override, and deleted roots", { skip: watchSkip }, async (t) => {
+  const h = await fastHarness(t);
+  await mkdir(join(h.root, ".git"));
+  // A new root state picks the .git directory for cookies.
+  await h.run(["daemon", "stop"]);
+  await writeFile(join(h.root, "git-root.ts"), "export function gitRootCookie() {}\n");
+  assert.equal((await h.run(["stats", "--quiet"])).code, 0);
+  await writeFile(join(h.root, "git-root.ts"), "export function gitRootCookie2() {}\n");
+  assert.ok(await findsExact(h, "gitRootCookie2"));
+  // Cookies go in .git when it exists; at most the latest one remains while the root is open.
+  assert.deepEqual((await readdir(h.root)).filter(name => name.startsWith(".ace-cookie")), []);
+  assert.equal((await readdir(join(h.root, ".git"))).filter(name => name.startsWith(".ace-cookie")).length, 1);
+
+  const before = (await h.status()).fullValidations;
+  assert.equal((await h.run(["stats", "--quiet"], { env: { ACE_FRESHNESS: "strict" } })).code, 0);
+  assert.equal((await h.status()).fullValidations, before + 1);
+
+  const other = join(h.base, "doomed");
+  await copyWebFixture(other);
+  assert.equal((await h.run(["stats", "--quiet"], { cwd: other })).code, 0);
+  assert.equal((await h.status()).rootsOpen, 2);
+  await rm(other, { recursive: true });
+  await waitFor(async () => (await h.status()).rootsOpen === 1, "deleted root was not closed");
+});

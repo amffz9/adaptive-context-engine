@@ -1,5 +1,5 @@
 import { readdir } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const IGNORED_DIRECTORY_NAMES = new Set([
   "node_modules",
@@ -29,7 +29,7 @@ function hasSupportedExtension(name: string, extensions: Set<string>): boolean {
   return extensions.has(CASE_INSENSITIVE_EXTENSIONS ? extension.toLowerCase() : extension);
 }
 
-function isIgnoredDirectory(name: string): boolean {
+export function isIgnoredDirectory(name: string): boolean {
   return IGNORED_DIRECTORY_NAMES.has(CASE_INSENSITIVE_EXTENSIONS ? name.toLowerCase() : name);
 }
 
@@ -82,4 +82,18 @@ export async function discoverSourceFiles(
   }
 
   return discovered.sort();
+}
+
+/**
+ * Whether `discoverSourceFiles(root)` would list this path, judged by its name
+ * alone: inside the root, no dot segments, no ignored directory, and a
+ * supported extension. Whether it exists, and is a file, is the caller's check.
+ */
+export function isDiscoverablePath(root: string, filePath: string, extensions: readonly string[]): boolean {
+  const rel = relative(resolve(root), resolve(filePath));
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+  const segments = rel.split(sep);
+  if (segments.some((segment) => segment.startsWith("."))) return false;
+  if (segments.slice(0, -1).some(isIgnoredDirectory)) return false;
+  return hasSupportedExtension(segments[segments.length - 1], extensionMatcher(extensions));
 }
