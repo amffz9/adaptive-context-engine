@@ -202,6 +202,79 @@ function pathPrefixSimilarity(a?: string, b?: string): number {
   return sharedPathPrefixSimilarity(a, b);
 }
 
+// How agents type symbol lookups: `class Asset`, `function db_fetchAll`,
+// `Component::Select`, `Component->Select`, `App\Models\Asset`. A leading
+// declaration keyword becomes a kind filter, and a qualifier becomes an owner
+// that ranks matching members first.
+const DECLARATION_KEYWORD_KINDS: Record<string, SymbolKind[]> = {
+  class: ["class"],
+  interface: ["interface"],
+  trait: ["trait"],
+  enum: ["enum"],
+  struct: ["struct"],
+  type: ["type"],
+  namespace: ["namespace"],
+  method: ["method"],
+  function: ["function", "method"],
+  func: ["function", "method"],
+  def: ["function", "method"],
+  fn: ["function", "method"],
+  const: ["constant", "variable"],
+};
+const DECLARATION_MODIFIERS =
+  /^(?:(?:export|default|public|private|protected|static|abstract|final|async|readonly)\s+)+/i;
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+const OWNER_PATH = /^[A-Za-z_$\\][\w$\\:.>-]*$/;
+const OWNER_MATCH_BONUS = 500;
+
+interface SearchIntent {
+  name: string;
+  owner?: string;
+  kinds?: SymbolKind[];
+}
+
+function parseSearchIntent(query: string): SearchIntent | null {
+  let text = query.trim();
+  let kinds: SymbolKind[] | undefined;
+  const declaration = /^([a-z]+)\s+(\S+)$/i.exec(text.replace(DECLARATION_MODIFIERS, ""));
+  if (declaration && DECLARATION_KEYWORD_KINDS[declaration[1].toLowerCase()]) {
+    kinds = DECLARATION_KEYWORD_KINDS[declaration[1].toLowerCase()];
+    text = declaration[2];
+  }
+
+  let owner: string | undefined;
+  const qualified = /^(.+)(?:::|->|\\|\.)([A-Za-z_$][\w$]*)$/.exec(text);
+  if (qualified && OWNER_PATH.test(qualified[1])) {
+    owner = qualified[1];
+    text = qualified[2];
+  }
+
+  if ((!kinds && !owner) || !IDENTIFIER.test(text)) return null;
+  return { name: text, owner, kinds };
+}
+
+function ownerMatches(file: FileIndex, symbol: SymbolInfo, owner: string): boolean {
+  const ownerName = normalize(lastQualifiedSegment(owner.replace(/->/g, "::")));
+  // A C++ out-of-line definition carries its owner in its name: `Widget::draw`.
+  const qualifier = symbol.name
+    .slice(0, symbol.name.length - lastQualifiedSegment(symbol.name).length)
+    .replace(/(?:::|\.|\\)$/, "");
+  if (
+    [symbol.parent, qualifier].some(
+      (candidate) => candidate && normalize(lastQualifiedSegment(candidate)) === ownerName
+    )
+  ) {
+    return true;
+  }
+  // A PHP class has no parent; its namespace is a file-level symbol.
+  return (
+    !symbol.parent &&
+    file.symbols.some(
+      (candidate) => candidate.kind === "namespace" && normalize(candidate.name) === normalize(owner)
+    )
+  );
+}
+
 function matchesExactName(name: string, query: string): boolean {
   const lowerName = normalize(name);
   const lowerQuery = normalize(query);
@@ -1419,6 +1492,30 @@ export class IndexStore {
       from?: string;
     } = {}
   ): SearchCandidate[] {
+    const intent = parseSearchIntent(query);
+    if (intent) {
+      const kindFilter = intent.kinds && options.kindFilter?.length
+        ? intent.kinds.filter((kind) => options.kindFilter!.includes(kind))
+        : intent.kinds ?? options.kindFilter;
+      if (!intent.kinds || kindFilter?.length) {
+        const results = this.rankSymbolCandidates(intent.name, { ...options, kindFilter }, intent.owner);
+        if (results.some((result) => result.reasons.some((reason) => reason.startsWith("exact-")))) {
+          return results;
+        }
+      }
+    }
+    return this.rankSymbolCandidates(query, options);
+  }
+
+  private rankSymbolCandidates(
+    query: string,
+    options: {
+      kindFilter?: SymbolKind[];
+      exact?: boolean;
+      from?: string;
+    },
+    owner?: string
+  ): SearchCandidate[] {
     // Use FTS5 to narrow candidates, then score in JS
     const candidateFiles = this.getCandidateFilesForSymbolSearch(query);
     const results: SearchCandidate[] = [];
@@ -1436,6 +1533,10 @@ export class IndexStore {
           options.exact ?? false,
           options.from
         );
+        if (candidate && owner && ownerMatches(file, symbol, owner)) {
+          candidate.score += OWNER_MATCH_BONUS;
+          candidate.reasons.push("owner");
+        }
         if (candidate) {
           results.push(candidate);
         }

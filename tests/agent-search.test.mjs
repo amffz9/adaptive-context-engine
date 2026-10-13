@@ -198,3 +198,72 @@ test("chained prototype assignments index every link", async (t) => {
   const outline = await runAce(root, ["inspect", "src/dom.js", "--level", "L0", "--quiet"]);
   assert.match(outline.stdout, /\$empty/, "a plain prototype assignment still works");
 });
+
+const componentFiles = {
+  "src/Component.php": [
+    "<?php",
+    "namespace COC\\UI;",
+    "",
+    "class Component",
+    "{",
+    "    public static function Select(string $name, array $options): string { return ''; }",
+    "    public static function Field(string $name): string { return ''; }",
+    "}",
+    "",
+  ].join("\n"),
+  "src/Picker.php": "<?php\nclass Picker\n{\n    public static function Select(): string { return ''; }\n}\n",
+  "src/search.js": [
+    "/** Marks the selected row and keeps the selection in the component state. */",
+    "export function markSelected(id) { return id; }",
+    "",
+  ].join("\n"),
+};
+
+test("qualified names rank the owner's member first", async (t) => {
+  const root = await project(t, componentFiles);
+
+  for (const query of ["Component::Select", "Component.Select", "Component->Select", "COC\\UI\\Component::Select"]) {
+    const { body } = await aceJson(root, ["search", query]);
+    const top = body.data.results[0];
+    assert.equal(`${top.file}:${top.name}`, "src/Component.php:Select", query);
+    assert.equal(body.data.nameMatched, true, query);
+  }
+});
+
+test("a leading declaration keyword filters by kind", async (t) => {
+  const root = await project(t, {
+    ...componentFiles,
+    "src/Asset.php": [
+      "<?php",
+      "namespace App\\Models;",
+      "",
+      "class Asset",
+      "{",
+      "    public static function search(): array { return []; }",
+      "}",
+      "",
+    ].join("\n"),
+    "src/assets.js": "/** List each asset class. */\nexport function assetList() { return []; }\n",
+    "src/DBMethods.php": "<?php\ntrait DBMethods\n{\n    protected static function db_fetchAll($query) { return []; }\n}\n",
+  });
+
+  const { body: asClass } = await aceJson(root, ["search", "class Asset"]);
+  assert.equal(asClass.data.results[0].name, "Asset");
+  assert.ok(asClass.data.results.every((result) => result.kind === "class"), JSON.stringify(asClass.data.results));
+
+  const { body: asFunction } = await aceJson(root, ["search", "function db_fetchAll"]);
+  assert.equal(asFunction.data.results[0].name, "db_fetchAll");
+
+  const { body: namespaced } = await aceJson(root, ["search", "App\\Models\\Asset"]);
+  assert.equal(namespaced.data.results[0].name, "Asset");
+  assert.equal(namespaced.data.results[0].kind, "class");
+});
+
+test("keyword and qualified forms fall back to plain search when nothing matches", async (t) => {
+  const root = await project(t, {
+    "src/dialog.js": "export function openDialog() { return 1; }\n",
+  });
+
+  const { body } = await aceJson(root, ["search", "function openDialo"]);
+  assert.equal(body.data.results[0].name, "openDialog");
+});
