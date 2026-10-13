@@ -428,6 +428,15 @@ Otherwise, `"indexDir": "."` in the root's `.ace.json` keeps the index at
 An existing root index migrates automatically, preserving embeddings. If both
 indexes exist, ACE uses the cached one and leaves the root index untouched.
 
+Agent sandboxes that only allow writes inside the workspace (Codex
+`workspace-write`, Claude Code's sandbox) block the cache, and every `ace`
+command fails with `EACCES` or `operation not permitted` on a path under
+`~/.cache/ace`. Add that directory to the sandbox's writable paths
+(`sandbox.filesystem.allowWrite` in Claude Code, `writable_roots` under
+`[sandbox_workspace_write]` in Codex), or keep the index in the repository
+with `"indexDir": "."`. The `ace-code-navigation` skill tells agents to request
+escalation rather than fall back to grep.
+
 ```sh
 ace cache list --json
 ace cache prune --older-than 30d

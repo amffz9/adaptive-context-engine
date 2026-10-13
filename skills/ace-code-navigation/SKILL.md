@@ -25,6 +25,21 @@ Use `ace` as the default navigation tool for supported code files instead of bro
 - `--json` for machine-readable output; `--quiet` to suppress stderr noise.
 - `--root <path>` or `ACE_ROOT` overrides git-root auto-detection.
 
+## Sandboxes: allow ACE's cache directory
+
+ACE keeps its index outside the repository, so a sandbox that only allows writes inside the workspace blocks it. Every `ace` command, including read-only ones like `search` and `inspect`, needs write access to:
+
+- `~/.cache/ace/` on macOS and Linux (`$XDG_CACHE_HOME/ace/indexes` when `XDG_CACHE_HOME` is set), which holds `indexes/` (SQLite), `models/` (embedding model), and `run/` (daemon socket).
+- `%LOCALAPPDATA%\ace\` on Windows.
+
+A blocked cache shows up as `EACCES`, `EPERM`, `operation not permitted`, `SQLITE_READONLY`, `SQLITE_CANTOPEN`, or `attempt to write a readonly database`, naming a path under that directory. It does not mean ACE is broken or the repo is unindexed:
+
+1. Rerun the same `ace` command with sandbox escalation or approval (for example Codex's escalated-permissions request, or Claude Code's sandbox override), saying it needs to write ACE's index cache.
+2. Do not switch to grep or whole-file reads because of this error, and do not delete or move the cache.
+3. If escalation is unavailable, set `ACE_INDEX_DIR` and `ACE_MODEL_CACHE` to a writable directory (such as the session's temp dir) as a last resort. That builds a fresh index there, which takes a while on a large repo.
+
+To stop the prompts, the user can add the absolute path of `~/.cache/ace` to the sandbox's writable paths: `sandbox.filesystem.allowWrite` in Claude Code's `settings.json`, or `writable_roots` under `[sandbox_workspace_write]` in Codex's `~/.codex/config.toml`. Alternatively, `"indexDir": "."` in the repository's `.ace.json` keeps the index inside the workspace; that is the user's choice, so do not add it yourself.
+
 ## Skip ACE for
 
 Markdown, JSON, YAML, and other unsupported formats; binary or generated files; cases where `ace` returns nothing useful.
