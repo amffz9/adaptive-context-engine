@@ -3,7 +3,7 @@
 // Intended as a pre-commit hook or manual sync step. Cross-platform
 // (Windows/macOS/Linux) replacement for sync-skills.sh.
 
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,14 +22,14 @@ const targets = [
 ];
 
 for (const target of targets) {
-  mkdirSync(target, { recursive: true });
-  cpSync(join(src, "SKILL.md"), join(target, "SKILL.md"), { force: true });
-
-  const agentsDir = join(src, "agents");
-  if (existsSync(agentsDir)) {
-    mkdirSync(join(target, "agents"), { recursive: true });
-    cpSync(agentsDir, join(target, "agents"), { recursive: true, force: true });
+  // A target may be a symlink back to the source; copying would truncate it.
+  if (existsSync(target) && lstatSync(target).isSymbolicLink()) {
+    console.log(`[sync-skills] Skipped ${target} (symlink)`);
+    continue;
   }
+  mkdirSync(target, { recursive: true });
+  // Copy the whole skill so SKILL.md, references/, and agents/ stay in step.
+  cpSync(src, target, { recursive: true, force: true });
 
   console.log(`[sync-skills] Updated ${target}`);
 }

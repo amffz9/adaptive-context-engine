@@ -434,8 +434,9 @@ command fails with `EACCES` or `operation not permitted` on a path under
 `~/.cache/ace`. Add that directory to the sandbox's writable paths
 (`sandbox.filesystem.allowWrite` in Claude Code, `writable_roots` under
 `[sandbox_workspace_write]` in Codex), or keep the index in the repository
-with `"indexDir": "."`. The `ace-code-navigation` skill tells agents to request
-escalation rather than fall back to grep.
+with `"indexDir": "."`. The `ace-code-navigation` skill tells agents to rerun
+the command unsandboxed and then propose that settings change; the exact
+snippets are in `skills/ace-code-navigation/references/sandbox-setup.md`.
 
 ```sh
 ace cache list --json
