@@ -132,9 +132,26 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        parser.parse_utf16_le(units, None)
+        let len = units.len();
+        parser.parse_utf16_le_with_options(
+            &mut |i, _| {
+                if i < len {
+                    &units[i..len.min(i + ORACLE_CHUNK_UNITS)]
+                } else {
+                    &[]
+                }
+            },
+            None,
+            None,
+        )
     })
 }
+
+/// The oracle's Node binding hands tree-sitter the text in chunks of at most 32,767 UTF-16 units
+/// (a 32 KiB-unit buffer filled by `napi_get_value_string_utf16`, which keeps one unit for the
+/// terminating NUL), each starting where tree-sitter asks. A surrogate pair split by a chunk end
+/// lexes differently, so the same chunking is reproduced here.
+const ORACLE_CHUNK_UNITS: usize = 32 * 1024 - 1;
 
 /// Extracts one file. `None` for an extension with no language. `macro_rules` apply only to C-family
 /// extensions and only when non-empty.
