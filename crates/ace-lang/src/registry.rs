@@ -80,12 +80,6 @@ thread_local! {
     static PARSERS: RefCell<[Option<Parser>; 6]> = const { RefCell::new([None, None, None, None, None, None]) };
 }
 
-/// node-tree-sitter hands the parser at most 32,767 UTF-16 units per read (a 32 KiB buffer, one
-/// unit reserved by N-API for a terminator). The chunking is observable: a surrogate pair split
-/// across a chunk boundary is decoded as two lone surrogates, which changes the tree. Reads
-/// therefore use the same chunk size.
-const ORACLE_CHUNK_UNITS: usize = 32 * 1024 - 1;
-
 fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
     let grammar = language.grammar()?;
     PARSERS.with(|cell| {
@@ -98,15 +92,7 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        let len = units.len();
-        parser.parse_utf16_le_with_options(
-            &mut |offset, _| {
-                let end = len.min(offset.saturating_add(ORACLE_CHUNK_UNITS));
-                units.get(offset..end).unwrap_or_default()
-            },
-            None,
-            None,
-        )
+        parser.parse_utf16_le(units, None)
     })
 }
 
@@ -139,4 +125,36 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
         imports,
         references,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The oracle's tree-sitter core (node-tree-sitter 0.25.1's vendored C source) is the core of
+    /// the `tree-sitter` 0.25.10 crate, not 0.25.1: error recovery differs (found on binary `.ts`
+    /// files in WebCorpus; minimized). The oracle reads `[~x<F;` as `(~x) < F`.
+    #[test]
+    fn error_recovery_matches_the_oracle_core() {
+        let ctx = Ctx::new("[~x<F;");
+        let tree = parse(LanguageId::TypeScript, &ctx.units).map(|t| t.root_node().to_sexp());
+        assert_eq!(
+            tree.as_deref(),
+            Some(
+                "(program (expression_statement (array (binary_expression left: (unary_expression \
+                 argument: (identifier)) right: (identifier)) (MISSING \"]\"))))"
+            )
+        );
+    }
+
+    #[test]
+    fn columns_after_astral_characters_count_utf16_units() {
+        let extraction = extract("ts", "const s = \"\u{1F600}\u{E9}\"; f(s);\n", &[]).unwrap();
+        let usage = extraction
+            .references
+            .iter()
+            .find(|r| r.name == "f")
+            .unwrap();
+        assert_eq!(usage.column, 18);
+    }
 }

@@ -90,7 +90,10 @@ pub fn parse_macro_spec(spec: &str) -> Option<MacroRule> {
             mode: MacroMode::EmptyCall,
         });
     }
-    if SPEC_IDENTIFIER.as_ref().is_some_and(|re| re.is_match(trimmed)) {
+    if SPEC_IDENTIFIER
+        .as_ref()
+        .is_some_and(|re| re.is_match(trimmed))
+    {
         return Some(MacroRule {
             name: trimmed.to_string(),
             mode: MacroMode::Empty,
@@ -117,10 +120,14 @@ pub fn load_macro_config(root: &Path) -> Result<Vec<MacroRule>, ConfigError> {
         .map_err(|_| ConfigError(".ace.json is not valid JSON".to_string()))?;
 
     // A value that is not an object has no `ignoreMacros` (JavaScript reads `undefined`).
-    let Some(specs) = parsed.as_object().and_then(|object| object.get("ignoreMacros")) else {
+    let Some(specs) = parsed
+        .as_object()
+        .and_then(|object| object.get("ignoreMacros"))
+    else {
         return Ok(Vec::new());
     };
-    let not_strings = || ConfigError(".ace.json: ignoreMacros must be an array of strings".to_string());
+    let not_strings =
+        || ConfigError(".ace.json: ignoreMacros must be an array of strings".to_string());
     let items = specs.as_array().ok_or_else(not_strings)?;
     let mut strings = Vec::with_capacity(items.len());
     for item in items {
@@ -396,14 +403,26 @@ mod tests {
 
     #[test]
     fn parse_spec_forms() {
-        assert_eq!(parse_macro_spec("CALLBACK"), Some(rule("CALLBACK", MacroMode::Empty)));
+        assert_eq!(
+            parse_macro_spec("CALLBACK"),
+            Some(rule("CALLBACK", MacroMode::Empty))
+        );
         assert_eq!(
             parse_macro_spec("DECLSPEC_NOTHROW()"),
             Some(rule("DECLSPEC_NOTHROW", MacroMode::EmptyCall))
         );
-        assert_eq!(parse_macro_spec("CPP_11(=)"), Some(rule("CPP_11", MacroMode::Identity)));
-        assert_eq!(parse_macro_spec("FOO( = )"), Some(rule("FOO", MacroMode::Identity)));
-        assert_eq!(parse_macro_spec("  FOO(  )\u{FEFF}"), Some(rule("FOO", MacroMode::EmptyCall)));
+        assert_eq!(
+            parse_macro_spec("CPP_11(=)"),
+            Some(rule("CPP_11", MacroMode::Identity))
+        );
+        assert_eq!(
+            parse_macro_spec("FOO( = )"),
+            Some(rule("FOO", MacroMode::Identity))
+        );
+        assert_eq!(
+            parse_macro_spec("  FOO(  )\u{FEFF}"),
+            Some(rule("FOO", MacroMode::EmptyCall))
+        );
         assert_eq!(parse_macro_spec("not a macro"), None);
         assert_eq!(parse_macro_spec("1FOO"), None);
         assert_eq!(parse_macro_spec(""), None);
@@ -445,7 +464,10 @@ mod tests {
         ]]);
         assert_eq!(
             merged,
-            vec![rule("X", MacroMode::Identity), rule("Y", MacroMode::EmptyCall)]
+            vec![
+                rule("X", MacroMode::Identity),
+                rule("Y", MacroMode::EmptyCall)
+            ]
         );
         assert!(merge_macro_rules(&[]).is_empty());
     }
@@ -528,7 +550,10 @@ mod tests {
         ));
         assert_eq!(load_with("notarr", r#"{"ignoreMacros": "A"}"#), not_array);
         assert_eq!(load_with("null2", r#"{"ignoreMacros": null}"#), not_array);
-        assert_eq!(load_with("mixed", r#"{"ignoreMacros": ["A", 1]}"#), not_array);
+        assert_eq!(
+            load_with("mixed", r#"{"ignoreMacros": ["A", 1]}"#),
+            not_array
+        );
         assert_eq!(
             load_with("badentry", r#"{"ignoreMacros": ["A", " not a macro "]}"#),
             Err(ConfigError(
@@ -605,7 +630,10 @@ mod tests {
     #[test]
     fn strip_word_boundaries_and_function_forms() {
         let rules = [rule("CB", MacroMode::Empty)];
-        assert_eq!(strip_macros("xCB CBx _CB CB_ CB", &rules), "xCB CBx _CB CB_   ");
+        assert_eq!(
+            strip_macros("xCB CBx _CB CB_ CB", &rules),
+            "xCB CBx _CB CB_   "
+        );
         // Non-ASCII neighbours are not word characters.
         assert_eq!(strip_macros("\u{E9}CB", &rules), "\u{E9}  ");
         // Spaces and tabs before `(`, but not a newline.
