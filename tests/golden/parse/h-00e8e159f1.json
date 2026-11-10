@@ -1,0 +1,33 @@
+{
+ "path": "input.h",
+ "source": "#pragma once\n/// Frobnicate an integer quantity\nint f(int);\n/// Frobnicate a real quantity\nint f(double);\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "int f(int)",
+    "tokens": 4,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "int f(double)",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

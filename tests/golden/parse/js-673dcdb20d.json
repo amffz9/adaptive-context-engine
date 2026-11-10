@@ -1,0 +1,37 @@
+{
+ "path": "input.js",
+ "source": "function go() { return helper(x); }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "go",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function go()",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 1,
+    "column": 24,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 1,
+    "column": 31,
+    "contextSymbol": "go"
+   }
+  ]
+ }
+}

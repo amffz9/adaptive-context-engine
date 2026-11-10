@@ -1,0 +1,36 @@
+{
+ "path": "input.ts",
+ "source": "export function beta() { return beta(); }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "beta",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function beta()",
+    "tokens": 10,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "beta",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "beta",
+    "line": 1,
+    "column": 33,
+    "contextSymbol": "beta"
+   }
+  ]
+ }
+}

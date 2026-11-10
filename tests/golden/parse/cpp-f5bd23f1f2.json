@@ -1,0 +1,36 @@
+{
+ "path": "input.cpp",
+ "source": "namespace ui { class Widget {}; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "ui",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace ui",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [
+     "Widget"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Widget",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "ui"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function andOperator() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "andOperator",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function andOperator()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "andOperator",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

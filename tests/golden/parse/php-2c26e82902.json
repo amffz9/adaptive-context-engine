@@ -1,0 +1,23 @@
+{
+ "path": "input.php",
+ "source": "<?php $this->draw();\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 1,
+    "column": 7
+   },
+   {
+    "kind": "member",
+    "name": "draw",
+    "line": 1,
+    "column": 14
+   }
+  ]
+ }
+}

@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function bravo() { return 1; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "bravo",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function bravo()",
+    "tokens": 9,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "bravo",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

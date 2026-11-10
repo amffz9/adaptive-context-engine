@@ -1,0 +1,31 @@
+{
+ "path": "input.go",
+ "source": "package x\nfunc (s *Server) Run() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Run",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "func (s *Server) Run()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Server"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Server",
+    "line": 2,
+    "column": 10,
+    "contextSymbol": "Run"
+   }
+  ]
+ }
+}

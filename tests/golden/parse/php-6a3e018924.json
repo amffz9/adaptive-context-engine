@@ -1,0 +1,22 @@
+{
+ "path": "input.php",
+ "source": "<?php\nfunction fetchReport() { return []; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "fetchReport",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function fetchReport()",
+    "tokens": 11,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

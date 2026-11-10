@@ -1,0 +1,37 @@
+{
+ "path": "input.ts",
+ "source": "declare namespace NS { function g(): void; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "NS",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace NS",
+    "tokens": 11,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "NS",
+    "line": 1,
+    "column": 19,
+    "contextSymbol": "NS"
+   },
+   {
+    "kind": "usage",
+    "name": "g",
+    "line": 1,
+    "column": 33,
+    "contextSymbol": "NS"
+   }
+  ]
+ }
+}

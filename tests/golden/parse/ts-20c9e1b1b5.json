@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function auth() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "auth",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function auth()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "auth",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

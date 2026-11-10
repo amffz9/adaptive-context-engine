@@ -1,0 +1,709 @@
+{
+ "path": "input.js",
+ "source": "export const TABLE = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\";\nexport function helper0() { return 0; }\nexport function helper1() { return 1; }\nexport function helper2() { return 2; }\nexport function helper3() { return 3; }\nexport function helper4() { return 4; }\nexport function helper5() { return 5; }\nexport function helper6() { return 6; }\nexport function helper7() { return 7; }\nexport function helper8() { return 8; }\nexport function helper9() { return 9; }\nexport function helper10() { return 10; }\nexport function helper11() { return 11; }\nexport function helper12() { return 12; }\nexport function helper13() { return 13; }\nexport function helper14() { return 14; }\nexport function helper15() { return 15; }\nexport function helper16() { return 16; }\nexport function helper17() { return 17; }\nexport function helper18() { return 18; }\nexport function helper19() { return 19; }\nexport function helper20() { return 20; }\nexport function helper21() { return 21; }\nexport function helper22() { return 22; }\nexport function helper23() { return 23; }\nexport function helper24() { return 24; }\nexport function helper25() { return 25; }\nexport function helper26() { return 26; }\nexport function helper27() { return 27; }\nexport function helper28() { return 28; }\nexport function helper29() { return 29; }\nexport function helper30() { return 30; }\nexport function helper31() { return 31; }\nexport function helper32() { return 32; }\nexport function helper33() { return 33; }\nexport function helper34() { return 34; }\nexport function helper35() { return 35; }\nexport function helper36() { return 36; }\nexport function helper37() { return 37; }\nexport function helper38() { return 38; }\nexport function helper39() { return 39; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "TABLE",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "const TABLE = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …",
+    "tokens": 1432,
+    "signatureTokens": 58,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper0",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function helper0()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper1",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "function helper1()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper2",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "function helper2()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper3",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "function helper3()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper4",
+    "kind": "function",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "function helper4()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper5",
+    "kind": "function",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "function helper5()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper6",
+    "kind": "function",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "function helper6()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper7",
+    "kind": "function",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "function helper7()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper8",
+    "kind": "function",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "function helper8()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper9",
+    "kind": "function",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "function helper9()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper10",
+    "kind": "function",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "function helper10()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper11",
+    "kind": "function",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "function helper11()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper12",
+    "kind": "function",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "function helper12()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper13",
+    "kind": "function",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "function helper13()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper14",
+    "kind": "function",
+    "lineStart": 16,
+    "lineEnd": 16,
+    "signature": "function helper14()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper15",
+    "kind": "function",
+    "lineStart": 17,
+    "lineEnd": 17,
+    "signature": "function helper15()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper16",
+    "kind": "function",
+    "lineStart": 18,
+    "lineEnd": 18,
+    "signature": "function helper16()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper17",
+    "kind": "function",
+    "lineStart": 19,
+    "lineEnd": 19,
+    "signature": "function helper17()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper18",
+    "kind": "function",
+    "lineStart": 20,
+    "lineEnd": 20,
+    "signature": "function helper18()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper19",
+    "kind": "function",
+    "lineStart": 21,
+    "lineEnd": 21,
+    "signature": "function helper19()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper20",
+    "kind": "function",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "function helper20()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper21",
+    "kind": "function",
+    "lineStart": 23,
+    "lineEnd": 23,
+    "signature": "function helper21()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper22",
+    "kind": "function",
+    "lineStart": 24,
+    "lineEnd": 24,
+    "signature": "function helper22()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper23",
+    "kind": "function",
+    "lineStart": 25,
+    "lineEnd": 25,
+    "signature": "function helper23()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper24",
+    "kind": "function",
+    "lineStart": 26,
+    "lineEnd": 26,
+    "signature": "function helper24()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper25",
+    "kind": "function",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "function helper25()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper26",
+    "kind": "function",
+    "lineStart": 28,
+    "lineEnd": 28,
+    "signature": "function helper26()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper27",
+    "kind": "function",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "function helper27()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper28",
+    "kind": "function",
+    "lineStart": 30,
+    "lineEnd": 30,
+    "signature": "function helper28()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper29",
+    "kind": "function",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "function helper29()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper30",
+    "kind": "function",
+    "lineStart": 32,
+    "lineEnd": 32,
+    "signature": "function helper30()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper31",
+    "kind": "function",
+    "lineStart": 33,
+    "lineEnd": 33,
+    "signature": "function helper31()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper32",
+    "kind": "function",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "function helper32()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper33",
+    "kind": "function",
+    "lineStart": 35,
+    "lineEnd": 35,
+    "signature": "function helper33()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper34",
+    "kind": "function",
+    "lineStart": 36,
+    "lineEnd": 36,
+    "signature": "function helper34()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper35",
+    "kind": "function",
+    "lineStart": 37,
+    "lineEnd": 37,
+    "signature": "function helper35()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper36",
+    "kind": "function",
+    "lineStart": 38,
+    "lineEnd": 38,
+    "signature": "function helper36()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper37",
+    "kind": "function",
+    "lineStart": 39,
+    "lineEnd": 39,
+    "signature": "function helper37()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper38",
+    "kind": "function",
+    "lineStart": 40,
+    "lineEnd": 40,
+    "signature": "function helper38()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "helper39",
+    "kind": "function",
+    "lineStart": 41,
+    "lineEnd": 41,
+    "signature": "function helper39()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "TABLE",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper0",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper1",
+    "line": 3,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper2",
+    "line": 4,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper3",
+    "line": 5,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper4",
+    "line": 6,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper5",
+    "line": 7,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper6",
+    "line": 8,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper7",
+    "line": 9,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper8",
+    "line": 10,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper9",
+    "line": 11,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper10",
+    "line": 12,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper11",
+    "line": 13,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper12",
+    "line": 14,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper13",
+    "line": 15,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper14",
+    "line": 16,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper15",
+    "line": 17,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper16",
+    "line": 18,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper17",
+    "line": 19,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper18",
+    "line": 20,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper19",
+    "line": 21,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper20",
+    "line": 22,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper21",
+    "line": 23,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper22",
+    "line": 24,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper23",
+    "line": 25,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper24",
+    "line": 26,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper25",
+    "line": 27,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper26",
+    "line": 28,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper27",
+    "line": 29,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper28",
+    "line": 30,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper29",
+    "line": 31,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper30",
+    "line": 32,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper31",
+    "line": 33,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper32",
+    "line": 34,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper33",
+    "line": 35,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper34",
+    "line": 36,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper35",
+    "line": 37,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper36",
+    "line": 38,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper37",
+    "line": 39,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper38",
+    "line": 40,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper39",
+    "line": 41,
+    "column": 1
+   }
+  ]
+ }
+}

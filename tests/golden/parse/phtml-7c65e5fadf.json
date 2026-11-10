@@ -1,0 +1,17 @@
+{
+ "path": "input.phtml",
+ "source": "<main>\n<?= renderCard() ?>\n</main>",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "renderCard",
+    "line": 2,
+    "column": 5
+   }
+  ]
+ }
+}

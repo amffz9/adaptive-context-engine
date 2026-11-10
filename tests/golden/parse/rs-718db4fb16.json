@@ -1,0 +1,29 @@
+{
+ "path": "input.rs",
+ "source": "fn kept() {}\nfn broken(",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "kept",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "fn kept()",
+    "tokens": 4,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "broken",
+    "line": 2,
+    "column": 4
+   }
+  ]
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "path": "input.js",
+ "source": "class Outer { inner() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Outer",
+    "tokens": 8,
+    "signatureTokens": 4,
+    "children": [
+     "inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "inner",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "inner()",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

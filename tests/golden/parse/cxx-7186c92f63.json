@@ -1,0 +1,22 @@
+{
+ "path": "input.cxx",
+ "source": "\nvoid sample() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "sample",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "void sample()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

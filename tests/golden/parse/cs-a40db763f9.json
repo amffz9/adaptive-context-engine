@@ -1,0 +1,36 @@
+{
+ "path": "input.cs",
+ "source": "class Outer { void Inner() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Outer",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [
+     "Inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Inner",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void Inner()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

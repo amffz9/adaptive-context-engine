@@ -1,0 +1,69 @@
+{
+ "path": "input.go",
+ "source": "package p\ntype W struct { Value Other }\nfunc f(x Input){ body() }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "W",
+    "kind": "type",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "type W struct { Value Other }",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [
+     "Value"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Value",
+    "kind": "property",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "Value Other",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   },
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "func f(x Input)",
+    "tokens": 8,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Other",
+    "line": 2,
+    "column": 23,
+    "contextSymbol": "Value"
+   },
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 3,
+    "column": 10,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "body",
+    "line": 3,
+    "column": 18,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

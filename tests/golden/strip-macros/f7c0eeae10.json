@@ -1,0 +1,10 @@
+{
+ "source": "enum class Other Cpp11(: int) { A, B };\n",
+ "rules": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": "enum class Other       : int  { A, B };\n"
+}

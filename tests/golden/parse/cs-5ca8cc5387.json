@@ -1,0 +1,22 @@
+{
+ "path": "input.cs",
+ "source": "\nclass Sample {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Sample",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "class Sample",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

@@ -1,0 +1,44 @@
+{
+ "path": "input.java",
+ "source": "package p; class Box<T> { void open(){ helper(); } }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Box",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Box<T>",
+    "tokens": 12,
+    "signatureTokens": 4,
+    "children": [
+     "open"
+    ],
+    "exported": false
+   },
+   {
+    "name": "open",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void open()",
+    "tokens": 7,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Box"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 1,
+    "column": 40,
+    "contextSymbol": "open"
+   }
+  ]
+ }
+}

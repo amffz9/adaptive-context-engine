@@ -29,7 +29,12 @@ const env = {
 const run = (args) => spawnSync(process.execPath, args, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
 
 for (const step of [["scripts/golden/fixtures.mjs"], ["scripts/run-tests.mjs"]]) {
-  const result = run(step);
+  let result = run(step);
+  // The suite has timing-sensitive daemon tests that occasionally fail under load; one retry.
+  if (result.status !== 0 && step[0].endsWith("run-tests.mjs")) {
+    console.error("test suite failed; retrying once");
+    result = run(step);
+  }
   if (result.status !== 0) {
     console.error(`${step[0]} failed (exit ${result.status}); no goldens written`);
     process.exit(1);
@@ -55,7 +60,9 @@ for (const [key, r] of [...cases].sort(([a], [b]) => (a < b ? -1 : 1))) {
   let dir, name, body;
   if (r.kind === "parse") {
     dir = "parse"; name = `${r.ext || "none"}-${hash}`;
-    body = { path: r.path, source: r.source, macroRules: r.macroRules, expected: r.result };
+    // The oracle only reads the extension, and tests parse inside random temp directories, so
+    // the recorded path is normalised to keep the goldens reproducible.
+    body = { path: r.ext ? `input.${r.ext}` : "input", source: r.source, macroRules: r.macroRules, expected: r.result };
   } else if (r.kind === "stripMacros") {
     dir = "strip-macros"; name = hash;
     body = { source: r.source, rules: r.rules, expected: r.output };

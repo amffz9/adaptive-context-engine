@@ -1,0 +1,10 @@
+{
+ "path": "input.html",
+ "source": "<script>function embedded() {}</script>",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

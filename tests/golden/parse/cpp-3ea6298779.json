@@ -1,0 +1,37 @@
+{
+ "path": "input.cpp",
+ "source": "void f() { Foo::bar(); }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void f()",
+    "tokens": 7,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Foo",
+    "line": 1,
+    "column": 12,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "member",
+    "name": "bar",
+    "line": 1,
+    "column": 17,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

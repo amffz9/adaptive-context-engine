@@ -1,0 +1,69 @@
+{
+ "path": "input.rs",
+ "source": "struct W { field: Other } fn f(x: Input){ body(); }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "W",
+    "kind": "struct",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "struct W",
+    "tokens": 8,
+    "signatureTokens": 3,
+    "children": [
+     "field"
+    ],
+    "exported": false
+   },
+   {
+    "name": "field",
+    "kind": "property",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "field: Other",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   },
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "fn f(x: Input)",
+    "tokens": 8,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Other",
+    "line": 1,
+    "column": 19,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 1,
+    "column": 35,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "body",
+    "line": 1,
+    "column": 43,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

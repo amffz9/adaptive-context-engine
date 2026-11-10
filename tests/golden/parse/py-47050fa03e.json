@@ -1,0 +1,38 @@
+{
+ "path": "input.py",
+ "source": "# Normalize the incoming name.\n# Keeps punctuation intact.\ndef normalize_name(name):\n    return name\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "normalize_name",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 4,
+    "docComment": "# Normalize the incoming name.\n# Keeps punctuation intact.",
+    "signature": "def normalize_name(name)",
+    "tokens": 12,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 3,
+    "column": 20,
+    "contextSymbol": "normalize_name"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 4,
+    "column": 12,
+    "contextSymbol": "normalize_name"
+   }
+  ]
+ }
+}

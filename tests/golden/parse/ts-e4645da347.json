@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function beforeOther() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "beforeOther",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function beforeOther()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "beforeOther",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

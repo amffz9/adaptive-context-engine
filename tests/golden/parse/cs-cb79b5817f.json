@@ -1,0 +1,51 @@
+{
+ "path": "input.cs",
+ "source": "class A { void M() { obj.Draw(); } }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "A",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class A",
+    "tokens": 11,
+    "signatureTokens": 2,
+    "children": [
+     "M"
+    ],
+    "exported": false
+   },
+   {
+    "name": "M",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void M()",
+    "tokens": 7,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "A"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "obj",
+    "line": 1,
+    "column": 22,
+    "contextSymbol": "M"
+   },
+   {
+    "kind": "member",
+    "name": "Draw",
+    "line": 1,
+    "column": 26,
+    "contextSymbol": "M"
+   }
+  ]
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "path": "input.ts",
+ "source": "\ninterface Sample<T> {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Sample",
+    "kind": "interface",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "interface Sample<T>",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

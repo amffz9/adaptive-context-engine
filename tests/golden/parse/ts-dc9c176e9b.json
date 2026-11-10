@@ -1,0 +1,76 @@
+{
+ "path": "input.ts",
+ "source": "import { alpha as localAlpha } from \"./source\";\nexport function useAlpha() { return localAlpha(1); }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "useAlpha",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function useAlpha()",
+    "tokens": 13,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [
+   {
+    "source": "./source",
+    "names": [
+     "alpha",
+     "localAlpha"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "alpha",
+      "localName": "localAlpha",
+      "line": 1,
+      "column": 10,
+      "localLine": 1,
+      "localColumn": 19,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "alpha",
+    "line": 1,
+    "column": 10,
+    "source": "./source"
+   },
+   {
+    "kind": "import",
+    "name": "localAlpha",
+    "line": 1,
+    "column": 19,
+    "source": "./source"
+   },
+   {
+    "kind": "export",
+    "name": "useAlpha",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "localAlpha",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "localAlpha",
+    "line": 2,
+    "column": 37,
+    "contextSymbol": "useAlpha"
+   }
+  ]
+ }
+}

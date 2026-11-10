@@ -1,0 +1,35 @@
+{
+ "path": "input.java",
+ "source": "import java.util.List;",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "java.util.List",
+    "names": [
+     "List"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "List",
+      "localName": "List",
+      "line": 1,
+      "column": 18,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "List",
+    "line": 1,
+    "column": 18,
+    "source": "java.util.List"
+   }
+  ]
+ }
+}

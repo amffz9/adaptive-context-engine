@@ -1,0 +1,22 @@
+{
+ "path": "input.rs",
+ "source": "mod foo;\nfn main() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "main",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "fn main()",
+    "tokens": 4,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

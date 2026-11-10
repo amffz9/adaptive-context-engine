@@ -1,0 +1,33 @@
+{
+ "path": "input.css",
+ "source": ".btn, .link {\n  color: red;\n}\n\n@media screen {\n  .card {\n    display: block;\n  }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": ".btn, .link",
+    "kind": "selector",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": ".btn, .link",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".card",
+    "kind": "selector",
+    "lineStart": 6,
+    "lineEnd": 8,
+    "signature": ".card",
+    "tokens": 9,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

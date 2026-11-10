@@ -1,0 +1,49 @@
+{
+ "path": "input.cs",
+ "source": "namespace File.Space;\nclass B {}\nclass D {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "File.Space",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace File.Space;",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [
+     "B",
+     "D"
+    ],
+    "exported": false
+   },
+   {
+    "name": "B",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "class B",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "File.Space"
+   },
+   {
+    "name": "D",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "class D",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "File.Space"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

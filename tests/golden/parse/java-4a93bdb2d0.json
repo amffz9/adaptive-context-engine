@@ -1,0 +1,128 @@
+{
+ "path": "input.java",
+ "source": "package example;\nimport java.util.List;\nimport static java.util.Collections.emptyList;\nimport java.util.*;\nclass Box { List<String> values = emptyList(); }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Box",
+    "kind": "class",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "class Box",
+    "tokens": 14,
+    "signatureTokens": 3,
+    "children": [
+     "values"
+    ],
+    "exported": false
+   },
+   {
+    "name": "values",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "List<String> values = emptyList()",
+    "tokens": 6,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Box"
+   }
+  ],
+  "imports": [
+   {
+    "source": "java.util.List",
+    "names": [
+     "List"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "List",
+      "localName": "List",
+      "line": 2,
+      "column": 18,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "java.util.Collections.emptyList",
+    "names": [
+     "emptyList"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "emptyList",
+      "localName": "emptyList",
+      "line": 3,
+      "column": 37,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "java.util",
+    "names": [
+     "*"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 4,
+      "column": 18,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "List",
+    "line": 2,
+    "column": 18,
+    "source": "java.util.List"
+   },
+   {
+    "kind": "import",
+    "name": "emptyList",
+    "line": 3,
+    "column": 37,
+    "source": "java.util.Collections.emptyList"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 18,
+    "source": "java.util"
+   },
+   {
+    "kind": "usage",
+    "name": "List",
+    "line": 5,
+    "column": 13,
+    "contextSymbol": "values"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 5,
+    "column": 18,
+    "contextSymbol": "values"
+   },
+   {
+    "kind": "usage",
+    "name": "emptyList",
+    "line": 5,
+    "column": 35,
+    "contextSymbol": "values"
+   }
+  ]
+ }
+}

@@ -1,0 +1,98 @@
+{
+ "path": "input.go",
+ "source": "type Widget struct{}\nfunc (w *Widget) Mount() {}\nfunc (w Widget[T]) Name() string { return \"\" }\nfunc (w Widget) Plain() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "type",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "type Widget struct{}",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [
+     "Mount",
+     "Name",
+     "Plain"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Mount",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "func (w *Widget) Mount()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Name",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "func (w Widget[T]) Name() string",
+    "tokens": 14,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Plain",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "func (w Widget) Plain()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 2,
+    "column": 10,
+    "contextSymbol": "Mount"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 3,
+    "column": 9,
+    "contextSymbol": "Name"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 3,
+    "column": 16,
+    "contextSymbol": "Name"
+   },
+   {
+    "kind": "usage",
+    "name": "string",
+    "line": 3,
+    "column": 27,
+    "contextSymbol": "Name"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 4,
+    "column": 9,
+    "contextSymbol": "Plain"
+   }
+  ]
+ }
+}

@@ -1,0 +1,47 @@
+{
+ "path": "input.php",
+ "source": "<?php\nuse App\\\\Foo;\nfunction x() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "x",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "function x()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "App\\\\Foo",
+    "names": [
+     "Foo"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "Foo",
+      "localName": "Foo",
+      "line": 2,
+      "column": 10,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Foo",
+    "line": 2,
+    "column": 10,
+    "source": "App\\\\Foo"
+   }
+  ]
+ }
+}

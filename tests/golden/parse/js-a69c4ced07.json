@@ -1,0 +1,45 @@
+{
+ "path": "input.js",
+ "source": "import { remote as local } from \"./dep.js\";",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./dep.js",
+    "names": [
+     "remote",
+     "local"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "remote",
+      "localName": "local",
+      "line": 1,
+      "column": 10,
+      "localLine": 1,
+      "localColumn": 20,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "remote",
+    "line": 1,
+    "column": 10,
+    "source": "./dep.js"
+   },
+   {
+    "kind": "import",
+    "name": "local",
+    "line": 1,
+    "column": 20,
+    "source": "./dep.js"
+   }
+  ]
+ }
+}

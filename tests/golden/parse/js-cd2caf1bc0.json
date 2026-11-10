@@ -1,0 +1,37 @@
+{
+ "path": "input.js",
+ "source": "function go() { a.b(); }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "go",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function go()",
+    "tokens": 7,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 1,
+    "column": 17,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "member",
+    "name": "b",
+    "line": 1,
+    "column": 19,
+    "contextSymbol": "go"
+   }
+  ]
+ }
+}

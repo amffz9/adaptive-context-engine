@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function omegaTarget() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "omegaTarget",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function omegaTarget()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "omegaTarget",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

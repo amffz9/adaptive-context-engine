@@ -1,0 +1,101 @@
+{
+ "path": "input.php",
+ "source": "<?php use Vendor\\Package\\Thing as LocalThing;\nuse Vendor\\Package\\{One, Two as LocalTwo};",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "Vendor\\Package\\Thing",
+    "names": [
+     "Thing",
+     "LocalThing"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "Thing",
+      "localName": "LocalThing",
+      "line": 1,
+      "column": 26,
+      "localLine": 1,
+      "localColumn": 35,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "Vendor\\Package\\One",
+    "names": [
+     "One"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "One",
+      "localName": "One",
+      "line": 2,
+      "column": 21,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "Vendor\\Package\\Two",
+    "names": [
+     "Two",
+     "LocalTwo"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "Two",
+      "localName": "LocalTwo",
+      "line": 2,
+      "column": 26,
+      "localLine": 2,
+      "localColumn": 33,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Thing",
+    "line": 1,
+    "column": 26,
+    "source": "Vendor\\Package\\Thing"
+   },
+   {
+    "kind": "import",
+    "name": "LocalThing",
+    "line": 1,
+    "column": 35,
+    "source": "Vendor\\Package\\Thing"
+   },
+   {
+    "kind": "import",
+    "name": "One",
+    "line": 2,
+    "column": 21,
+    "source": "Vendor\\Package\\One"
+   },
+   {
+    "kind": "import",
+    "name": "Two",
+    "line": 2,
+    "column": 26,
+    "source": "Vendor\\Package\\Two"
+   },
+   {
+    "kind": "import",
+    "name": "LocalTwo",
+    "line": 2,
+    "column": 33,
+    "source": "Vendor\\Package\\Two"
+   }
+  ]
+ }
+}

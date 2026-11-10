@@ -1,0 +1,35 @@
+{
+ "path": "input.php",
+ "source": "<?php use Vendor\\Package\\Thing;",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "Vendor\\Package\\Thing",
+    "names": [
+     "Thing"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "Thing",
+      "localName": "Thing",
+      "line": 1,
+      "column": 26,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Thing",
+    "line": 1,
+    "column": 26,
+    "source": "Vendor\\Package\\Thing"
+   }
+  ]
+ }
+}

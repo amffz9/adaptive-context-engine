@@ -1,0 +1,9 @@
+{
+ "source": "#define Cpp11(x) x\nenum class Mode Cpp11(: int) { Off, On };\nclass Player { public: long ApiCall Query(int x); };\n",
+ "expected": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ]
+}

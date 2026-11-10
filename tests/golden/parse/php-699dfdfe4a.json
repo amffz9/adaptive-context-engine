@@ -1,0 +1,57 @@
+{
+ "path": "input.php",
+ "source": "<?php\nclass Foo {\n  public const BAR = 2;\n  private int $x = 3;\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Foo",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 5,
+    "signature": "class Foo",
+    "tokens": 17,
+    "signatureTokens": 3,
+    "children": [
+     "BAR",
+     "$x"
+    ],
+    "exported": false
+   },
+   {
+    "name": "BAR",
+    "kind": "constant",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "public const BAR = 2",
+    "tokens": 2,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Foo"
+   },
+   {
+    "name": "$x",
+    "kind": "property",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "private int $x = 3",
+    "tokens": 2,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Foo"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$x",
+    "line": 4,
+    "column": 15,
+    "contextSymbol": "$x"
+   }
+  ]
+ }
+}

@@ -1,0 +1,49 @@
+{
+ "path": "input.rs",
+ "source": "mod net { pub struct Conn; pub fn ping() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "net",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "mod net",
+    "tokens": 13,
+    "signatureTokens": 2,
+    "children": [
+     "Conn",
+     "ping"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Conn",
+    "kind": "struct",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub struct Conn;",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "net"
+   },
+   {
+    "name": "ping",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub fn ping()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "net"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

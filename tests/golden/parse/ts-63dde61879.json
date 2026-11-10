@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function alphaTarget() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "alphaTarget",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function alphaTarget()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "alphaTarget",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

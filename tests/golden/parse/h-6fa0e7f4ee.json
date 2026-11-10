@@ -1,0 +1,880 @@
+{
+ "path": "input.h",
+ "source": "#pragma once\n#include <vector>\n#include \"base.h\"\n\n#define MAX_WIDGETS 64\n#define WIDGET_API __declspec(dllexport)\n\nclass Renderer;            // forward decl\nstruct Point;              // forward decl\n\ntypedef unsigned int WidgetId;\nusing WidgetList = std::vector<int>;\n\nenum Color { Red, Green, Blue };\nenum class Mode : int { Off = 0, On = 1 };\n\nnamespace ui {\n\n/// A widget in the UI tree.\nclass Widget : public Base {\npublic:\n    Widget();\n    explicit Widget(WidgetId id);\n    virtual ~Widget();\n\n    static const int kDefaultSize = 10;\n    static Widget* create(WidgetId id);\n\n    void draw(Renderer& r) const;\n    const std::string& name() const { return m_name; }\n    Widget& operator=(const Widget& other);\n    bool operator==(const Widget& other) const;\n\n    struct Bounds { int x, y, w, h; };\n    class Inner { public: void tick(); };\n\n    template <typename T>\n    T convert(const T& v) const { return v; }\n\nprivate:\n    WidgetId m_id;\n    std::string m_name;\n    Bounds m_bounds;\n    void (*m_callback)(int);\n};\n\ntemplate <typename T, int N>\nclass FixedArray {\npublic:\n    T& at(int i);\n    T data[N];\n};\n\ninline int helper(int x) { return x * 2; }\nint freeFunction(int a, int b);\nextern int g_counter;\n\n} // namespace ui\n\nnamespace ui::detail {\n    void internalThing();\n}\n\nextern \"C\" {\n    WIDGET_API int c_entry(int argc);\n}\n",
+ "macroRules": [
+  {
+   "name": "ApiCall",
+   "mode": "empty"
+  },
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "MAX_WIDGETS",
+    "kind": "macro",
+    "lineStart": 5,
+    "lineEnd": 6,
+    "signature": "#define MAX_WIDGETS 64",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "WIDGET_API",
+    "kind": "macro",
+    "lineStart": 6,
+    "lineEnd": 7,
+    "signature": "#define WIDGET_API __declspec(dllexport)",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "WidgetId",
+    "kind": "type",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "typedef unsigned int WidgetId",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "WidgetList",
+    "kind": "type",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "using WidgetList = std::vector<int>;",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Color",
+    "kind": "enum",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "enum Color",
+    "tokens": 9,
+    "signatureTokens": 3,
+    "children": [
+     "Red",
+     "Green",
+     "Blue"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Red",
+    "kind": "constant",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "Red",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "Green",
+    "kind": "constant",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "Green",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "Blue",
+    "kind": "constant",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "Blue",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "Mode",
+    "kind": "enum",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "enum class Mode : int",
+    "tokens": 12,
+    "signatureTokens": 6,
+    "children": [
+     "Off",
+     "On"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Off",
+    "kind": "constant",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "Off = 0",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Mode"
+   },
+   {
+    "name": "On",
+    "kind": "constant",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "On = 1",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Mode"
+   },
+   {
+    "name": "ui",
+    "kind": "namespace",
+    "lineStart": 17,
+    "lineEnd": 58,
+    "signature": "namespace ui",
+    "tokens": 249,
+    "signatureTokens": 4,
+    "children": [
+     "Widget",
+     "FixedArray",
+     "helper",
+     "freeFunction",
+     "g_counter"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 20,
+    "lineEnd": 45,
+    "docComment": "/// A widget in the UI tree.",
+    "signature": "class Widget : public Base",
+    "tokens": 180,
+    "signatureTokens": 8,
+    "children": [
+     "Widget",
+     "~Widget",
+     "kDefaultSize",
+     "create",
+     "draw",
+     "name",
+     "operator=",
+     "operator==",
+     "Bounds",
+     "Inner",
+     "convert",
+     "m_id",
+     "m_name",
+     "m_bounds",
+     "m_callback"
+    ],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "Widget",
+    "kind": "method",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "Widget()",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Widget",
+    "kind": "method",
+    "lineStart": 23,
+    "lineEnd": 23,
+    "signature": "explicit Widget(WidgetId id)",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "~Widget",
+    "kind": "method",
+    "lineStart": 24,
+    "lineEnd": 24,
+    "signature": "virtual ~Widget()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "kDefaultSize",
+    "kind": "property",
+    "lineStart": 26,
+    "lineEnd": 26,
+    "signature": "static const int kDefaultSize = 10",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "create",
+    "kind": "method",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "static Widget* create(WidgetId id)",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "void draw(Renderer& r) const",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "name",
+    "kind": "method",
+    "lineStart": 30,
+    "lineEnd": 30,
+    "signature": "const std::string& name() const",
+    "tokens": 15,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "operator=",
+    "kind": "method",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "Widget& operator=(const Widget& other)",
+    "tokens": 12,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "operator==",
+    "kind": "method",
+    "lineStart": 32,
+    "lineEnd": 32,
+    "signature": "bool operator==(const Widget& other) const",
+    "tokens": 13,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Bounds",
+    "kind": "struct",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "struct Bounds",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [
+     "x",
+     "y",
+     "w",
+     "h"
+    ],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "x",
+    "kind": "property",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "int x",
+    "tokens": 5,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Bounds"
+   },
+   {
+    "name": "y",
+    "kind": "property",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "int y",
+    "tokens": 5,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Bounds"
+   },
+   {
+    "name": "w",
+    "kind": "property",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "int w",
+    "tokens": 5,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Bounds"
+   },
+   {
+    "name": "h",
+    "kind": "property",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "int h",
+    "tokens": 5,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Bounds"
+   },
+   {
+    "name": "Inner",
+    "kind": "class",
+    "lineStart": 35,
+    "lineEnd": 35,
+    "signature": "class Inner",
+    "tokens": 11,
+    "signatureTokens": 4,
+    "children": [
+     "tick"
+    ],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "tick",
+    "kind": "method",
+    "lineStart": 35,
+    "lineEnd": 35,
+    "signature": "void tick()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "convert",
+    "kind": "method",
+    "lineStart": 38,
+    "lineEnd": 38,
+    "signature": "T convert(const T& v) const",
+    "tokens": 12,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "m_id",
+    "kind": "property",
+    "lineStart": 41,
+    "lineEnd": 41,
+    "signature": "WidgetId m_id",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "m_name",
+    "kind": "property",
+    "lineStart": 42,
+    "lineEnd": 42,
+    "signature": "std::string m_name",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "m_bounds",
+    "kind": "property",
+    "lineStart": 43,
+    "lineEnd": 43,
+    "signature": "Bounds m_bounds",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "m_callback",
+    "kind": "property",
+    "lineStart": 44,
+    "lineEnd": 44,
+    "signature": "void (*m_callback)(int)",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "FixedArray",
+    "kind": "class",
+    "lineStart": 48,
+    "lineEnd": 52,
+    "signature": "class FixedArray",
+    "tokens": 18,
+    "signatureTokens": 5,
+    "children": [
+     "at",
+     "data"
+    ],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "at",
+    "kind": "method",
+    "lineStart": 50,
+    "lineEnd": 50,
+    "signature": "T& at(int i)",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "FixedArray"
+   },
+   {
+    "name": "data",
+    "kind": "property",
+    "lineStart": 51,
+    "lineEnd": 51,
+    "signature": "T data[N]",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "FixedArray"
+   },
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 54,
+    "lineEnd": 54,
+    "signature": "inline int helper(int x)",
+    "tokens": 12,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "freeFunction",
+    "kind": "function",
+    "lineStart": 55,
+    "lineEnd": 55,
+    "signature": "int freeFunction(int a, int b)",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "g_counter",
+    "kind": "variable",
+    "lineStart": 56,
+    "lineEnd": 56,
+    "signature": "extern int g_counter",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "ui::detail",
+    "kind": "namespace",
+    "lineStart": 60,
+    "lineEnd": 62,
+    "signature": "namespace ui::detail",
+    "tokens": 15,
+    "signatureTokens": 6,
+    "children": [
+     "internalThing"
+    ],
+    "exported": false
+   },
+   {
+    "name": "internalThing",
+    "kind": "function",
+    "lineStart": 61,
+    "lineEnd": 61,
+    "signature": "void internalThing()",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "ui::detail"
+   }
+  ],
+  "imports": [
+   {
+    "source": "vector",
+    "names": [
+     "*"
+    ],
+    "line": 2
+   },
+   {
+    "source": "base.h",
+    "names": [
+     "*"
+    ],
+    "line": 3
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 1,
+    "source": "vector"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 1,
+    "source": "base.h"
+   },
+   {
+    "kind": "usage",
+    "name": "std",
+    "line": 12,
+    "column": 20,
+    "contextSymbol": "WidgetList"
+   },
+   {
+    "kind": "usage",
+    "name": "vector",
+    "line": 12,
+    "column": 25,
+    "contextSymbol": "WidgetList"
+   },
+   {
+    "kind": "usage",
+    "name": "Base",
+    "line": 20,
+    "column": 23,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "WidgetId",
+    "line": 23,
+    "column": 21,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 23,
+    "column": 30,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "kDefaultSize",
+    "line": 26,
+    "column": 22,
+    "contextSymbol": "kDefaultSize"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 27,
+    "column": 12,
+    "contextSymbol": "create"
+   },
+   {
+    "kind": "usage",
+    "name": "WidgetId",
+    "line": 27,
+    "column": 27,
+    "contextSymbol": "create"
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 27,
+    "column": 36,
+    "contextSymbol": "create"
+   },
+   {
+    "kind": "usage",
+    "name": "Renderer",
+    "line": 29,
+    "column": 15,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "std",
+    "line": 30,
+    "column": 11,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "string",
+    "line": 30,
+    "column": 16,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "m_name",
+    "line": 30,
+    "column": 46,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 31,
+    "column": 5,
+    "contextSymbol": "operator="
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 31,
+    "column": 29,
+    "contextSymbol": "operator="
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 32,
+    "column": 27,
+    "contextSymbol": "operator=="
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 34,
+    "column": 25,
+    "contextSymbol": "h"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 34,
+    "column": 28,
+    "contextSymbol": "h"
+   },
+   {
+    "kind": "usage",
+    "name": "w",
+    "line": 34,
+    "column": 31,
+    "contextSymbol": "h"
+   },
+   {
+    "kind": "usage",
+    "name": "h",
+    "line": 34,
+    "column": 34,
+    "contextSymbol": "h"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 38,
+    "column": 5,
+    "contextSymbol": "convert"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 38,
+    "column": 21,
+    "contextSymbol": "convert"
+   },
+   {
+    "kind": "usage",
+    "name": "v",
+    "line": 38,
+    "column": 42,
+    "contextSymbol": "convert"
+   },
+   {
+    "kind": "usage",
+    "name": "WidgetId",
+    "line": 41,
+    "column": 5,
+    "contextSymbol": "m_id"
+   },
+   {
+    "kind": "usage",
+    "name": "m_id",
+    "line": 41,
+    "column": 14,
+    "contextSymbol": "m_id"
+   },
+   {
+    "kind": "usage",
+    "name": "std",
+    "line": 42,
+    "column": 5,
+    "contextSymbol": "m_name"
+   },
+   {
+    "kind": "usage",
+    "name": "string",
+    "line": 42,
+    "column": 10,
+    "contextSymbol": "m_name"
+   },
+   {
+    "kind": "usage",
+    "name": "m_name",
+    "line": 42,
+    "column": 17,
+    "contextSymbol": "m_name"
+   },
+   {
+    "kind": "usage",
+    "name": "Bounds",
+    "line": 43,
+    "column": 5,
+    "contextSymbol": "m_bounds"
+   },
+   {
+    "kind": "usage",
+    "name": "m_bounds",
+    "line": 43,
+    "column": 12,
+    "contextSymbol": "m_bounds"
+   },
+   {
+    "kind": "usage",
+    "name": "N",
+    "line": 47,
+    "column": 27,
+    "contextSymbol": "ui"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 50,
+    "column": 5,
+    "contextSymbol": "at"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 50,
+    "column": 15,
+    "contextSymbol": "at"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 51,
+    "column": 5,
+    "contextSymbol": "data"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 54,
+    "column": 23,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 54,
+    "column": 35,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 55,
+    "column": 22,
+    "contextSymbol": "freeFunction"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 55,
+    "column": 29,
+    "contextSymbol": "freeFunction"
+   },
+   {
+    "kind": "usage",
+    "name": "ui",
+    "line": 60,
+    "column": 11,
+    "contextSymbol": "ui::detail"
+   },
+   {
+    "kind": "usage",
+    "name": "detail",
+    "line": 60,
+    "column": 15,
+    "contextSymbol": "ui::detail"
+   },
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 65,
+    "column": 16
+   },
+   {
+    "kind": "usage",
+    "name": "argc",
+    "line": 65,
+    "column": 32
+   }
+  ]
+ }
+}

@@ -1,0 +1,29 @@
+{
+ "path": "input.py",
+ "source": "def kept():\n    pass\nclass Broken(",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "kept",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 2,
+    "signature": "def kept()",
+    "tokens": 6,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Broken",
+    "line": 3,
+    "column": 7
+   }
+  ]
+ }
+}

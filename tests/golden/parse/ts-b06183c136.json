@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function alphaOriginal() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "alphaOriginal",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function alphaOriginal()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "alphaOriginal",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

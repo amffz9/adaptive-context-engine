@@ -1,0 +1,96 @@
+{
+ "path": "input.rs",
+ "source": "mod net { pub struct Conn { pub id: u32 } impl Conn { pub fn open() {} } pub fn ping() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "net",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "mod net",
+    "tokens": 26,
+    "signatureTokens": 2,
+    "children": [
+     "Conn",
+     "ping"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Conn",
+    "kind": "struct",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub struct Conn",
+    "tokens": 9,
+    "signatureTokens": 5,
+    "children": [
+     "id",
+     "open"
+    ],
+    "exported": false,
+    "parent": "net"
+   },
+   {
+    "name": "id",
+    "kind": "property",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub id: u32",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Conn"
+   },
+   {
+    "name": "Conn",
+    "kind": "impl",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "impl Conn",
+    "tokens": 9,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "net"
+   },
+   {
+    "name": "open",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub fn open()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Conn"
+   },
+   {
+    "name": "ping",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub fn ping()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "net"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Conn",
+    "line": 1,
+    "column": 48,
+    "contextSymbol": "ping"
+   }
+  ]
+ }
+}

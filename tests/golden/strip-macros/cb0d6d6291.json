@@ -1,0 +1,14 @@
+{
+ "source": "#include \"widget.h\"\n#include <cstdio>\n\nnamespace ui {\n\nint g_counter = 0;\nstatic const char* kName = \"widget\";\n\nWidget::Widget() : m_id(0) {}\nWidget::Widget(WidgetId id) : m_id(id) {}\nWidget::~Widget() {}\n\nWidget* Widget::create(WidgetId id) { return new Widget(id); }\n\nvoid Widget::draw(Renderer& r) const {\n    helper(m_id);\n    freeFunction(1, 2);\n}\n\nWidget& Widget::operator=(const Widget& other) { m_id = other.m_id; return *this; }\nbool Widget::operator==(const Widget& other) const { return m_id == other.m_id; }\n\nvoid Widget::Inner::tick() {}\n\ntemplate <typename T, int N>\nT& FixedArray<T, N>::at(int i) { return data[i]; }\n\nint freeFunction(int a, int b) { return a + b; }\n\n} // namespace ui\n\nvoid ui::detail::internalThing() {}\n\nextern \"C\" int c_entry(int argc) { return argc; }\n\nstatic void fileLocal() { ui::Widget w; w.draw(*(Renderer*)nullptr); }\n",
+ "rules": [
+  {
+   "name": "ApiCall",
+   "mode": "empty"
+  },
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": "#include \"widget.h\"\n#include <cstdio>\n\nnamespace ui {\n\nint g_counter = 0;\nstatic const char* kName = \"widget\";\n\nWidget::Widget() : m_id(0) {}\nWidget::Widget(WidgetId id) : m_id(id) {}\nWidget::~Widget() {}\n\nWidget* Widget::create(WidgetId id) { return new Widget(id); }\n\nvoid Widget::draw(Renderer& r) const {\n    helper(m_id);\n    freeFunction(1, 2);\n}\n\nWidget& Widget::operator=(const Widget& other) { m_id = other.m_id; return *this; }\nbool Widget::operator==(const Widget& other) const { return m_id == other.m_id; }\n\nvoid Widget::Inner::tick() {}\n\ntemplate <typename T, int N>\nT& FixedArray<T, N>::at(int i) { return data[i]; }\n\nint freeFunction(int a, int b) { return a + b; }\n\n} // namespace ui\n\nvoid ui::detail::internalThing() {}\n\nextern \"C\" int c_entry(int argc) { return argc; }\n\nstatic void fileLocal() { ui::Widget w; w.draw(*(Renderer*)nullptr); }\n"
+}

@@ -1,0 +1,10 @@
+{
+ "path": "input.yml",
+ "source": "name: ace",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

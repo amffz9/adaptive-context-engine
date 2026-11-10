@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function leftSymbol() { return \"left\"; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "leftSymbol",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function leftSymbol()",
+    "tokens": 12,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "leftSymbol",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

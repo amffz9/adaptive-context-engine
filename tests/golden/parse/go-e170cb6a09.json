@@ -1,0 +1,35 @@
+{
+ "path": "input.go",
+ "source": "package p\nimport alias \"example/pkg\"",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "example/pkg",
+    "names": [
+     "alias"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "alias",
+      "localName": "alias",
+      "line": 2,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "alias",
+    "line": 2,
+    "column": 8,
+    "source": "example/pkg"
+   }
+  ]
+ }
+}

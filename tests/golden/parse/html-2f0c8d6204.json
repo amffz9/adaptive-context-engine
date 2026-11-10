@@ -1,0 +1,33 @@
+{
+ "path": "input.html",
+ "source": "<main id=\"app\">\n  <hero-banner></hero-banner>\n</main>\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "#app",
+    "kind": "element",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "<main id=\"app\">",
+    "tokens": 16,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "hero-banner",
+    "kind": "component",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "<hero-banner>",
+    "tokens": 8,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

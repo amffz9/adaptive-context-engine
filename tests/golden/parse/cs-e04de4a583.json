@@ -1,0 +1,35 @@
+{
+ "path": "input.cs",
+ "source": "class Kept {}\nclass Broken { void X(",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Kept",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Kept",
+    "tokens": 4,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Broken",
+    "line": 2,
+    "column": 7
+   },
+   {
+    "kind": "usage",
+    "name": "X",
+    "line": 2,
+    "column": 21
+   }
+  ]
+ }
+}

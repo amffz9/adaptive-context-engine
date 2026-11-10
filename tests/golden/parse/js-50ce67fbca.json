@@ -1,0 +1,50 @@
+{
+ "path": "input.js",
+ "source": "/** Marks the selected row and keeps the selection in the component state. */\nexport function markSelected(id) { return id; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "markSelected",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/** Marks the selected row and keeps the selection in the component state. */",
+    "signature": "function markSelected(id)",
+    "tokens": 12,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "markSelected",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "id",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 2,
+    "column": 30,
+    "contextSymbol": "markSelected"
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 2,
+    "column": 43,
+    "contextSymbol": "markSelected"
+   }
+  ]
+ }
+}

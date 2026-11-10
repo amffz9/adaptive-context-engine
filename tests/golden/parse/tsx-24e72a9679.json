@@ -1,0 +1,36 @@
+{
+ "path": "input.tsx",
+ "source": "function Kept(){return <div/>}\nconst broken = <",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Kept",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function Kept()",
+    "tokens": 9,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "div",
+    "line": 1,
+    "column": 25,
+    "contextSymbol": "Kept"
+   },
+   {
+    "kind": "usage",
+    "name": "broken",
+    "line": 2,
+    "column": 7
+   }
+  ]
+ }
+}

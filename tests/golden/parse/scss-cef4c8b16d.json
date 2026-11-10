@@ -1,0 +1,33 @@
+{
+ "path": "input.scss",
+ "source": "@mixin kept {}\n.broken {",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "kept",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "@mixin kept",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".broken",
+    "kind": "selector",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": ".broken",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "path": "input.cs",
+ "source": "public class Widget { public void Mount() {} }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "public class Widget",
+    "tokens": 14,
+    "signatureTokens": 6,
+    "children": [
+     "Mount"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Mount",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "public void Mount()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

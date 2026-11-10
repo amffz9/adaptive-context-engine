@@ -1,0 +1,36 @@
+{
+ "path": "input.cs",
+ "source": "namespace A.B { class C {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "A.B",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace A.B",
+    "tokens": 8,
+    "signatureTokens": 4,
+    "children": [
+     "C"
+    ],
+    "exported": false
+   },
+   {
+    "name": "C",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class C",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "A.B"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

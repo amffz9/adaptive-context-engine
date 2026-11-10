@@ -1,0 +1,30 @@
+{
+ "path": "input.py",
+ "source": "def run():\n    helper()",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "run",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 2,
+    "signature": "def run()",
+    "tokens": 7,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 2,
+    "column": 5,
+    "contextSymbol": "run"
+   }
+  ]
+ }
+}

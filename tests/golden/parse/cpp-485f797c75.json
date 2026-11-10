@@ -1,0 +1,160 @@
+{
+ "path": "input.cpp",
+ "source": "enum AudioAffect CPP_11(: Int) { AudioAffect_Music = 1, AudioAffect_Sound };\nclass CSimplePlayer {\npublic:\n  HRESULT STDMETHODCALLTYPE QueryInterface(int x);\n};\nHRESULT STDMETHODCALLTYPE CSimplePlayer::QueryInterface(int x) { return 0; }\nstatic void CALLBACK WaveProc(int a) {}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "AudioAffect",
+    "kind": "enum",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "enum AudioAffect CPP_11(: Int)",
+    "tokens": 22,
+    "signatureTokens": 9,
+    "children": [
+     "AudioAffect_Music",
+     "AudioAffect_Sound"
+    ],
+    "exported": false
+   },
+   {
+    "name": "AudioAffect_Music",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "AudioAffect_Music = 1",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "AudioAffect"
+   },
+   {
+    "name": "AudioAffect_Sound",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "AudioAffect_Sound",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "AudioAffect"
+   },
+   {
+    "name": "CSimplePlayer",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 5,
+    "signature": "class CSimplePlayer",
+    "tokens": 24,
+    "signatureTokens": 6,
+    "children": [
+     "QueryInterface"
+    ],
+    "exported": false
+   },
+   {
+    "name": "QueryInterface",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "QueryInterface(int x)",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "CSimplePlayer"
+   },
+   {
+    "name": "CSimplePlayer::QueryInterface",
+    "kind": "function",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "HRESULT STDMETHODCALLTYPE CSimplePlayer::QueryInterface(int x)",
+    "tokens": 22,
+    "signatureTokens": 18,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "WaveProc",
+    "kind": "function",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "static void CALLBACK WaveProc(int a)",
+    "tokens": 12,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 1,
+    "column": 27,
+    "contextSymbol": "AudioAffect_Sound"
+   },
+   {
+    "kind": "usage",
+    "name": "AudioAffect_Music",
+    "line": 1,
+    "column": 34,
+    "contextSymbol": "AudioAffect_Sound"
+   },
+   {
+    "kind": "usage",
+    "name": "AudioAffect_Sound",
+    "line": 1,
+    "column": 57,
+    "contextSymbol": "AudioAffect_Sound"
+   },
+   {
+    "kind": "usage",
+    "name": "HRESULT",
+    "line": 4,
+    "column": 3,
+    "contextSymbol": "QueryInterface"
+   },
+   {
+    "kind": "usage",
+    "name": "STDMETHODCALLTYPE",
+    "line": 4,
+    "column": 11,
+    "contextSymbol": "QueryInterface"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 4,
+    "column": 48,
+    "contextSymbol": "QueryInterface"
+   },
+   {
+    "kind": "usage",
+    "name": "HRESULT",
+    "line": 6,
+    "column": 1,
+    "contextSymbol": "CSimplePlayer::QueryInterface"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 6,
+    "column": 61,
+    "contextSymbol": "CSimplePlayer::QueryInterface"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 7,
+    "column": 35,
+    "contextSymbol": "WaveProc"
+   }
+  ]
+ }
+}

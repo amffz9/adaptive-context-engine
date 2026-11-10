@@ -1,0 +1,10 @@
+{
+ "path": "input.json",
+ "source": "{ \"name\": \"ace\", \"features\": [\"query\", \"inspect\"] }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

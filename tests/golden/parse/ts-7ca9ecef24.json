@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function foo() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "foo",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function foo()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "foo",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

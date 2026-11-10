@@ -1,0 +1,22 @@
+{
+ "path": "input.css",
+ "source": "\n.sample { color: red; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": ".sample",
+    "kind": "selector",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": ".sample",
+    "tokens": 7,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

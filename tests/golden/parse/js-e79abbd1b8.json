@@ -1,0 +1,45 @@
+{
+ "path": "input.js",
+ "source": "Array.prototype.sum = function sum() { return 0; };\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "sum",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "Array.prototype.sum = function sum()",
+    "tokens": 15,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Array"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Array",
+    "line": 1,
+    "column": 1,
+    "contextSymbol": "sum"
+   },
+   {
+    "kind": "member",
+    "name": "sum",
+    "line": 1,
+    "column": 17,
+    "contextSymbol": "sum"
+   },
+   {
+    "kind": "usage",
+    "name": "sum",
+    "line": 1,
+    "column": 32,
+    "contextSymbol": "sum"
+   }
+  ]
+ }
+}

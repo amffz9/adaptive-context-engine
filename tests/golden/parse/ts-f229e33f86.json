@@ -1,0 +1,87 @@
+{
+ "path": "input.ts",
+ "source": "class Svc { refresh() {} }\nexport function run(svc: Svc) { svc.refresh(); }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Svc",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Svc",
+    "tokens": 8,
+    "signatureTokens": 3,
+    "children": [
+     "refresh"
+    ],
+    "exported": false
+   },
+   {
+    "name": "refresh",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "refresh()",
+    "tokens": 4,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Svc"
+   },
+   {
+    "name": "run",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function run(svc: Svc)",
+    "tokens": 12,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "run",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "svc",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "refresh",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "Svc",
+    "line": 2,
+    "column": 26,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "usage",
+    "name": "svc",
+    "line": 2,
+    "column": 33,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "member",
+    "name": "refresh",
+    "line": 2,
+    "column": 37,
+    "contextSymbol": "run"
+   }
+  ]
+ }
+}

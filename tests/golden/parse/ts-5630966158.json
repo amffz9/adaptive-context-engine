@@ -1,0 +1,46 @@
+{
+ "path": "input.ts",
+ "source": "import type { Remote as Local } from \"./dep.js\";",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./dep.js",
+    "names": [
+     "Remote",
+     "Local"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "Remote",
+      "localName": "Local",
+      "line": 1,
+      "column": 15,
+      "localLine": 1,
+      "localColumn": 25,
+      "kind": "named",
+      "typeOnly": true
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Remote",
+    "line": 1,
+    "column": 15,
+    "source": "./dep.js"
+   },
+   {
+    "kind": "import",
+    "name": "Local",
+    "line": 1,
+    "column": 25,
+    "source": "./dep.js"
+   }
+  ]
+ }
+}

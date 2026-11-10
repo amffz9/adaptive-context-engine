@@ -1,0 +1,33 @@
+{
+ "path": "input.css",
+ "source": ".kept { color:red; }\n.broken {",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": ".kept",
+    "kind": "selector",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": ".kept",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".broken",
+    "kind": "selector",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": ".broken",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

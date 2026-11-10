@@ -1,0 +1,82 @@
+{
+ "path": "input.php",
+ "source": "<?php\nnamespace COC\\DB;\n\ntrait DBMethods\n{\n    protected static function db_fetchAll($query, $bindings = []) { return []; }\n    public $connection;\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "COC\\DB",
+    "kind": "namespace",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "namespace COC\\DB;",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "DBMethods",
+    "kind": "trait",
+    "lineStart": 4,
+    "lineEnd": 8,
+    "signature": "trait DBMethods",
+    "tokens": 36,
+    "signatureTokens": 5,
+    "children": [
+     "db_fetchAll",
+     "$connection"
+    ],
+    "exported": false
+   },
+   {
+    "name": "db_fetchAll",
+    "kind": "method",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "protected static function db_fetchAll($query, $bindings = [])",
+    "tokens": 22,
+    "signatureTokens": 18,
+    "children": [],
+    "exported": false,
+    "parent": "DBMethods"
+   },
+   {
+    "name": "$connection",
+    "kind": "property",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "public $connection",
+    "tokens": 4,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "DBMethods"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$query",
+    "line": 6,
+    "column": 43,
+    "contextSymbol": "db_fetchAll"
+   },
+   {
+    "kind": "usage",
+    "name": "$bindings",
+    "line": 6,
+    "column": 51,
+    "contextSymbol": "db_fetchAll"
+   },
+   {
+    "kind": "usage",
+    "name": "$connection",
+    "line": 7,
+    "column": 12,
+    "contextSymbol": "$connection"
+   }
+  ]
+ }
+}

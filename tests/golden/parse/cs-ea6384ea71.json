@@ -1,0 +1,23 @@
+{
+ "path": "input.cs",
+ "source": "using System.Text;",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "System",
+    "line": 1,
+    "column": 7
+   },
+   {
+    "kind": "usage",
+    "name": "Text",
+    "line": 1,
+    "column": 14
+   }
+  ]
+ }
+}

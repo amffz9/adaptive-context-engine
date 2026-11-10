@@ -1,0 +1,23 @@
+{
+ "path": "input.js",
+ "source": "a.b();\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "member",
+    "name": "b",
+    "line": 1,
+    "column": 3
+   }
+  ]
+ }
+}

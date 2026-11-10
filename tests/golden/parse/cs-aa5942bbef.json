@@ -1,0 +1,58 @@
+{
+ "path": "input.cs",
+ "source": "namespace A { class Box<T> { void Open(){ Helper(); } } }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "A",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace A",
+    "tokens": 17,
+    "signatureTokens": 4,
+    "children": [
+     "Box"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Box",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Box<T>",
+    "tokens": 12,
+    "signatureTokens": 4,
+    "children": [
+     "Open"
+    ],
+    "exported": false,
+    "parent": "A"
+   },
+   {
+    "name": "Open",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void Open()",
+    "tokens": 7,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Box"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Helper",
+    "line": 1,
+    "column": 43,
+    "contextSymbol": "Open"
+   }
+  ]
+ }
+}

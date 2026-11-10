@@ -1,0 +1,22 @@
+{
+ "path": "input.html",
+ "source": "\n<main id=\"sample\"></main>",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "#sample",
+    "kind": "element",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "<main id=\"sample\">",
+    "tokens": 8,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

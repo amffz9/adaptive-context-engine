@@ -1,0 +1,88 @@
+{
+ "path": "input.php",
+ "source": "<?php\nconst TOP = 1;\nclass Foo {\n  public const BAR = 2;\n  private int $x = 3;\n  public static string $name = \"n\";\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "TOP",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "const TOP = 1",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Foo",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 7,
+    "signature": "class Foo",
+    "tokens": 28,
+    "signatureTokens": 3,
+    "children": [
+     "BAR",
+     "$x",
+     "$name"
+    ],
+    "exported": false
+   },
+   {
+    "name": "BAR",
+    "kind": "constant",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "public const BAR = 2",
+    "tokens": 2,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Foo"
+   },
+   {
+    "name": "$x",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "private int $x = 3",
+    "tokens": 2,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Foo"
+   },
+   {
+    "name": "$name",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "public static string $name = \"n\"",
+    "tokens": 4,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Foo"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$x",
+    "line": 5,
+    "column": 15,
+    "contextSymbol": "$x"
+   },
+   {
+    "kind": "usage",
+    "name": "$name",
+    "line": 6,
+    "column": 24,
+    "contextSymbol": "$name"
+   }
+  ]
+ }
+}

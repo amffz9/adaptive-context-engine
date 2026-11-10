@@ -1,0 +1,37 @@
+{
+ "path": "input.h",
+ "source": "enum class Other Cpp11(: int) { A, B };\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Cpp11",
+    "kind": "variable",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "enum class Other Cpp11(: int) { A, B }",
+    "tokens": 12,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "A",
+    "line": 1,
+    "column": 33,
+    "contextSymbol": "Cpp11"
+   },
+   {
+    "kind": "usage",
+    "name": "B",
+    "line": 1,
+    "column": 36,
+    "contextSymbol": "Cpp11"
+   }
+  ]
+ }
+}

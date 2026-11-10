@@ -1,0 +1,50 @@
+{
+ "path": "input.ts",
+ "source": "module Legacy { export const X = 1; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Legacy",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "module Legacy",
+    "tokens": 11,
+    "signatureTokens": 4,
+    "children": [
+     "X"
+    ],
+    "exported": false
+   },
+   {
+    "name": "X",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "const X = 1",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true,
+    "parent": "Legacy"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Legacy",
+    "line": 1,
+    "column": 8,
+    "contextSymbol": "X"
+   },
+   {
+    "kind": "export",
+    "name": "X",
+    "line": 1,
+    "column": 17
+   }
+  ]
+ }
+}

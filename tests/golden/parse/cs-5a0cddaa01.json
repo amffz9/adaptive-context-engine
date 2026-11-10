@@ -1,0 +1,30 @@
+{
+ "path": "input.cs",
+ "source": "record R(Input X); enum E { Red, Blue }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "E",
+    "kind": "enum",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "enum E",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 1,
+    "column": 10,
+    "contextSymbol": "E"
+   }
+  ]
+ }
+}

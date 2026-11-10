@@ -1,0 +1,21 @@
+{
+ "source": "\n#define EMPTY\n#define EMPTY_WITH_COMMENT   // nothing\n#define EMPTY_CALL(a, b)\n#define CPP_11(x) x\n#define NOT_IDENTITY(x) y\n#define HAS_BODY 42\n#define MULTI(x) \\\n  x\n#define FN(x) ((x) * 2)\n",
+ "expected": [
+  {
+   "name": "EMPTY",
+   "mode": "empty"
+  },
+  {
+   "name": "EMPTY_WITH_COMMENT",
+   "mode": "empty"
+  },
+  {
+   "name": "EMPTY_CALL",
+   "mode": "empty-call"
+  },
+  {
+   "name": "CPP_11",
+   "mode": "identity"
+  }
+ ]
+}

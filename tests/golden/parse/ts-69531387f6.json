@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function alphaThing5() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "alphaThing5",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function alphaThing5()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "alphaThing5",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

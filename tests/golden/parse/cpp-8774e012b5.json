@@ -1,0 +1,30 @@
+{
+ "path": "input.cpp",
+ "source": "void run(){\n  helper();\n}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "run",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "void run()",
+    "tokens": 8,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 2,
+    "column": 3,
+    "contextSymbol": "run"
+   }
+  ]
+ }
+}

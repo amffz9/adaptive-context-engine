@@ -1,0 +1,133 @@
+{
+ "path": "input.ts",
+ "source": "if (!HTMLElement.prototype.templateQuery) {\n    Document.prototype.$tQ =\n        HTMLElement.prototype.$tQ =\n            HTMLElement.prototype.templateQuery = function (selector: string) {\n                return this.querySelector(selector);\n            };\n} else {\n    function fallbackQuery() {}\n}\nif (ready) { const guardedLocal = 2; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "$tQ",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 6,
+    "signature": "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector: string)",
+    "tokens": 60,
+    "signatureTokens": 34,
+    "children": [],
+    "exported": false,
+    "parent": "Document"
+   },
+   {
+    "name": "$tQ",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 6,
+    "signature": "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector: string)",
+    "tokens": 60,
+    "signatureTokens": 34,
+    "children": [],
+    "exported": false,
+    "parent": "HTMLElement"
+   },
+   {
+    "name": "templateQuery",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 6,
+    "signature": "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector: string)",
+    "tokens": 60,
+    "signatureTokens": 34,
+    "children": [],
+    "exported": false,
+    "parent": "HTMLElement"
+   },
+   {
+    "name": "fallbackQuery",
+    "kind": "function",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "function fallbackQuery()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "HTMLElement",
+    "line": 1,
+    "column": 6
+   },
+   {
+    "kind": "member",
+    "name": "templateQuery",
+    "line": 1,
+    "column": 28
+   },
+   {
+    "kind": "usage",
+    "name": "Document",
+    "line": 2,
+    "column": 5,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "$tQ",
+    "line": 2,
+    "column": 24,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "HTMLElement",
+    "line": 3,
+    "column": 9,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "$tQ",
+    "line": 3,
+    "column": 31,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "HTMLElement",
+    "line": 4,
+    "column": 13,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "templateQuery",
+    "line": 4,
+    "column": 35,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "querySelector",
+    "line": 5,
+    "column": 29,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "selector",
+    "line": 5,
+    "column": 43,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "ready",
+    "line": 10,
+    "column": 5
+   }
+  ]
+ }
+}

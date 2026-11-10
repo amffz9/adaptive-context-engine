@@ -1,0 +1,22 @@
+{
+ "path": "input.cpp",
+ "source": "void Widget::draw() {}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget::draw",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void Widget::draw()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

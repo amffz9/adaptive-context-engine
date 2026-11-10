@@ -1,0 +1,63 @@
+{
+ "path": "input.scss",
+ "source": "@mixin button-base {\n  display: inline-flex;\n}\n\n@function spacing($n) {\n  @return $n * 4px;\n}\n\n.btn {\n  @include button-base;\n\n  &--primary {\n    color: white;\n  }\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "button-base",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "@mixin button-base",
+    "tokens": 14,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "spacing",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 7,
+    "signature": "@function spacing($n)",
+    "tokens": 13,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".btn",
+    "kind": "selector",
+    "lineStart": 9,
+    "lineEnd": 15,
+    "signature": ".btn",
+    "tokens": 20,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "&--primary",
+    "kind": "selector",
+    "lineStart": 12,
+    "lineEnd": 14,
+    "signature": "&--primary",
+    "tokens": 10,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "button-base",
+    "line": 10,
+    "column": 12,
+    "contextSymbol": ".btn"
+   }
+  ]
+ }
+}

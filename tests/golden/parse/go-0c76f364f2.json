@@ -1,0 +1,44 @@
+{
+ "path": "input.go",
+ "source": "package p\ntype Outer struct{}\nfunc (o Outer) Inner() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "type",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "type Outer struct{}",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [
+     "Inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Inner",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "func (o Outer) Inner()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Outer",
+    "line": 3,
+    "column": 9,
+    "contextSymbol": "Inner"
+   }
+  ]
+ }
+}

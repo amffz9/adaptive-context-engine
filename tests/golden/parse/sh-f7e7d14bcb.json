@@ -1,0 +1,10 @@
+{
+ "path": "input.sh",
+ "source": "source ./helpers.sh",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

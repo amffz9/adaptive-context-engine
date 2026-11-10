@@ -1,0 +1,101 @@
+{
+ "path": "input.ts",
+ "source": "import type { Remote as Local, Shared } from \"./types.js\";\nimport { type Inline, runtime } from \"./mixed.js\";",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./types.js",
+    "names": [
+     "Remote",
+     "Local",
+     "Shared"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "Remote",
+      "localName": "Local",
+      "line": 1,
+      "column": 15,
+      "localLine": 1,
+      "localColumn": 25,
+      "kind": "named",
+      "typeOnly": true
+     },
+     {
+      "importedName": "Shared",
+      "localName": "Shared",
+      "line": 1,
+      "column": 32,
+      "kind": "named",
+      "typeOnly": true
+     }
+    ]
+   },
+   {
+    "source": "./mixed.js",
+    "names": [
+     "Inline",
+     "runtime"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "Inline",
+      "localName": "Inline",
+      "line": 2,
+      "column": 15,
+      "kind": "named",
+      "typeOnly": true
+     },
+     {
+      "importedName": "runtime",
+      "localName": "runtime",
+      "line": 2,
+      "column": 23,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Remote",
+    "line": 1,
+    "column": 15,
+    "source": "./types.js"
+   },
+   {
+    "kind": "import",
+    "name": "Local",
+    "line": 1,
+    "column": 25,
+    "source": "./types.js"
+   },
+   {
+    "kind": "import",
+    "name": "Shared",
+    "line": 1,
+    "column": 32,
+    "source": "./types.js"
+   },
+   {
+    "kind": "import",
+    "name": "Inline",
+    "line": 2,
+    "column": 15,
+    "source": "./mixed.js"
+   },
+   {
+    "kind": "import",
+    "name": "runtime",
+    "line": 2,
+    "column": 23,
+    "source": "./mixed.js"
+   }
+  ]
+ }
+}

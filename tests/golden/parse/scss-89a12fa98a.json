@@ -1,0 +1,10 @@
+{
+ "path": "input.scss",
+ "source": "@use \"theme\";",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

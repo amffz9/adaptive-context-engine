@@ -1,0 +1,22 @@
+{
+ "path": "input.java",
+ "source": "package p;\nclass Box<T> {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Box",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "class Box<T>",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

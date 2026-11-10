@@ -1,0 +1,10 @@
+{
+ "source": "#define Cpp11(x) x\nenum class Mode Cpp11(: int) { Off, On };\n",
+ "rules": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": "#define Cpp11(x) x\nenum class Mode       : int  { Off, On };\n"
+}

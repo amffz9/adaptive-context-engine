@@ -1,0 +1,35 @@
+{
+ "path": "input.ts",
+ "source": "interface Kept {}\nfunction broken<T(",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Kept",
+    "kind": "interface",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "interface Kept",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "broken",
+    "line": 2,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 2,
+    "column": 17
+   }
+  ]
+ }
+}

@@ -1,0 +1,111 @@
+{
+ "path": "input.ts",
+ "source": "import { probeTarget as aliased } from \"./source\";\nconst direct = probeTarget(3);\nfunction unrelated(probeTarget: (n: number) => number) { return probeTarget(4); }\nconst object = { probeTarget() { return 5; } };\nobject.probeTarget();\naliased(6);\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "direct",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "const direct = probeTarget(3)",
+    "tokens": 7,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "unrelated",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "function unrelated(probeTarget: (n: number) => number)",
+    "tokens": 24,
+    "signatureTokens": 16,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "object",
+    "kind": "constant",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "const object = { probeTarget() { return 5; } }",
+    "tokens": 12,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "./source",
+    "names": [
+     "probeTarget",
+     "aliased"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "probeTarget",
+      "localName": "aliased",
+      "line": 1,
+      "column": 10,
+      "localLine": 1,
+      "localColumn": 25,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "probeTarget",
+    "line": 1,
+    "column": 10,
+    "source": "./source"
+   },
+   {
+    "kind": "import",
+    "name": "aliased",
+    "line": 1,
+    "column": 25,
+    "source": "./source"
+   },
+   {
+    "kind": "usage",
+    "name": "probeTarget",
+    "line": 2,
+    "column": 16,
+    "contextSymbol": "direct"
+   },
+   {
+    "kind": "usage",
+    "name": "probeTarget",
+    "line": 3,
+    "column": 65,
+    "contextSymbol": "unrelated"
+   },
+   {
+    "kind": "usage",
+    "name": "object",
+    "line": 5,
+    "column": 1
+   },
+   {
+    "kind": "member",
+    "name": "probeTarget",
+    "line": 5,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "aliased",
+    "line": 6,
+    "column": 1
+   }
+  ]
+ }
+}

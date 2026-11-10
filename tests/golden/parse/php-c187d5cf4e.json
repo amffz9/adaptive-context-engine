@@ -1,0 +1,44 @@
+{
+ "path": "input.php",
+ "source": "<?php\ntrait DBMethods\n{\n    protected static function db_fetchAll($query) { return []; }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "DBMethods",
+    "kind": "trait",
+    "lineStart": 2,
+    "lineEnd": 5,
+    "signature": "trait DBMethods",
+    "tokens": 24,
+    "signatureTokens": 5,
+    "children": [
+     "db_fetchAll"
+    ],
+    "exported": false
+   },
+   {
+    "name": "db_fetchAll",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "protected static function db_fetchAll($query)",
+    "tokens": 18,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false,
+    "parent": "DBMethods"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$query",
+    "line": 4,
+    "column": 43,
+    "contextSymbol": "db_fetchAll"
+   }
+  ]
+ }
+}

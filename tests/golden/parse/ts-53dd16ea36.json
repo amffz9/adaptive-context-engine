@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function alphaThing1() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "alphaThing1",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function alphaThing1()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "alphaThing1",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

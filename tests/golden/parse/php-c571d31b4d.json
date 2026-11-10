@@ -1,0 +1,49 @@
+{
+ "path": "input.php",
+ "source": "<?php\nfunction runQuery($query) { return 1; }\n\n/** Split a script into statements. */\nfunction splitBatches($sql) { return []; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "runQuery",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function runQuery($query)",
+    "tokens": 12,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "splitBatches",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "docComment": "/** Split a script into statements. */",
+    "signature": "function splitBatches($sql)",
+    "tokens": 12,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$query",
+    "line": 2,
+    "column": 19,
+    "contextSymbol": "runQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "$sql",
+    "line": 5,
+    "column": 23,
+    "contextSymbol": "splitBatches"
+   }
+  ]
+ }
+}

@@ -1,0 +1,10 @@
+{
+ "path": "input.sql",
+ "source": "select 1;",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

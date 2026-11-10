@@ -1,0 +1,48 @@
+{
+ "path": "input.rs",
+ "source": "trait T { type Item; fn go(x: Input); } enum E { Red, Blue(i32), Named { x: Other } }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "T",
+    "kind": "trait",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "trait T",
+    "tokens": 12,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "E",
+    "kind": "enum",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "enum E",
+    "tokens": 13,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 1,
+    "column": 31,
+    "contextSymbol": "E"
+   },
+   {
+    "kind": "usage",
+    "name": "Other",
+    "line": 1,
+    "column": 77,
+    "contextSymbol": "E"
+   }
+  ]
+ }
+}
