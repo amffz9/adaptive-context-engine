@@ -232,7 +232,11 @@ fn render_query(data: &Value) -> String {
             .unwrap_or(0.0);
         let coverage = match result.get("matchedSemanticTokens") {
             Some(matched) if total != 0.0 => {
-                format!(" {}/{}", js_str(matched), field(result, "totalSemanticTokens"))
+                format!(
+                    " {}/{}",
+                    js_str(matched),
+                    field(result, "totalSemanticTokens")
+                )
             }
             _ => String::new(),
         };

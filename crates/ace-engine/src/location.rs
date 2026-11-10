@@ -335,7 +335,9 @@ fn is_cache_directory_entry(entry: &std::fs::DirEntry) -> bool {
         return false;
     };
     name.len() == 16
-        && name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         && entry.file_type().is_ok_and(|kind| kind.is_dir())
 }
 
@@ -362,9 +364,18 @@ fn cache_entry(directory: PathBuf, cwd: &Path) -> Option<CacheEntry> {
     else {
         return None;
     };
-    let text = |key: &str| metadata.get(key).and_then(Value::as_str).map(str::to_string);
+    let text = |key: &str| {
+        metadata
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
     let (root, created_at, last_used_at) = (text("root")?, text("createdAt")?, text("lastUsedAt")?);
-    let size = |name: String| std::fs::metadata(directory.join(name)).ok().map(|m| m.len());
+    let size = |name: String| {
+        std::fs::metadata(directory.join(name))
+            .ok()
+            .map(|m| m.len())
+    };
     let mut listed = false;
     let mut size_bytes = 0u64;
     for file in [NODE_INDEX_FILE_NAME, INDEX_FILE_NAME] {
@@ -719,6 +730,37 @@ mod tests {
         assert_eq!(
             hex(&sha256::digest(long.as_bytes())),
             "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
+        );
+    }
+
+    #[test]
+    fn home_comes_from_the_matching_passwd_line() {
+        let passwd = "# comment\nroot:x:0:0:root:/root:/bin/bash\nu:x:1000:1000:U,,,:/home/u:/bin/sh\nempty:x:7:7::\nshort:x:8\n";
+        assert_eq!(home_for_uid(passwd, "0"), Some("/root".to_string()));
+        assert_eq!(home_for_uid(passwd, "1000"), Some("/home/u".to_string()));
+        assert_eq!(home_for_uid(passwd, "7"), None);
+        assert_eq!(home_for_uid(passwd, "8"), None);
+        assert_eq!(home_for_uid(passwd, "42"), None);
+        // The real database has an entry for the user running the tests (or none at all).
+        if let Some(home) = password_database_home() {
+            assert!(home.starts_with('/'), "{home}");
+        }
+    }
+
+    #[test]
+    fn unset_home_falls_back_to_the_password_database() {
+        let env = Env {
+            home: None,
+            ..Env::default()
+        };
+        let base = cache_directory(Path::new("/w"), &env);
+        let expected = std::env::var("HOME")
+            .ok()
+            .or_else(password_database_home)
+            .unwrap_or_else(|| "/".to_string());
+        assert_eq!(
+            base,
+            resolve_path(&Path::new("/w").join(expected).join(".cache/ace/indexes"))
         );
     }
 

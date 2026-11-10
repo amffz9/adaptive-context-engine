@@ -937,12 +937,10 @@ fn would_normally_write(plan: &Plan, record: &FileRecord) -> bool {
     if plan.bulk {
         return true;
     }
-    plan.stamps
-        .get(&record.relative_path)
-        .is_none_or(|stamp| {
-            (stamp.mtime_ms != record.mtime_ms || stamp.size != record.size)
-                && stamp.file_hash != record.file_hash
-        })
+    plan.stamps.get(&record.relative_path).is_none_or(|stamp| {
+        (stamp.mtime_ms != record.mtime_ms || stamp.size != record.size)
+            && stamp.file_hash != record.file_hash
+    })
 }
 
 fn refresh_failure(failures: &[String]) -> CliError {

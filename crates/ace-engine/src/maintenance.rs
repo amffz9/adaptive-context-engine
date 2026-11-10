@@ -222,7 +222,10 @@ pub fn run_cache(
     }
     let entries = location::list_cached_indexes(&base, cwd).map_err(|e| io_error(&e))?;
     let (indexes, removed) = match action {
-        CacheAction::List => (entries.iter().map(CacheEntry::to_json).collect(), Vec::new()),
+        CacheAction::List => (
+            entries.iter().map(CacheEntry::to_json).collect(),
+            Vec::new(),
+        ),
         CacheAction::Prune => {
             let cutoff = now_ms as f64 - older_than.unwrap_or(DEFAULT_PRUNE_DAYS) * DAY_MS;
             let selected: Vec<CacheEntry> = entries

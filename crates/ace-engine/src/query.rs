@@ -8,14 +8,14 @@
 //! Scoring keeps compact entries (indexes into the candidates plus the bucket hits) and builds
 //! the serialisable [`QueryMatch`] only for the results that are returned.
 
+use ace_core::SymbolKind;
 use ace_core::envelope::{MatchType, QueryMatch, QueryMode};
 use ace_core::relevance::{
     QueryTerms, build_query_terms, last_path_segment, last_qualified_segment, normalize_path,
     path_prefix_similarity, required_semantic_hits,
 };
 use ace_core::text::{compare_code_points, js_lower, js_trim};
-use ace_core::{FileIndex, SymbolInfo, SymbolKind};
-use ace_store::{Store, StoreResult};
+use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -25,7 +25,8 @@ const MAX_SYMBOLS_PER_FILE: usize = 2;
 /// One file that may hold results, with what seeded it (`QueryCandidate`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueryCandidate {
-    pub file: FileIndex,
+    /// Path, symbols and imports (row-id order; `lineStart` order for the all-files fallback).
+    pub file: CandidateFile,
     pub seed_score: i64,
     /// Ordered subset of `seed-fts`, `seed-dense` (milestone 3), `seed-path`, `seed-import`.
     pub reasons: Vec<&'static str>,
@@ -150,8 +151,9 @@ pub fn seed_candidates(
     // milestone 3: dense seeds (`seed-dense`, 70 then 12, in rank order) go here when the gate
     // produced dense hits.
 
-    for token in tokens {
-        for id in store.file_ids_by_path_like(&format!("%{token}%"))? {
+    // `relativePath LIKE %token% COLLATE NOCASE`, token by token (one pass over the files).
+    for (token, ids) in tokens.iter().zip(store.file_ids_by_path_tokens(tokens)?) {
+        for id in ids {
             let seed = seeds.get(id);
             seed.score += 28;
             seed.reason("seed-path");
@@ -159,8 +161,9 @@ pub fn seed_candidates(
         }
     }
 
-    for token in tokens {
-        for id in store.file_ids_by_import_like(&format!("%{token}%"))? {
+    // `source LIKE %token% OR names LIKE %token%`, token by token (one pass over the imports).
+    for (token, ids) in tokens.iter().zip(store.file_ids_by_import_tokens(tokens)?) {
+        for id in ids {
             let seed = seeds.get(id);
             seed.score += 20;
             seed.reason("seed-import");
@@ -170,7 +173,7 @@ pub fn seed_candidates(
 
     if seeds.order.is_empty() {
         return Ok(store
-            .all_files_without_references()?
+            .all_candidate_files()?
             .into_iter()
             .map(|file| QueryCandidate {
                 file,
@@ -181,9 +184,15 @@ pub fn seed_candidates(
             .collect());
     }
 
+    let ids: Vec<i64> = seeds.order.iter().map(|(id, _)| *id).collect();
+    let mut files: HashMap<i64, CandidateFile> = store
+        .candidate_files(&ids)?
+        .into_iter()
+        .map(|file| (file.id, file))
+        .collect();
     let mut candidates = Vec::with_capacity(seeds.order.len());
     for (id, seed) in seeds.order {
-        if let Some(file) = store.file_by_id(id)? {
+        if let Some(file) = files.remove(&id) {
             candidates.push(QueryCandidate {
                 file,
                 seed_score: seed.score,
@@ -261,7 +270,8 @@ struct PreparedCandidate {
 fn lower_into(out: &mut String, text: &str) {
     out.clear();
     if text.is_ascii() {
-        out.extend(text.bytes().map(|b| char::from(b.to_ascii_lowercase())));
+        out.push_str(text);
+        out.make_ascii_lowercase();
     } else {
         out.push_str(&js_lower(text));
     }
@@ -309,7 +319,7 @@ fn matched_indexes(matched: &[bool]) -> Vec<u32> {
 fn score_symbol(
     candidate_index: usize,
     symbol_index: usize,
-    symbol: &SymbolInfo,
+    symbol: &CandidateSymbol,
     prepared: &PreparedCandidate,
     options: &QueryOptions<'_>,
     query: &PreparedQuery<'_>,
@@ -609,7 +619,9 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
 
     let line_of = |entry: &Entry| -> u32 {
         match (entry.match_type, entry.symbol) {
-            (MatchType::Symbol, Some(index)) => candidates[entry.candidate].file.symbols[index].line_start,
+            (MatchType::Symbol, Some(index)) => {
+                candidates[entry.candidate].file.symbols[index].line_start
+            }
             _ => 0,
         }
     };

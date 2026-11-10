@@ -15,7 +15,7 @@ pub use schema::SCHEMA_VERSION;
 use ace_core::relevance::{
     escape_like_pattern, last_qualified_segment, normalize_path, normalize_text,
 };
-use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo};
+use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind};
 use rows::{FileRow, REFERENCE_WIDTH, SYMBOL_WIDTH};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, params};
 use std::cell::RefCell;
@@ -121,6 +121,35 @@ pub struct SymbolSeed {
     pub doc_comment: Option<String>,
 }
 
+/// A symbol as `ace query` scores it: the columns ranking reads, nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidateSymbol {
+    pub id: i64,
+    pub name: String,
+    pub kind: SymbolKind,
+    pub line_start: u32,
+    pub doc_comment: Option<String>,
+    pub signature: String,
+    pub exported: bool,
+}
+
+/// An import as `ace query` scores it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidateImport {
+    pub source: String,
+    pub names: Vec<String>,
+    pub line: u32,
+}
+
+/// A file as `ace query` scores it: path, symbols and imports, no references.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidateFile {
+    pub id: i64,
+    pub relative_path: String,
+    pub symbols: Vec<CandidateSymbol>,
+    pub imports: Vec<CandidateImport>,
+}
+
 /// How much of the index has vectors (`getEmbeddingStatus`). Milestone 2 stores no vectors, so
 /// `model` and `dim` are `None` and `embedded` is 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +193,63 @@ fn fts_query(tokens: &[String]) -> String {
         .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR ")
+}
+
+/// A token `LIKE '%token%'` matches exactly where an ASCII-lower-cased text contains it: no
+/// wildcard (`%`, `_`), no escape, nothing case folding could change.
+fn is_plain_token(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'$')
+}
+
+/// `text` with ASCII letters lower-cased (SQLite's `LIKE` folds ASCII only).
+fn ascii_lower_into(out: &mut String, text: &str) {
+    out.clear();
+    out.push_str(text);
+    out.make_ascii_lowercase();
+}
+
+fn candidate_symbol_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, CandidateSymbol)> {
+    let kind_text = row.get_ref(3)?.as_str()?;
+    let kind = SymbolKind::parse(kind_text).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            3,
+            rusqlite::types::Type::Text,
+            format!("unknown symbol kind {kind_text:?}").into(),
+        )
+    })?;
+    Ok((
+        row.get(0)?,
+        CandidateSymbol {
+            id: row.get(1)?,
+            name: row.get(2)?,
+            kind,
+            line_start: row.get(4)?,
+            doc_comment: row.get(5)?,
+            signature: row.get(6)?,
+            exported: row.get::<_, i64>(7)? == 1,
+        },
+    ))
+}
+
+fn candidate_import_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, CandidateImport)> {
+    let names: Vec<String> = serde_json::from_str(row.get_ref(2)?.as_str()?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            2,
+            rusqlite::types::Type::Text,
+            format!("invalid JSON: {error}").into(),
+        )
+    })?;
+    Ok((
+        row.get(0)?,
+        CandidateImport {
+            source: row.get(1)?,
+            names,
+            line: row.get(3)?,
+        },
+    ))
 }
 
 impl Store {
@@ -589,6 +675,181 @@ impl Store {
         let symbols = self.symbols_of(row.id)?;
         let imports = self.imports_of(row.id)?;
         Ok(Some(row.into_index(symbols, imports, Vec::new())))
+    }
+
+    /// For each of `tokens`, the distinct file ids (ascending) whose relative path contains it,
+    /// ASCII case-insensitively: [`Store::file_ids_by_path_like`] with `%token%`, in one pass over
+    /// the files. A token holding anything but `[a-z0-9$]` (a `LIKE` wildcard, upper case,
+    /// non-ASCII) goes through the `LIKE` statement instead, so the result is always the oracle's.
+    pub fn file_ids_by_path_tokens(&self, tokens: &[String]) -> StoreResult<Vec<Vec<i64>>> {
+        let mut found: Vec<Vec<i64>> = vec![Vec::new(); tokens.len()];
+        let plain: Vec<bool> = tokens.iter().map(|t| is_plain_token(t)).collect();
+        if plain.iter().any(|p| *p) {
+            let mut statement = self.stmt(sql::ALL_FILE_PATHS)?;
+            let mut rows = statement.query([])?;
+            let mut lower = String::new();
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                ascii_lower_into(
+                    &mut lower,
+                    row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?,
+                );
+                for (index, token) in tokens.iter().enumerate() {
+                    if plain[index] && lower.contains(token.as_str()) {
+                        found[index].push(id);
+                    }
+                }
+            }
+        }
+        for (index, token) in tokens.iter().enumerate() {
+            if !plain[index] {
+                found[index] = self.file_ids_by_path_like(&format!("%{token}%"))?;
+            }
+        }
+        Ok(found)
+    }
+
+    /// For each of `tokens`, the distinct file ids (ascending) with an import whose `source` or
+    /// stored `names` JSON text contains it, ASCII case-insensitively:
+    /// [`Store::file_ids_by_import_like`] with `%token%`, in one pass over the imports. Tokens
+    /// outside `[a-z0-9$]` use the `LIKE` statement.
+    pub fn file_ids_by_import_tokens(&self, tokens: &[String]) -> StoreResult<Vec<Vec<i64>>> {
+        let mut found: Vec<Vec<i64>> = vec![Vec::new(); tokens.len()];
+        let plain: Vec<bool> = tokens.iter().map(|t| is_plain_token(t)).collect();
+        if plain.iter().any(|p| *p) {
+            let mut statement = self.stmt(sql::ALL_IMPORT_TEXTS)?;
+            let mut rows = statement.query([])?;
+            let (mut source, mut names) = (String::new(), String::new());
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                ascii_lower_into(
+                    &mut source,
+                    row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?,
+                );
+                ascii_lower_into(
+                    &mut names,
+                    row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?,
+                );
+                for (index, token) in tokens.iter().enumerate() {
+                    if plain[index]
+                        && found[index].last() != Some(&id)
+                        && (source.contains(token.as_str()) || names.contains(token.as_str()))
+                    {
+                        found[index].push(id);
+                    }
+                }
+            }
+        }
+        for (index, token) in tokens.iter().enumerate() {
+            if !plain[index] {
+                found[index] = self.file_ids_by_import_like(&format!("%{token}%"))?;
+            }
+        }
+        Ok(found)
+    }
+
+    /// The files with these ids, in the given order (missing ids skipped), each with its
+    /// symbols and imports in row-id order, as [`Store::file_by_id`] reads them. Loaded in a few
+    /// statements whatever the number of files.
+    pub fn candidate_files(&self, ids: &[i64]) -> StoreResult<Vec<CandidateFile>> {
+        let mut paths: HashMap<i64, String> = HashMap::with_capacity(ids.len());
+        let mut symbols: HashMap<i64, Vec<CandidateSymbol>> = HashMap::new();
+        let mut imports: HashMap<i64, Vec<CandidateImport>> = HashMap::new();
+        for chunk in ids.chunks(500) {
+            let list = chunk
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            {
+                let mut statement = self.conn.prepare(&format!(
+                    "SELECT id, relativePath FROM files WHERE id IN ({list})"
+                ))?;
+                let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                for row in rows {
+                    let (id, path) = row?;
+                    paths.insert(id, path);
+                }
+            }
+            {
+                let mut statement = self.conn.prepare(&format!(
+                    "{} WHERE s.fileId IN ({list}) ORDER BY s.fileId, s.id",
+                    sql::CANDIDATE_SYMBOLS
+                ))?;
+                let rows = statement.query_map([], candidate_symbol_from_row)?;
+                for row in rows {
+                    let (file_id, symbol) = row?;
+                    symbols.entry(file_id).or_default().push(symbol);
+                }
+            }
+            {
+                let mut statement = self.conn.prepare(&format!(
+                    "{} WHERE i.fileId IN ({list}) ORDER BY i.fileId, i.id",
+                    sql::CANDIDATE_IMPORTS
+                ))?;
+                let rows = statement.query_map([], candidate_import_from_row)?;
+                for row in rows {
+                    let (file_id, import) = row?;
+                    imports.entry(file_id).or_default().push(import);
+                }
+            }
+        }
+        Ok(ids
+            .iter()
+            .filter_map(|id| {
+                paths.remove(id).map(|relative_path| CandidateFile {
+                    id: *id,
+                    relative_path,
+                    symbols: symbols.remove(id).unwrap_or_default(),
+                    imports: imports.remove(id).unwrap_or_default(),
+                })
+            })
+            .collect())
+    }
+
+    /// Every file as [`Store::all_files_without_references`] reads it (files in id order,
+    /// symbols by `lineStart` then row id, imports by `line` then row id), in candidate form.
+    pub fn all_candidate_files(&self) -> StoreResult<Vec<CandidateFile>> {
+        let files: Vec<(i64, String)> = {
+            let mut statement = self.stmt(sql::ALL_FILE_PATHS)?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut symbols: HashMap<i64, Vec<CandidateSymbol>> = HashMap::new();
+        {
+            let mut statement = self.stmt(sql::ALL_CANDIDATE_SYMBOLS)?;
+            let rows = statement.query_map([], candidate_symbol_from_row)?;
+            for row in rows {
+                let (file_id, symbol) = row?;
+                symbols.entry(file_id).or_default().push(symbol);
+            }
+        }
+        let mut imports: HashMap<i64, Vec<CandidateImport>> = HashMap::new();
+        {
+            let mut statement = self.stmt(sql::ALL_CANDIDATE_IMPORTS)?;
+            let rows = statement.query_map([], candidate_import_from_row)?;
+            for row in rows {
+                let (file_id, import) = row?;
+                imports.entry(file_id).or_default().push(import);
+            }
+        }
+        // Rows were read in row-id order; a stable sort gives `ORDER BY fileId, lineStart, id`
+        // without making SQLite sort every row.
+        Ok(files
+            .into_iter()
+            .map(|(id, relative_path)| {
+                let mut symbols = symbols.remove(&id).unwrap_or_default();
+                symbols.sort_by_key(|symbol| symbol.line_start);
+                let mut imports = imports.remove(&id).unwrap_or_default();
+                imports.sort_by_key(|import| import.line);
+                CandidateFile {
+                    id,
+                    relative_path,
+                    symbols,
+                    imports,
+                }
+            })
+            .collect())
     }
 
     /// `getEmbeddingStatus`. No vector rows exist before milestone 3: the model is absent and

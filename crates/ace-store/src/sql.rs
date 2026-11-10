@@ -100,6 +100,16 @@ pub(crate) const SYMBOL_SEED_BY_ID: &str =
     "SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?1";
 pub(crate) const FILE_IDS_BY_IMPORT_LIKE: &str = "SELECT DISTINCT fileId FROM imports WHERE source LIKE ?1 COLLATE NOCASE OR names LIKE ?1 COLLATE NOCASE ORDER BY fileId";
 pub(crate) const SYMBOL_COUNT: &str = "SELECT COUNT(*) FROM symbols";
+pub(crate) const ALL_FILE_PATHS: &str = "SELECT id, relativePath FROM files ORDER BY id";
+pub(crate) const ALL_IMPORT_TEXTS: &str =
+    "SELECT fileId, source, names FROM imports ORDER BY fileId, id";
+/// Followed by a `WHERE` clause built at run time (an `IN` list of file ids).
+pub(crate) const CANDIDATE_SYMBOLS: &str = "SELECT s.fileId, s.id, s.name, s.kind, s.lineStart, s.docComment, s.signature, s.exported FROM symbols s";
+pub(crate) const CANDIDATE_IMPORTS: &str =
+    "SELECT i.fileId, i.source, i.names, i.line FROM imports i";
+pub(crate) const ALL_CANDIDATE_SYMBOLS: &str = "SELECT s.fileId, s.id, s.name, s.kind, s.lineStart, s.docComment, s.signature, s.exported FROM symbols s ORDER BY s.id";
+pub(crate) const ALL_CANDIDATE_IMPORTS: &str =
+    "SELECT i.fileId, i.source, i.names, i.line FROM imports i ORDER BY i.id";
 
 // ── locate prefilter (`index-store.ts:1735-1758`): no ESCAPE, `_` and `%` are wildcards ──
 pub(crate) const LOCATE_PATH_LIKE: &str =

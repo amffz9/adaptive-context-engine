@@ -620,7 +620,9 @@ mod tests {
 
     #[test]
     fn global_and_ignored_flags_are_accepted_everywhere() {
-        for name in ["stats", "ls", "refs", "inspect", "search", "locate", "query"] {
+        for name in [
+            "stats", "ls", "refs", "inspect", "search", "locate", "query",
+        ] {
             assert!(
                 parse(&[
                     name,

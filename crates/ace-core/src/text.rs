@@ -375,7 +375,10 @@ mod tests {
             (9_007_199_254_740_994.0f64) * 2f64.powi(164)
         );
         assert_eq!(js_number(&format!("0x{}", "f".repeat(300))), f64::INFINITY);
-        assert_eq!(js_number(&format!("0b{}", "1".repeat(53))), 9_007_199_254_740_991.0);
+        assert_eq!(
+            js_number(&format!("0b{}", "1".repeat(53))),
+            9_007_199_254_740_991.0
+        );
     }
 
     #[test]

@@ -216,7 +216,10 @@ mod tests {
         assert!(text.contains(r#""matchType":"file""#));
         assert!(!text.contains("lexical"));
         assert_eq!(QueryMode::Lexical.as_str(), "lexical");
-        assert_eq!(serde_json::to_string(&QueryMode::Hybrid).unwrap(), "\"hybrid\"");
+        assert_eq!(
+            serde_json::to_string(&QueryMode::Hybrid).unwrap(),
+            "\"hybrid\""
+        );
     }
 
     #[test]

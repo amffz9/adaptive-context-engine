@@ -10,11 +10,11 @@ use crate::indexer::{
 use crate::location::{self, Env};
 use crate::query;
 use crate::ranking::{self, RankOptions};
+use ace_core::envelope::QueryMode;
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
 use ace_core::extensions::extension_of;
-use ace_core::relevance::tokenize_text;
-use ace_core::envelope::QueryMode;
 use ace_core::relevance::build_query_terms;
+use ace_core::relevance::tokenize_text;
 use ace_core::request::{
     Command, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
 };
