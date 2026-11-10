@@ -1,5 +1,6 @@
 import { open, readdir } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { compareCodePoints } from "./util.js";
 
 const IGNORED_DIRECTORY_NAMES = new Set([
   "node_modules",
@@ -134,7 +135,7 @@ export async function discoverSourceFiles(
     }
   }
 
-  return discovered.sort();
+  return discovered.sort(compareCodePoints);
 }
 
 /**
