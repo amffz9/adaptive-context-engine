@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-const EXAMPLES: &str = include_str!("../../../plans/rust-port/contracts/examples/query/lexical-q1.json");
+const EXAMPLES: &str =
+    include_str!("../../../plans/rust-port/contracts/examples/query/lexical-q1.json");
 const EXTRA: &str = include_str!("fixtures/query-extra.json");
 /// The root the oracle runs were recorded with.
 const RECORDED_ROOT: &str = "/tmp/q1";
@@ -143,10 +144,16 @@ fn an_extra_positional_is_a_usage_error() {
 fn query_alias_and_per_command_help() {
     let (code, stdout, stderr) = run(fixture(), &["q", "capture", "--no-embed", "--max", "1"]);
     assert_eq!(code, Some(0));
-    assert_eq!(stdout, "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\n");
+    assert_eq!(
+        stdout,
+        "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\n"
+    );
     assert_eq!(stderr, "");
     let (code, stdout, _) = run(fixture(), &["query", "--help"]);
     assert_eq!(code, Some(0));
-    assert!(stdout.starts_with("ace query\n\nace query <text> [--max N]"), "{stdout}");
+    assert!(
+        stdout.starts_with("ace query\n\nace query <text> [--max N]"),
+        "{stdout}"
+    );
     assert!(stdout.contains("--no-embed forces lexical-only"));
 }
