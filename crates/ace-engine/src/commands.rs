@@ -13,7 +13,7 @@ use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggesti
 use ace_core::extensions::extension_of;
 use ace_core::relevance::tokenize_text;
 use ace_core::request::{Command, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request};
-use ace_core::text::{compare_code_points, js_lower, js_round, js_trim};
+use ace_core::text::{compare_code_points, js_round, js_trim};
 use ace_core::{RetrievalLevel, SymbolKind};
 use ace_store::{Store, StoreError};
 use serde_json::{Map, Value, json};
