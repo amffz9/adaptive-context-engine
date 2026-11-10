@@ -94,6 +94,8 @@ export async function serve(
   const token = randomBytes(32).toString("hex");
   const roots = new Map<string, RootState>();
   const queues = new Map<string, Promise<void>>();
+  /** The request currently running for each root, so a queued client can say what it waits for. */
+  const running = new Map<string, { command: string; started: number }>();
   const sockets = new Set<Socket>();
   const activeSockets = new Set<Socket>();
   const model = new ModelPool({
@@ -202,6 +204,11 @@ export async function serve(
 
   function log(message: string) {
     if (foreground || env.ACE_DEBUG) process.stderr.write(`[ace daemon] ${message}\n`);
+  }
+
+  /** Always written to daemon.log: slow and abandoned requests are what a hang report needs. */
+  function note(message: string) {
+    process.stderr.write(`[ace daemon] ${new Date().toISOString()} ${message}\n`);
   }
 
   function reply(socket: Socket, value: unknown) {
@@ -355,8 +362,23 @@ export async function serve(
       key = `${resolved.root}\0${resolved.indexPath}`;
     } catch { /* engine renders errors */ }
 
-    // Requests for the same root run one at a time, in arrival order.
+    let command = "ace";
+    try {
+      command = parseArgs(request.argv).command;
+    } catch { /* engine renders errors */ }
+
+    // Requests for the same root run one at a time, in arrival order. Tell a
+    // client that has to wait what it waits for; it may run without the daemon.
     const previous = queues.get(key) || Promise.resolve();
+    if (queues.has(key)) {
+      const current = running.get(key);
+      reply(socket, {
+        type: "queued",
+        id: request.id,
+        command: current?.command ?? null,
+        runningMs: current ? Date.now() - current.started : 0,
+      });
+    }
     let releaseQueue!: () => void;
     const tail = new Promise<void>(resolve => releaseQueue = resolve);
     queues.set(key, tail);
@@ -371,6 +393,19 @@ export async function serve(
     }
 
     active++;
+    const started = Date.now();
+    running.set(key, { command, started });
+    reply(socket, { type: "started", id: request.id });
+    // Nobody reads the answer once the client is gone: stop long work at the
+    // next file or embedding batch so later requests for this root can run.
+    const controller = new AbortController();
+    const abandon = () => controller.abort(new Error("client disconnected"));
+    socket.once("close", abandon);
+    const progress = {
+      write(text: string | Uint8Array) {
+        reply(socket, { type: "progress", id: request.id, text: String(text) });
+      },
+    };
     const rootActive = (rootActiveCounts.get(key) || 0) + 1;
     rootActiveCounts.set(key, rootActive);
     maxActivePerRoot = Math.max(maxActivePerRoot, rootActive);
@@ -389,8 +424,10 @@ export async function serve(
         env: requestEnvironment,
         stdout: out,
         stderr: err,
+        progress,
+        signal: controller.signal,
         runtime: {
-          getStore: async (root, quiet, initialize, requestEnv) => {
+          getStore: async (root, quiet, initialize, requestEnv, _stderr, hooks) => {
             let state = roots.get(key);
             // Reopen when the index file was deleted or replaced under us.
             if (state && (!identity(state.store.indexPath) || identity(state.store.indexPath) !== state.identity)) {
@@ -417,7 +454,12 @@ export async function serve(
             const version = state.store.dataVersion;
             if (version !== state.version) state.store.invalidateCaches();
             state.version = version;
-            state.store.configureRequest({ quiet, stderr: err });
+            state.store.configureRequest({
+              quiet,
+              stderr: err,
+              onIndexProgress: hooks.onIndexProgress,
+              signal: hooks.signal,
+            });
             validationEntries++;
             try {
               const init = initialize
@@ -470,6 +512,14 @@ export async function serve(
           }
         }
       } finally {
+        socket.off("close", abandon);
+        if (running.get(key)?.started === started) running.delete(key);
+        const seconds = (Date.now() - started) / 1000;
+        if (controller.signal.aborted) {
+          note(`${command} in ${request.cwd}: client disconnected; request ended after ${seconds.toFixed(1)}s`);
+        } else if (seconds >= 10) {
+          note(`${command} in ${request.cwd}: ${seconds.toFixed(1)}s`);
+        }
         rootActiveCounts.set(key, (rootActiveCounts.get(key) || 1) - 1);
         if (!rootActiveCounts.get(key)) rootActiveCounts.delete(key);
         active--;

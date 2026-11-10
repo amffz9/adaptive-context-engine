@@ -554,11 +554,17 @@ export interface IndexStoreOptions {
   stderr?: IndexStoreOutput;
   /** Retain the packed sign-bit scan buffer between dense searches. */
   cacheDense?: boolean;
+  onIndexProgress?: (done: number, total: number) => void;
+  signal?: AbortSignal;
 }
 
 export interface IndexStoreRequestOptions {
   quiet?: boolean;
   stderr?: IndexStoreOutput;
+  /** Called before each file a full validation checks. */
+  onIndexProgress?: (done: number, total: number) => void;
+  /** Stops a full validation between files; files already indexed stay indexed. */
+  signal?: AbortSignal;
 }
 
 export interface IndexStoreOutput {
@@ -738,7 +744,12 @@ export class IndexStore {
     prepareIndexLocation(location, options.quiet, options.stderr);
     const dbPath = this.dbPath = location.indexPath;
     this.cacheDense = options.cacheDense ?? false;
-    this.requestOptions = { quiet: options.quiet, stderr: options.stderr };
+    this.requestOptions = {
+      quiet: options.quiet,
+      stderr: options.stderr,
+      onIndexProgress: options.onIndexProgress,
+      signal: options.signal,
+    };
     try {
       this.db = new Database(dbPath);
     } catch {
@@ -1177,9 +1188,13 @@ export class IndexStore {
 
     let indexed = 0;
     let skipped = discoveredPaths.length - paths.length;
+    const { onIndexProgress, signal } = this.requestOptions;
     // File stats above are parallel; parsing stays sequential because several
     // tree-sitter native grammars are not reliable under concurrent parsing.
-    for (const filePath of paths) {
+    for (let done = 0; done < paths.length; done++) {
+      const filePath = paths[done];
+      signal?.throwIfAborted();
+      onIndexProgress?.(done, paths.length);
       try {
         const updated = await this.indexFile(filePath, fileStats.get(resolve(filePath)) ?? null);
         if (updated) indexed++;

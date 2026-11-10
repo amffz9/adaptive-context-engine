@@ -805,3 +805,113 @@ test("fast freshness: Git directory cookies, strict override, and deleted roots"
   await rm(other, { recursive: true });
   await waitFor(async () => (await h.status()).rootsOpen === 1, "deleted root was not closed");
 });
+
+/** Send one request on a raw connection and collect every message until the response. */
+async function rawRequest(h, request, { disconnectOn } = {}) {
+  const status = await h.status();
+  const token = (await readFile(tokenPathForSocket(h.socket), "utf8")).trim();
+  return new Promise((resolveRequest, rejectRequest) => {
+    const socket = createConnection(h.socket);
+    const messages = [];
+    let text = "";
+    socket.setEncoding("utf8");
+    socket.on("connect", () => socket.write(`${JSON.stringify({
+      type: "hello", version: 1, buildId: status.buildId, token,
+    })}\n`));
+    socket.on("data", (chunk) => {
+      text += chunk;
+      let newline;
+      while ((newline = text.indexOf("\n")) >= 0) {
+        const message = JSON.parse(text.slice(0, newline));
+        text = text.slice(newline + 1);
+        messages.push(message);
+        if (message.type === "ready") {
+          socket.write(`${JSON.stringify({ stdoutTTY: false, stderrTTY: false, ...request })}\n`);
+        } else if (message.type === disconnectOn || message.type === "response" || message.type === "error") {
+          socket.destroy();
+          resolveRequest(messages);
+          return;
+        }
+      }
+    });
+    socket.on("error", rejectRequest);
+  });
+}
+
+function requestEnvOf(env) {
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined &&
+    (key.startsWith("ACE_") || key.startsWith("XDG_") || key === "HOME")));
+}
+
+test("a first index streams progress to the client while it runs", async (t) => {
+  const h = await makeHarness(t);
+  // Start the daemon on another root, so the request below is the project's first index.
+  const other = join(h.base, "other");
+  await mkdir(other);
+  assert.equal((await h.run(["stats", "--quiet", "--root", other])).code, 0);
+  const messages = await rawRequest(h, {
+    type: "request",
+    id: "progress",
+    argv: [process.execPath, cliPath, "search", "helper"],
+    cwd: h.root,
+    env: { ...requestEnvOf(h.env), ACE_PROGRESS_INTERVAL_MS: "0" },
+  });
+  const response = messages.at(-1);
+  assert.equal(response.type, "response");
+  assert.equal(response.exitCode, 0, response.stderr);
+  const progress = messages.filter((message) => message.type === "progress");
+  assert.ok(progress.some((message) => message.text.startsWith(`[ace] indexing ${h.root}: `)),
+    JSON.stringify(messages.map((message) => message.type)));
+  assert.ok(messages.findIndex((message) => message.type === "started") <
+    messages.findIndex((message) => message.type === "progress"));
+  assert.doesNotMatch(response.stderr, /indexing/, "progress must not wait for the response");
+});
+
+test("in-process indexing reports progress too, and --quiet silences it", async (t) => {
+  const h = await makeHarness(t);
+  const env = { ACE_NO_DAEMON: "1", ACE_PROGRESS_INTERVAL_MS: "0" };
+  const loud = await h.run(["search", "helper"], { env });
+  assert.equal(loud.code, 0, loud.stderr);
+  assert.match(loud.stderr, /\[ace\] indexing .*: 0\/\d+ files…/);
+  await writeFile(join(h.root, "src", "added.ts"), "export function addedHelper() {}\n");
+  const quiet = await h.run(["search", "helper", "--quiet"], { env });
+  assert.equal(quiet.code, 0, quiet.stderr);
+  assert.equal(quiet.stderr, "");
+});
+
+test("a client queued behind a long request runs without the daemon within the queue wait", async (t) => {
+  const h = await makeHarness(t, { ACE_DAEMON_TEST_REQUEST_DELAY_MS: "4000" });
+  const reference = await h.run(["search", "helper", "--quiet"], { env: { ACE_NO_DAEMON: "1" } });
+  const blocking = h.run(["embed", "--quiet"]);
+  await waitFor(async () => (await h.status()).activeRequests === 1,
+    "blocking request did not become active", 6_000);
+  const start = Date.now();
+  const queued = await h.run(["search", "helper"], { env: { ACE_DAEMON_QUEUE_WAIT_MS: "200" } });
+  const elapsed = Date.now() - start;
+  assert.equal(queued.code, 0, queued.stderr);
+  assert.match(queued.stderr, /\[ace\] daemon busy with `ace embed` for this project \(running \d+s\); running without the daemon/);
+  assert.equal(queued.stdout, reference.stdout);
+  assert.ok(elapsed < 3_000, `queued client took ${elapsed}ms`);
+  assert.equal((await blocking).code, 0);
+});
+
+test("a request whose client disconnects stops, and the next request for the root does not wait for it", async (t) => {
+  const h = await makeHarness(t, { ACE_DAEMON_TEST_REQUEST_DELAY_MS: "300" });
+  await h.run(["stats", "--quiet"]);
+  await writeFile(join(h.root, "src", "added.ts"), "export function addedHelper() {}\n");
+  const messages = await rawRequest(h, {
+    type: "request",
+    id: "abandoned",
+    argv: [process.execPath, cliPath, "stats"],
+    cwd: h.root,
+    env: requestEnvOf(h.env),
+  }, { disconnectOn: "started" });
+  assert.equal(messages.at(-1).type, "started");
+  await waitFor(async () => (await h.status()).activeRequests === 0, "abandoned request kept running");
+  const log = await readFile(join(h.homeDir, ".cache", "ace", "daemon.log"), "utf8");
+  assert.match(log, /stats in .*: client disconnected; request ended after/);
+  // The abandoned validation stopped before the changed file, so the next one indexes it.
+  const next = await h.run(["stats"]);
+  assert.equal(next.code, 0, next.stderr);
+  assert.match(next.stderr, /\[ace\] indexed 1 files/);
+});

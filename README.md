@@ -193,6 +193,25 @@ reindexes and embedding jobs to finish. Set `ACE_DAEMON_REQUEST_TIMEOUT_MS` to
 change that response timeout. Connection and handshake attempts use a
 500-millisecond timeout, while first-use auto-start retries for up to 2 seconds.
 
+Long work is never silent, with or without the daemon: a full index that takes
+more than 5 seconds (typically the first one of a large repository) prints
+`[ace] indexing <root>: <done>/<total> files…` to stderr every 5 seconds, and
+`ace embed` prints `Embedding <done>/<total>…` every 2 seconds. The daemon
+streams these lines to the client as they happen. `--quiet` silences them;
+`ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is
+the auto-detected Git root, which may be a whole monorepo; pass `--root` to
+index only part of it.
+
+The daemon runs commands for one project one at a time. A command that has to
+wait behind another (an `ace embed`, say) waits at most 2 seconds, then prints
+`[ace] daemon busy with \`ace embed\` for this project (running 1m 5s);
+running without the daemon` and answers in-process. Set
+`ACE_DAEMON_QUEUE_WAIT_MS` to change that wait. When a client goes away (for
+example, a tool timeout kills `ace embed`), the daemon stops its work at the
+next file or embedding batch; finished files and batches are kept. Abandoned
+requests and requests that take 10 seconds or more are recorded in
+`daemon.log`.
+
 ### Flag syntax
 
 Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,

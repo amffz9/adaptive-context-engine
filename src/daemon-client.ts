@@ -74,7 +74,17 @@ export function shouldRoute(argv: string[], env: NodeJS.ProcessEnv, platform: No
   return routedCommands.has(commandForRouting(argv) || "");
 }
 
-export function exchange(env: NodeJS.ProcessEnv, cwd: string, request: object): Promise<any> {
+export interface ExchangeHooks {
+  /** A live progress line from a long request. */
+  onProgress?: (text: string) => void;
+}
+
+function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+export function exchange(env: NodeJS.ProcessEnv, cwd: string, request: object, hooks: ExchangeHooks = {}): Promise<any> {
   const location = endpoint(env, cwd);
   return new Promise((resolve, reject) => {
     let token: string;
@@ -90,11 +100,18 @@ export function exchange(env: NodeJS.ProcessEnv, cwd: string, request: object): 
     let timer = setTimeout(() => finish(new Error("daemon handshake timed out")), 500);
     const configuredTimeout = Number(env.ACE_DAEMON_REQUEST_TIMEOUT_MS);
     const responseTimeout = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 1800000;
+    // How long to wait behind another request for the same root before running
+    // without the daemon, which is never much slower than waiting.
+    const configuredQueueWait = Number(env.ACE_DAEMON_QUEUE_WAIT_MS);
+    const queueWait = env.ACE_DAEMON_QUEUE_WAIT_MS !== undefined && Number.isFinite(configuredQueueWait) && configuredQueueWait >= 0
+      ? configuredQueueWait : 2000;
+    let queueTimer: NodeJS.Timeout | undefined;
 
     function finish(error?: Error, response?: unknown) {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(queueTimer);
       socket.destroy();
       if (error) reject(error);
       else resolve(response);
@@ -142,7 +159,24 @@ export function exchange(env: NodeJS.ProcessEnv, cwd: string, request: object): 
         }
         return;
       }
-      if (message.type !== "response" || message.id !== (request as any).id) {
+      const id = (request as any).id;
+      if (message.type === "queued" && message.id === id) {
+        const behind = message.command ? `\`ace ${message.command}\`` : "another command";
+        const ran = message.runningMs ? ` (running ${formatDuration(message.runningMs)})` : "";
+        queueTimer ??= setTimeout(() => finish(new DaemonClientError(
+          "busy", `daemon busy with ${behind} for this project${ran}`
+        )), queueWait);
+        return;
+      }
+      if (message.type === "started" && message.id === id) {
+        clearTimeout(queueTimer);
+        return;
+      }
+      if (message.type === "progress" && message.id === id && typeof message.text === "string") {
+        hooks.onProgress?.(message.text);
+        return;
+      }
+      if (message.type !== "response" || message.id !== id) {
         finish(new DaemonClientError("protocol", "invalid daemon response"));
         return;
       }
@@ -180,10 +214,10 @@ function autoStart(env: NodeJS.ProcessEnv, cwd: string): void {
   }
 }
 
-async function routedExchange(env: NodeJS.ProcessEnv, cwd: string, request: object): Promise<any> {
+async function routedExchange(env: NodeJS.ProcessEnv, cwd: string, request: object, hooks: ExchangeHooks): Promise<any> {
   let last: Error;
   try {
-    return await exchange(env, cwd, request);
+    return await exchange(env, cwd, request, hooks);
   } catch (error) {
     last = error as Error;
     if (isImmediateFallback(last)) throw last;
@@ -200,7 +234,7 @@ async function routedExchange(env: NodeJS.ProcessEnv, cwd: string, request: obje
     await new Promise(resolve => setTimeout(resolve, delay));
     delay = Math.min(100, delay * 2);
     try {
-      return await exchange(env, cwd, request);
+      return await exchange(env, cwd, request, hooks);
     } catch (error) {
       last = error as Error;
       if (isImmediateFallback(last) && !(last instanceof DaemonClientError && last.kind === "auth")) throw last;
@@ -288,7 +322,7 @@ export async function tryDaemon(
       env: requestEnv(env),
       stdoutTTY: !!stdout.isTTY,
       stderrTTY: !!stderr.isTTY,
-    });
+    }, { onProgress: text => stderr.write(text) });
     if (typeof response.stdout !== "string" || typeof response.stderr !== "string" || !Number.isInteger(response.exitCode)) {
       throw new Error("invalid daemon response fields");
     }
@@ -297,7 +331,12 @@ export async function tryDaemon(
     return { handled: true, exitCode: response.exitCode };
   } catch (error) {
     const reason = (error as Error).message;
-    if (env.ACE_DEBUG && !jsonMode) stderr.write(`[ace] daemon fallback: ${reason}\n`);
+    const quiet = !!parsed && hasFlag(parsed, "quiet");
+    if (error instanceof DaemonClientError && error.kind === "busy" && !quiet && !jsonMode) {
+      stderr.write(`[ace] ${reason}; running without the daemon\n`);
+    } else if (env.ACE_DEBUG && !jsonMode) {
+      stderr.write(`[ace] daemon fallback: ${reason}\n`);
+    }
     return { handled: false, fallbackReason: reason };
   }
 }

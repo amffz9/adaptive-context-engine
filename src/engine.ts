@@ -62,7 +62,8 @@ export interface AceRuntime {
     quiet: boolean,
     initialize: boolean,
     env: NodeJS.ProcessEnv,
-    stderr: AceOutput
+    stderr: AceOutput,
+    hooks: StoreHooks
   ) => Promise<{ store: IndexStore; init: StoreInit; release?: () => void }>;
   embedderFactory?: EmbedderFactory;
   platform?: NodeJS.Platform;
@@ -76,6 +77,37 @@ export interface RunAceOptions {
   stderr: AceOutput;
   fallbackReason?: string;
   runtime?: AceRuntime;
+  /** Live progress lines for long indexing and embedding work; defaults to stderr. */
+  progress?: AceOutput;
+  /** Aborted when nobody is waiting for the answer any more (the daemon's client left). */
+  signal?: AbortSignal;
+}
+
+/** Per-request callbacks a store runs during a full validation. */
+export interface StoreHooks {
+  onIndexProgress?: (done: number, total: number) => void;
+  signal?: AbortSignal;
+}
+
+function progressInterval(env: NodeJS.ProcessEnv, fallback: number): number {
+  const value = Number(env.ACE_PROGRESS_INTERVAL_MS);
+  return env.ACE_PROGRESS_INTERVAL_MS !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+/**
+ * Report a long full validation, such as the first index of a large root, so
+ * a caller never waits without output. Quick validations print nothing.
+ */
+function indexProgress(root: string, context: ExecutionContext, quiet: boolean): StoreHooks["onIndexProgress"] {
+  if (quiet) return undefined;
+  const interval = progressInterval(context.env, 5000);
+  let last = Date.now();
+  return (done, total) => {
+    const now = Date.now();
+    if (now - last < interval) return;
+    last = now;
+    context.progress!.write(`[ace] indexing ${root}: ${done}/${total} files…\n`);
+  };
 }
 
 interface ExecutionContext extends RunAceOptions {
@@ -328,13 +360,21 @@ async function getStore(
   context: ExecutionContext
 ): Promise<{ store: IndexStore; init: StoreInit; release?: () => void; owned: boolean }> {
   if (context.runtime?.getStore) {
-    const result = await context.runtime.getStore(root, quiet, initialize, context.env, context.stderr);
+    const hooks = { onIndexProgress: indexProgress(root, context, quiet), signal: context.signal };
+    const result = await context.runtime.getStore(root, quiet, initialize, context.env, context.stderr, hooks);
     if (!quiet && result.init.indexed > 0) {
       context.stderr.write(`[ace] indexed ${result.init.indexed} files (${result.init.cached} cached) in ${result.init.elapsed}ms\n`);
     }
     return { ...result, owned: false };
   }
-  const store = new IndexStore(root, { quiet, env: context.env, stderr: context.stderr, cwd: context.cwd });
+  const store = new IndexStore(root, {
+    quiet,
+    env: context.env,
+    stderr: context.stderr,
+    cwd: context.cwd,
+    onIndexProgress: indexProgress(root, context, quiet),
+    signal: context.signal,
+  });
   let init: StoreInit;
   try {
     init = initialize
@@ -851,14 +891,17 @@ async function cmdEmbed(
   }
 
   let lastReport = 0;
+  const interval = progressInterval(context.env, 2000);
   const result = await store.embedProject(embedder, {
     force,
     onProgress: (done, total) => {
+      // Called between batches, after each commit: stopping here keeps every finished batch.
+      context.signal?.throwIfAborted();
       if (quiet) return;
       const now = Date.now();
-      if (done < total && now - lastReport < 2000) return;
+      if (done < total && now - lastReport < interval) return;
       lastReport = now;
-      context.stderr.write(`Embedding ${done}/${total}…\n`);
+      context.progress!.write(`Embedding ${done}/${total}…\n`);
     },
   });
 
@@ -1034,6 +1077,7 @@ export async function runAce(options: RunAceOptions): Promise<number> {
   const useFakeEmbedder = env.ACE_EMBEDDER === "fake";
   const context: ExecutionContext = {
     ...options,
+    progress: options.progress ?? options.stderr,
     env,
     useFakeEmbedder,
     embedderFactory: options.runtime?.embedderFactory ??
