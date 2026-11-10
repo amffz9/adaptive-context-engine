@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export default function zed() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "zed",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function zed()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "zed",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

@@ -1,0 +1,49 @@
+{
+ "path": "input.ts",
+ "source": "import zed from \"./zed\";\nzed();\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./zed",
+    "names": [
+     "default",
+     "zed"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "default",
+      "localName": "zed",
+      "line": 1,
+      "column": 8,
+      "kind": "default"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "default",
+    "line": 1,
+    "column": 8,
+    "source": "./zed"
+   },
+   {
+    "kind": "import",
+    "name": "zed",
+    "line": 1,
+    "column": 8,
+    "source": "./zed"
+   },
+   {
+    "kind": "usage",
+    "name": "zed",
+    "line": 2,
+    "column": 1
+   }
+  ]
+ }
+}
