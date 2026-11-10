@@ -11,12 +11,16 @@ use ace_core::{ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo};
 use tree_sitter::Node;
 
 use crate::cpp::{is_part_of_definition_name, is_qualified_call_name};
-use crate::imports::{extract_js_reexport_bindings, strip_string_quotes, unique_binding_names, visit_imports};
+use crate::imports::{
+    extract_js_reexport_bindings, strip_string_quotes, unique_binding_names, visit_imports,
+};
 use crate::tables::{
     IMPORT_NODE_TYPES, NAMED_DECLARATION_TYPES, REFERENCE_IDENTIFIER_TYPES,
     REFERENCE_SKIP_PARENT_TYPES, member_access_field,
 };
-use crate::tree::{Ctx, children, field, fields, find_child, find_descendants, named_children, start_line};
+use crate::tree::{
+    Ctx, children, field, fields, find_child, find_descendants, named_children, start_line,
+};
 
 /// `findEnclosingSymbol`, cached per line: the smallest line span containing the line, ties to
 /// the later symbol in array order.
@@ -155,8 +159,7 @@ pub(crate) fn extract_imports_and_references(
         visit_imports(ctx, current, &mut imports, &mut references);
 
         if matches!(current_type, "export_statement" | "export_declaration") {
-            let source_node =
-                field(current, "source").or_else(|| find_child(current, &["string"]));
+            let source_node = field(current, "source").or_else(|| find_child(current, &["string"]));
             let source = source_node.map(|n| strip_string_quotes(ctx.text(n)).to_owned());
             let bindings = extract_js_reexport_bindings(ctx, current);
             let mut export_names: Vec<String> = if bindings.is_empty() {
@@ -189,9 +192,8 @@ pub(crate) fn extract_imports_and_references(
             p.kind() == "function_call_expression"
                 && field(p, "function").map(|n| n.id()) == Some(current.id())
         }) && matches!(current_type, "name" | "qualified_name" | "relative_name");
-        let member = !child_in_import
-            && !in_declaration_name
-            && is_member_access(ctx, current, parent);
+        let member =
+            !child_in_import && !in_declaration_name && is_member_access(ctx, current, parent);
         if php_call
             || member
             || !should_skip_usage_node(ctx, current, parent, child_in_import, in_declaration_name)

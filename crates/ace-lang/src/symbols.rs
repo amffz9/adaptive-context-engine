@@ -27,8 +27,8 @@ use crate::tables::{
     RECURSIVE_CONTAINER_TYPES, WRAPPER_TYPES, symbol_kind_for,
 };
 use crate::tree::{
-    Ctx, children, end_line, field, fields, find_child, first_descendant_of_type,
-    named_children, start_line,
+    Ctx, children, end_line, field, fields, find_child, first_descendant_of_type, named_children,
+    start_line,
 };
 
 /// `createSymbolInfo`.
@@ -44,7 +44,16 @@ pub(crate) fn create_symbol_info(
     let row = node.start_position().row;
     let doc_comment = extract_leading_doc_comment(&ctx.lines, row as u32 + 1)
         .or_else(|| extract_trailing_doc_comment(ctx.lines.get(row).copied()));
-    plain_symbol(ctx, name, kind, node, signature, exported, parent, doc_comment)
+    plain_symbol(
+        ctx,
+        name,
+        kind,
+        node,
+        signature,
+        exported,
+        parent,
+        doc_comment,
+    )
 }
 
 /// A symbol literal with an explicit doc comment (the prototype, CSS and HTML paths use only the
@@ -101,7 +110,8 @@ fn extract_assigned_value_symbol(
     if !matches!(node.kind(), "assignment" | "assignment_expression") {
         return None;
     }
-    let left = field(node, "left").or_else(|| find_child(node, &["identifier", "variable_name"]))?;
+    let left =
+        field(node, "left").or_else(|| find_child(node, &["identifier", "variable_name"]))?;
     if !matches!(left.kind(), "identifier" | "variable_name") {
         return None;
     }
@@ -796,7 +806,13 @@ pub(crate) fn extract_symbols(
             if let Some(body) = member_container(target, kind)
                 && name != "<anonymous>"
             {
-                symbols.extend(extract_symbols(ctx, body, Some(&name), exported, Some(kind)));
+                symbols.extend(extract_symbols(
+                    ctx,
+                    body,
+                    Some(&name),
+                    exported,
+                    Some(kind),
+                ));
             }
             continue;
         }

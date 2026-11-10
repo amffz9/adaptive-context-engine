@@ -1,8 +1,28 @@
 //! Store (boundary part: SQLite). Calls nothing but `ace-core`. Packet P4.
-//! Contract: `plans/rust-port/contracts/store.md`.
+//! Contract: `plans/rust-port/contracts/store.md`; oracle `src/index-store.ts`.
+//!
+//! Every statement is prepared lazily through the connection's statement cache, so a warm
+//! command prepares only what it runs. Rows of one file come back in insertion (row-id) order,
+//! which is extraction order.
 
+mod lock;
+mod rows;
+mod schema;
+mod sql;
+
+pub use schema::SCHEMA_VERSION;
+
+use ace_core::relevance::{
+    escape_like_pattern, last_qualified_segment, normalize_path, normalize_text,
+};
 use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo};
-use std::path::Path;
+use rows::{FileRow, REFERENCE_WIDTH, SYMBOL_WIDTH};
+use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, params};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Anything that can go wrong in the store. Messages are for stderr, never parsed.
 #[derive(Debug)]
@@ -95,145 +115,747 @@ pub struct StoreStats {
 /// The index for one root.
 #[derive(Debug)]
 pub struct Store {
-    _private: (),
+    conn: Connection,
+    path: PathBuf,
+    /// Distinct statements this connection has prepared (the warm-command check).
+    prepared: RefCell<BTreeSet<&'static str>>,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn is_not_a_database(error: &StoreError) -> bool {
+    matches!(error, StoreError::Sqlite(e) if e.sqlite_error_code() == Some(ErrorCode::NotADatabase))
+}
+
+/// `"t1" OR "t2"` with embedded quotes doubled (`index-store.ts:1584`).
+fn fts_query(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 impl Store {
     /// Opens (creating if needed) the index file at `path`; WAL, foreign keys, busy timeout 5000 ms,
-    /// schema check (a mismatch drops and recreates every table).
+    /// schema check (a mismatch drops and recreates every table). A file that is not a database
+    /// is deleted and recreated. Opening an index with the current schema writes nothing.
     pub fn open(path: &Path) -> StoreResult<Store> {
-        let _ = path;
-        unimplemented!("packet P4")
+        match Store::open_inner(path) {
+            Err(error) if is_not_a_database(&error) => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut name = path.as_os_str().to_os_string();
+                    name.push(suffix);
+                    match std::fs::remove_file(PathBuf::from(name)) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                        _ => {}
+                    }
+                }
+                Store::open_inner(path)
+            }
+            other => other,
+        }
     }
 
-    /// Takes the per-root writer lock, waiting without a timeout. `on_wait` runs once if the lock is busy.
+    fn open_inner(path: &Path) -> StoreResult<Store> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_millis(5000))?;
+        conn.set_prepared_statement_cache_capacity(64);
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(StoreError::Other(format!(
+                "could not switch {} to WAL (journal mode {mode})",
+                path.display()
+            )));
+        }
+        conn.execute_batch("PRAGMA foreign_keys = ON")?;
+        let store = Store {
+            conn,
+            path: path.to_path_buf(),
+            prepared: RefCell::new(BTreeSet::new()),
+        };
+        store.ensure_schema()?;
+        Ok(store)
+    }
+
+    fn stmt(&self, sql: &'static str) -> StoreResult<CachedStatement<'_>> {
+        self.prepared.borrow_mut().insert(sql);
+        Ok(self.conn.prepare_cached(sql)?)
+    }
+
+    /// The stored schema version, or `None` when the meta table is missing or unreadable.
+    fn stored_version(&self) -> Option<String> {
+        let mut statement = self.stmt(sql::GET_META).ok()?;
+        statement
+            .query_row(["version"], |row| row.get::<_, String>(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    fn ensure_schema(&self) -> StoreResult<()> {
+        if self.stored_version().as_deref() == Some(SCHEMA_VERSION) {
+            return Ok(());
+        }
+        // Another process may be creating the schema at the same moment: decide under the lock.
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = (|| -> StoreResult<()> {
+            // The statement cache may hold statements against tables about to be dropped.
+            self.conn.flush_prepared_statement_cache();
+            if self.stored_version().as_deref() == Some(SCHEMA_VERSION) {
+                return Ok(());
+            }
+            self.conn.flush_prepared_statement_cache();
+            self.conn.execute_batch(schema::DROP_ALL)?;
+            self.conn.execute_batch(schema::TABLES)?;
+            self.conn.execute_batch(schema::INDEXES)?;
+            self.conn.execute_batch(schema::TRIGGERS)?;
+            self.stmt(sql::SET_META)?
+                .execute(params!["version", SCHEMA_VERSION])?;
+            Ok(())
+        })();
+        self.finish_transaction(result)
+    }
+
+    /// Commits on success, rolls back on failure.
+    fn finish_transaction<T>(&self, result: StoreResult<T>) -> StoreResult<T> {
+        match result {
+            Ok(value) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(error)
+            }
+        }
+    }
+
+    /// Runs `f` inside a transaction of its own when none is open (`BEGIN IMMEDIATE`, so the
+    /// write lock is taken up front), or inside the caller's.
+    fn write<T>(&self, f: impl FnOnce(&Store) -> StoreResult<T>) -> StoreResult<T> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = f(self);
+        self.finish_transaction(result)
+    }
+
+    /// Runs `f` in one write transaction, so many incremental writes commit together. Commits when
+    /// `f` succeeds and rolls back when it fails. Nested calls join the outer transaction.
+    pub fn transaction<T>(
+        &mut self,
+        f: impl FnOnce(&mut Store) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = f(self);
+        self.finish_transaction(result)
+    }
+
+    /// Takes the per-root writer lock, waiting without a timeout. `on_wait` runs once if the lock is
+    /// busy. Reads after this returns see the committed state (the store keeps no read transaction
+    /// open between calls).
     pub fn lock_writer(&self, on_wait: &mut dyn FnMut()) -> StoreResult<WriterLock> {
-        let _ = on_wait;
-        unimplemented!("packet P4")
+        if !self.conn.is_autocommit() {
+            return Err(StoreError::Other(
+                "the writer lock must be taken outside a transaction".into(),
+            ));
+        }
+        Ok(WriterLock {
+            _file: lock::acquire(&self.path, on_wait)?,
+        })
     }
 
-    /// Starts one write transaction for a build that begins with no file rows.
+    /// Starts one write transaction for a build that begins with no file rows. Existing file rows
+    /// are removed inside it; secondary indexes and full-text triggers are dropped until
+    /// [`BulkWriter::finish`]. Dropping the writer without `finish` rolls everything back.
     pub fn begin_bulk(&mut self) -> StoreResult<BulkWriter<'_>> {
-        unimplemented!("packet P4")
+        if !self.conn.is_autocommit() {
+            return Err(StoreError::Other(
+                "a bulk build cannot start inside a transaction".into(),
+            ));
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let writer = BulkWriter {
+            store: self,
+            finished: false,
+        };
+        writer.store.conn.flush_prepared_statement_cache();
+        writer.store.conn.execute_batch(schema::DROP_TRIGGERS)?;
+        writer.store.conn.execute_batch(
+            "INSERT INTO symbols_fts(symbols_fts) VALUES('delete-all');
+             DELETE FROM refs;
+             DELETE FROM imports;
+             DELETE FROM symbols;
+             DELETE FROM files;",
+        )?;
+        writer.store.conn.execute_batch(schema::DROP_INDEXES)?;
+        Ok(writer)
     }
 
-    /// Deletes the file's old rows (cascade) and inserts the new ones. Order of the slices is preserved.
+    fn insert_file_rows(
+        &self,
+        record: &FileRecord,
+        symbols: &[SymbolInfo],
+        imports: &[ImportInfo],
+        references: &[ReferenceInfo],
+    ) -> StoreResult<i64> {
+        self.stmt(sql::INSERT_FILE)?.execute(params![
+            record.file_path,
+            record.relative_path,
+            record.file_hash,
+            record.total_tokens,
+            record.last_indexed,
+            record.mtime_ms,
+            rows::to_i64(record.size)?,
+        ])?;
+        let file_id = self.conn.last_insert_rowid();
+
+        if !symbols.is_empty() {
+            let mut insert = self.stmt(sql::INSERT_SYMBOL)?;
+            for symbol in symbols {
+                let children = serde_json::to_string(&symbol.children)
+                    .map_err(|e| StoreError::Other(format!("symbol children: {e}")))?;
+                insert.execute(params![
+                    file_id,
+                    symbol.name,
+                    last_qualified_segment(&symbol.name),
+                    symbol.kind.as_str(),
+                    symbol.line_start,
+                    symbol.line_end,
+                    symbol.doc_comment,
+                    symbol.signature,
+                    symbol.tokens,
+                    symbol.signature_tokens,
+                    children,
+                    i64::from(symbol.exported),
+                    symbol.parent,
+                ])?;
+            }
+        }
+
+        if !imports.is_empty() {
+            let mut insert = self.stmt(sql::INSERT_IMPORT)?;
+            for import in imports {
+                let names = serde_json::to_string(&import.names)
+                    .map_err(|e| StoreError::Other(format!("import names: {e}")))?;
+                let bindings = match &import.bindings {
+                    Some(bindings) => serde_json::to_string(bindings)
+                        .map_err(|e| StoreError::Other(format!("import bindings: {e}")))?,
+                    None => "[]".to_string(),
+                };
+                insert.execute(params![
+                    file_id,
+                    import.source,
+                    names,
+                    bindings,
+                    import.line
+                ])?;
+            }
+        }
+
+        if !references.is_empty() {
+            let mut insert = self.stmt(sql::INSERT_REF)?;
+            for reference in references {
+                insert.execute(params![
+                    file_id,
+                    rows::reference_kind_str(reference.kind),
+                    reference.name,
+                    last_qualified_segment(&reference.name),
+                    reference.line,
+                    reference.column,
+                    reference.source,
+                    reference.context_symbol,
+                ])?;
+            }
+        }
+        Ok(file_id)
+    }
+
+    /// Deletes the file's old rows (cascade, by `file_path`) and inserts the new ones. Order of the
+    /// slices is preserved. Returns the new file id.
     pub fn replace_file(
         &mut self,
         record: &FileRecord,
         symbols: &[SymbolInfo],
         imports: &[ImportInfo],
         references: &[ReferenceInfo],
-    ) -> StoreResult<()> {
-        let _ = (record, symbols, imports, references);
-        unimplemented!("packet P4")
+    ) -> StoreResult<i64> {
+        self.write(|store| {
+            store
+                .stmt(sql::DELETE_FILE_BY_PATH)?
+                .execute([&record.file_path])?;
+            store.insert_file_rows(record, symbols, imports, references)
+        })
     }
 
     /// Removes one file's rows.
     pub fn delete_file(&mut self, relative_path: &str) -> StoreResult<()> {
-        let _ = relative_path;
-        unimplemented!("packet P4")
+        self.write(|store| {
+            store
+                .stmt(sql::DELETE_FILE_BY_RELATIVE_PATH)?
+                .execute([relative_path])?;
+            Ok(())
+        })
     }
 
-    /// Updates stored mtime and size only (content hash unchanged).
+    /// Updates stored mtime and size (content hash unchanged), and `lastIndexed` to now, as the
+    /// oracle's `updateFileTouch` does.
     pub fn touch_file(&mut self, id: i64, mtime_ms: f64, size: u64) -> StoreResult<()> {
-        let _ = (id, mtime_ms, size);
-        unimplemented!("packet P4")
+        self.write(|store| {
+            store.stmt(sql::TOUCH_FILE)?.execute(params![
+                now_ms(),
+                mtime_ms,
+                rows::to_i64(size)?,
+                id
+            ])?;
+            Ok(())
+        })
     }
 
     /// Removes every file row (macro-rule key change, schema refresh).
     pub fn delete_all_files(&mut self) -> StoreResult<()> {
-        unimplemented!("packet P4")
+        self.write(|store| {
+            store.stmt(sql::DELETE_ALL_FILES)?.execute([])?;
+            Ok(())
+        })
     }
 
-    /// Every stored file, for change detection.
+    /// Every stored file, for change detection, in id order.
     pub fn all_files(&self) -> StoreResult<Vec<FileStamp>> {
-        unimplemented!("packet P4")
+        let mut statement = self.stmt(sql::ALL_FILE_STAMPS)?;
+        let rows = statement.query_map([], |row| {
+            Ok(FileStamp {
+                id: row.get(0)?,
+                relative_path: row.get(1)?,
+                mtime_ms: row.get(2)?,
+                size: rows::get_u64(row, 3)?,
+                file_hash: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn get_meta(&self, key: &str) -> StoreResult<Option<String>> {
-        let _ = key;
-        unimplemented!("packet P4")
+        Ok(self
+            .stmt(sql::GET_META)?
+            .query_row([key], |row| row.get(0))
+            .optional()?)
     }
 
     pub fn set_meta(&mut self, key: &str, value: &str) -> StoreResult<()> {
-        let _ = (key, value);
-        unimplemented!("packet P4")
+        self.stmt(sql::SET_META)?.execute([key, value])?;
+        Ok(())
+    }
+
+    fn symbols_of(&self, file_id: i64) -> StoreResult<Vec<SymbolInfo>> {
+        let mut statement = self.stmt(sql::SYMBOLS_BY_FILE)?;
+        let rows = statement.query_map([file_id], rows::symbol_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn imports_of(&self, file_id: i64) -> StoreResult<Vec<ImportInfo>> {
+        let mut statement = self.stmt(sql::IMPORTS_BY_FILE)?;
+        let rows = statement.query_map([file_id], rows::import_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn references_of(&self, file_id: i64) -> StoreResult<Vec<ReferenceInfo>> {
+        let mut statement = self.stmt(sql::REFS_BY_FILE)?;
+        let rows = statement.query_map([file_id], |row| Ok(rows::reference_from_row(row)?.1))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn file_row_by_id(&self, id: i64) -> StoreResult<Option<FileRow>> {
+        Ok(self
+            .stmt(sql::FILE_BY_ID)?
+            .query_row([id], FileRow::from_row)
+            .optional()?)
     }
 
     /// One file with its symbols and imports (no references), by relative path.
     pub fn file_by_path(&self, relative_path: &str) -> StoreResult<Option<FileIndex>> {
-        let _ = relative_path;
-        unimplemented!("packet P4")
+        let row = self
+            .stmt(sql::FILE_BY_RELATIVE_PATH)?
+            .query_row([relative_path], FileRow::from_row)
+            .optional()?;
+        let Some(row) = row else { return Ok(None) };
+        let symbols = self.symbols_of(row.id)?;
+        let imports = self.imports_of(row.id)?;
+        Ok(Some(row.into_index(symbols, imports, Vec::new())))
     }
 
-    /// Files that may contain a symbol matching `query`: FTS over the tokens, name `LIKE`, path `LIKE`.
-    /// Symbols and imports loaded, references empty.
+    /// The oracle's `ftsMatch` statement: `(rowid, bm25 rank)` for an FTS5 query string, best
+    /// first, at most `limit` rows. Syntax errors are returned, not swallowed.
+    pub fn fts_symbol_matches(
+        &self,
+        fts_query: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<(i64, f64)>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = self.stmt(sql::FTS_MATCH)?;
+        let rows = statement.query_map(params![fts_query, limit], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every file with symbols and imports, the oracle's `getAllFiles(false)`: files in id order,
+    /// symbols by `lineStart` then row id, imports by `line` then row id.
+    fn all_files_without_references(&self) -> StoreResult<Vec<FileIndex>> {
+        let files: Vec<FileRow> = {
+            let mut statement = self.stmt(sql::ALL_FILES_BY_ID)?;
+            let rows = statement.query_map([], FileRow::from_row)?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut symbols: HashMap<i64, Vec<SymbolInfo>> = HashMap::new();
+        {
+            let mut statement = self.stmt(sql::ALL_SYMBOLS_GROUPED)?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(SYMBOL_WIDTH)?,
+                    rows::symbol_from_row(row)?,
+                ))
+            })?;
+            for row in rows {
+                let (file_id, symbol) = row?;
+                symbols.entry(file_id).or_default().push(symbol);
+            }
+        }
+        let mut imports: HashMap<i64, Vec<ImportInfo>> = HashMap::new();
+        {
+            let mut statement = self.stmt(sql::ALL_IMPORTS_GROUPED)?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, i64>(4)?, rows::import_from_row(row)?))
+            })?;
+            for row in rows {
+                let (file_id, import) = row?;
+                imports.entry(file_id).or_default().push(import);
+            }
+        }
+        Ok(files
+            .into_iter()
+            .map(|row| {
+                let id = row.id;
+                row.into_index(
+                    symbols.remove(&id).unwrap_or_default(),
+                    imports.remove(&id).unwrap_or_default(),
+                    Vec::new(),
+                )
+            })
+            .collect())
+    }
+
+    /// Files that may contain a symbol matching `query` (`getCandidateFilesForSymbolSearch`):
+    /// files of the best 500 FTS rows for `"t1" OR "t2"` over `tokens` (FTS errors are ignored),
+    /// then files with a symbol name `LIKE %lower(query)%` (escaped, ASCII case folding), then
+    /// files whose path contains a token; every file when none matched. `tokens` is
+    /// `tokenize_text(query)`. Symbols and imports loaded, references empty.
     pub fn search_candidates(&self, query: &str, tokens: &[String]) -> StoreResult<Vec<FileIndex>> {
-        let _ = (query, tokens);
-        unimplemented!("packet P4")
+        let lower = normalize_text(query);
+        let mut ids: Vec<i64> = Vec::new();
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut add = |id: i64, ids: &mut Vec<i64>| {
+            if seen.insert(id) {
+                ids.push(id);
+            }
+        };
+
+        let query_text = fts_query(tokens);
+        if !query_text.is_empty()
+            && let Ok(matches) = self.fts_symbol_matches(&query_text, 500)
+        {
+            let mut lookup = self.stmt(sql::FILE_ID_BY_SYMBOL_ID)?;
+            for (rowid, _) in matches {
+                if let Some(file_id) = lookup
+                    .query_row([rowid], |row| row.get::<_, i64>(0))
+                    .optional()?
+                {
+                    add(file_id, &mut ids);
+                }
+            }
+        }
+
+        {
+            let pattern = format!("%{}%", escape_like_pattern(&lower));
+            let mut statement = self.stmt(sql::FILE_IDS_BY_SYMBOL_NAME_LIKE)?;
+            let rows = statement.query_map([pattern], |row| row.get::<_, i64>(0))?;
+            for row in rows {
+                add(row?, &mut ids);
+            }
+        }
+
+        if !tokens.is_empty() {
+            let mut statement = self.stmt(sql::FILE_IDS_BY_RELATIVE_PATH_LIKE)?;
+            for token in tokens {
+                let rows =
+                    statement.query_map([format!("%{token}%")], |row| row.get::<_, i64>(0))?;
+                for row in rows {
+                    add(row?, &mut ids);
+                }
+            }
+        }
+
+        if ids.is_empty() {
+            return self.all_files_without_references();
+        }
+
+        let mut files = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(row) = self.file_row_by_id(id)? {
+                let symbols = self.symbols_of(row.id)?;
+                let imports = self.imports_of(row.id)?;
+                files.push(row.into_index(symbols, imports, Vec::new()));
+            }
+        }
+        Ok(files)
     }
 
-    /// Relative paths for `locate`: prefilter by `LIKE`, or every path when the prefilter finds nothing.
+    /// Relative paths for `locate`'s prefilter (`searchFilesDetailed`): paths `LIKE
+    /// %normalize_path(query)%` with **no** `ESCAPE` (so `_` and `%` are wildcards), then paths
+    /// `LIKE %token% COLLATE NOCASE` for each of `tokens` (the oracle's `pathQueryTokens`), without
+    /// duplicates. When scoring these finds nothing and `--exact` is off, the oracle scores every
+    /// file: the caller does that with [`Store::all_files`].
     pub fn locate_candidates(&self, query: &str, tokens: &[String]) -> StoreResult<Vec<String>> {
-        let _ = (query, tokens);
-        unimplemented!("packet P4")
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut paths = Vec::new();
+        {
+            let pattern = format!("%{}%", normalize_path(query));
+            let mut statement = self.stmt(sql::LOCATE_PATH_LIKE)?;
+            let rows = statement.query_map([pattern], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, path) = row?;
+                if seen.insert(id) {
+                    paths.push(path);
+                }
+            }
+        }
+        if !tokens.is_empty() {
+            let mut statement = self.stmt(sql::LOCATE_TOKEN_LIKE)?;
+            for token in tokens {
+                let rows = statement.query_map([format!("%{token}%")], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?;
+                for row in rows {
+                    let (id, path) = row?;
+                    if seen.insert(id) {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+        Ok(paths)
     }
 
-    /// Symbols and references that may match `query` for `refs`, in per-file extraction order.
+    /// Symbols and references that may match `query` for `refs` (`findReferencesDetailed`'s SQL),
+    /// with `q = normalize_text(query)`:
+    /// - symbols: `name = q COLLATE NOCASE OR baseName = q COLLATE NOCASE` (exact), else
+    ///   `name LIKE %escape(q)% ESCAPE '\' COLLATE NOCASE`; in row-id order;
+    /// - references matched by name (same two forms), then those matched only by `source`
+    ///   (`= q COLLATE NOCASE` or `LIKE`), merged by row identity, each part in row-id order.
+    ///
+    /// The JavaScript-side filter (`matchesReference`) and sorting are the caller's.
     pub fn reference_candidates(
         &self,
         query: &str,
         exact: bool,
     ) -> StoreResult<ReferenceCandidates> {
-        let _ = (query, exact);
-        unimplemented!("packet P4")
+        let lower = normalize_text(query);
+        let parameter = if exact {
+            lower
+        } else {
+            format!("%{}%", escape_like_pattern(&lower))
+        };
+
+        let symbols: Vec<SymbolHit> = {
+            let sql = if exact {
+                sql::SYMBOLS_EXACT_NAME
+            } else {
+                sql::SYMBOLS_FUZZY_NAME
+            };
+            let mut statement = self.stmt(sql)?;
+            let rows = statement.query_map([&parameter], |row| {
+                Ok(SymbolHit {
+                    symbol: rows::symbol_from_row(row)?,
+                    relative_path: row.get(SYMBOL_WIDTH)?,
+                })
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+
+        let mut references: Vec<ReferenceHit> = Vec::new();
+        let mut seen: HashSet<i64> = HashSet::new();
+        let (by_name, by_source) = if exact {
+            (sql::REFS_EXACT_NAME, sql::REFS_EXACT_SOURCE)
+        } else {
+            (sql::REFS_FUZZY_NAME, sql::REFS_FUZZY_SOURCE)
+        };
+        for sql in [by_name, by_source] {
+            let mut statement = self.stmt(sql)?;
+            let rows = statement.query_map([&parameter], |row| {
+                let (row_id, reference) = rows::reference_from_row(row)?;
+                Ok(ReferenceHit {
+                    row_id,
+                    relative_path: row.get(REFERENCE_WIDTH)?,
+                    reference,
+                })
+            })?;
+            for row in rows {
+                let hit = row?;
+                if seen.insert(hit.row_id) {
+                    references.push(hit);
+                }
+            }
+        }
+        Ok(ReferenceCandidates {
+            symbols,
+            references,
+        })
     }
 
-    /// Files whose relative path starts with `prefix` (`""` for all), with symbols, sorted by code point.
+    /// Files under the directory `prefix` (a root-relative path without a trailing `/`; `""` for
+    /// the root), at any depth, sorted by code point, with symbols (imports and references empty).
+    /// The SQL prefilter is the oracle's `relativePath LIKE 'prefix/%'` with no `ESCAPE`; the
+    /// oracle's `relative(dir, filePath)` containment check then keeps exact prefixes only, and
+    /// drops files outside the root when listing the root.
     pub fn list_directory(&self, prefix: &str) -> StoreResult<Vec<FileIndex>> {
-        let _ = prefix;
-        unimplemented!("packet P4")
+        let (pattern, required) = if prefix.is_empty() {
+            ("%".to_string(), String::new())
+        } else {
+            (format!("{prefix}/%"), format!("{prefix}/"))
+        };
+        let rows: Vec<FileRow> = {
+            let mut statement = self.stmt(sql::FILES_LIKE_RELATIVE_PATH)?;
+            let rows = statement.query_map([pattern], FileRow::from_row)?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut files = Vec::new();
+        for row in rows {
+            let path = row.relative_path.as_str();
+            let inside = if required.is_empty() {
+                !path.is_empty() && path != ".." && !path.starts_with("../")
+            } else {
+                path.len() > required.len() && path.starts_with(&required)
+            };
+            if !inside {
+                continue;
+            }
+            let symbols = self.symbols_of(row.id)?;
+            files.push(row.into_index(symbols, Vec::new(), Vec::new()));
+        }
+        files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        Ok(files)
     }
 
     pub fn stats(&self) -> StoreResult<StoreStats> {
-        unimplemented!("packet P4")
+        let (files, symbols, total_tokens, signature_tokens) =
+            self.stmt(sql::STATS_TOTALS)?.query_row([], |row| {
+                Ok((
+                    rows::get_u64(row, 0)?,
+                    rows::get_u64(row, 1)?,
+                    rows::get_u64(row, 2)?,
+                    rows::get_u64(row, 3)?,
+                ))
+            })?;
+        let relative_paths = {
+            let mut statement = self.stmt(sql::ALL_RELATIVE_PATHS)?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        Ok(StoreStats {
+            files,
+            symbols,
+            total_tokens,
+            signature_tokens,
+            relative_paths,
+        })
     }
 
     /// Calls `visit` for every file in code-point path order with symbols, imports and references
     /// in insertion order (the `debug dump-index` source).
     pub fn for_each_file(&self, visit: &mut dyn FnMut(FileIndex)) -> StoreResult<()> {
-        let _ = visit;
-        unimplemented!("packet P4")
+        let rows: Vec<FileRow> = {
+            let mut statement = self.stmt(sql::ALL_FILES_BY_PATH)?;
+            let rows = statement.query_map([], FileRow::from_row)?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for row in rows {
+            let symbols = self.symbols_of(row.id)?;
+            let imports = self.imports_of(row.id)?;
+            let references = self.references_of(row.id)?;
+            visit(row.into_index(symbols, imports, references));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn prepared_statements(&self) -> BTreeSet<&'static str> {
+        self.prepared.borrow().clone()
     }
 }
 
 /// Held while this process is the writer for a root; released on drop.
 #[derive(Debug)]
 pub struct WriterLock {
-    _private: (),
+    _file: File,
 }
 
-/// One write transaction for a cold build.
+/// One write transaction for a cold build. Dropped without [`BulkWriter::finish`], it rolls back.
 #[derive(Debug)]
 pub struct BulkWriter<'a> {
-    _store: &'a mut Store,
+    store: &'a mut Store,
+    finished: bool,
 }
 
 impl BulkWriter<'_> {
+    /// Adds one file. Call in path order: symbol row ids, and so FTS rank ties, follow it.
+    /// Returns the new file id.
     pub fn add_file(
         &mut self,
         record: &FileRecord,
         symbols: &[SymbolInfo],
         imports: &[ImportInfo],
         references: &[ReferenceInfo],
-    ) -> StoreResult<()> {
-        let _ = (record, symbols, imports, references);
-        unimplemented!("packet P4")
+    ) -> StoreResult<i64> {
+        self.store
+            .insert_file_rows(record, symbols, imports, references)
     }
 
     /// Creates the secondary and full-text indexes, commits, truncates the WAL.
-    pub fn finish(self) -> StoreResult<()> {
-        unimplemented!("packet P4")
+    pub fn finish(mut self) -> StoreResult<()> {
+        let conn = &self.store.conn;
+        conn.execute_batch(schema::INDEXES)?;
+        conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild')")?;
+        conn.execute_batch(schema::TRIGGERS)?;
+        conn.execute_batch("COMMIT")?;
+        self.finished = true;
+        // Readers may still hold the old snapshot; a partial checkpoint is not an error.
+        let _: (i64, i64, i64) = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        Ok(())
     }
 }
+
+impl Drop for BulkWriter<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.store.conn.execute_batch("ROLLBACK");
+            self.store.conn.flush_prepared_statement_cache();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

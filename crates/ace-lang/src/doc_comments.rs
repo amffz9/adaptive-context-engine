@@ -62,16 +62,14 @@ fn is_line_comment(text: &str) -> bool {
 
 /// `isRulerComment`.
 fn is_ruler_comment(text: &str) -> bool {
-    static RE: LazyLock<Regex> =
-        LazyLock::new(|| js_regex(r"^(//|/\*|#)[-=*/#~_+ ]*(\*/)?$"));
+    static RE: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^(//|/\*|#)[-=*/#~_+ ]*(\*/)?$"));
     RE.is_match(text) && utf16_len(text) > 2
 }
 
 /// `extractTrailingDocComment`: a trailing Doxygen comment on the symbol's own line.
 pub(crate) fn extract_trailing_doc_comment(line: Option<&str>) -> Option<String> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| {
-        js_regex(r"//[!/]<{ws}*({dot}*?){ws}*$|/\*[!*]<{ws}*({dot}*?){ws}*\*/")
-    });
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| js_regex(r"//[!/]<{ws}*({dot}*?){ws}*$|/\*[!*]<{ws}*({dot}*?){ws}*\*/"));
     let line = line?;
     if line.is_empty() {
         return None;

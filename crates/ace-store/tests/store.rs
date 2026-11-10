@@ -1,0 +1,698 @@
+//! Synthetic-row tests for the store (contract `plans/rust-port/contracts/store.md`).
+
+mod common;
+
+use ace_core::{ReferenceKind, SymbolKind};
+use ace_store::{SCHEMA_VERSION, Store};
+use common::{Scratch, import, record, reference, symbol, without_ids};
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn sample_symbols() -> Vec<ace_core::SymbolInfo> {
+    // Deliberately not in line order: extraction order is what must come back.
+    let mut class = symbol("Widget", SymbolKind::Class, 10);
+    class.children = vec!["draw".into(), "size".into()];
+    class.exported = true;
+    class.doc_comment = Some("/** A widget. */".into());
+    let mut draw = symbol("Widget::draw", SymbolKind::Function, 40);
+    draw.parent = Some("Widget".into());
+    vec![
+        class,
+        draw,
+        symbol("helper", SymbolKind::Function, 2),
+        symbol("Ünïcödé", SymbolKind::Variable, 5),
+    ]
+}
+
+fn sample_imports() -> Vec<ace_core::ImportInfo> {
+    let mut plain = import("./b", 1);
+    plain.bindings = None;
+    vec![import("./z", 3), plain]
+}
+
+fn sample_references() -> Vec<ace_core::ReferenceInfo> {
+    let mut imported = reference(ReferenceKind::Import, "draw", 1, 10);
+    imported.source = Some("./z".into());
+    let mut member = reference(ReferenceKind::Member, "obj.draw", 9, 5);
+    member.context_symbol = Some("helper".into());
+    vec![
+        member,
+        imported,
+        reference(ReferenceKind::Usage, "helper", 2, 1),
+    ]
+}
+
+#[test]
+fn rows_round_trip_in_insertion_order() {
+    let scratch = Scratch::new("round-trip");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    store
+        .replace_file(
+            &record("src/a.ts"),
+            &sample_symbols(),
+            &sample_imports(),
+            &sample_references(),
+        )
+        .unwrap();
+
+    let file = store.file_by_path("src/a.ts").unwrap().unwrap();
+    assert_eq!(file.file_path, "/root/src/a.ts");
+    assert_eq!(file.file_hash, "hash-src/a.ts");
+    assert_eq!(file.total_tokens, 100);
+    assert_eq!(file.last_indexed, 1_700_000_000_999);
+    assert_eq!(without_ids(file.symbols.clone()), sample_symbols());
+    assert!(file.symbols.iter().all(|s| s.id.is_some()));
+    // Missing bindings are stored as `[]` and read back as a list, as in the oracle.
+    let mut imports = sample_imports();
+    imports[1].bindings = Some(Vec::new());
+    assert_eq!(file.imports, imports);
+    assert!(
+        file.references.is_empty(),
+        "inspect does not read references"
+    );
+
+    let mut dumped = Vec::new();
+    store.for_each_file(&mut |f| dumped.push(f)).unwrap();
+    assert_eq!(dumped.len(), 1);
+    assert_eq!(dumped[0].references, sample_references());
+    assert_eq!(without_ids(dumped[0].symbols.clone()), sample_symbols());
+
+    let stamps = store.all_files().unwrap();
+    assert_eq!(stamps.len(), 1);
+    assert_eq!(stamps[0].relative_path, "src/a.ts");
+    assert_eq!(stamps[0].mtime_ms, 1_700_000_000_123.5);
+    assert_eq!(stamps[0].size, 4096);
+    assert!(store.file_by_path("src/missing.ts").unwrap().is_none());
+}
+
+#[test]
+fn replacing_twice_keeps_extraction_order() {
+    let scratch = Scratch::new("replace-twice");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    store
+        .replace_file(&record("a.ts"), &sample_symbols(), &[], &[])
+        .unwrap();
+    store
+        .replace_file(
+            &record("b.ts"),
+            &[symbol("other", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+
+    let mut second = sample_symbols();
+    second.reverse();
+    second.push(symbol("late", SymbolKind::Constant, 1));
+    store
+        .replace_file(&record("a.ts"), &second, &[], &sample_references())
+        .unwrap();
+    let mut third = second.clone();
+    third.swap(0, 3);
+    let mut refs = sample_references();
+    refs.reverse();
+    store
+        .replace_file(&record("a.ts"), &third, &sample_imports(), &refs)
+        .unwrap();
+
+    let file = store.file_by_path("a.ts").unwrap().unwrap();
+    assert_eq!(without_ids(file.symbols), third);
+    let mut dumped = Vec::new();
+    store.for_each_file(&mut |f| dumped.push(f)).unwrap();
+    assert_eq!(
+        dumped
+            .iter()
+            .map(|f| f.relative_path.as_str())
+            .collect::<Vec<_>>(),
+        ["a.ts", "b.ts"]
+    );
+    assert_eq!(dumped[0].references, refs);
+    assert_eq!(store.all_files().unwrap().len(), 2);
+    assert_eq!(store.stats().unwrap().symbols, third.len() as u64 + 1);
+}
+
+#[test]
+fn incremental_writes_meta_and_stats() {
+    let scratch = Scratch::new("incremental");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    assert_eq!(
+        store.get_meta("version").unwrap().as_deref(),
+        Some(SCHEMA_VERSION)
+    );
+    assert_eq!(store.get_meta("macroRules").unwrap(), None);
+    store.set_meta("macroRules", "[]").unwrap();
+    store.set_meta("macroRules", "[\"X\"]").unwrap();
+    assert_eq!(
+        store.get_meta("macroRules").unwrap().as_deref(),
+        Some("[\"X\"]")
+    );
+
+    store
+        .transaction(|store| {
+            store.replace_file(
+                &record("z/b.ts"),
+                &[symbol("b", SymbolKind::Function, 1)],
+                &[],
+                &[],
+            )?;
+            store.replace_file(&record("a.ts"), &sample_symbols(), &[], &[])?;
+            store.replace_file(&record("c.cpp"), &[], &[], &[])?;
+            Ok(())
+        })
+        .unwrap();
+    let stats = store.stats().unwrap();
+    assert_eq!(stats.files, 3);
+    assert_eq!(stats.symbols, 5);
+    assert_eq!(stats.total_tokens, 300);
+    assert_eq!(stats.signature_tokens, 15);
+    assert_eq!(stats.relative_paths, ["z/b.ts", "a.ts", "c.cpp"]);
+
+    // A failed transaction leaves nothing behind.
+    let failed: Result<(), _> = store.transaction(|store| {
+        store.replace_file(&record("d.ts"), &[], &[], &[])?;
+        Err(ace_store::StoreError::Other("stop".into()))
+    });
+    assert!(failed.is_err());
+    assert!(store.file_by_path("d.ts").unwrap().is_none());
+
+    let id = store
+        .all_files()
+        .unwrap()
+        .iter()
+        .find(|f| f.relative_path == "a.ts")
+        .unwrap()
+        .id;
+    store.touch_file(id, 5.25, 77).unwrap();
+    let stamp = store
+        .all_files()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.id == id)
+        .unwrap();
+    assert_eq!(
+        (stamp.mtime_ms, stamp.size, stamp.file_hash.as_str()),
+        (5.25, 77, "hash-a.ts")
+    );
+    assert_eq!(
+        without_ids(store.file_by_path("a.ts").unwrap().unwrap().symbols),
+        sample_symbols()
+    );
+
+    store.delete_file("a.ts").unwrap();
+    assert!(store.file_by_path("a.ts").unwrap().is_none());
+    assert_eq!(store.stats().unwrap().symbols, 1);
+    assert!(
+        store
+            .fts_symbol_matches("\"widget\"", 500)
+            .unwrap()
+            .is_empty(),
+        "cascade cleared FTS"
+    );
+    assert_eq!(store.fts_symbol_matches("\"b\"", 500).unwrap().len(), 1);
+
+    store.delete_all_files().unwrap();
+    assert_eq!(store.stats().unwrap(), ace_store::StoreStats::default());
+    assert_eq!(
+        store.get_meta("macroRules").unwrap().as_deref(),
+        Some("[\"X\"]")
+    );
+}
+
+#[test]
+fn bulk_build_creates_indexes_triggers_and_fts() {
+    let scratch = Scratch::new("bulk");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    store
+        .replace_file(
+            &record("old.ts"),
+            &[symbol("oldThing", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+    {
+        let mut bulk = store.begin_bulk().unwrap();
+        bulk.add_file(
+            &record("a.ts"),
+            &sample_symbols(),
+            &sample_imports(),
+            &sample_references(),
+        )
+        .unwrap();
+        bulk.add_file(
+            &record("b.ts"),
+            &[symbol("other", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+        bulk.finish().unwrap();
+    }
+    assert!(store.file_by_path("old.ts").unwrap().is_none());
+    assert_eq!(store.stats().unwrap().files, 2);
+    assert_eq!(
+        store.fts_symbol_matches("\"widget\"", 500).unwrap().len(),
+        2
+    );
+    assert!(
+        store
+            .fts_symbol_matches("\"oldthing\"", 500)
+            .unwrap()
+            .is_empty()
+    );
+
+    let raw = rusqlite::Connection::open(scratch.db()).unwrap();
+    let names: Vec<String> = raw
+        .prepare("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger') AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        names,
+        [
+            "idx_files_relPath",
+            "idx_imp_fileId",
+            "idx_ref_baseName",
+            "idx_ref_fileId",
+            "idx_ref_name",
+            "idx_ref_source",
+            "idx_sym_baseName",
+            "idx_sym_fileId",
+            "idx_sym_name",
+            "sym_ad",
+            "sym_ai",
+            "sym_au"
+        ]
+    );
+    // The WAL was truncated after the build.
+    let wal = scratch.dir.join("ace.db-wal");
+    assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0);
+
+    // Triggers are live again for incremental updates.
+    store
+        .replace_file(
+            &record("a.ts"),
+            &[symbol("fresh", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        store.fts_symbol_matches("\"widget\"", 500).unwrap().len(),
+        0
+    );
+    assert_eq!(store.fts_symbol_matches("\"fresh\"", 500).unwrap().len(), 1);
+}
+
+#[test]
+fn bulk_build_dropped_before_finish_leaves_previous_state() {
+    let scratch = Scratch::new("bulk-drop");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    store
+        .replace_file(
+            &record("keep.ts"),
+            &sample_symbols(),
+            &[],
+            &sample_references(),
+        )
+        .unwrap();
+
+    // A reader on another connection during the build sees the committed state only.
+    let reader = Store::open(&scratch.db()).unwrap();
+    {
+        let mut bulk = store.begin_bulk().unwrap();
+        bulk.add_file(
+            &record("new.ts"),
+            &[symbol("newThing", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(reader.file_by_path("keep.ts").unwrap().is_some());
+        assert!(reader.file_by_path("new.ts").unwrap().is_none());
+        // dropped here without finish
+    }
+    let check = |store: &Store| {
+        assert!(store.file_by_path("new.ts").unwrap().is_none());
+        let kept = store.file_by_path("keep.ts").unwrap().unwrap();
+        assert_eq!(without_ids(kept.symbols), sample_symbols());
+        assert_eq!(
+            store.fts_symbol_matches("\"widget\"", 500).unwrap().len(),
+            2
+        );
+    };
+    check(&store);
+    // Indexes and triggers were restored by the rollback: an incremental write still feeds FTS.
+    store
+        .replace_file(
+            &record("more.ts"),
+            &[symbol("moreThing", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .fts_symbol_matches("\"morething\"", 500)
+            .unwrap()
+            .len(),
+        1
+    );
+    store.delete_file("more.ts").unwrap();
+
+    // A crash mid-build: the process ends with the transaction open.
+    let mut bulk = store.begin_bulk().unwrap();
+    bulk.add_file(
+        &record("new.ts"),
+        &[symbol("newThing", SymbolKind::Function, 1)],
+        &[],
+        &[],
+    )
+    .unwrap();
+    std::mem::forget(bulk);
+    drop(store);
+    let reopened = Store::open(&scratch.db()).unwrap();
+    check(&reopened);
+    check(&reader);
+}
+
+#[test]
+fn second_writer_waits_then_proceeds_from_committed_state() {
+    let scratch = Scratch::new("lock");
+    let path = scratch.db();
+    Store::open(&path).unwrap();
+    let (held_tx, held_rx) = mpsc::channel();
+    let first_path = path.clone();
+    let first = std::thread::spawn(move || {
+        let mut store = Store::open(&first_path).unwrap();
+        let lock = store
+            .lock_writer(&mut || panic!("first writer must not wait"))
+            .unwrap();
+        held_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        store
+            .replace_file(&record("first.ts"), &[], &[], &[])
+            .unwrap();
+        drop(lock);
+    });
+    held_rx.recv().unwrap();
+    let mut store = Store::open(&path).unwrap();
+    let mut waited = 0;
+    let lock = store.lock_writer(&mut || waited += 1).unwrap();
+    assert_eq!(waited, 1, "the waiting notice runs once");
+    assert!(
+        store.file_by_path("first.ts").unwrap().is_some(),
+        "validates from committed state"
+    );
+    store
+        .replace_file(&record("second.ts"), &[], &[], &[])
+        .unwrap();
+    drop(lock);
+    first.join().unwrap();
+    assert_eq!(store.all_files().unwrap().len(), 2);
+
+    // Released on drop: a third writer does not wait.
+    let _lock = store
+        .lock_writer(&mut || panic!("lock was not released"))
+        .unwrap();
+}
+
+#[test]
+fn same_line_ties_keep_insertion_order() {
+    let scratch = Scratch::new("ties");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    // Three symbols on one line, inserted out of name order, plus one earlier line inserted last.
+    let symbols = vec![
+        symbol("zeta", SymbolKind::Variable, 4),
+        symbol("alpha", SymbolKind::Variable, 4),
+        symbol("mid", SymbolKind::Variable, 4),
+        symbol("first", SymbolKind::Variable, 1),
+    ];
+    store
+        .replace_file(
+            &record("t.ts"),
+            &[symbol("pad", SymbolKind::Function, 1)],
+            &[],
+            &[],
+        )
+        .unwrap();
+    store
+        .replace_file(&record("t.ts"), &symbols, &[], &[])
+        .unwrap();
+    store
+        .replace_file(
+            &record("u.ts"),
+            &[symbol("zeta", SymbolKind::Variable, 4)],
+            &[],
+            &[],
+        )
+        .unwrap();
+
+    let names =
+        |list: &[ace_core::SymbolInfo]| list.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+    // Per-file reads: extraction order.
+    let file = store.file_by_path("t.ts").unwrap().unwrap();
+    assert_eq!(names(&file.symbols), ["zeta", "alpha", "mid", "first"]);
+    let candidates = store.search_candidates("zeta", &["zeta".into()]).unwrap();
+    let t = candidates
+        .iter()
+        .find(|f| f.relative_path == "t.ts")
+        .unwrap();
+    assert_eq!(names(&t.symbols), ["zeta", "alpha", "mid", "first"]);
+    // The every-file fallback is the oracle's `ORDER BY fileId, lineStart` with row-id ties.
+    let fallback = store.search_candidates("\u{e9}", &[]).unwrap();
+    assert_eq!(fallback.len(), 2);
+    assert_eq!(
+        names(&fallback[0].symbols),
+        ["first", "zeta", "alpha", "mid"]
+    );
+    // refs definitions: row-id order (the caller's stable sort by path and line keeps it).
+    let hits = store.reference_candidates("a", false).unwrap();
+    let defs: Vec<_> = hits
+        .symbols
+        .iter()
+        .map(|h| (h.relative_path.as_str(), h.symbol.name.as_str()))
+        .collect();
+    assert_eq!(
+        defs,
+        [("t.ts", "zeta"), ("t.ts", "alpha"), ("u.ts", "zeta")]
+    );
+}
+
+#[test]
+fn like_folds_ascii_only_and_locate_has_no_escape() {
+    let scratch = Scratch::new("like");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    store
+        .replace_file(
+            &record("src/abc.ts"),
+            &[
+                symbol("\u{c9}T\u{c9}", SymbolKind::Constant, 1),
+                symbol("abc", SymbolKind::Function, 2),
+            ],
+            &[],
+            &[],
+        )
+        .unwrap();
+    store
+        .replace_file(
+            &record("src/a_c.ts"),
+            &[
+                symbol("\u{e9}t\u{e9}", SymbolKind::Constant, 1),
+                symbol("a_c", SymbolKind::Function, 2),
+                symbol("HandleX", SymbolKind::Function, 3),
+            ],
+            &[],
+            &[],
+        )
+        .unwrap();
+    store
+        .replace_file(&record("Docs/Read.ts"), &[], &[], &[])
+        .unwrap();
+
+    // `É` lower-cases to `é` in Rust, but NOCASE does not fold `É`: only the lower-case row matches.
+    let hits = store.reference_candidates("\u{c9}T\u{c9}", true).unwrap();
+    assert_eq!(
+        hits.symbols
+            .iter()
+            .map(|h| h.symbol.name.as_str())
+            .collect::<Vec<_>>(),
+        ["\u{e9}t\u{e9}"]
+    );
+    // ASCII folds: `HANDLEX` finds `HandleX`, exactly and as a substring.
+    assert_eq!(
+        store
+            .reference_candidates("HANDLEX", true)
+            .unwrap()
+            .symbols
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .reference_candidates("ndlE", false)
+            .unwrap()
+            .symbols
+            .len(),
+        1
+    );
+    // Fuzzy refs and search escape `_`: `a_c` does not match `abc`.
+    let fuzzy = store.reference_candidates("a_c", false).unwrap();
+    assert_eq!(
+        fuzzy
+            .symbols
+            .iter()
+            .map(|h| h.symbol.name.as_str())
+            .collect::<Vec<_>>(),
+        ["a_c"]
+    );
+
+    // Locate's first LIKE has no ESCAPE: `_` is a wildcard and matches `abc` too.
+    let paths = store.locate_candidates("A_C", &[]).unwrap();
+    assert_eq!(paths, ["src/abc.ts", "src/a_c.ts"]);
+    // `\` becomes `/`, and case folds for ASCII.
+    assert_eq!(
+        store.locate_candidates("DOCS\\read", &[]).unwrap(),
+        ["Docs/Read.ts"]
+    );
+    // Token LIKEs follow, without duplicates.
+    assert_eq!(
+        store
+            .locate_candidates("zzz", &["read".into(), "abc".into(), "docs".into()])
+            .unwrap(),
+        ["Docs/Read.ts", "src/abc.ts"]
+    );
+    assert!(store.locate_candidates("nothing", &[]).unwrap().is_empty());
+}
+
+#[test]
+fn reference_rows_merge_by_identity() {
+    let scratch = Scratch::new("refs");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    let mut both = reference(ReferenceKind::Import, "parse", 1, 10);
+    both.source = Some("./parse".into());
+    let mut source_only = reference(ReferenceKind::Import, "default", 2, 8);
+    source_only.source = Some("./Parse".into());
+    let qualified = reference(ReferenceKind::Usage, "util.Parse", 5, 3);
+    store
+        .replace_file(
+            &record("a.ts"),
+            &[],
+            &[],
+            &[source_only.clone(), both.clone(), qualified.clone()],
+        )
+        .unwrap();
+    // An identical row in another file is a different row.
+    store
+        .replace_file(&record("b.ts"), &[], &[], &[both.clone()])
+        .unwrap();
+
+    let fuzzy = store.reference_candidates("parse", false).unwrap();
+    let got: Vec<_> = fuzzy
+        .references
+        .iter()
+        .map(|h| (h.relative_path.as_str(), h.reference.name.as_str()))
+        .collect();
+    // Name matches first (row-id order), then source-only matches.
+    assert_eq!(
+        got,
+        [
+            ("a.ts", "parse"),
+            ("a.ts", "util.Parse"),
+            ("b.ts", "parse"),
+            ("a.ts", "default")
+        ]
+    );
+    let ids: std::collections::HashSet<_> = fuzzy.references.iter().map(|h| h.row_id).collect();
+    assert_eq!(ids.len(), 4);
+
+    // Exact: name or baseName `= q COLLATE NOCASE`, then source `= q COLLATE NOCASE` (`./parse` is not `parse`).
+    let exact = store.reference_candidates("Parse", true).unwrap();
+    let got: Vec<_> = exact
+        .references
+        .iter()
+        .map(|h| (h.relative_path.as_str(), h.reference.name.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("a.ts", "parse"), ("a.ts", "util.Parse"), ("b.ts", "parse")]
+    );
+    let by_source = store.reference_candidates("./PARSE", true).unwrap();
+    assert_eq!(by_source.references.len(), 3);
+}
+
+#[test]
+fn list_directory_keeps_exact_prefixes_in_code_point_order() {
+    let scratch = Scratch::new("ls");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    for path in [
+        "src/z.ts",
+        "src/sub/b.ts",
+        "srcx/c.ts",
+        "Src/d.ts",
+        "src/B.ts",
+        "s_c/e.ts",
+        "../out.ts",
+        "top.ts",
+    ] {
+        store
+            .replace_file(
+                &record(path),
+                &[symbol("s", SymbolKind::Function, 1)],
+                &[],
+                &[],
+            )
+            .unwrap();
+    }
+    let paths = |prefix: &str| {
+        store
+            .list_directory(prefix)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.relative_path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths("src"), ["src/B.ts", "src/sub/b.ts", "src/z.ts"]);
+    assert_eq!(paths("s_c"), ["s_c/e.ts"]);
+    assert_eq!(paths("src/sub"), ["src/sub/b.ts"]);
+    assert_eq!(
+        paths(""),
+        [
+            "Src/d.ts",
+            "s_c/e.ts",
+            "src/B.ts",
+            "src/sub/b.ts",
+            "src/z.ts",
+            "srcx/c.ts",
+            "top.ts"
+        ]
+    );
+    assert_eq!(store.list_directory("src").unwrap()[0].symbols.len(), 1);
+}
+
+#[test]
+fn schema_mismatch_recreates_and_garbage_is_replaced() {
+    let scratch = Scratch::new("schema");
+    {
+        let mut store = Store::open(&scratch.db()).unwrap();
+        store
+            .replace_file(&record("a.ts"), &sample_symbols(), &[], &[])
+            .unwrap();
+        store.set_meta("version", "old").unwrap();
+    }
+    let store = Store::open(&scratch.db()).unwrap();
+    assert_eq!(store.stats().unwrap().files, 0);
+    assert_eq!(
+        store.get_meta("version").unwrap().as_deref(),
+        Some(SCHEMA_VERSION)
+    );
+    drop(store);
+
+    let garbage = Scratch::new("garbage");
+    std::fs::write(garbage.db(), vec![b'x'; 8192]).unwrap();
+    let mut store = Store::open(&garbage.db()).unwrap();
+    store.replace_file(&record("a.ts"), &[], &[], &[]).unwrap();
+    assert_eq!(store.stats().unwrap().files, 1);
+}

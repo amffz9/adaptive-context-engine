@@ -2,35 +2,64 @@
 //! `childForFieldName`, `childrenForFieldName`, `text`, positions), over the Rust bindings.
 //! Packet P3. Contract: `plans/rust-port/contracts/extraction.md` (unit K).
 //!
-//! The oracle parses UTF-16 and reports positions in UTF-16 code units. Rust tree-sitter reports
-//! UTF-8 byte offsets, so text is sliced by byte (equivalent, since node bounds fall on character
-//! boundaries) and every column is recomputed as `1 + UTF-16 length of the line prefix`.
+//! The oracle (node-tree-sitter) parses UTF-16, and tree-sitter's error-recovery costs count
+//! bytes, so a UTF-8 parse recovers differently on malformed input. The Rust build therefore
+//! parses the same UTF-16 code units: node byte offsets and columns are UTF-16 bytes (two per
+//! code unit), mapped back to UTF-8 byte offsets for slicing the `&str` source.
 
-use ace_core::text::utf16_len;
 use tree_sitter::Node;
 
-/// The source text plus its lines split the way the oracle splits them (`/\r?\n/`).
+/// The source text, its UTF-16 code units (what is parsed), and its lines split the way the
+/// oracle splits them (`/\r?\n/`).
 #[derive(Debug)]
 pub(crate) struct Ctx<'s> {
     pub src: &'s str,
     pub lines: Vec<&'s str>,
+    /// The source as UTF-16 code units, the parser's input.
+    pub units: Vec<u16>,
+    /// UTF-8 byte offset of each UTF-16 code-unit index (plus one past the end). The second unit
+    /// of a surrogate pair maps to the end of the character; node bounds never fall there.
+    offsets: Vec<u32>,
 }
 
 impl<'s> Ctx<'s> {
     pub fn new(src: &'s str) -> Self {
+        let mut units = Vec::with_capacity(src.len());
+        let mut offsets = Vec::with_capacity(src.len() + 1);
+        let mut buffer = [0u16; 2];
+        for (byte, ch) in src.char_indices() {
+            let encoded = ch.encode_utf16(&mut buffer);
+            offsets.push(byte as u32);
+            if encoded.len() == 2 {
+                offsets.push((byte + ch.len_utf8()) as u32);
+            }
+            units.extend_from_slice(encoded);
+        }
+        offsets.push(src.len() as u32);
         Ctx {
             src,
             lines: split_lines(src),
+            units,
+            offsets,
         }
+    }
+
+    /// UTF-8 byte offset for a tree byte offset (UTF-16 bytes).
+    fn byte(&self, tree_byte: usize) -> usize {
+        self.offsets
+            .get(tree_byte / 2)
+            .copied()
+            .unwrap_or(self.src.len() as u32) as usize
     }
 
     /// `node.text`.
     pub fn text(&self, node: Node) -> &'s str {
-        self.src.get(node.start_byte()..node.end_byte()).unwrap_or("")
+        self.slice(node.start_byte(), node.end_byte())
     }
 
-    /// `source.slice(a.startIndex, b.startIndex)` for byte offsets.
+    /// `source.slice(a.startIndex, b.startIndex)`, given tree byte offsets.
     pub fn slice(&self, start: usize, end: usize) -> &'s str {
+        let (start, end) = (self.byte(start), self.byte(end));
         if end <= start {
             return "";
         }
@@ -39,10 +68,7 @@ impl<'s> Ctx<'s> {
 
     /// `node.startPosition.column + 1`, in UTF-16 code units.
     pub fn column(&self, node: Node) -> u32 {
-        let byte = node.start_byte();
-        let col = node.start_position().column;
-        let line_start = byte.saturating_sub(col);
-        1 + utf16_len(self.src.get(line_start..byte).unwrap_or("")) as u32
+        (node.start_position().column / 2) as u32 + 1
     }
 }
 
@@ -89,8 +115,8 @@ pub(crate) fn fields<'t>(node: Node<'t>, name: &str) -> Vec<Node<'t>> {
 /// First child (in `children` order) whose type is one of `types`.
 pub(crate) fn find_child<'t>(node: Node<'t>, types: &[&str]) -> Option<Node<'t>> {
     let mut cursor = node.walk();
-    let found = node.children(&mut cursor).find(|c| types.contains(&c.kind()));
-    found
+    node.children(&mut cursor)
+        .find(|c| types.contains(&c.kind()))
 }
 
 /// `findDescendants(node, types)`: every descendant (not the node itself) in pre-order whose

@@ -1,6 +1,8 @@
 //! Row conversion between `ace-core` types and SQL rows (`index-store.ts:639-674`).
 
-use ace_core::{FileIndex, ImportBinding, ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind};
+use ace_core::{
+    FileIndex, ImportBinding, ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind,
+};
 use rusqlite::Row;
 use rusqlite::types::Type;
 
@@ -9,13 +11,28 @@ pub(crate) const SYMBOL_WIDTH: usize = 12;
 /// Number of columns in `reference_columns!()`; joined columns start here.
 pub(crate) const REFERENCE_WIDTH: usize = 7;
 
+/// Reads a non-negative integer column (rusqlite has no infallible `u64` conversion).
+pub(crate) fn get_u64(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
+    let value: i64 = row.get(column)?;
+    u64::try_from(value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, Box::new(error))
+    })
+}
+
+/// A `u64` as a SQLite integer.
+pub(crate) fn to_i64(value: u64) -> crate::StoreResult<i64> {
+    i64::try_from(value)
+        .map_err(|_| crate::StoreError::Other(format!("{value} does not fit a SQLite integer")))
+}
+
 fn bad_column(column: usize, message: String) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, Type::Text, message.into())
 }
 
 fn json_strings(row: &Row<'_>, column: usize) -> rusqlite::Result<Vec<String>> {
     let text: String = row.get(column)?;
-    serde_json::from_str(&text).map_err(|error| bad_column(column, format!("invalid JSON: {error}")))
+    serde_json::from_str(&text)
+        .map_err(|error| bad_column(column, format!("invalid JSON: {error}")))
 }
 
 fn json_bindings(row: &Row<'_>, column: usize) -> rusqlite::Result<Vec<ImportBinding>> {
@@ -63,7 +80,12 @@ pub(crate) fn reference_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, Refere
         "export" => ReferenceKind::Export,
         "usage" => ReferenceKind::Usage,
         "member" => ReferenceKind::Member,
-        _ => return Err(bad_column(1, format!("unknown reference kind {kind_text:?}"))),
+        _ => {
+            return Err(bad_column(
+                1,
+                format!("unknown reference kind {kind_text:?}"),
+            ));
+        }
     };
     Ok((
         row.get(0)?,
@@ -96,8 +118,6 @@ pub(crate) struct FileRow {
     pub file_hash: String,
     pub total_tokens: u32,
     pub last_indexed: i64,
-    pub mtime_ms: f64,
-    pub size: u64,
 }
 
 impl FileRow {
@@ -109,8 +129,6 @@ impl FileRow {
             file_hash: row.get(3)?,
             total_tokens: row.get(4)?,
             last_indexed: row.get(5)?,
-            mtime_ms: row.get(6)?,
-            size: row.get(7)?,
         })
     }
 

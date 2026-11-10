@@ -15,9 +15,7 @@ use crate::tree::{Ctx, children, field, fields, find_child, start_line};
 
 /// `stripStringQuotes`: one leading and one trailing quote, backquote included.
 pub(crate) fn strip_string_quotes(text: &str) -> &str {
-    let text = text
-        .strip_prefix(['\'', '"', '`'])
-        .unwrap_or(text);
+    let text = text.strip_prefix(['\'', '"', '`']).unwrap_or(text);
     text.strip_suffix(['\'', '"', '`']).unwrap_or(text)
 }
 

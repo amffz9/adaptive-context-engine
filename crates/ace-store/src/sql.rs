@@ -19,7 +19,7 @@ macro_rules! reference_columns {
 }
 macro_rules! file_columns {
     () => {
-        "f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed, f.mtimeMs, f.size"
+        "f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed"
     };
 }
 
@@ -47,10 +47,15 @@ pub(crate) const FILE_BY_RELATIVE_PATH: &str = concat!(
     file_columns!(),
     " FROM files f WHERE f.relativePath = ?1 ORDER BY f.id LIMIT 1"
 );
-pub(crate) const FILE_BY_ID: &str = concat!("SELECT ", file_columns!(), " FROM files f WHERE f.id = ?1");
-pub(crate) const ALL_FILES_BY_ID: &str = concat!("SELECT ", file_columns!(), " FROM files f ORDER BY f.id");
-pub(crate) const ALL_FILES_BY_PATH: &str =
-    concat!("SELECT ", file_columns!(), " FROM files f ORDER BY f.relativePath");
+pub(crate) const FILE_BY_ID: &str =
+    concat!("SELECT ", file_columns!(), " FROM files f WHERE f.id = ?1");
+pub(crate) const ALL_FILES_BY_ID: &str =
+    concat!("SELECT ", file_columns!(), " FROM files f ORDER BY f.id");
+pub(crate) const ALL_FILES_BY_PATH: &str = concat!(
+    "SELECT ",
+    file_columns!(),
+    " FROM files f ORDER BY f.relativePath"
+);
 
 // ── per-file children, in extraction order ──
 pub(crate) const SYMBOLS_BY_FILE: &str = concat!(

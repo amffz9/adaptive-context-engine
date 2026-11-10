@@ -80,7 +80,7 @@ thread_local! {
     static PARSERS: RefCell<[Option<Parser>; 6]> = const { RefCell::new([None, None, None, None, None, None]) };
 }
 
-fn parse(language: LanguageId, content: &str) -> Option<tree_sitter::Tree> {
+fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
     let grammar = language.grammar()?;
     PARSERS.with(|cell| {
         let mut parsers = cell.borrow_mut();
@@ -92,7 +92,7 @@ fn parse(language: LanguageId, content: &str) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        parser.parse(content, None)
+        parser.parse_utf16_le(units, None)
     })
 }
 
@@ -111,10 +111,10 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     } else {
         text
     };
-    let Some(tree) = parse(language, content) else {
+    let ctx = Ctx::new(content);
+    let Some(tree) = parse(language, &ctx.units) else {
         return Some(Extraction::default());
     };
-    let ctx = Ctx::new(content);
     let root = tree.root_node();
     let mut symbols = extract_symbols(&ctx, root, None, false, None);
     attach_child_symbols(&mut symbols);

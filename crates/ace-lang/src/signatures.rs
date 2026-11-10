@@ -46,9 +46,12 @@ pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
             return collapse_whitespace(&strip_trailing_brace(sig));
         }
     }
-    let body = children(node)
-        .into_iter()
-        .find(|c| matches!(c.kind(), "block" | "compound_statement" | "declaration_list"));
+    let body = children(node).into_iter().find(|c| {
+        matches!(
+            c.kind(),
+            "block" | "compound_statement" | "declaration_list"
+        )
+    });
     if let Some(body) = body {
         let sig = js_trim(ctx.slice(node.start_byte(), body.start_byte()));
         return collapse_whitespace(&strip_trailing_brace(sig));
@@ -158,7 +161,11 @@ pub(crate) fn last_qualified_segment(text: &str) -> &str {
                 if !part.is_empty() {
                     last = Some(part);
                 }
-                let sep_len = if rest[index..].starts_with("::") { 2 } else { 1 };
+                let sep_len = if rest[index..].starts_with("::") {
+                    2
+                } else {
+                    1
+                };
                 rest = &rest[index + sep_len..];
             }
             None => {
