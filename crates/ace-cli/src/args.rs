@@ -1,7 +1,17 @@
 //! Hand-written argument parser. Packet P8.
 //! Contract: `plans/rust-port/contracts/front-end.md`.
+//!
+//! The grammar follows `src/arguments.ts` exactly (scan left to right, first non-`--` token is the
+//! command, boolean flags never consume a value, `--key=value` splits at the first `=`), then
+//! applies the registered deviations: per-command `--help`, strict per-command flags and
+//! positional counts.
 
-use ace_core::request::Request;
+use ace_core::request::{
+    Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request,
+};
+use ace_core::text::js_trim;
+
+use crate::help::help_text;
 
 /// A usage error from parsing; becomes an envelope with command `help`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,8 +19,644 @@ pub struct ParseError {
     pub message: String,
 }
 
+impl ParseError {
+    fn new(message: impl Into<String>) -> Self {
+        ParseError {
+            message: message.into(),
+        }
+    }
+}
+
+const BOOLEAN_FLAGS: [&str; 13] = [
+    "json",
+    "quiet",
+    "exact",
+    "tree",
+    "explain",
+    "symbols-only",
+    "files-only",
+    "no-embed",
+    "embed-only",
+    "force",
+    "all",
+    "no-daemon",
+    "foreground",
+];
+
+const VALUE_FLAGS: [&str; 10] = [
+    "max",
+    "level",
+    "root",
+    "from",
+    "kinds",
+    "kind",
+    "symbols",
+    "symbol",
+    "model",
+    "older-than",
+];
+
+/// Flags every command accepts (`no-daemon` and `foreground` are accepted and ignored).
+const GLOBAL_FLAGS: [&str; 5] = ["json", "quiet", "root", "no-daemon", "foreground"];
+
+/// The result of the left-to-right scan, before any command is interpreted.
+struct Scanned {
+    command: Option<String>,
+    positional: Vec<String>,
+    /// Every flag in order of appearance (boolean flags carry `"true"` or their inline value).
+    flags: Vec<(String, String)>,
+    /// `--help` seen after the command (before it, it sets the command to `help`).
+    help_after_command: bool,
+}
+
+impl Scanned {
+    fn values(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.flags
+            .iter()
+            .filter(move |(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn last(&self, key: &str) -> Option<&str> {
+        self.values(key).last()
+    }
+
+    /// `hasFlag`: true unless the last value is absent or exactly `"false"`.
+    fn has(&self, key: &str) -> bool {
+        self.last(key).is_some_and(|value| value != "false")
+    }
+
+    /// The last value, with an empty string counted as absent (JavaScript falsiness).
+    fn last_non_empty(&self, key: &str) -> Option<String> {
+        self.last(key)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    }
+}
+
+fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
+    let mut scanned = Scanned {
+        command: None,
+        positional: Vec::new(),
+        flags: Vec::new(),
+        help_after_command: false,
+    };
+    let mut index = 0;
+    while index < argv.len() {
+        let arg = &argv[index];
+        index += 1;
+        let Some(body) = arg.strip_prefix("--") else {
+            if scanned.command.is_none() {
+                scanned.command = Some(arg.clone());
+            } else {
+                scanned.positional.push(arg.clone());
+            }
+            continue;
+        };
+        let (key, inline) = match body.split_once('=') {
+            Some((key, value)) => (key, Some(value)),
+            None => (body, None),
+        };
+        if key == "help" {
+            if scanned.command.is_none() {
+                scanned.command = Some("help".to_string());
+            } else {
+                scanned.help_after_command = true;
+            }
+            continue;
+        }
+        if BOOLEAN_FLAGS.contains(&key) {
+            scanned
+                .flags
+                .push((key.to_string(), inline.unwrap_or("true").to_string()));
+            continue;
+        }
+        if VALUE_FLAGS.contains(&key) {
+            if let Some(value) = inline {
+                scanned.flags.push((key.to_string(), value.to_string()));
+            } else {
+                match argv.get(index) {
+                    Some(next) if !next.starts_with("--") => {
+                        scanned.flags.push((key.to_string(), next.clone()));
+                        index += 1;
+                    }
+                    _ => return Err(ParseError::new(format!("Missing value for --{key}"))),
+                }
+            }
+            continue;
+        }
+        return Err(ParseError::new(format!("Unknown flag: --{key}")));
+    }
+    Ok(scanned)
+}
+
+/// The flags a command accepts besides the global ones.
+fn command_flags(command: &str) -> &'static [&'static str] {
+    match command {
+        "inspect" => &["level", "symbol", "symbols", "kinds", "kind"],
+        "locate" => &["max", "exact", "from"],
+        "search" => &["max", "kinds", "kind", "exact", "from"],
+        "refs" => &["exact", "from"],
+        "ls" => &["tree"],
+        _ => &[],
+    }
+}
+
+/// How many positionals a command takes.
+fn max_positionals(command: &str) -> usize {
+    usize::from(command != "stats")
+}
+
+/// The canonical command for a name or alias, if this build has it.
+fn canonical_command(name: &str) -> Option<&'static str> {
+    match name {
+        "inspect" | "i" => Some("inspect"),
+        "locate" | "f" => Some("locate"),
+        "search" | "s" => Some("search"),
+        "refs" | "r" => Some("refs"),
+        "ls" | "l" => Some("ls"),
+        "stats" => Some("stats"),
+        _ => None,
+    }
+}
+
+fn unknown_command(name: &str) -> ParseError {
+    ParseError::new(format!("Unknown command: {name}\n\n{}", help_text(None)))
+}
+
+/// A positional counted as absent when it is the empty string.
+fn first_positional(scanned: &Scanned) -> Option<String> {
+    scanned
+        .positional
+        .first()
+        .filter(|value| !value.is_empty())
+        .cloned()
+}
+
 /// Parses `argv` without the program name.
 pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
-    let _ = argv;
-    unimplemented!("packet P8")
+    let scanned = scan(argv)?;
+    let global = GlobalOptions {
+        json: scanned.has("json"),
+        quiet: scanned.has("quiet"),
+        root: scanned.last_non_empty("root"),
+    };
+    let help = |command: Option<&str>| Request {
+        global: global.clone(),
+        command: Command::Help {
+            command: command.map(str::to_string),
+        },
+    };
+
+    let name = scanned.command.as_deref().unwrap_or("help");
+    if name == "help" || name == "-h" {
+        return Ok(help(None));
+    }
+
+    let is_debug =
+        name == "debug" && scanned.positional.first().map(String::as_str) == Some("dump-index");
+    let canonical = if is_debug {
+        "debug"
+    } else {
+        canonical_command(name).ok_or_else(|| unknown_command(name))?
+    };
+    if scanned.help_after_command {
+        return Ok(help(Some(canonical)));
+    }
+
+    let accepted = command_flags(canonical);
+    for (key, _) in &scanned.flags {
+        let key = key.as_str();
+        if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) {
+            return Err(ParseError::new(format!(
+                "Flag --{key} is not valid for \"ace {canonical}\""
+            )));
+        }
+    }
+    if let Some(extra) = scanned.positional.get(max_positionals(canonical)) {
+        return Err(ParseError::new(format!(
+            "Unexpected argument for \"ace {canonical}\": {extra}"
+        )));
+    }
+
+    let command = match canonical {
+        "inspect" => Command::Inspect(InspectRequest {
+            file: first_positional(&scanned),
+            level: scanned.last_non_empty("level"),
+            symbols: collect_symbols(&scanned),
+            kinds: collect_kinds(&scanned),
+        }),
+        "locate" => Command::Locate(query_request(&scanned)),
+        "search" => Command::Search(query_request(&scanned)),
+        "refs" => Command::Refs(RefsRequest {
+            symbol: first_positional(&scanned),
+            exact: scanned.has("exact"),
+            from: scanned.last_non_empty("from"),
+        }),
+        "ls" => Command::Ls(LsRequest {
+            dir: first_positional(&scanned),
+            tree: scanned.has("tree"),
+        }),
+        "stats" => Command::Stats,
+        _ => Command::DumpIndex,
+    };
+    Ok(Request { global, command })
+}
+
+fn query_request(scanned: &Scanned) -> QueryRequest {
+    QueryRequest {
+        query: first_positional(scanned),
+        exact: scanned.has("exact"),
+        from: scanned.last_non_empty("from"),
+        kinds: collect_kinds(scanned),
+        max: scanned.last_non_empty("max"),
+    }
+}
+
+/// Every `--symbols` entry split on commas, then every `--symbol`, trimmed, empties dropped.
+fn collect_symbols(scanned: &Scanned) -> Vec<String> {
+    let listed = scanned.values("symbols").flat_map(|value| value.split(','));
+    let single = scanned.values("symbol");
+    listed
+        .chain(single)
+        .map(|symbol| js_trim(symbol).to_string())
+        .filter(|symbol| !symbol.is_empty())
+        .collect()
+}
+
+/// Every `--kinds` value, then every `--kind` value, raw.
+fn collect_kinds(scanned: &Scanned) -> Vec<String> {
+    scanned
+        .values("kinds")
+        .chain(scanned.values("kind"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| part.to_string()).collect()
+    }
+
+    fn parse(parts: &[&str]) -> Result<Request, ParseError> {
+        parse_args(&argv(parts))
+    }
+
+    fn command(parts: &[&str]) -> Command {
+        parse(parts).expect("parses").command
+    }
+
+    fn global(parts: &[&str]) -> GlobalOptions {
+        parse(parts).expect("parses").global
+    }
+
+    fn error(parts: &[&str]) -> String {
+        parse(parts).expect_err("fails").message
+    }
+
+    #[test]
+    fn no_command_means_help() {
+        assert_eq!(command(&[]), Command::Help { command: None });
+        assert_eq!(command(&["--help"]), Command::Help { command: None });
+        assert_eq!(command(&["-h"]), Command::Help { command: None });
+        assert_eq!(command(&["help"]), Command::Help { command: None });
+        assert_eq!(command(&["--json"]), Command::Help { command: None });
+        assert!(global(&["--json"]).json);
+    }
+
+    #[test]
+    fn help_after_a_command_is_per_command_help() {
+        assert_eq!(
+            command(&["search", "--help"]),
+            Command::Help {
+                command: Some("search".into())
+            }
+        );
+        assert_eq!(
+            command(&["s", "x", "--help"]),
+            Command::Help {
+                command: Some("search".into())
+            }
+        );
+        assert_eq!(
+            command(&["help", "--help"]),
+            Command::Help { command: None }
+        );
+    }
+
+    #[test]
+    fn aliases_resolve() {
+        for (alias, expect) in [
+            ("i", "inspect"),
+            ("f", "locate"),
+            ("s", "search"),
+            ("r", "refs"),
+            ("l", "ls"),
+        ] {
+            let parsed = command(&[alias, "x"]);
+            let name = match parsed {
+                Command::Inspect(_) => "inspect",
+                Command::Locate(_) => "locate",
+                Command::Search(_) => "search",
+                Command::Refs(_) => "refs",
+                Command::Ls(_) => "ls",
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(name, expect);
+        }
+        assert_eq!(command(&["stats"]), Command::Stats);
+    }
+
+    #[test]
+    fn missing_values_are_usage_errors() {
+        assert_eq!(error(&["inspect", "--level"]), "Missing value for --level");
+        assert_eq!(
+            error(&["search", "foo", "--kinds"]),
+            "Missing value for --kinds"
+        );
+        assert_eq!(
+            error(&["search", "foo", "--kinds", "--json"]),
+            "Missing value for --kinds"
+        );
+    }
+
+    #[test]
+    fn unknown_flags_are_usage_errors() {
+        assert_eq!(error(&["search", "x", "--bogus"]), "Unknown flag: --bogus");
+        assert_eq!(error(&["search", "x", "--"]), "Unknown flag: --");
+        assert_eq!(
+            error(&["stats", "--help=1", "--nope=2"]),
+            "Unknown flag: --nope"
+        );
+    }
+
+    #[test]
+    fn single_dash_tokens_are_plain() {
+        assert_eq!(
+            command(&["search", "-x"]),
+            Command::Search(QueryRequest {
+                query: Some("-x".into()),
+                ..QueryRequest::default()
+            })
+        );
+        // A negative number is an acceptable value.
+        assert_eq!(
+            command(&["search", "q", "--max", "-5"]),
+            Command::Search(QueryRequest {
+                query: Some("q".into()),
+                max: Some("-5".into()),
+                ..QueryRequest::default()
+            })
+        );
+    }
+
+    #[test]
+    fn repeated_symbol_flags_accumulate() {
+        assert_eq!(
+            command(&["inspect", "f", "--symbol", "a", "--symbol", "b"]),
+            Command::Inspect(InspectRequest {
+                file: Some("f".into()),
+                symbols: vec!["a".into(), "b".into()],
+                ..InspectRequest::default()
+            })
+        );
+    }
+
+    #[test]
+    fn symbols_split_on_commas_then_symbol_values_trimmed() {
+        assert_eq!(
+            command(&[
+                "inspect",
+                "f",
+                "--symbol",
+                " c ",
+                "--symbols",
+                "a, b,,",
+                "--symbols=d"
+            ]),
+            Command::Inspect(InspectRequest {
+                file: Some("f".into()),
+                symbols: vec!["a".into(), "b".into(), "d".into(), "c".into()],
+                ..InspectRequest::default()
+            })
+        );
+    }
+
+    #[test]
+    fn kinds_accumulate_raw_kinds_first() {
+        assert_eq!(
+            command(&[
+                "search",
+                "q",
+                "--kind",
+                "method",
+                "--kinds",
+                "class,function",
+                "--kinds=enum"
+            ]),
+            Command::Search(QueryRequest {
+                query: Some("q".into()),
+                kinds: vec!["class,function".into(), "enum".into(), "method".into()],
+                ..QueryRequest::default()
+            })
+        );
+    }
+
+    #[test]
+    fn scalar_flags_keep_the_last_value() {
+        assert_eq!(
+            command(&["inspect", "f", "--level", "L0", "--level=L2"]),
+            Command::Inspect(InspectRequest {
+                file: Some("f".into()),
+                level: Some("L2".into()),
+                ..InspectRequest::default()
+            })
+        );
+        assert_eq!(
+            global(&["stats", "--root", "a", "--root", "b"]).root,
+            Some("b".into())
+        );
+    }
+
+    #[test]
+    fn boolean_flags_never_consume_the_next_token() {
+        assert_eq!(
+            command(&["search", "--exact", "q"]),
+            Command::Search(QueryRequest {
+                query: Some("q".into()),
+                exact: true,
+                ..QueryRequest::default()
+            })
+        );
+        let parsed = parse(&["--json", "stats"]).expect("parses");
+        assert!(parsed.global.json);
+        assert_eq!(parsed.command, Command::Stats);
+    }
+
+    #[test]
+    fn boolean_values_follow_has_flag() {
+        assert!(!global(&["stats", "--json=false"]).json);
+        assert!(global(&["stats", "--json=0"]).json);
+        assert!(global(&["stats", "--json="]).json);
+        assert!(global(&["stats", "--json=true"]).json);
+        assert!(!global(&["stats", "--json", "--json=false"]).json);
+        assert!(global(&["stats", "--json=false", "--json"]).json);
+        assert_eq!(
+            command(&["ls", "src", "--tree=false"]),
+            Command::Ls(LsRequest {
+                dir: Some("src".into()),
+                tree: false
+            })
+        );
+    }
+
+    #[test]
+    fn inline_values_split_at_the_first_equals() {
+        assert_eq!(
+            command(&["search", "q", "--from=a=b"]),
+            Command::Search(QueryRequest {
+                query: Some("q".into()),
+                from: Some("a=b".into()),
+                ..QueryRequest::default()
+            })
+        );
+    }
+
+    #[test]
+    fn empty_strings_are_falsy() {
+        assert_eq!(
+            command(&["search", ""]),
+            Command::Search(QueryRequest::default())
+        );
+        assert_eq!(global(&["stats", "--root", ""]).root, None);
+        assert_eq!(global(&["stats", "--root="]).root, None);
+        assert_eq!(command(&["ls", ""]), Command::Ls(LsRequest::default()));
+    }
+
+    #[test]
+    fn missing_positionals_are_left_to_the_command() {
+        assert_eq!(
+            command(&["inspect"]),
+            Command::Inspect(InspectRequest::default())
+        );
+        assert_eq!(command(&["refs"]), Command::Refs(RefsRequest::default()));
+    }
+
+    #[test]
+    fn unknown_commands_carry_the_help_text() {
+        let message = error(&["bogus"]);
+        assert!(message.starts_with("Unknown command: bogus\n\nace — Adaptive Context Engine\n"));
+        assert!(message.ends_with("Only changed files are re-parsed."));
+        assert!(error(&["query", "x"]).starts_with("Unknown command: query\n\n"));
+        assert!(error(&["bogus", "--help"]).starts_with("Unknown command: bogus\n\n"));
+    }
+
+    #[test]
+    fn flag_scan_errors_come_before_unknown_command() {
+        assert_eq!(error(&["bogus", "--nope"]), "Unknown flag: --nope");
+    }
+
+    #[test]
+    fn flags_a_command_does_not_use_are_rejected() {
+        assert_eq!(
+            error(&["stats", "--exact"]),
+            "Flag --exact is not valid for \"ace stats\""
+        );
+        assert_eq!(
+            error(&["refs", "x", "--max", "3"]),
+            "Flag --max is not valid for \"ace refs\""
+        );
+        assert_eq!(
+            error(&["locate", "x", "--kinds", "class"]),
+            "Flag --kinds is not valid for \"ace locate\""
+        );
+        assert_eq!(
+            error(&["ls", "--level", "L1"]),
+            "Flag --level is not valid for \"ace ls\""
+        );
+    }
+
+    #[test]
+    fn global_and_ignored_flags_are_accepted_everywhere() {
+        for name in ["stats", "ls", "refs", "inspect", "search", "locate"] {
+            assert!(
+                parse(&[
+                    name,
+                    "--json",
+                    "--quiet",
+                    "--root",
+                    "r",
+                    "--no-daemon",
+                    "--foreground"
+                ])
+                .is_ok(),
+                "{name}"
+            );
+        }
+        let parsed = parse(&["stats", "--quiet", "--root=/r"]).expect("parses");
+        assert!(parsed.global.quiet);
+        assert_eq!(parsed.global.root.as_deref(), Some("/r"));
+    }
+
+    #[test]
+    fn extra_positionals_are_rejected() {
+        assert_eq!(
+            error(&["search", "a", "b"]),
+            "Unexpected argument for \"ace search\": b"
+        );
+        assert_eq!(
+            error(&["stats", "x"]),
+            "Unexpected argument for \"ace stats\": x"
+        );
+        assert_eq!(
+            error(&["ls", "a", "b"]),
+            "Unexpected argument for \"ace ls\": b"
+        );
+    }
+
+    #[test]
+    fn max_stays_raw_for_the_command_to_validate() {
+        assert_eq!(
+            command(&["locate", "x", "--max", "abc"]),
+            Command::Locate(QueryRequest {
+                query: Some("x".into()),
+                max: Some("abc".into()),
+                ..QueryRequest::default()
+            })
+        );
+    }
+
+    #[test]
+    fn debug_dump_index_is_a_hidden_request() {
+        let parsed = parse(&["debug", "dump-index", "--root", "/r"]).expect("parses");
+        assert_eq!(parsed.command, Command::DumpIndex);
+        assert_eq!(parsed.global.root.as_deref(), Some("/r"));
+        assert!(error(&["debug"]).starts_with("Unknown command: debug"));
+        assert!(error(&["debug", "other"]).starts_with("Unknown command: debug"));
+        assert!(parse(&["debug", "dump-index", "extra"]).is_err());
+    }
+
+    #[test]
+    fn inspect_accepts_its_own_flags() {
+        assert_eq!(
+            command(&[
+                "i",
+                "a.ts",
+                "--level=L2",
+                "--kinds",
+                "class",
+                "--symbol",
+                "x"
+            ]),
+            Command::Inspect(InspectRequest {
+                file: Some("a.ts".into()),
+                level: Some("L2".into()),
+                symbols: vec!["x".into()],
+                kinds: vec!["class".into()],
+            })
+        );
+    }
 }

@@ -1,1 +1,305 @@
-//! Packet P3 (extraction). See `plans/rust-port/contracts/extraction.md`.
+//! C/C++ declarator logic. Packet P3 (unit F). Oracle: `parser.ts:284-423` (declarators,
+//! phantom enums, out-of-line constructors), `741-793` (declarations and typedefs),
+//! `1534-1550` (`isQualifiedCallName`), `1615-1641` (`isPartOfDefinitionName`).
+
+use std::sync::LazyLock;
+
+use ace_core::{SymbolInfo, SymbolKind};
+use regex::Regex;
+use tree_sitter::Node;
+
+use crate::doc_comments::{js_regex, normalize_whitespace, remove_first};
+use crate::signatures::{declaration_signature, last_qualified_segment, statement_signature};
+use crate::symbols::create_symbol_info;
+use crate::tables::{C_DECLARATOR_LEAF_TYPES, C_DECLARATOR_WRAPPER_TYPES, C_TYPE_SPECIFIER_TYPES};
+use crate::tree::{Ctx, field, fields, named_children};
+
+fn is_wrapper(node: Node) -> bool {
+    C_DECLARATOR_WRAPPER_TYPES.contains(&node.kind())
+}
+
+/// `innerDeclarator`.
+pub(crate) fn inner_declarator(node: Node) -> Option<Node> {
+    if let Some(declarator) = field(node, "declarator") {
+        return Some(declarator);
+    }
+    named_children(node).into_iter().find(|child| {
+        C_DECLARATOR_WRAPPER_TYPES.contains(&child.kind())
+            || C_DECLARATOR_LEAF_TYPES.contains(&child.kind())
+    })
+}
+
+/// `isMacroLikeName`: `^[A-Z][A-Z0-9_]*$` and longer than one character.
+pub(crate) fn is_macro_like_name(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() > 1
+        && bytes[0].is_ascii_uppercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+}
+
+/// `cleanDeclaratorLeafName`.
+fn clean_declarator_leaf_name(ctx: &Ctx, leaf: Node) -> String {
+    let text = ctx.text(leaf);
+    if leaf.kind() != "qualified_identifier" || !leaf.has_error() {
+        return text.to_owned();
+    }
+    static SPLIT: LazyLock<Regex> = LazyLock::new(|| js_regex("::|{ws}+"));
+    let mut parts: Vec<&str> = SPLIT.split(text).filter(|p| !p.is_empty()).collect();
+    while parts.len() > 1 && is_macro_like_name(parts[0]) {
+        parts.remove(0);
+    }
+    parts.join("::")
+}
+
+/// `unwrapDeclaratorName`.
+pub(crate) fn unwrap_declarator_name(ctx: &Ctx, node: Node) -> Option<String> {
+    let mut current = node;
+    loop {
+        if !is_wrapper(current) {
+            return None;
+        }
+        let inner = inner_declarator(current)?;
+        if is_wrapper(inner) {
+            current = inner;
+        } else {
+            return Some(clean_declarator_leaf_name(ctx, inner));
+        }
+    }
+}
+
+/// `phantomEnumInitializer`.
+pub(crate) fn phantom_enum_initializer<'t>(ctx: &Ctx, node: Node<'t>) -> Option<Node<'t>> {
+    if node.kind() != "declaration" || !node.has_error() {
+        return None;
+    }
+    let type_node = field(node, "type")?;
+    if type_node.kind() != "enum_specifier" || field(type_node, "body").is_some() {
+        return None;
+    }
+    let declarators = fields(node, "declarator");
+    if declarators.len() != 1 || declarators[0].kind() != "init_declarator" {
+        return None;
+    }
+    let init = declarators[0];
+    let function = field(init, "declarator")?;
+    let value = field(init, "value")?;
+    if function.kind() != "function_declarator" || value.kind() != "initializer_list" {
+        return None;
+    }
+    let function_name = field(function, "declarator")?;
+    if is_macro_like_name(ctx.text(function_name)) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// `isFunctionDeclarator`.
+pub(crate) fn is_function_declarator(node: Node) -> bool {
+    let mut current = node;
+    loop {
+        match current.kind() {
+            "pointer_declarator" | "reference_declarator" | "array_declarator" => {
+                match inner_declarator(current) {
+                    Some(inner) => current = inner,
+                    None => return false,
+                }
+            }
+            "function_declarator" => {
+                return inner_declarator(current)
+                    .is_some_and(|inner| inner.kind() != "parenthesized_declarator");
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// `declaratorLeaf`.
+fn declarator_leaf(node: Option<Node>) -> Option<Node> {
+    let mut current = node;
+    while let Some(node) = current {
+        if !is_wrapper(node) {
+            break;
+        }
+        current = inner_declarator(node);
+    }
+    current
+}
+
+/// `isOutOfLineCtorOrDtor`.
+pub(crate) fn is_out_of_line_ctor_or_dtor(ctx: &Ctx, node: Node) -> bool {
+    if node.kind() != "function_definition" {
+        return false;
+    }
+    let Some(leaf) = declarator_leaf(field(node, "declarator")) else {
+        return false;
+    };
+    if leaf.kind() != "qualified_identifier" {
+        return false;
+    }
+    let mut scope = field(leaf, "scope");
+    let mut name = field(leaf, "name");
+    while let Some(current) = name {
+        if current.kind() != "qualified_identifier" {
+            break;
+        }
+        scope = field(current, "scope").or(scope);
+        name = field(current, "name");
+    }
+    let (Some(scope), Some(name)) = (scope, name) else {
+        return false;
+    };
+    static TEMPLATE_TAIL: LazyLock<Regex> = LazyLock::new(|| js_regex("<{dot}*$"));
+    let scope_name = remove_first(&TEMPLATE_TAIL, last_qualified_segment(ctx.text(scope)));
+    let name_text = ctx.text(name);
+    let member_name = name_text.strip_prefix('~').unwrap_or(name_text);
+    !scope_name.is_empty() && scope_name == member_name
+}
+
+/// `isForwardDeclaration`.
+pub(crate) fn is_forward_declaration(node: Node) -> bool {
+    C_TYPE_SPECIFIER_TYPES.contains(&node.kind()) && field(node, "body").is_none()
+}
+
+/// `isConstantStyleName`: `$`-stripped name matches `^[A-Z][A-Z0-9_]*$`.
+pub(crate) fn is_constant_style_name(name: &str) -> bool {
+    let normalized = name.strip_prefix('$').unwrap_or(name);
+    let bytes = normalized.as_bytes();
+    !bytes.is_empty()
+        && bytes[0].is_ascii_uppercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+}
+
+/// `extractCppDeclarationSymbols`.
+pub(crate) fn extract_cpp_declaration_symbols(
+    ctx: &Ctx,
+    node: Node,
+    exported: bool,
+    parent_name: Option<&str>,
+    container_kind: Option<SymbolKind>,
+) -> Vec<SymbolInfo> {
+    let is_member = matches!(
+        container_kind,
+        Some(SymbolKind::Class) | Some(SymbolKind::Struct)
+    );
+    fields(node, "declarator")
+        .into_iter()
+        .map(|declarator| {
+            let name = unwrap_declarator_name(ctx, declarator)
+                .unwrap_or_else(|| ctx.text(declarator).to_owned());
+            let kind = if is_function_declarator(declarator) {
+                if is_member {
+                    SymbolKind::Method
+                } else {
+                    SymbolKind::Function
+                }
+            } else if is_constant_style_name(&name) {
+                SymbolKind::Constant
+            } else {
+                SymbolKind::Variable
+            };
+            let signature = declaration_signature(ctx, node, declarator);
+            create_symbol_info(ctx, name, kind, node, signature, exported, parent_name)
+        })
+        .collect()
+}
+
+/// `extractCppTypedefSymbols`.
+pub(crate) fn extract_cpp_typedef_symbols(
+    ctx: &Ctx,
+    node: Node,
+    exported: bool,
+    parent_name: Option<&str>,
+) -> Vec<SymbolInfo> {
+    fields(node, "declarator")
+        .into_iter()
+        .map(|declarator| {
+            let name = unwrap_declarator_name(ctx, declarator)
+                .unwrap_or_else(|| ctx.text(declarator).to_owned());
+            let signature = statement_signature(ctx, node);
+            create_symbol_info(
+                ctx,
+                name,
+                SymbolKind::Type,
+                node,
+                signature,
+                exported,
+                parent_name,
+            )
+        })
+        .collect()
+}
+
+/// The phantom-enum signature: `normalizeWhitespace(source.slice(start, init).replace(/\s*=?\s*$/, ""))`.
+pub(crate) fn phantom_enum_signature(ctx: &Ctx, target: Node, init: Node) -> String {
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| js_regex("{ws}*=?{ws}*$"));
+    normalize_whitespace(&remove_first(
+        &TAIL,
+        ctx.slice(target.start_byte(), init.start_byte()),
+    ))
+}
+
+/// `isQualifiedCallName`: the `name` side of a qualified identifier whose chain is a callee.
+pub(crate) fn is_qualified_call_name(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if parent.kind() != "qualified_identifier" {
+        return false;
+    }
+    if field(parent, "name").map(|n| n.id()) != Some(node.id()) {
+        return false;
+    }
+    let mut chain_top = parent;
+    while let Some(up) = chain_top.parent() {
+        if up.kind() != "qualified_identifier" {
+            break;
+        }
+        chain_top = up;
+    }
+    let Some(call) = chain_top.parent() else {
+        return false;
+    };
+    call.kind() == "call_expression"
+        && field(call, "function").map(|n| n.id()) == Some(chain_top.id())
+}
+
+/// `isPartOfDefinitionName`.
+pub(crate) fn is_part_of_definition_name(node: Node) -> bool {
+    let mut chain_top = node;
+    let mut looped = false;
+    let mut current = node.parent();
+    while let Some(up) = current {
+        if !matches!(
+            up.kind(),
+            "qualified_identifier" | "template_function" | "template_method" | "destructor_name"
+        ) {
+            break;
+        }
+        chain_top = up;
+        looped = true;
+        current = up.parent();
+    }
+    let Some(current) = current else {
+        return false;
+    };
+    if !looped {
+        return false;
+    }
+    if is_wrapper(current) {
+        return inner_declarator(current).map(|n| n.id()) == Some(chain_top.id());
+    }
+    if matches!(
+        current.kind(),
+        "function_definition" | "declaration" | "field_declaration"
+    ) {
+        return fields(current, "declarator")
+            .iter()
+            .any(|child| child.id() == chain_top.id());
+    }
+    false
+}

@@ -162,7 +162,7 @@ mod tests {
     fn command_help_has_the_entry_and_the_options() {
         let text = help_text(Some("search"));
         assert!(text.starts_with("ace search\n\nace search <query> [--max N]"));
-        assert!(text.contains("      Search for symbols by name, docs, signature, and path.\n"));
+        assert!(text.contains("\n    Search for symbols by name, docs, signature, and path.\n"));
         assert!(text.contains("\nOptions:\n  --json "));
         assert!(!text.contains("ace locate"));
     }

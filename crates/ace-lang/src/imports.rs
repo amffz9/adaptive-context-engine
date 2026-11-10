@@ -1,1 +1,353 @@
-//! Packet P3 (extraction). See `plans/rust-port/contracts/extraction.md`.
+//! Import and re-export records. Packet P3 (unit I). Oracle: `parser.ts:1453-1459`,
+//! `1753-1877`, and the import branches of `visit` (`1903-2084`). Only the slice's branches are
+//! ported: JavaScript/TypeScript imports and re-exports, and C/C++ `#include`. The Python, Go,
+//! Java and PHP branches belong to milestone 2.
+
+use std::sync::LazyLock;
+
+use ace_core::{ImportBinding, ImportBindingKind, ImportInfo, ReferenceInfo, ReferenceKind};
+use regex::Regex;
+use tree_sitter::Node;
+
+use crate::doc_comments::js_regex;
+
+use crate::tree::{Ctx, children, field, fields, find_child, start_line};
+
+/// `stripStringQuotes`: one leading and one trailing quote, backquote included.
+pub(crate) fn strip_string_quotes(text: &str) -> &str {
+    let text = text
+        .strip_prefix(['\'', '"', '`'])
+        .unwrap_or(text);
+    text.strip_suffix(['\'', '"', '`']).unwrap_or(text)
+}
+
+/// `stripIncludeDelimiters`.
+fn strip_include_delimiters(text: &str) -> &str {
+    let text = text.strip_prefix(['"', '<']).unwrap_or(text);
+    text.strip_suffix(['"', '>']).unwrap_or(text)
+}
+
+/// `bindingAt`.
+fn binding_at(
+    ctx: &Ctx,
+    node: Node,
+    imported_name: String,
+    local_name: String,
+    kind: ImportBindingKind,
+    type_only: bool,
+    local_node: Node,
+) -> ImportBinding {
+    let distinct = local_node.id() != node.id();
+    ImportBinding {
+        imported_name,
+        local_name,
+        line: start_line(node),
+        column: ctx.column(node),
+        local_line: distinct.then(|| start_line(local_node)),
+        local_column: distinct.then(|| ctx.column(local_node)),
+        kind,
+        type_only: type_only.then_some(true),
+    }
+}
+
+/// `uniqueBindingNames`: imported then local for each binding, de-duplicated in insertion order.
+pub(crate) fn unique_binding_names(bindings: &[ImportBinding]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for binding in bindings {
+        for name in [&binding.imported_name, &binding.local_name] {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+    }
+    names
+}
+
+/// `bindingName`.
+fn binding_name(ctx: &Ctx, node: Node) -> String {
+    if node.kind() == "string" {
+        strip_string_quotes(ctx.text(node)).to_owned()
+    } else {
+        ctx.text(node).to_owned()
+    }
+}
+
+/// `/^import\s+type\b/` or `/^export\s+type\b/` on a statement's text.
+fn starts_with_type_keyword(text: &str, keyword: &str) -> bool {
+    static IMPORT: LazyLock<Regex> =
+        LazyLock::new(|| js_regex("^import{ws}+type([^A-Za-z0-9_]|$)"));
+    static EXPORT: LazyLock<Regex> =
+        LazyLock::new(|| js_regex("^export{ws}+type([^A-Za-z0-9_]|$)"));
+    if keyword == "import" {
+        IMPORT.is_match(text)
+    } else {
+        EXPORT.is_match(text)
+    }
+}
+
+/// A specifier carries an anonymous `type` keyword (`import { type A }`).
+fn has_type_keyword(node: Node) -> bool {
+    children(node)
+        .iter()
+        .any(|child| !child.is_named() && child.kind() == "type")
+}
+
+/// `extractJsImportBindings`.
+fn extract_js_import_bindings(ctx: &Ctx, current: Node) -> Vec<ImportBinding> {
+    let Some(clause) = find_child(current, &["import_clause"]) else {
+        return vec![binding_at(
+            ctx,
+            current,
+            "*".into(),
+            "*".into(),
+            ImportBindingKind::SideEffect,
+            false,
+            current,
+        )];
+    };
+    let declaration_type_only = starts_with_type_keyword(ctx.text(current), "import");
+    let mut bindings = Vec::new();
+    for child in children(clause) {
+        match child.kind() {
+            "identifier" => bindings.push(binding_at(
+                ctx,
+                child,
+                "default".into(),
+                ctx.text(child).to_owned(),
+                ImportBindingKind::Default,
+                declaration_type_only,
+                child,
+            )),
+            "namespace_import" => {
+                if let Some(local) = find_child(child, &["identifier"]) {
+                    bindings.push(binding_at(
+                        ctx,
+                        local,
+                        "*".into(),
+                        ctx.text(local).to_owned(),
+                        ImportBindingKind::Namespace,
+                        declaration_type_only,
+                        local,
+                    ));
+                }
+            }
+            "named_imports" => {
+                for specifier in children(child) {
+                    if specifier.kind() != "import_specifier" {
+                        continue;
+                    }
+                    let Some(imported) = field(specifier, "name") else {
+                        continue;
+                    };
+                    let local = field(specifier, "alias").unwrap_or(imported);
+                    let type_only = declaration_type_only || has_type_keyword(specifier);
+                    bindings.push(binding_at(
+                        ctx,
+                        imported,
+                        binding_name(ctx, imported),
+                        binding_name(ctx, local),
+                        ImportBindingKind::Named,
+                        type_only,
+                        local,
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    bindings
+}
+
+/// `extractJsReexportBindings`.
+pub(crate) fn extract_js_reexport_bindings(ctx: &Ctx, current: Node) -> Vec<ImportBinding> {
+    let Some(clause) = find_child(current, &["export_clause"]) else {
+        return Vec::new();
+    };
+    let declaration_type_only = starts_with_type_keyword(ctx.text(current), "export");
+    let mut bindings = Vec::new();
+    for specifier in children(clause) {
+        if specifier.kind() != "export_specifier" {
+            continue;
+        }
+        let Some(imported) = field(specifier, "name") else {
+            continue;
+        };
+        let exported = field(specifier, "alias").unwrap_or(imported);
+        let type_only = declaration_type_only || has_type_keyword(specifier);
+        bindings.push(binding_at(
+            ctx,
+            imported,
+            binding_name(ctx, imported),
+            binding_name(ctx, exported),
+            ImportBindingKind::Named,
+            type_only,
+            exported,
+        ));
+    }
+    bindings
+}
+
+/// `addImportReferences`.
+fn add_import_references(references: &mut Vec<ReferenceInfo>, import: &ImportInfo) {
+    let reference = |name: &str, line: u32, column: u32| ReferenceInfo {
+        kind: ReferenceKind::Import,
+        name: name.to_owned(),
+        line,
+        column,
+        source: Some(import.source.clone()),
+        context_symbol: None,
+    };
+    if let Some(bindings) = &import.bindings {
+        for binding in bindings {
+            let first = (binding.imported_name.as_str(), binding.line, binding.column);
+            let second = (
+                binding.local_name.as_str(),
+                binding.local_line.unwrap_or(binding.line),
+                binding.local_column.unwrap_or(binding.column),
+            );
+            references.push(reference(first.0, first.1, first.2));
+            if second != first {
+                references.push(reference(second.0, second.1, second.2));
+            }
+        }
+        return;
+    }
+    for name in &import.names {
+        references.push(reference(name, import.line, 1));
+    }
+}
+
+/// Pushes an import record and its references (`recordImport`).
+fn record_import(
+    imports: &mut Vec<ImportInfo>,
+    references: &mut Vec<ReferenceInfo>,
+    import: ImportInfo,
+) {
+    add_import_references(references, &import);
+    imports.push(import);
+}
+
+/// The import and re-export branches of `visit` for one node.
+pub(crate) fn visit_imports(
+    ctx: &Ctx,
+    current: Node,
+    imports: &mut Vec<ImportInfo>,
+    references: &mut Vec<ReferenceInfo>,
+) {
+    match current.kind() {
+        "import_statement" | "import_from_statement" => {
+            let source_node = field(current, "source").or_else(|| field(current, "module_name"));
+            let source = source_node
+                .map(|n| strip_string_quotes(ctx.text(n)).to_owned())
+                .unwrap_or_default();
+            if current.kind() == "import_statement"
+                && source_node.is_some_and(|n| n.kind() == "string")
+            {
+                let bindings = extract_js_import_bindings(ctx, current);
+                record_import(
+                    imports,
+                    references,
+                    ImportInfo {
+                        source,
+                        names: unique_binding_names(&bindings),
+                        line: start_line(current),
+                        bindings: Some(bindings),
+                    },
+                );
+            } else if current.kind() == "import_statement" {
+                // The Python `import a.b as c` branch. TypeScript's `import x = require("y")` also
+                // lands here and has no `name` field, so it records nothing.
+                for entry in fields(current, "name") {
+                    let imported_node = field(entry, "name").unwrap_or(entry);
+                    let local_node = field(entry, "alias");
+                    let imported_name = ctx.text(imported_node).to_owned();
+                    let local_name = match local_node {
+                        Some(n) => ctx.text(n).to_owned(),
+                        None => imported_name.split('.').next().unwrap_or("").to_owned(),
+                    };
+                    let bindings = vec![binding_at(
+                        ctx,
+                        imported_node,
+                        imported_name.clone(),
+                        local_name,
+                        ImportBindingKind::Other,
+                        false,
+                        local_node.unwrap_or(imported_node),
+                    )];
+                    record_import(
+                        imports,
+                        references,
+                        ImportInfo {
+                            source: imported_name,
+                            names: unique_binding_names(&bindings),
+                            line: start_line(entry),
+                            bindings: Some(bindings),
+                        },
+                    );
+                }
+            }
+            // `import_from_statement` (Python) is milestone 2.
+        }
+        "export_statement" => {
+            let Some(source_node) = find_child(current, &["string"]) else {
+                return;
+            };
+            let clause = find_child(current, &["export_clause"]);
+            let mut bindings = extract_js_reexport_bindings(ctx, current);
+            if clause.is_none() {
+                let namespace_name = find_child(current, &["namespace_export"])
+                    .and_then(|ns| find_child(ns, &["identifier"]));
+                bindings.push(match namespace_name {
+                    Some(name) => binding_at(
+                        ctx,
+                        name,
+                        "*".into(),
+                        ctx.text(name).to_owned(),
+                        ImportBindingKind::Namespace,
+                        false,
+                        name,
+                    ),
+                    None => binding_at(
+                        ctx,
+                        current,
+                        "*".into(),
+                        "*".into(),
+                        ImportBindingKind::Namespace,
+                        false,
+                        current,
+                    ),
+                });
+            }
+            let names = if bindings.is_empty() {
+                vec!["*".to_owned()]
+            } else {
+                unique_binding_names(&bindings)
+            };
+            record_import(
+                imports,
+                references,
+                ImportInfo {
+                    source: strip_string_quotes(ctx.text(source_node)).to_owned(),
+                    names,
+                    line: start_line(current),
+                    bindings: Some(bindings),
+                },
+            );
+        }
+        "preproc_include" => {
+            if let Some(path) = field(current, "path") {
+                record_import(
+                    imports,
+                    references,
+                    ImportInfo {
+                        source: strip_include_delimiters(ctx.text(path)).to_owned(),
+                        names: vec!["*".to_owned()],
+                        line: start_line(current),
+                        bindings: None,
+                    },
+                );
+            }
+        }
+        _ => {}
+    }
+}

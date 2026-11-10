@@ -1,16 +1,563 @@
 //! JSON and text renderers for envelopes. Packet P8.
-//! Contract: `plans/rust-port/contracts/front-end.md`.
+//! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
 
 use ace_core::envelope::Envelope;
+use ace_core::text::js_trim_end;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Component, Path};
 
 /// 2-space pretty JSON plus a newline.
+///
+/// Numbers that are whole print as integers, as `JSON.stringify` does (a float `3.0` would
+/// otherwise print as `3.0`).
 pub fn render_json(envelope: &Envelope) -> String {
-    let _ = envelope;
-    unimplemented!("packet P8")
+    let mut value = serde_json::to_value(envelope).unwrap_or(Value::Null);
+    normalise_numbers(&mut value);
+    let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// A float with a whole value (and within the exact-integer range), as an integer.
+fn whole_float(number: &serde_json::Number) -> Option<i64> {
+    let float = number.as_f64().filter(|_| number.is_f64())?;
+    (float.is_finite() && float.fract() == 0.0 && float.abs() < 9.007_199_254_740_992e15)
+        .then_some(float as i64)
+}
+
+fn normalise_numbers(value: &mut Value) {
+    match value {
+        Value::Number(number) => {
+            if let Some(whole) = whole_float(number) {
+                *value = Value::from(whole);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(normalise_numbers),
+        Value::Object(map) => map.values_mut().for_each(normalise_numbers),
+        _ => {}
+    }
 }
 
 /// Text output for a command's envelope, trimmed and newline-terminated.
+///
+/// A failed envelope prints its message unchanged (the oracle returns it before trimming).
 pub fn render_text(envelope: &Envelope) -> String {
-    let _ = envelope;
-    unimplemented!("packet P8")
+    if !envelope.ok {
+        let message = envelope
+            .error
+            .as_ref()
+            .map_or("Unknown error.", |error| error.message.as_str());
+        return format!("{message}\n");
+    }
+    let data = &envelope.data;
+    let body = match envelope.command.as_str() {
+        "inspect" => field(data, "content"),
+        "locate" => render_locate(data),
+        "search" => render_search(data),
+        "refs" => render_refs(data),
+        "ls" => render_ls(data, &envelope.root),
+        "stats" => render_stats(data),
+        _ => String::new(),
+    };
+    format!("{}\n", js_trim_end(&body))
+}
+
+/// A JSON value as JavaScript would print it inside a template literal.
+fn js_str(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::String(text) => text.clone(),
+        Value::Number(number) => {
+            whole_float(number).map_or_else(|| number.to_string(), |n| n.to_string())
+        }
+        Value::Array(_) | Value::Object(_) => value.to_string(),
+    }
+}
+
+/// A field as JavaScript would print it; an absent field prints `undefined`.
+fn field(value: &Value, key: &str) -> String {
+    match value.get(key) {
+        Some(inner) => js_str(inner),
+        None => "undefined".to_string(),
+    }
+}
+
+/// JavaScript truthiness of an optional string field.
+fn truthy_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn render_search(data: &Value) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if !data
+        .get("nameMatched")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        lines.push(format!(
+            "No symbol named \"{}\". Partial matches:",
+            field(data, "query")
+        ));
+    }
+    for result in array(data, "results") {
+        let export = if result.get("exported").and_then(Value::as_bool) == Some(true) {
+            "export "
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "{}:{}  {}{} {}",
+            field(result, "file"),
+            field(result, "lineStart"),
+            export,
+            field(result, "kind"),
+            field(result, "name")
+        ));
+        lines.push(format!("  {}", field(result, "signature")));
+    }
+    lines.join("\n")
+}
+
+fn render_locate(data: &Value) -> String {
+    array(data, "results")
+        .iter()
+        .map(|result| field(result, "file"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_refs(data: &Value) -> String {
+    let mut lines: Vec<String> = vec![
+        "Name-based reference candidates (binding identity is not resolved).".to_string(),
+        String::new(),
+    ];
+    let definitions = array(data, "definitions");
+    if !definitions.is_empty() {
+        lines.push("Definitions:".to_string());
+        for definition in definitions {
+            lines.push(format!(
+                "  {}:{}  {} {}",
+                field(definition, "file"),
+                field(definition, "lineStart"),
+                field(definition, "kind"),
+                field(definition, "name")
+            ));
+            lines.push(format!("  {}", field(definition, "signature")));
+        }
+    }
+    for (label, key) in [
+        ("Exports", "exports"),
+        ("Imports", "imports"),
+        ("Usages", "usages"),
+        ("Member references", "members"),
+    ] {
+        let entries = array(data, key);
+        if entries.is_empty() {
+            continue;
+        }
+        lines.push(format!("{label}:"));
+        for entry in entries {
+            let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("");
+            let suffix = if let Some(context) =
+                truthy_str(entry, "contextSymbol").filter(|_| kind == "usage" || kind == "member")
+            {
+                format!(" used in {context}")
+            } else if let Some(source) = truthy_str(entry, "source") {
+                format!(" from \"{source}\"")
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "  {}:{}  {} {}{}",
+                field(entry, "file"),
+                field(entry, "line"),
+                field(entry, "kind"),
+                field(entry, "name"),
+                suffix
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// `path.relative(root, dir)` for absolute paths, with `/` separators.
+fn relative_path(root: &str, dir: &str) -> String {
+    fn parts(path: &str) -> Vec<String> {
+        Path::new(path)
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                Component::ParentDir => Some("..".to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+    let from = parts(root);
+    let to = parts(dir);
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<&str> = vec![".."; from.len() - common];
+    out.extend(to[common..].iter().map(String::as_str));
+    out.join("/")
+}
+
+fn render_ls(data: &Value, root: &str) -> String {
+    let files = array(data, "files");
+    let tree = data.get("tree").and_then(Value::as_bool) == Some(true);
+    let mut lines: Vec<String> = Vec::new();
+    let summary = |file: &Value| {
+        format!(
+            "({} symbols, ~{} tokens)",
+            field(file, "symbolCount"),
+            field(file, "totalTokens")
+        )
+    };
+
+    if !tree {
+        for file in files {
+            lines.push(format!(
+                "{}  {}",
+                field(file, "relativePath"),
+                summary(file)
+            ));
+            let symbols: Vec<String> = array(file, "symbols").iter().map(js_str).collect();
+            if !symbols.is_empty() {
+                lines.push(format!("  {}", symbols.join(", ")));
+            }
+        }
+        return lines.join("\n");
+    }
+
+    let dir = data.get("dir").and_then(Value::as_str).unwrap_or("");
+    let relative_dir = relative_path(root, dir);
+    let prefix = if relative_dir.is_empty() {
+        String::new()
+    } else {
+        format!("{relative_dir}/")
+    };
+    let mut seen: HashSet<String> = HashSet::new();
+    for file in files {
+        let relative = file
+            .get("relativePath")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let local = if prefix.is_empty() {
+            relative
+        } else {
+            relative.strip_prefix(prefix.as_str()).unwrap_or(relative)
+        };
+        let parts: Vec<&str> = local.split('/').collect();
+        let file_name = parts.last().copied().unwrap_or("");
+        let dir_parts = &parts[..parts.len() - 1];
+        let dir_path = dir_parts.join("/");
+        if !dir_path.is_empty() {
+            for depth in 1..=dir_parts.len() {
+                let ancestor = dir_parts[..depth].join("/");
+                if seen.insert(ancestor) {
+                    lines.push(format!(
+                        "{}{}/",
+                        "  ".repeat(depth - 1),
+                        dir_parts[depth - 1]
+                    ));
+                }
+            }
+        }
+        let indent = if dir_path.is_empty() {
+            String::new()
+        } else {
+            "  ".repeat(parts.len() - 1)
+        };
+        lines.push(format!("{indent}{file_name}  {}", summary(file)));
+    }
+    lines.join("\n")
+}
+
+fn render_stats(data: &Value) -> String {
+    let vectors = data.get("vectors").filter(|value| !value.is_null());
+    let embedded = vectors
+        .and_then(|v| v.get("embedded"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let has_model = vectors
+        .and_then(|v| v.get("model"))
+        .is_some_and(|model| !model.is_null());
+    let vector_line = match vectors {
+        Some(vectors) if has_model && embedded > 0.0 => format!(
+            "Vectors: {}/{} symbols ({}, dim {})",
+            field(vectors, "embedded"),
+            field(vectors, "total"),
+            field(vectors, "model"),
+            field(vectors, "dim")
+        ),
+        _ => "Vectors: none (run \"ace embed\")".to_string(),
+    };
+    let mut lines = vec![
+        format!("Project: {}", field(data, "project")),
+        format!("Files indexed: {}", field(data, "indexedFiles")),
+        format!("Total symbols: {}", field(data, "totalSymbols")),
+        vector_line,
+        "Token estimates:".to_string(),
+        format!(
+            "  Full reads (L3): ~{} tokens",
+            field(data, "fullReadTokens")
+        ),
+        format!(
+            "  Signatures (L1): ~{} tokens",
+            field(data, "signatureTokens")
+        ),
+        format!("  Savings at L1:   ~{}%", field(data, "savingsPct")),
+        "Languages:".to_string(),
+    ];
+    for language in array(data, "languages") {
+        lines.push(format!(
+            "  .{}: {} files",
+            field(language, "extension"),
+            field(language, "files")
+        ));
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ace_core::envelope::{CliError, ErrorCode, SCHEMA_VERSION};
+    use serde_json::json;
+
+    fn envelope(command: &str, root: &str, data: Value) -> Envelope {
+        Envelope {
+            ok: true,
+            command: command.into(),
+            root: root.into(),
+            data,
+            error: None,
+            warnings: vec![],
+            suggestions: vec![],
+            stats: json!({}),
+            schema_version: SCHEMA_VERSION,
+        }
+    }
+
+    #[test]
+    fn json_is_two_space_pretty_with_a_newline() {
+        let text = render_json(&envelope("stats", "/r", json!({"a": [1, 2], "b": {}})));
+        assert_eq!(
+            text,
+            "{\n  \"ok\": true,\n  \"command\": \"stats\",\n  \"root\": \"/r\",\n  \"data\": {\n    \"a\": [\n      1,\n      2\n    ],\n    \"b\": {}\n  },\n  \"warnings\": [],\n  \"suggestions\": [],\n  \"stats\": {},\n  \"schemaVersion\": 1\n}\n"
+        );
+    }
+
+    #[test]
+    fn whole_floats_print_as_integers() {
+        let text = render_json(&envelope(
+            "stats",
+            "/r",
+            json!({"savingsPct": 75.0, "score": 0.5, "n": 3}),
+        ));
+        assert!(text.contains("\"savingsPct\": 75,"), "{text}");
+        assert!(text.contains("\"score\": 0.5,"), "{text}");
+        assert!(text.contains("\"n\": 3\n"), "{text}");
+    }
+
+    #[test]
+    fn error_envelope_renders_message_in_text_and_error_in_json() {
+        let error = CliError::new(ErrorCode::NotFound, "File not found: x");
+        let envelope = Envelope {
+            ok: false,
+            command: "inspect".into(),
+            root: "/r".into(),
+            data: Value::Null,
+            error: Some(error.to_body()),
+            warnings: vec![],
+            suggestions: vec![],
+            stats: json!({}),
+            schema_version: SCHEMA_VERSION,
+        };
+        assert_eq!(render_text(&envelope), "File not found: x\n");
+        let json = render_json(&envelope);
+        assert!(json.contains("\"data\": null,"));
+        assert!(json.contains("\"code\": \"not_found\""));
+    }
+
+    #[test]
+    fn inspect_prints_content_trimmed() {
+        let envelope = envelope(
+            "inspect",
+            "/r",
+            json!({"file": "a.ts", "level": "L1", "content": "line 1\nline 2  \n\n\u{FEFF}"}),
+        );
+        assert_eq!(render_text(&envelope), "line 1\nline 2\n");
+    }
+
+    #[test]
+    fn search_text_with_and_without_name_matches() {
+        let results = json!([
+            {"file": "a.ts", "lineStart": 3, "kind": "function", "name": "foo", "signature": "function foo(): void", "exported": true},
+            {"file": "b/c.ts", "lineStart": 10, "kind": "method", "name": "bar", "signature": "bar()", "exported": false}
+        ]);
+        let matched = envelope(
+            "search",
+            "/r",
+            json!({"query": "foo", "nameMatched": true, "results": results}),
+        );
+        assert_eq!(
+            render_text(&matched),
+            "a.ts:3  export function foo\n  function foo(): void\nb/c.ts:10  method bar\n  bar()\n"
+        );
+        let partial = envelope(
+            "search",
+            "/r",
+            json!({"query": "zed", "nameMatched": false, "results": results}),
+        );
+        assert!(
+            render_text(&partial).starts_with("No symbol named \"zed\". Partial matches:\na.ts:3")
+        );
+    }
+
+    #[test]
+    fn locate_lists_paths() {
+        let envelope = envelope(
+            "locate",
+            "/r",
+            json!({"query": "x", "results": [{"file": "src/a.ts"}, {"file": "src/b.ts"}]}),
+        );
+        assert_eq!(render_text(&envelope), "src/a.ts\nsrc/b.ts\n");
+    }
+
+    #[test]
+    fn refs_text_groups_and_suffixes() {
+        let data = json!({
+            "symbol": "foo",
+            "definitions": [
+                {"file": "a.ts", "lineStart": 1, "kind": "function", "name": "foo", "signature": "function foo()"}
+            ],
+            "exports": [{"file": "a.ts", "line": 1, "kind": "export", "name": "foo"}],
+            "imports": [{"file": "b.ts", "line": 1, "kind": "import", "name": "foo", "source": "./a"}],
+            "usages": [
+                {"file": "b.ts", "line": 4, "kind": "usage", "name": "foo", "contextSymbol": "run"},
+                {"file": "b.ts", "line": 5, "kind": "usage", "name": "foo", "contextSymbol": "", "source": "./z"},
+                {"file": "b.ts", "line": 6, "kind": "usage", "name": "foo"}
+            ],
+            "members": [{"file": "c.ts", "line": 2, "kind": "member", "name": "foo", "contextSymbol": "go"}]
+        });
+        assert_eq!(
+            render_text(&envelope("refs", "/r", data)),
+            "Name-based reference candidates (binding identity is not resolved).\n\
+\n\
+Definitions:\n\
+\x20 a.ts:1  function foo\n\
+\x20 function foo()\n\
+Exports:\n\
+\x20 a.ts:1  export foo\n\
+Imports:\n\
+\x20 b.ts:1  import foo from \"./a\"\n\
+Usages:\n\
+\x20 b.ts:4  usage foo used in run\n\
+\x20 b.ts:5  usage foo from \"./z\"\n\
+\x20 b.ts:6  usage foo\n\
+Member references:\n\
+\x20 c.ts:2  member foo used in go\n"
+        );
+    }
+
+    #[test]
+    fn refs_without_definitions_or_members_skips_those_blocks() {
+        let data = json!({
+            "definitions": [], "exports": [], "imports": [],
+            "usages": [{"file": "b.ts", "line": 6, "kind": "usage", "name": "foo"}]
+        });
+        assert_eq!(
+            render_text(&envelope("refs", "/r", data)),
+            "Name-based reference candidates (binding identity is not resolved).\n\nUsages:\n  b.ts:6  usage foo\n"
+        );
+    }
+
+    #[test]
+    fn ls_flat_lists_symbols() {
+        let data = json!({
+            "dir": "/r/src", "tree": false,
+            "files": [
+                {"relativePath": "src/a.ts", "symbolCount": 2, "totalTokens": 40, "symbols": ["function a (exported)", "class B"], "depth": 0},
+                {"relativePath": "src/z.ts", "symbolCount": 0, "totalTokens": 3, "symbols": [], "depth": 0}
+            ]
+        });
+        assert_eq!(
+            render_text(&envelope("ls", "/r", data)),
+            "src/a.ts  (2 symbols, ~40 tokens)\n  function a (exported), class B\nsrc/z.ts  (0 symbols, ~3 tokens)\n"
+        );
+    }
+
+    #[test]
+    fn ls_tree_is_relative_to_the_listed_directory() {
+        let files = json!([
+            {"relativePath": "src/a.ts", "symbolCount": 1, "totalTokens": 5, "symbols": [], "depth": 0},
+            {"relativePath": "src/x/y/b.ts", "symbolCount": 2, "totalTokens": 6, "symbols": [], "depth": 2},
+            {"relativePath": "src/x/y/c.ts", "symbolCount": 3, "totalTokens": 7, "symbols": [], "depth": 2},
+            {"relativePath": "src/x/d.ts", "symbolCount": 4, "totalTokens": 8, "symbols": [], "depth": 1}
+        ]);
+        let data = json!({"dir": "/r/src", "tree": true, "files": files});
+        assert_eq!(
+            render_text(&envelope("ls", "/r", data)),
+            "a.ts  (1 symbols, ~5 tokens)\nx/\n  y/\n    b.ts  (2 symbols, ~6 tokens)\n    c.ts  (3 symbols, ~7 tokens)\n  d.ts  (4 symbols, ~8 tokens)\n"
+        );
+        let from_root = json!({"dir": "/r", "tree": true, "files": files});
+        assert_eq!(
+            render_text(&envelope("ls", "/r", from_root))
+                .lines()
+                .take(3)
+                .collect::<Vec<_>>(),
+            ["src/", "  a.ts  (1 symbols, ~5 tokens)", "  x/"]
+        );
+    }
+
+    #[test]
+    fn relative_paths_follow_node() {
+        assert_eq!(relative_path("/r", "/r"), "");
+        assert_eq!(relative_path("/r", "/r/a/b"), "a/b");
+        assert_eq!(relative_path("/r/a", "/r/b"), "../b");
+        assert_eq!(relative_path("/r/a", "/r"), "..");
+    }
+
+    #[test]
+    fn stats_text_without_vectors() {
+        let data = json!({
+            "project": "demo", "indexedFiles": 3, "totalSymbols": 12,
+            "fullReadTokens": 400, "signatureTokens": 100, "savingsPct": 75.0,
+            "languages": [{"extension": "ts", "files": 2}, {"extension": "py", "files": 1}],
+            "vectors": {"model": null, "dim": null, "embedded": 0, "total": 12}
+        });
+        assert_eq!(
+            render_text(&envelope("stats", "/r", data)),
+            "Project: demo\nFiles indexed: 3\nTotal symbols: 12\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~400 tokens\n  Signatures (L1): ~100 tokens\n  Savings at L1:   ~75%\nLanguages:\n  .ts: 2 files\n  .py: 1 files\n"
+        );
+    }
+
+    #[test]
+    fn stats_text_with_vectors() {
+        let data = json!({
+            "project": "demo", "indexedFiles": 1, "totalSymbols": 4,
+            "fullReadTokens": 10, "signatureTokens": 5, "savingsPct": 50,
+            "languages": [],
+            "vectors": {"model": "m", "dim": 16, "embedded": 3, "total": 4}
+        });
+        let text = render_text(&envelope("stats", "/r", data));
+        assert!(text.contains("Vectors: 3/4 symbols (m, dim 16)\n"));
+        assert!(text.ends_with("Languages:\n"));
+    }
+
+    #[test]
+    fn unknown_commands_render_a_bare_newline() {
+        assert_eq!(render_text(&envelope("debug", "/r", json!({}))), "\n");
+    }
 }
