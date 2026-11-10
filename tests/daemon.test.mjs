@@ -617,17 +617,19 @@ test("outside embedding writes invalidate the daemon's packed vector cache", asy
 });
 
 test("idle root state closes and an idle daemon exits", async (t) => {
+  // Each status check starts a client process (hundreds of ms on a loaded CI
+  // runner), so the idle windows must outlast one, or the root closes first.
   const h = await makeHarness(t, {
-    ACE_DAEMON_ROOT_IDLE_MS: "50",
-    ACE_DAEMON_IDLE_MS: "300",
+    ACE_DAEMON_ROOT_IDLE_MS: "1500",
+    ACE_DAEMON_IDLE_MS: "2000",
   });
   const first = await h.run(["stats", "--quiet"]);
   assert.equal(first.code, 0, first.stderr);
   const running = await h.status();
   assert.equal(running.rootsOpen, 1);
   await waitFor(async () => (await h.status()).rootsOpen === 0,
-    "idle root store did not close", 1_000);
-  await waitFor(() => !isAlive(running.pid), "idle daemon did not exit", 2_000);
+    "idle root store did not close", 5_000);
+  await waitFor(() => !isAlive(running.pid), "idle daemon did not exit", 5_000);
 });
 
 test("busy queue falls back in-process", async (t) => {
