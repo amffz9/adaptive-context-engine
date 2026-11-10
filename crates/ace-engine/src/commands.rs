@@ -155,25 +155,19 @@ fn envelope(
     }
 }
 
-/// `parseKindFlags`: every value split on `,`, trimmed, lower-cased, empties dropped, validated.
-/// (`--kind` values arrive mixed with `--kinds` values; see the packet return notes.)
-fn parse_kinds(raw: &[String]) -> Result<Vec<SymbolKind>, CliError> {
+/// `parseKindFlags` (second half): validates the kind names the front end already split, trimmed
+/// and lower-cased (`--kinds` is split on `,`; `--kind` is not).
+fn parse_kinds(names: &[String]) -> Result<Vec<SymbolKind>, CliError> {
     let mut kinds = Vec::new();
-    for value in raw {
-        for part in value.split(',') {
-            let name = js_lower(js_trim(part));
-            if name.is_empty() {
-                continue;
-            }
-            match SymbolKind::parse(&name) {
-                Some(kind) => kinds.push(kind),
-                None => {
-                    let valid: Vec<&str> = SymbolKind::ALL.iter().map(|k| k.as_str()).collect();
-                    return Err(usage(format!(
-                        "Invalid --kinds value: {name}. Valid kinds: {}",
-                        valid.join(", ")
-                    )));
-                }
+    for name in names {
+        match SymbolKind::parse(name) {
+            Some(kind) => kinds.push(kind),
+            None => {
+                let valid: Vec<&str> = SymbolKind::ALL.iter().map(|k| k.as_str()).collect();
+                return Err(usage(format!(
+                    "Invalid --kinds value: {name}. Valid kinds: {}",
+                    valid.join(", ")
+                )));
             }
         }
     }
@@ -822,10 +816,16 @@ mod tests {
 
     #[test]
     fn kinds_split_trim_lower_and_validate() {
-        let kinds = parse_kinds(&["Class, method".into(), "enum".into()]).expect("valid");
+        let kinds = parse_kinds(&["class".into(), "method".into(), "enum".into()]).expect("valid");
         assert_eq!(
             kinds,
             vec![SymbolKind::Class, SymbolKind::Method, SymbolKind::Enum]
+        );
+        let error = parse_kinds(&["class,method".into()]).expect_err("--kind is not split");
+        assert!(
+            error
+                .message
+                .starts_with("Invalid --kinds value: class,method.")
         );
         let error = parse_kinds(&["bogus".into()]).expect_err("invalid");
         assert!(

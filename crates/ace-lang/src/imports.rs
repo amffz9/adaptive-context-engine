@@ -1,17 +1,20 @@
 //! Import and re-export records. Packet P3 (unit I). Oracle: `parser.ts:1453-1459`,
-//! `1753-1877`, and the import branches of `visit` (`1903-2084`). Only the slice's branches are
-//! ported: JavaScript/TypeScript imports and re-exports, and C/C++ `#include`. The Python, Go,
-//! Java and PHP branches belong to milestone 2.
+//! `1753-1877`, and the import branches of `visit` (`1903-2084`): JavaScript/TypeScript imports
+//! and re-exports, Python `import`/`from ... import`, Go and Java `import_declaration`, PHP `use`,
+//! and C/C++ `#include`.
 
 use std::sync::LazyLock;
 
+use ace_core::relevance::last_qualified_segment;
 use ace_core::{ImportBinding, ImportBindingKind, ImportInfo, ReferenceInfo, ReferenceKind};
 use regex::Regex;
 use tree_sitter::Node;
 
 use crate::doc_comments::js_regex;
 
-use crate::tree::{Ctx, children, field, fields, find_child, start_line};
+use crate::tree::{
+    Ctx, children, field, fields, find_child, find_descendants, named_children, start_line,
+};
 
 /// `stripStringQuotes`: one leading and one trailing quote, backquote included.
 pub(crate) fn strip_string_quotes(text: &str) -> &str {
@@ -225,6 +228,158 @@ fn record_import(
     imports.push(import);
 }
 
+/// `namedChildren.find(child => child.type === kind)`.
+fn find_named_child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
+    named_children(node)
+        .into_iter()
+        .find(|child| child.kind() == kind)
+}
+
+/// The `import_declaration` branch: Go import specs, else a Java `import a.b.C;`.
+fn visit_import_declaration(
+    ctx: &Ctx,
+    current: Node,
+    imports: &mut Vec<ImportInfo>,
+    references: &mut Vec<ReferenceInfo>,
+) {
+    let specs = find_descendants(current, &["import_spec"]);
+    for spec in &specs {
+        let Some(source_node) = children(*spec)
+            .into_iter()
+            .find(|child| child.kind().contains("string_literal"))
+        else {
+            continue;
+        };
+        let alias_node =
+            field(*spec, "name").or_else(|| children(*spec).into_iter().find(|c| c.kind() == "."));
+        let source = strip_string_quotes(ctx.text(source_node)).to_owned();
+        let lookup_name = match alias_node {
+            Some(alias) => ctx.text(alias).to_owned(),
+            None => source.rsplit('/').next().unwrap_or(&source).to_owned(),
+        };
+        let location_node = alias_node
+            .or_else(|| {
+                named_children(source_node)
+                    .into_iter()
+                    .find(|child| child.kind().contains("string_literal_content"))
+            })
+            .unwrap_or(source_node);
+        let bindings = vec![binding_at(
+            ctx,
+            location_node,
+            lookup_name.clone(),
+            lookup_name.clone(),
+            ImportBindingKind::Other,
+            false,
+            location_node,
+        )];
+        record_import(
+            imports,
+            references,
+            ImportInfo {
+                source,
+                names: vec![lookup_name],
+                line: start_line(*spec),
+                bindings: Some(bindings),
+            },
+        );
+    }
+    if !specs.is_empty() {
+        return;
+    }
+    let Some(imported_node) = find_named_child(current, "scoped_identifier") else {
+        return;
+    };
+    let wildcard = find_named_child(current, "asterisk");
+    let name_node = wildcard
+        .or_else(|| field(imported_node, "name"))
+        .unwrap_or(imported_node);
+    let imported_name = if wildcard.is_some() {
+        "*".to_owned()
+    } else {
+        last_qualified_segment(ctx.text(imported_node)).to_owned()
+    };
+    let kind = if wildcard.is_some() {
+        ImportBindingKind::Namespace
+    } else {
+        ImportBindingKind::Other
+    };
+    let bindings = vec![binding_at(
+        ctx,
+        name_node,
+        imported_name.clone(),
+        imported_name,
+        kind,
+        false,
+        name_node,
+    )];
+    record_import(
+        imports,
+        references,
+        ImportInfo {
+            source: ctx.text(imported_node).to_owned(),
+            names: unique_binding_names(&bindings),
+            line: start_line(current),
+            bindings: Some(bindings),
+        },
+    );
+}
+
+/// The `namespace_use_declaration` branch (PHP `use`).
+fn visit_namespace_use_declaration(
+    ctx: &Ctx,
+    current: Node,
+    imports: &mut Vec<ImportInfo>,
+    references: &mut Vec<ReferenceInfo>,
+) {
+    let group_prefix = field(current, "body")
+        .and_then(|_| find_named_child(current, "namespace_name"))
+        .map(|n| ctx.text(n));
+    for clause in find_descendants(current, &["namespace_use_clause"]) {
+        let alias_node = field(clause, "alias");
+        let Some(imported_node) = named_children(clause)
+            .into_iter()
+            .find(|child| Some(child.id()) != alias_node.map(|a| a.id()))
+        else {
+            continue;
+        };
+        let imported_leaf = if imported_node.kind() == "name" {
+            imported_node
+        } else {
+            find_descendants(imported_node, &["name"])
+                .pop()
+                .unwrap_or(imported_node)
+        };
+        let imported_name = last_qualified_segment(ctx.text(imported_node)).to_owned();
+        let local_name = alias_node
+            .map(|a| ctx.text(a).to_owned())
+            .unwrap_or_else(|| imported_name.clone());
+        let source = match group_prefix {
+            Some(prefix) => format!("{prefix}\\{}", ctx.text(imported_node)),
+            None => ctx.text(imported_node).to_owned(),
+        };
+        let bindings = vec![binding_at(
+            ctx,
+            imported_leaf,
+            imported_name,
+            local_name,
+            ImportBindingKind::Named,
+            false,
+            alias_node.unwrap_or(imported_leaf),
+        )];
+        record_import(
+            imports,
+            references,
+            ImportInfo {
+                source,
+                names: unique_binding_names(&bindings),
+                line: start_line(clause),
+                bindings: Some(bindings),
+            },
+        );
+    }
+}
+
 /// The import and re-export branches of `visit` for one node.
 pub(crate) fn visit_imports(
     ctx: &Ctx,
@@ -283,8 +438,55 @@ pub(crate) fn visit_imports(
                         },
                     );
                 }
+            } else {
+                // `import_from_statement` (Python).
+                let wildcard = find_named_child(current, "wildcard_import");
+                let entries = match wildcard {
+                    Some(w) => vec![w],
+                    None => fields(current, "name"),
+                };
+                let bindings: Vec<ImportBinding> = entries
+                    .into_iter()
+                    .map(|entry| {
+                        if entry.kind() == "wildcard_import" {
+                            return binding_at(
+                                ctx,
+                                entry,
+                                "*".into(),
+                                "*".into(),
+                                ImportBindingKind::Namespace,
+                                false,
+                                entry,
+                            );
+                        }
+                        let imported_node = field(entry, "name").unwrap_or(entry);
+                        let local_node = field(entry, "alias").unwrap_or(imported_node);
+                        binding_at(
+                            ctx,
+                            imported_node,
+                            ctx.text(imported_node).to_owned(),
+                            ctx.text(local_node).to_owned(),
+                            ImportBindingKind::Other,
+                            false,
+                            local_node,
+                        )
+                    })
+                    .collect();
+                record_import(
+                    imports,
+                    references,
+                    ImportInfo {
+                        source,
+                        names: unique_binding_names(&bindings),
+                        line: start_line(current),
+                        bindings: Some(bindings),
+                    },
+                );
             }
-            // `import_from_statement` (Python) is milestone 2.
+        }
+        "import_declaration" => visit_import_declaration(ctx, current, imports, references),
+        "namespace_use_declaration" => {
+            visit_namespace_use_declaration(ctx, current, imports, references)
         }
         "export_statement" => {
             let Some(source_node) = find_child(current, &["string"]) else {

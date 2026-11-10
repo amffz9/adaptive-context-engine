@@ -19,7 +19,8 @@ pub struct InspectRequest {
     pub level: Option<String>,
     /// Every `--symbol` value and every comma-separated `--symbols` entry, in order.
     pub symbols: Vec<String>,
-    /// Every `--kinds` and `--kind` value, raw (split and validated by the command).
+    /// Kind names from `--kinds` (split on `,`) then `--kind` (not split), trimmed and lower-cased;
+    /// the command validates them.
     pub kinds: Vec<String>,
 }
 

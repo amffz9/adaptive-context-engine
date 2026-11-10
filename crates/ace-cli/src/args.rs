@@ -9,7 +9,7 @@
 use ace_core::request::{
     Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request,
 };
-use ace_core::text::js_trim;
+use ace_core::text::{js_lower, js_trim};
 
 use crate::help::help_text;
 
@@ -284,12 +284,17 @@ fn collect_symbols(scanned: &Scanned) -> Vec<String> {
         .collect()
 }
 
-/// Every `--kinds` value, then every `--kind` value, raw.
+/// `parseKindFlags` (`engine.ts:147`): every `--kinds` value split on `,`, then every `--kind` value
+/// as is (not split), each trimmed and lower-cased, empties dropped.
 fn collect_kinds(scanned: &Scanned) -> Vec<String> {
-    scanned
+    let split = scanned
         .values("kinds")
-        .chain(scanned.values("kind"))
-        .map(str::to_string)
+        .flat_map(|value| value.split(','))
+        .map(|part| js_lower(js_trim(part)));
+    let single = scanned.values("kind").map(|value| js_lower(js_trim(value)));
+    split
+        .chain(single)
+        .filter(|name| !name.is_empty())
         .collect()
 }
 
@@ -446,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn kinds_accumulate_raw_kinds_first() {
+    fn kinds_split_first_then_single_kinds() {
         assert_eq!(
             command(&[
                 "search",
@@ -459,7 +464,12 @@ mod tests {
             ]),
             Command::Search(QueryRequest {
                 query: Some("q".into()),
-                kinds: vec!["class,function".into(), "enum".into(), "method".into()],
+                kinds: vec![
+                    "class".into(),
+                    "function".into(),
+                    "enum".into(),
+                    "method".into()
+                ],
                 ..QueryRequest::default()
             })
         );
