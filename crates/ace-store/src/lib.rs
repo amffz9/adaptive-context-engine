@@ -132,6 +132,12 @@ fn is_not_a_database(error: &StoreError) -> bool {
     matches!(error, StoreError::Sqlite(e) if e.sqlite_error_code() == Some(ErrorCode::NotADatabase))
 }
 
+/// `SQLITE_BUSY` returned without the busy handler (two connections switching a fresh file to
+/// WAL, or upgrading a shared lock, at the same moment).
+fn is_busy(error: &StoreError) -> bool {
+    matches!(error, StoreError::Sqlite(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
+}
+
 /// `"t1" OR "t2"` with embedded quotes doubled (`index-store.ts:1584`).
 fn fts_query(tokens: &[String]) -> String {
     tokens
@@ -146,6 +152,21 @@ impl Store {
     /// schema check (a mismatch drops and recreates every table). A file that is not a database
     /// is deleted and recreated. Opening an index with the current schema writes nothing.
     pub fn open(path: &Path) -> StoreResult<Store> {
+        // Two processes opening a fresh index together can see an immediate `SQLITE_BUSY` (lock
+        // upgrade deadlock avoidance skips the busy handler); the other one finishes quickly.
+        let mut attempt = 0u32;
+        loop {
+            match Store::open_once(path) {
+                Err(error) if is_busy(&error) && attempt < 500 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn open_once(path: &Path) -> StoreResult<Store> {
         match Store::open_inner(path) {
             Err(error) if is_not_a_database(&error) => {
                 for suffix in ["", "-wal", "-shm"] {

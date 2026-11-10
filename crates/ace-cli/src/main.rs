@@ -9,8 +9,8 @@ mod help;
 mod render;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
-use ace_core::request::{Command, Request};
-use ace_engine::indexer::IndexHooks;
+use ace_core::request::Command;
+use ace_engine::indexer::{IndexHooks, IndexSummary};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
@@ -107,36 +107,21 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
-/// Best-effort root for an error envelope: `--root` when it names a directory, else the working
-/// directory (the commands report only the error, not the root they had resolved).
-fn error_root(request: &Request, cwd: &Path) -> String {
-    let resolved = request
-        .global
-        .root
-        .as_deref()
-        .map(|root| cwd.join(root))
-        .and_then(|path| std::fs::canonicalize(path).ok())
-        .filter(|path| path.is_dir());
-    resolved
-        .unwrap_or_else(|| cwd.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
-}
-
 /// Indexing notices on stderr, silent under `--quiet`, throttled like the oracle's progress line.
 #[derive(Debug)]
 struct StderrHooks {
     quiet: bool,
-    label: String,
+    /// The resolved project root once the command has found it (progress label, error envelopes).
+    label: Option<String>,
     interval: Duration,
     last: Instant,
 }
 
 impl StderrHooks {
-    fn new(quiet: bool, label: String, interval: Duration) -> Self {
+    fn new(quiet: bool, interval: Duration) -> Self {
         StderrHooks {
             quiet,
-            label,
+            label: None,
             interval,
             last: Instant::now(),
         }
@@ -160,8 +145,25 @@ impl IndexHooks for StderrHooks {
         self.last = now;
         self.note(&format!(
             "[ace] indexing {}: {done}/{total} files\u{2026}",
-            self.label
+            self.label.as_deref().unwrap_or("")
         ));
+    }
+
+    fn root(&mut self, root: &Path) {
+        self.label = Some(root.to_string_lossy().into_owned());
+    }
+
+    fn indexed(&mut self, summary: &IndexSummary) {
+        if !self.quiet && summary.indexed > 0 {
+            self.note(&format!(
+                "[ace] indexed {} files ({} cached) in {}ms",
+                summary.indexed, summary.cached, summary.elapsed_ms
+            ));
+        }
+    }
+
+    fn trace(&mut self, line: &str) {
+        self.note(line);
     }
 
     fn writer_wait(&mut self) {
@@ -200,10 +202,22 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
     if let Command::Help { command } = &request.command {
         return Outcome::stdout(format!("{}\n", help::help_text(command.as_deref())), 0);
     }
-    let root = error_root(&request, cwd);
     let interval = progress_interval(std::env::var("ACE_PROGRESS_INTERVAL_MS").ok().as_deref());
-    let mut hooks = StderrHooks::new(request.global.quiet, root.clone(), interval);
-    let result = ace_engine::commands::run(&request, cwd, &mut hooks);
+    let mut hooks = StderrHooks::new(request.global.quiet, interval);
+    let env = ace_engine::commands::RunEnv::from_process();
+    if let Command::DumpIndex = request.command {
+        // Hidden: newline-delimited JSON on stdout, errors as for any command.
+        return match ace_engine::commands::dump_index(&request, cwd, &env, &mut hooks) {
+            Ok(text) => Outcome::stdout(text, 0),
+            Err(error) => {
+                let root = hooks.label.clone().unwrap_or_else(|| cwd_text.clone());
+                command_outcome(Err(error), "debug", &root, request.global.json)
+            }
+        };
+    }
+    let result = ace_engine::commands::run_with(&request, cwd, &env, &mut hooks);
+    // Node reports the resolved root, or the working directory when resolution failed.
+    let root = hooks.label.clone().unwrap_or(cwd_text);
     command_outcome(
         result,
         command_name(&request.command),
@@ -384,20 +398,5 @@ mod tests {
         assert_eq!(progress_interval(Some("")), Duration::ZERO);
         assert_eq!(progress_interval(Some("-1")), Duration::from_millis(5000));
         assert_eq!(progress_interval(Some("abc")), Duration::from_millis(5000));
-    }
-
-    #[test]
-    fn error_root_prefers_an_existing_root_directory() {
-        let dir = std::env::temp_dir();
-        let request = args::parse_args(&strings(&["stats", "--root", dir.to_str().expect("utf8")]))
-            .expect("parses");
-        let expected = std::fs::canonicalize(&dir).expect("canonical");
-        assert_eq!(
-            error_root(&request, Path::new("/nowhere")),
-            expected.to_string_lossy()
-        );
-        let request = args::parse_args(&strings(&["stats", "--root", "/definitely/not/here"]))
-            .expect("parses");
-        assert_eq!(error_root(&request, Path::new("/nowhere")), "/nowhere");
     }
 }

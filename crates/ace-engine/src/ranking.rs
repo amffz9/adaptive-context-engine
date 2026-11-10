@@ -605,7 +605,7 @@ pub fn rank_symbols(files: &[FileIndex], query: &str, options: &RankOptions) -> 
 
 /// `pathQueryTokens`: tokens of the query, with supported-extension tokens removed when there is
 /// more than one token and something remains.
-fn path_query_tokens(query: &str) -> Vec<String> {
+pub fn path_query_tokens(query: &str) -> Vec<String> {
     let tokens = tokenize_text(query);
     if tokens.len() <= 1 {
         return tokens;

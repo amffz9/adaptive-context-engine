@@ -1,17 +1,845 @@
 //! One function per command: typed request in, envelope out. Packet P9.
 //! Contract: `plans/rust-port/contracts/indexer-commands.md`.
+//! Oracle: `src/engine.ts` (command bodies 397-726, `runAce` 1095-1180), `src/retrieval.ts`
+//! (`inspectData`), `src/index-store.ts` (`searchFilesDetailed`, `findReferencesDetailed`,
+//! `listDirectory`, `getStatsSummary`).
 
-use crate::indexer::IndexHooks;
-use ace_core::envelope::{CliError, Envelope};
-use ace_core::request::Request;
-use std::path::Path;
+use crate::indexer::{
+    self, IndexHooks, IndexOptions, IndexSummary, node_relative, resolve_against,
+};
+use crate::location::{self, Env};
+use crate::ranking::{self, RankOptions};
+use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
+use ace_core::extensions::extension_of;
+use ace_core::relevance::tokenize_text;
+use ace_core::request::{Command, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request};
+use ace_core::text::{compare_code_points, js_lower, js_round, js_trim};
+use ace_core::{RetrievalLevel, SymbolKind};
+use ace_store::{Store, StoreError};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
 
-/// Runs one parsed request against the index for the resolved root.
+/// Everything a command reads from the process environment, so tests can pass their own.
+#[derive(Debug, Clone, Default)]
+pub struct RunEnv {
+    pub env: Env,
+    pub index: IndexOptions,
+}
+
+impl RunEnv {
+    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, `GIT_*`, `ACE_THREADS`,
+    /// `ACE_TRACE_STAGES` from the process environment.
+    pub fn from_process() -> Self {
+        let var = |name: &str| std::env::var(name).ok();
+        RunEnv {
+            env: Env {
+                ace_root: var("ACE_ROOT"),
+                ace_index_dir: var("ACE_INDEX_DIR"),
+                xdg_cache_home: var("XDG_CACHE_HOME"),
+                home: var("HOME"),
+                any_git_var: std::env::vars_os()
+                    .any(|(key, _)| key.to_string_lossy().starts_with("GIT_")),
+            },
+            index: IndexOptions::from_env(),
+        }
+    }
+}
+
+/// The opened index for one resolved root.
+#[derive(Debug)]
+pub struct Context {
+    pub root: PathBuf,
+    pub store: Store,
+    pub init: IndexSummary,
+}
+
+fn internal(message: impl Into<String>) -> CliError {
+    CliError::new(ErrorCode::Internal, message)
+}
+
+fn usage(message: impl Into<String>) -> CliError {
+    CliError::new(ErrorCode::Usage, message)
+}
+
+fn store_error(error: StoreError) -> CliError {
+    internal(error.to_string())
+}
+
+fn not_found_or_no_match(exact: bool, message: String) -> CliError {
+    CliError::new(
+        if exact {
+            ErrorCode::NoMatch
+        } else {
+            ErrorCode::NotFound
+        },
+        message,
+    )
+}
+
+/// Runs one parsed request against the index for the resolved root (process environment).
 pub fn run(
     request: &Request,
     cwd: &Path,
     hooks: &mut dyn IndexHooks,
 ) -> Result<Envelope, CliError> {
-    let _ = (request, cwd, hooks);
-    unimplemented!("packet P9")
+    run_with(request, cwd, &RunEnv::from_process(), hooks)
+}
+
+/// Resolves the root, opens its index and (except for `inspect`) brings it up to date.
+pub fn open_context(
+    request: &Request,
+    cwd: &Path,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+    initialize: bool,
+) -> Result<Context, CliError> {
+    let root = location::resolve_root(cwd, &env.env, request.global.root.as_deref())?;
+    hooks.root(&root);
+    let index = location::locate_index(&root, cwd, &env.env)?;
+    let mut store = Store::open(&index.db_path).map_err(store_error)?;
+    let init = if initialize {
+        let summary = indexer::index_project_with(&root, &mut store, hooks, &env.index)?;
+        if summary.indexed > 0 {
+            hooks.indexed(&summary);
+        }
+        summary
+    } else {
+        IndexSummary::default()
+    };
+    Ok(Context { root, store, init })
+}
+
+/// [`run`] with an explicit environment.
+pub fn run_with(
+    request: &Request,
+    cwd: &Path,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    let initialize = !matches!(request.command, Command::Inspect(_));
+    match &request.command {
+        Command::Help { .. } => Err(internal("help is handled by the front end")),
+        Command::DumpIndex => Err(internal("debug dump-index is handled by dump_index")),
+        command => {
+            let mut context = open_context(request, cwd, env, hooks, initialize)?;
+            match command {
+                Command::Inspect(inspect) => cmd_inspect(&mut context, inspect, env, hooks),
+                Command::Locate(query) => cmd_locate(&context, query),
+                Command::Search(query) => cmd_search(&context, query),
+                Command::Refs(refs) => cmd_refs(&context, refs),
+                Command::Ls(ls) => cmd_ls(&context, ls),
+                Command::Stats => cmd_stats(&context),
+                Command::Help { .. } | Command::DumpIndex => Err(internal("unreachable command")),
+            }
+        }
+    }
+}
+
+fn envelope(
+    context: &Context,
+    command: &str,
+    data: Value,
+    suggestions: Vec<Suggestion>,
+    stats: Value,
+) -> Envelope {
+    Envelope {
+        ok: true,
+        command: command.to_string(),
+        root: context.root.to_string_lossy().into_owned(),
+        data,
+        error: None,
+        warnings: Vec::new(),
+        suggestions,
+        stats,
+        schema_version: SCHEMA_VERSION,
+    }
+}
+
+/// `parseKindFlags`: every value split on `,`, trimmed, lower-cased, empties dropped, validated.
+/// (`--kind` values arrive mixed with `--kinds` values; see the packet return notes.)
+fn parse_kinds(raw: &[String]) -> Result<Vec<SymbolKind>, CliError> {
+    let mut kinds = Vec::new();
+    for value in raw {
+        for part in value.split(',') {
+            let name = js_lower(js_trim(part));
+            if name.is_empty() {
+                continue;
+            }
+            match SymbolKind::parse(&name) {
+                Some(kind) => kinds.push(kind),
+                None => {
+                    let valid: Vec<&str> = SymbolKind::ALL.iter().map(|k| k.as_str()).collect();
+                    return Err(usage(format!(
+                        "Invalid --kinds value: {name}. Valid kinds: {}",
+                        valid.join(", ")
+                    )));
+                }
+            }
+        }
+    }
+    Ok(kinds)
+}
+
+/// `Number.parseInt(raw, 10)`: leading whitespace, an optional sign, then digits.
+fn parse_int(raw: &str) -> Option<i64> {
+    let text = js_trim(raw);
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let end = digits
+        .bytes()
+        .position(|byte| !byte.is_ascii_digit())
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let value: i64 = digits[..end].parse().unwrap_or(i64::MAX);
+    Some(if negative { -value } else { value })
+}
+
+/// `parseMax`: absent or empty is 20; otherwise a positive integer.
+fn parse_max(raw: Option<&str>) -> Result<usize, CliError> {
+    let Some(raw) = raw.filter(|text| !text.is_empty()) else {
+        return Ok(20);
+    };
+    match parse_int(raw) {
+        Some(value) if value > 0 => Ok(usize::try_from(value).unwrap_or(usize::MAX)),
+        _ => Err(usage(format!("Invalid --max value: {raw}"))),
+    }
+}
+
+/// `resolveFrom`: `relative(root, resolve(root, from))`, absent when empty.
+fn resolve_from(root: &Path, from: Option<&str>) -> Option<String> {
+    let from = from.filter(|text| !text.is_empty())?;
+    Some(node_relative(root, &resolve_against(root, from)))
+}
+
+fn insert_from(map: &mut Map<String, Value>, from: &Option<String>) {
+    if let Some(from) = from {
+        map.insert("from".into(), Value::String(from.clone()));
+    }
+}
+
+fn required<'a>(value: &'a Option<String>, message: &str) -> Result<&'a str, CliError> {
+    value
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| usage(message))
+}
+
+// ── search ───────────────────────────────────────────────────────
+
+const SEARCH_USAGE: &str = "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path] [--json] [--quiet]";
+
+fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
+    let query = required(&request.query, SEARCH_USAGE)?;
+    let exact = request.exact;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let kinds = parse_kinds(&request.kinds)?;
+    let options = RankOptions {
+        exact,
+        kinds,
+        from: from.clone(),
+        max: usize::MAX,
+    };
+    let store = &context.store;
+    let mut load = |text: &str| store.search_candidates(text, &tokenize_text(text));
+    let mut results =
+        ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
+    results.truncate(parse_max(request.max.as_deref())?);
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            exact,
+            format!("No symbols matching \"{query}\" found."),
+        ));
+    }
+    let matches: Vec<Value> = results
+        .iter()
+        .map(|result| {
+            json!({
+                "file": result.relative_path,
+                "lineStart": result.symbol.line_start,
+                "lineEnd": result.symbol.line_end,
+                "kind": result.symbol.kind.as_str(),
+                "name": result.symbol.name,
+                "signature": result.symbol.signature,
+                "exported": result.symbol.exported,
+                "score": result.score,
+                "reasons": result.reasons,
+                "tokens": result.symbol.tokens,
+                "nameMatch": result.name_match,
+            })
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("query".into(), Value::String(query.to_string()));
+    data.insert("exact".into(), Value::Bool(exact));
+    insert_from(&mut data, &from);
+    data.insert(
+        "nameMatched".into(),
+        Value::Bool(results.iter().any(|result| result.name_match)),
+    );
+    data.insert("results".into(), Value::Array(matches));
+    let suggestions = results
+        .iter()
+        .take(3)
+        .map(|result| Suggestion {
+            label: format!("inspect {}", result.symbol.name),
+            command: format!(
+                "ace inspect {} --symbol {}",
+                result.relative_path, result.symbol.name
+            ),
+        })
+        .collect();
+    Ok(envelope(
+        context,
+        "search",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": results.len()}),
+    ))
+}
+
+// ── locate ───────────────────────────────────────────────────────
+
+const LOCATE_USAGE: &str =
+    "Usage: ace locate <path-fragment> [--max N] [--exact] [--from path] [--json] [--quiet]";
+
+fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
+    let query = required(&request.query, LOCATE_USAGE)?;
+    let exact = request.exact;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let store = &context.store;
+    let paths = store
+        .locate_candidates(query, &ranking::path_query_tokens(query))
+        .map_err(store_error)?;
+    let mut all_error: Option<StoreError> = None;
+    let mut all_paths = || match store.all_files() {
+        Ok(rows) => rows.into_iter().map(|row| row.relative_path).collect(),
+        Err(error) => {
+            all_error = Some(error);
+            Vec::new()
+        }
+    };
+    let options = RankOptions {
+        exact,
+        kinds: Vec::new(),
+        from: from.clone(),
+        max: usize::MAX,
+    };
+    let mut results = ranking::rank_files_with_fallback(&paths, &mut all_paths, query, &options);
+    if let Some(error) = all_error {
+        return Err(store_error(error));
+    }
+    results.truncate(parse_max(request.max.as_deref())?);
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            exact,
+            format!("No indexed files matching \"{query}\" found."),
+        ));
+    }
+    let rows: Vec<Value> = results
+        .iter()
+        .map(|result| {
+            json!({
+                "file": result.relative_path,
+                "score": result.score,
+                "matchedOn": result.reasons,
+                "suggestedCommand": format!("ace inspect {}", result.relative_path),
+            })
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("query".into(), Value::String(query.to_string()));
+    data.insert("exact".into(), Value::Bool(exact));
+    insert_from(&mut data, &from);
+    data.insert("results".into(), Value::Array(rows));
+    let suggestions = results
+        .iter()
+        .take(3)
+        .map(|result| Suggestion {
+            label: format!("inspect {}", result.relative_path),
+            command: format!("ace inspect {}", result.relative_path),
+        })
+        .collect();
+    Ok(envelope(
+        context,
+        "locate",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": results.len()}),
+    ))
+}
+
+// ── refs ─────────────────────────────────────────────────────────
+
+const REFS_USAGE: &str = "Usage: ace refs <symbol> [--exact] [--from path] [--json] [--quiet]";
+
+fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
+    let symbol = required(&request.symbol, REFS_USAGE)?;
+    let exact = request.exact;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let candidates = context
+        .store
+        .reference_candidates(symbol, exact)
+        .map_err(store_error)?;
+    let symbols: Vec<(String, ace_core::SymbolInfo)> = candidates
+        .symbols
+        .into_iter()
+        .map(|hit| (hit.relative_path, hit.symbol))
+        .collect();
+    let references: Vec<(i64, String, ace_core::ReferenceInfo)> = candidates
+        .references
+        .into_iter()
+        .map(|hit| (hit.row_id, hit.relative_path, hit.reference))
+        .collect();
+    let options = RankOptions {
+        exact,
+        kinds: Vec::new(),
+        from: from.clone(),
+        max: usize::MAX,
+    };
+    let grouped = ranking::rank_references(&symbols, &references, symbol, &options);
+    let total = grouped.definitions.len()
+        + grouped.exports.len()
+        + grouped.imports.len()
+        + grouped.usages.len()
+        + grouped.members.len();
+    if total == 0 {
+        return Err(not_found_or_no_match(
+            exact,
+            format!("No definitions or references found for \"{symbol}\"."),
+        ));
+    }
+    let entries = |group: &[ranking::RefEntry]| -> Value {
+        Value::Array(
+            group
+                .iter()
+                .map(|entry| {
+                    let mut map = Map::new();
+                    map.insert("file".into(), Value::String(entry.relative_path.clone()));
+                    map.insert("line".into(), json!(entry.reference.line));
+                    map.insert("column".into(), json!(entry.reference.column));
+                    map.insert(
+                        "kind".into(),
+                        serde_json::to_value(entry.reference.kind).unwrap_or(Value::Null),
+                    );
+                    map.insert("name".into(), Value::String(entry.reference.name.clone()));
+                    if let Some(source) = &entry.reference.source {
+                        map.insert("source".into(), Value::String(source.clone()));
+                    }
+                    if let Some(context_symbol) = &entry.reference.context_symbol {
+                        map.insert(
+                            "contextSymbol".into(),
+                            Value::String(context_symbol.clone()),
+                        );
+                    }
+                    map.insert("score".into(), json!(entry.score));
+                    Value::Object(map)
+                })
+                .collect(),
+        )
+    };
+    let definitions: Vec<Value> = grouped
+        .definitions
+        .iter()
+        .map(|entry| {
+            json!({
+                "file": entry.relative_path,
+                "lineStart": entry.symbol.line_start,
+                "lineEnd": entry.symbol.line_end,
+                "kind": entry.symbol.kind.as_str(),
+                "name": entry.symbol.name,
+                "signature": entry.symbol.signature,
+                "exported": entry.symbol.exported,
+            })
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("symbol".into(), Value::String(symbol.to_string()));
+    data.insert("exact".into(), Value::Bool(exact));
+    insert_from(&mut data, &from);
+    data.insert(
+        "matchSemantics".into(),
+        json!({
+            "kind": "name-based-candidates",
+            "bindingResolution": false,
+            "caseSensitive": false,
+            "qualifiedNameMatching": "full-or-last-segment",
+        }),
+    );
+    data.insert("definitions".into(), Value::Array(definitions));
+    data.insert("exports".into(), entries(&grouped.exports));
+    data.insert("imports".into(), entries(&grouped.imports));
+    data.insert("usages".into(), entries(&grouped.usages));
+    data.insert("members".into(), entries(&grouped.members));
+    let suggestions = grouped
+        .definitions
+        .iter()
+        .take(3)
+        .map(|entry| Suggestion {
+            label: format!("inspect {}", entry.symbol.name),
+            command: format!(
+                "ace inspect {} --symbol {}",
+                entry.relative_path, entry.symbol.name
+            ),
+        })
+        .collect();
+    Ok(envelope(
+        context,
+        "refs",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": total}),
+    ))
+}
+
+// ── ls ───────────────────────────────────────────────────────────
+
+fn cmd_ls(context: &Context, request: &LsRequest) -> Result<Envelope, CliError> {
+    let dir = match request.dir.as_deref().filter(|text| !text.is_empty()) {
+        Some(dir) => resolve_against(&context.root, dir),
+        None => context.root.clone(),
+    };
+    let dir_text = dir.to_string_lossy().into_owned();
+    let prefix = node_relative(&context.root, &dir);
+    let base_parts = prefix.split('/').filter(|part| !part.is_empty()).count();
+    let rows = context.store.list_directory(&prefix).map_err(store_error)?;
+    let mut files = Vec::new();
+    for file in rows {
+        let parts = file
+            .relative_path
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .count();
+        let depth = parts as i64 - base_parts as i64 - 1;
+        if !request.tree && depth > 0 {
+            continue;
+        }
+        let symbols: Vec<String> = file
+            .symbols
+            .iter()
+            .map(|symbol| {
+                format!(
+                    "{} {}{}",
+                    symbol.kind.as_str(),
+                    symbol.name,
+                    if symbol.exported { " (exported)" } else { "" }
+                )
+            })
+            .collect();
+        files.push(json!({
+            "relativePath": file.relative_path,
+            "symbolCount": symbols.len(),
+            "totalTokens": file.total_tokens,
+            "symbols": symbols,
+            "depth": depth,
+        }));
+    }
+    if files.is_empty() {
+        return Err(CliError::new(
+            ErrorCode::NotFound,
+            format!("No indexed files in \"{dir_text}\"."),
+        ));
+    }
+    let count = files.len();
+    Ok(envelope(
+        context,
+        "ls",
+        json!({"dir": dir_text, "tree": request.tree, "files": files}),
+        Vec::new(),
+        json!({"resultCount": count}),
+    ))
+}
+
+// ── stats ────────────────────────────────────────────────────────
+
+fn language_key(relative_path: &str) -> String {
+    let name = relative_path.rsplit('/').next().unwrap_or(relative_path);
+    match name.rfind('.') {
+        Some(dot) if dot + 1 < name.len() => name[dot + 1..].to_string(),
+        _ => "?".to_string(),
+    }
+}
+
+fn cmd_stats(context: &Context) -> Result<Envelope, CliError> {
+    let stats = context.store.stats().map_err(store_error)?;
+    let savings_pct = if stats.total_tokens > 0 {
+        js_round((1.0 - stats.signature_tokens as f64 / stats.total_tokens as f64) * 100.0) as i64
+    } else {
+        0
+    };
+    let mut counts: Vec<(String, u64)> = Vec::new();
+    for path in &stats.relative_paths {
+        let key = language_key(path);
+        match counts.iter_mut().find(|(extension, _)| *extension == key) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((key, 1)),
+        }
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| compare_code_points(&a.0, &b.0)));
+    let languages: Vec<Value> = counts
+        .into_iter()
+        .map(|(extension, files)| json!({"extension": extension, "files": files}))
+        .collect();
+    let data = json!({
+        "project": context.root.to_string_lossy(),
+        "indexedFiles": stats.files,
+        "totalSymbols": stats.symbols,
+        "fullReadTokens": stats.total_tokens,
+        "signatureTokens": stats.signature_tokens,
+        "savingsPct": savings_pct,
+        "languages": languages,
+        "vectors": {"model": null, "dim": null, "embedded": 0, "total": stats.symbols},
+    });
+    Ok(envelope(
+        context,
+        "stats",
+        data,
+        Vec::new(),
+        json!({
+            "indexedFiles": stats.files,
+            "indexedSymbols": stats.symbols,
+            "cacheElapsedMs": context.init.elapsed_ms,
+        }),
+    ))
+}
+
+// ── inspect ──────────────────────────────────────────────────────
+
+const INSPECT_USAGE: &str = "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property] [--json] [--quiet] [--root path]";
+
+fn cmd_inspect(
+    context: &mut Context,
+    request: &InspectRequest,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    let file = required(&request.file, INSPECT_USAGE)?;
+    let raw_level = request.level.as_deref().filter(|text| !text.is_empty());
+    let level = match raw_level.map(str::to_uppercase).as_deref() {
+        None | Some("L1") => RetrievalLevel::L1,
+        Some("L0") => RetrievalLevel::L0,
+        Some("L2") => RetrievalLevel::L2,
+        Some("L3") => RetrievalLevel::L3,
+        Some(_) => {
+            return Err(usage(format!(
+                "Invalid --level value: {}. Must be one of L0, L1, L2, L3.",
+                raw_level.unwrap_or("")
+            )));
+        }
+    };
+    let symbols: Vec<String> = request
+        .symbols
+        .iter()
+        .map(|symbol| js_trim(symbol).to_string())
+        .filter(|symbol| !symbol.is_empty())
+        .collect();
+    let kinds = parse_kinds(&request.kinds)?;
+
+    let resolved = resolve_against(&context.root, file);
+    let resolved_text = resolved.to_string_lossy().into_owned();
+    let metadata = std::fs::metadata(&resolved).map_err(|_| {
+        CliError::new(
+            ErrorCode::NotFound,
+            format!("File not found: {resolved_text}"),
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(CliError::new(
+            ErrorCode::NotFound,
+            format!("Not a file: {resolved_text}"),
+        ));
+    }
+    if !ace_lang::has_language(&extension_of(&resolved_text)) {
+        return Err(CliError::new(
+            ErrorCode::Unsupported,
+            format!("Unsupported file type: {resolved_text}"),
+        ));
+    }
+
+    // Everything past validation is reported as an internal error, as `cmdInspect` does.
+    let inspected = (|| -> Result<(String, Value, u32), CliError> {
+        let validated = indexer::validate_file(
+            &context.root,
+            &mut context.store,
+            &resolved,
+            hooks,
+            &env.index,
+        )?;
+        let indexed = context
+            .store
+            .file_by_path(&validated.relative_path)
+            .map_err(store_error)?
+            .ok_or_else(|| {
+                internal(format!(
+                    "File not found or unsupported language: {resolved_text}"
+                ))
+            })?;
+        let content =
+            crate::inspect_render::render(level, &indexed, &validated.source, &symbols, &kinds);
+        let tokens = crate::inspect_render::estimated_tokens(&content);
+        let level_name = match level {
+            RetrievalLevel::L0 => "L0",
+            RetrievalLevel::L1 => "L1",
+            RetrievalLevel::L2 => "L2",
+            RetrievalLevel::L3 => "L3",
+        };
+        let mut data = Map::new();
+        data.insert("file".into(), Value::String(indexed.relative_path.clone()));
+        data.insert("level".into(), Value::String(level_name.into()));
+        if !symbols.is_empty() {
+            data.insert("symbols".into(), json!(symbols));
+        }
+        if !kinds.is_empty() {
+            let names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+            data.insert("kinds".into(), json!(names));
+        }
+        data.insert("content".into(), Value::String(content));
+        Ok((indexed.relative_path, Value::Object(data), tokens))
+    })();
+    let (_, data, tokens) = inspected.map_err(|error| internal(error.message))?;
+    Ok(envelope(
+        context,
+        "inspect",
+        data,
+        Vec::new(),
+        json!({"estimatedTokens": tokens, "returnedTokens": tokens}),
+    ))
+}
+
+// ── debug dump-index ─────────────────────────────────────────────
+
+/// `ace debug dump-index`: brings the index up to date, then returns the `ace-index-dump/1` text
+/// of `scripts/dump-index.mjs` (header line, then one JSON line per file in code-point path order).
+pub fn dump_index(
+    request: &Request,
+    cwd: &Path,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+) -> Result<String, CliError> {
+    let context = open_context(request, cwd, env, hooks, true)?;
+    let mut lines: Vec<String> = Vec::new();
+    let mut failure: Option<String> = None;
+    context
+        .store
+        .for_each_file(&mut |file| {
+            let symbols: Vec<Value> = file
+                .symbols
+                .iter()
+                .map(|symbol| {
+                    json!({
+                        "name": symbol.name,
+                        "kind": symbol.kind.as_str(),
+                        "lineStart": symbol.line_start,
+                        "lineEnd": symbol.line_end,
+                        "docComment": symbol.doc_comment,
+                        "signature": symbol.signature,
+                        "tokens": symbol.tokens,
+                        "signatureTokens": symbol.signature_tokens,
+                        "children": symbol.children,
+                        "exported": symbol.exported,
+                        "parent": symbol.parent,
+                    })
+                })
+                .collect();
+            let imports: Vec<Value> = file
+                .imports
+                .iter()
+                .map(|import| {
+                    let bindings = match &import.bindings {
+                        Some(bindings) => serde_json::to_value(bindings).unwrap_or_else(|error| {
+                            failure = Some(error.to_string());
+                            Value::Null
+                        }),
+                        None => json!([]),
+                    };
+                    json!({
+                        "source": import.source,
+                        "names": import.names,
+                        "bindings": bindings,
+                        "line": import.line,
+                    })
+                })
+                .collect();
+            let refs: Vec<Value> = file
+                .references
+                .iter()
+                .map(|reference| {
+                    json!({
+                        "kind": serde_json::to_value(reference.kind).unwrap_or(Value::Null),
+                        "name": reference.name,
+                        "line": reference.line,
+                        "column": reference.column,
+                        "source": reference.source,
+                        "contextSymbol": reference.context_symbol,
+                    })
+                })
+                .collect();
+            lines.push(
+                json!({
+                    "path": file.relative_path,
+                    "tokens": file.total_tokens,
+                    "symbols": symbols,
+                    "imports": imports,
+                    "refs": refs,
+                })
+                .to_string(),
+            );
+        })
+        .map_err(store_error)?;
+    if let Some(message) = failure {
+        return Err(internal(message));
+    }
+    let mut out = json!({"format": "ace-index-dump/1", "files": lines.len()}).to_string();
+    out.push('\n');
+    for line in lines {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_follows_parse_int() {
+        assert_eq!(parse_max(None).ok(), Some(20));
+        assert_eq!(parse_max(Some("")).ok(), Some(20));
+        assert_eq!(parse_max(Some("5")).ok(), Some(5));
+        assert_eq!(parse_max(Some(" 7x")).ok(), Some(7));
+        assert!(parse_max(Some("0")).is_err());
+        assert!(parse_max(Some("-3")).is_err());
+        assert_eq!(
+            parse_max(Some("abc")).err().map(|e| e.message),
+            Some("Invalid --max value: abc".to_string())
+        );
+    }
+
+    #[test]
+    fn kinds_split_trim_lower_and_validate() {
+        let kinds = parse_kinds(&["Class, method".into(), "enum".into()]).expect("valid");
+        assert_eq!(
+            kinds,
+            vec![SymbolKind::Class, SymbolKind::Method, SymbolKind::Enum]
+        );
+        let error = parse_kinds(&["bogus".into()]).expect_err("invalid");
+        assert!(
+            error
+                .message
+                .starts_with("Invalid --kinds value: bogus. Valid kinds: function, class")
+        );
+    }
+
+    #[test]
+    fn language_keys_follow_the_oracle() {
+        assert_eq!(language_key("src/a.ts"), "ts");
+        assert_eq!(language_key("src/Makefile"), "?");
+        assert_eq!(language_key("x."), "?");
+        assert_eq!(language_key(".env"), "env");
+    }
 }

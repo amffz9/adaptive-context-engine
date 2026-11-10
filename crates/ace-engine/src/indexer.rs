@@ -1,38 +1,1108 @@
 //! Keeps the store equal to the tree. Packet P9.
 //! Contract: `plans/rust-port/contracts/indexer-commands.md`.
+//! Oracle: `src/index-store.ts` (`ensureMacroRules` 1014-1112, `indexProject` 1118-1225,
+//! `indexFileContent` 1272-1446, `validateFile` 2381-2407).
+//!
+//! Flow of one `index_project` run: discover, stat sweep, then a *plan* from the committed state
+//! (removed rows, macro-rule pass, which files changed). A plan with nothing to write returns
+//! without taking the writer lock. Otherwise the per-root writer lock is taken, the plan is made
+//! again from the committed state (another process may have done the work meanwhile), and the
+//! files are processed on a pool of `ACE_THREADS` workers in chunks; one writer commits each
+//! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
+//! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
-use ace_core::envelope::CliError;
-use ace_store::Store;
-use std::path::Path;
+use ace_core::envelope::{CliError, ErrorCode};
+use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
+use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
+use ace_lang::macros::{
+    MacroRule, format_macro_spec, load_macro_config, macro_rules_key, merge_macro_rules,
+    parse_macro_spec, seed_macro_rules,
+};
+use ace_store::{FileRecord, FileStamp, Store, StoreError};
+use rayon::prelude::*;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
+
+use crate::discovery::{self, FileStat};
+
+/// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
+pub const REFERENCE_EXTRACTOR_VERSION: &str = "4";
+/// Meta value for `symbolExtractorVersion`.
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "4";
+
+const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
+const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
+const META_MACRO_RULES: &str = "macroRules";
+const META_MACRO_SNAPSHOT: &str = "macroSourceSnapshot";
+
+/// The 8,000-byte NUL sniff (`fileLooksBinary`).
+const BINARY_SNIFF_BYTES: usize = 8000;
 
 /// What one `index_project` run did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexSummary {
+    /// Files (re-)extracted and written.
     pub indexed: usize,
+    /// File rows before the run (the oracle's `cachedCount`, printed as `(C cached)`).
     pub cached: usize,
     pub skipped: usize,
     pub removed: usize,
     pub elapsed_ms: u64,
+    /// The macro rules in force (empty when the root has no C-family macros).
+    pub macro_rules: Vec<MacroRule>,
 }
 
 /// Progress and notices go through this, so the front end decides what reaches stderr.
 pub trait IndexHooks {
+    /// Called before each file a full validation checks (`onIndexProgress`).
     fn progress(&mut self, done: usize, total: usize);
+    /// Another process holds the writer lock; this one waits.
     fn writer_wait(&mut self);
+    /// The resolved project root, as soon as it is known (commands call this).
+    fn root(&mut self, _root: &Path) {}
+    /// A command's index run finished with `indexed > 0` (`[ace] indexed N files (C cached) in Tms`).
+    fn indexed(&mut self, _summary: &IndexSummary) {}
+    /// One `ACE_TRACE_STAGES` line.
+    fn trace(&mut self, line: &str) {
+        eprintln!("{line}");
+    }
 }
 
-/// Brings the index for `root` up to date.
+/// Hooks that do nothing (tests, internal callers).
+#[derive(Debug, Default)]
+pub struct NoHooks;
+
+impl IndexHooks for NoHooks {
+    fn progress(&mut self, _done: usize, _total: usize) {}
+    fn writer_wait(&mut self) {}
+    fn trace(&mut self, _line: &str) {}
+}
+
+/// Settings read from the environment by the commands (`ACE_THREADS`, `ACE_TRACE_STAGES`).
+#[derive(Debug, Clone)]
+pub struct IndexOptions {
+    pub threads: usize,
+    pub trace: bool,
+}
+
+impl IndexOptions {
+    /// `ACE_THREADS` (default all cores) and `ACE_TRACE_STAGES=1` from the process environment.
+    pub fn from_env() -> Self {
+        IndexOptions {
+            threads: crate::location::worker_count(std::env::var("ACE_THREADS").ok().as_deref()),
+            trace: std::env::var("ACE_TRACE_STAGES").ok().as_deref() == Some("1"),
+        }
+    }
+}
+
+impl Default for IndexOptions {
+    fn default() -> Self {
+        IndexOptions {
+            threads: crate::location::worker_count(None),
+            trace: false,
+        }
+    }
+}
+
+fn internal(message: impl Into<String>) -> CliError {
+    CliError::new(ErrorCode::Internal, message)
+}
+
+fn store_error(error: StoreError) -> CliError {
+    internal(error.to_string())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn millis(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Node `path.relative(from, to)` for two absolute, normalised paths, with `/` separators.
+pub(crate) fn node_relative(from: &Path, to: &Path) -> String {
+    let parts = |path: &Path| -> Vec<String> {
+        path.components()
+            .filter_map(|component| match component {
+                Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let from_parts = parts(from);
+    let to_parts = parts(to);
+    let common = from_parts
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out: Vec<String> = vec!["..".to_string(); from_parts.len() - common];
+    out.extend(to_parts[common..].iter().cloned());
+    out.join("/")
+}
+
+/// `resolve(root, input)`: absolute, `.` and `..` folded (no symlinks resolved).
+pub(crate) fn resolve_against(root: &Path, input: &str) -> PathBuf {
+    discovery::resolve_path(&root.join(input))
+}
+
+/// `canonicalFilePath`: a path under the root is kept; anything else has its directory
+/// canonicalised (a file symlink keeps its own name).
+pub(crate) fn canonical_file_path(root: &Path, file: &Path) -> PathBuf {
+    let absolute = discovery::resolve_path(file);
+    if absolute.starts_with(root) {
+        return absolute;
+    }
+    match (absolute.parent(), absolute.file_name()) {
+        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+            .map(|dir| dir.join(name))
+            .unwrap_or(absolute),
+        _ => absolute,
+    }
+}
+
+fn is_c_family(extension: &str) -> bool {
+    C_FAMILY_EXTENSIONS.contains(&extension)
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Content hash (a registered deviation: not the oracle's MD5 prefix).
+fn hash_content(text: &str) -> String {
+    format!("{:016x}", xxhash_rust::xxh3::xxh3_64(text.as_bytes()))
+}
+
+// ── Macro-rule pass ──────────────────────────────────────────────
+
+struct SnapshotEntry {
+    mtime_ms: f64,
+    size: u64,
+    rules: Vec<MacroRule>,
+}
+
+fn parse_snapshot(text: Option<&str>) -> HashMap<String, SnapshotEntry> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(map)) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
+        return out;
+    };
+    for (path, value) in map {
+        let (Some(mtime_ms), Some(size), Some(rules)) = (
+            value.get("mtimeMs").and_then(Value::as_f64),
+            value.get("size").and_then(Value::as_u64),
+            value.get("rules").and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        let rules: Option<Vec<MacroRule>> = rules
+            .iter()
+            .map(|rule| rule.as_str().and_then(parse_macro_spec))
+            .collect();
+        if let Some(rules) = rules {
+            out.insert(
+                path,
+                SnapshotEntry {
+                    mtime_ms,
+                    size,
+                    rules,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The outcome of the macro-rule pass: rules, their key, and the snapshot text to store.
+struct MacroPass {
+    rules: Vec<MacroRule>,
+    key: String,
+    snapshot_text: String,
+}
+
+/// `ensureMacroRules`: configured rules merged with the rules seeded from every C-family file's
+/// `#define`s; headers whose mtime and size match the stored snapshot are not re-read.
+fn macro_pass(
+    root: &Path,
+    candidates: &[Candidate],
+    stored_snapshot: Option<&str>,
+    pool: &rayon::ThreadPool,
+) -> Result<MacroPass, CliError> {
+    let configured = load_macro_config(root).map_err(|error| internal(error.0))?;
+    let stored = parse_snapshot(stored_snapshot);
+    // Candidates are in code-point order of the whole path already (discovery order).
+    let headers: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|candidate| is_c_family(&candidate.extension))
+        .collect();
+    let scanned: Vec<Option<(String, SnapshotEntry)>> = pool.install(|| {
+        headers
+            .par_iter()
+            .map(|candidate| {
+                let key = candidate.absolute.clone();
+                if let Some(cached) = stored.get(&key)
+                    && cached.mtime_ms == candidate.mtime_ms
+                    && cached.size == candidate.size
+                {
+                    return Some((
+                        key,
+                        SnapshotEntry {
+                            mtime_ms: cached.mtime_ms,
+                            size: cached.size,
+                            rules: cached.rules.clone(),
+                        },
+                    ));
+                }
+                let bytes = std::fs::read(&candidate.path).ok()?;
+                let content = String::from_utf8_lossy(&bytes);
+                let rules = if content.contains("#define") {
+                    seed_macro_rules(&content)
+                } else {
+                    Vec::new()
+                };
+                Some((
+                    key,
+                    SnapshotEntry {
+                        mtime_ms: candidate.mtime_ms,
+                        size: candidate.size,
+                        rules,
+                    },
+                ))
+            })
+            .collect()
+    });
+    let mut seeded = Vec::new();
+    let mut snapshot = Map::new();
+    for (path, entry) in scanned.into_iter().flatten() {
+        let rules: Vec<Value> = entry
+            .rules
+            .iter()
+            .map(|rule| Value::String(format_macro_spec(rule)))
+            .collect();
+        snapshot.insert(
+            path,
+            json!({"mtimeMs": entry.mtime_ms, "size": entry.size, "rules": rules}),
+        );
+        seeded.extend(entry.rules);
+    }
+    let rules = merge_macro_rules(&[configured, seeded]);
+    let key = macro_rules_key(&rules);
+    Ok(MacroPass {
+        rules,
+        key,
+        snapshot_text: Value::Object(snapshot).to_string(),
+    })
+}
+
+// ── Planning ─────────────────────────────────────────────────────
+
+/// One discovered regular file.
+#[derive(Debug, Clone)]
+struct Candidate {
+    path: PathBuf,
+    absolute: String,
+    relative: String,
+    extension: String,
+    mtime_ms: f64,
+    size: u64,
+}
+
+/// What the committed state says must be done.
+struct Plan {
+    stamps: HashMap<String, FileStamp>,
+    removed: Vec<String>,
+    macros: MacroPass,
+    snapshot_changed: bool,
+    key_changed: bool,
+    versions_ok: bool,
+    /// Rows exist and are all invalidated, or there are none: one bulk transaction.
+    bulk: bool,
+    /// Some file may need reading (no row, or mtime or size changed).
+    files_dirty: bool,
+}
+
+impl Plan {
+    fn needs_write(&self) -> bool {
+        self.bulk
+            || !self.removed.is_empty()
+            || self.snapshot_changed
+            || self.key_changed
+            || !self.versions_ok
+            || self.files_dirty
+    }
+}
+
+fn make_plan(
+    root: &Path,
+    store: &Store,
+    candidates: &[Candidate],
+    live: &HashSet<String>,
+    pool: &rayon::ThreadPool,
+) -> Result<Plan, CliError> {
+    let rows = store.all_files().map_err(store_error)?;
+    let removed: Vec<String> = rows
+        .iter()
+        .filter(|row| !live.contains(&row.relative_path))
+        .map(|row| row.relative_path.clone())
+        .collect();
+    let stored_snapshot = store.get_meta(META_MACRO_SNAPSHOT).map_err(store_error)?;
+    let stored_key = store.get_meta(META_MACRO_RULES).map_err(store_error)?;
+    let versions_ok = store
+        .get_meta(META_REFERENCE_VERSION)
+        .map_err(store_error)?
+        .as_deref()
+        == Some(REFERENCE_EXTRACTOR_VERSION)
+        && store
+            .get_meta(META_SYMBOL_VERSION)
+            .map_err(store_error)?
+            .as_deref()
+            == Some(SYMBOL_EXTRACTOR_VERSION);
+    let macros = macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?;
+    let snapshot_changed = stored_snapshot.as_deref() != Some(macros.snapshot_text.as_str());
+    let key_changed = stored_key.as_deref() != Some(macros.key.as_str());
+    let stamps: HashMap<String, FileStamp> = rows
+        .into_iter()
+        .map(|row| (row.relative_path.clone(), row))
+        .collect();
+    let surviving = stamps.len() - removed.len();
+    let bulk = surviving == 0 || key_changed || !versions_ok;
+    let files_dirty = candidates.iter().any(|candidate| {
+        stamps.get(&candidate.relative).is_none_or(|stamp| {
+            stamp.mtime_ms != candidate.mtime_ms || stamp.size != candidate.size
+        })
+    });
+    Ok(Plan {
+        stamps,
+        removed,
+        macros,
+        snapshot_changed,
+        key_changed,
+        versions_ok,
+        bulk: bulk && (!candidates.is_empty() || surviving > 0 || key_changed || !versions_ok),
+        files_dirty,
+    })
+}
+
+// ── Per-file work ────────────────────────────────────────────────
+
+enum Outcome {
+    /// mtime and size unchanged: nothing read.
+    Unchanged,
+    /// Binary, generated, minified or unparseable: no row (an existing one is removed).
+    Drop,
+    /// Same content: only mtime and size are stored.
+    Touch { id: i64 },
+    /// New or changed content.
+    Insert(Box<Extracted>),
+    /// The file could not be read (its row is kept).
+    Failed(String),
+}
+
+struct Extracted {
+    record: FileRecord,
+    symbols: Vec<SymbolInfo>,
+    imports: Vec<ImportInfo>,
+    references: Vec<ReferenceInfo>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct WorkTimes {
+    read_hash: f64,
+    parse_extract: f64,
+}
+
+/// Reads a file's first 8,000 bytes; `None` when they hold a NUL, else the whole content.
+fn read_unless_binary(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(BINARY_SNIFF_BYTES as u64)
+        .read_to_end(&mut bytes)?;
+    if discovery::looks_binary_bytes(&bytes) {
+        return Ok(None);
+    }
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn error_text(error: &std::io::Error) -> String {
+    error.to_string()
+}
+
+fn process_file(
+    candidate: &Candidate,
+    existing: Option<&FileStamp>,
+    force: bool,
+    macro_rules: &[MacroRule],
+) -> (Outcome, WorkTimes) {
+    let mut times = WorkTimes::default();
+    if !force
+        && let Some(stamp) = existing
+        && stamp.mtime_ms == candidate.mtime_ms
+        && stamp.size == candidate.size
+    {
+        return (Outcome::Unchanged, times);
+    }
+    let started = Instant::now();
+    let bytes = match read_unless_binary(&candidate.path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return (Outcome::Drop, times),
+        Err(error) => {
+            return (
+                Outcome::Failed(format!("{}: {}", candidate.relative, error_text(&error))),
+                times,
+            );
+        }
+    };
+    let content = String::from_utf8_lossy(&bytes);
+    if discovery::is_generated_name(base_name(&candidate.absolute))
+        || discovery::looks_minified(&candidate.extension, &content)
+    {
+        times.read_hash = millis(started);
+        return (Outcome::Drop, times);
+    }
+    let hash = hash_content(&content);
+    times.read_hash = millis(started);
+    if !force
+        && let Some(stamp) = existing
+        && stamp.file_hash == hash
+    {
+        return (Outcome::Touch { id: stamp.id }, times);
+    }
+    let started = Instant::now();
+    let rules: &[MacroRule] = if is_c_family(&candidate.extension) {
+        macro_rules
+    } else {
+        &[]
+    };
+    let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+    times.parse_extract = millis(started);
+    let Some(extraction) = extraction else {
+        return (Outcome::Drop, times);
+    };
+    let record = FileRecord {
+        file_path: candidate.absolute.clone(),
+        relative_path: candidate.relative.clone(),
+        file_hash: hash,
+        total_tokens: estimate_tokens(&content),
+        mtime_ms: candidate.mtime_ms,
+        size: candidate.size,
+        last_indexed: now_ms(),
+    };
+    (
+        Outcome::Insert(Box::new(Extracted {
+            record,
+            symbols: extraction.symbols,
+            imports: extraction.imports,
+            references: extraction.references,
+        })),
+        times,
+    )
+}
+
+// ── Stage timing ─────────────────────────────────────────────────
+
+#[derive(Default)]
+struct Trace {
+    discover: f64,
+    stat_sweep: f64,
+    macro_rules: f64,
+    read_hash: f64,
+    parse_extract: f64,
+    load_rows: f64,
+    build_indexes: f64,
+    commit: f64,
+    process_wall: f64,
+}
+
+impl Trace {
+    fn line(&self, mode: &str, threads: usize, files: usize, indexed: usize) -> String {
+        let round = |value: f64| (value * 1000.0).round() / 1000.0;
+        json!({
+            "trace": "index-stages",
+            "mode": mode,
+            "threads": threads,
+            "files": files,
+            "indexed": indexed,
+            "discover": round(self.discover),
+            "stat_sweep": round(self.stat_sweep),
+            "macro_rules": round(self.macro_rules),
+            "read_hash": round(self.read_hash),
+            "parse_extract": round(self.parse_extract),
+            "load_rows": round(self.load_rows),
+            "build_indexes": round(self.build_indexes),
+            "commit": round(self.commit),
+            "process_wall": round(self.process_wall),
+        })
+        .to_string()
+    }
+}
+
+// ── index_project ────────────────────────────────────────────────
+
+fn build_pool(threads: usize) -> Result<rayon::ThreadPool, CliError> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.max(1))
+        .build()
+        .map_err(|error| internal(format!("could not start the worker pool: {error}")))
+}
+
+/// Brings the index for `root` up to date (options from the environment).
 pub fn index_project(
     root: &Path,
     store: &mut Store,
     hooks: &mut dyn IndexHooks,
 ) -> Result<IndexSummary, CliError> {
-    let _ = (root, store, hooks);
-    unimplemented!("packet P9")
+    index_project_with(root, store, hooks, &IndexOptions::from_env())
 }
 
-/// Indexes exactly one file (the `inspect` path): stat, read, stat again, retry up to 3 times.
-pub fn validate_file(root: &Path, store: &mut Store, file: &Path) -> Result<(), CliError> {
-    let _ = (root, store, file);
-    unimplemented!("packet P9")
+/// Brings the index for `root` (canonical) up to date.
+pub fn index_project_with(
+    root: &Path,
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+) -> Result<IndexSummary, CliError> {
+    let started = Instant::now();
+    let mut trace = Trace::default();
+    let pool = build_pool(options.threads)?;
+    let cached = store.all_files().map_err(store_error)?.len();
+
+    let t = Instant::now();
+    let discovered = pool
+        .install(|| discovery::discover(root))
+        .map_err(|error| internal(error.to_string()))?;
+    trace.discover = millis(t);
+
+    let t = Instant::now();
+    let stats = pool.install(|| discovery::stat_sweep(&discovered));
+    trace.stat_sweep = millis(t);
+
+    let mut candidates = Vec::with_capacity(discovered.len());
+    let mut live: HashSet<String> = HashSet::with_capacity(discovered.len());
+    let mut failures: Vec<String> = Vec::new();
+    for (path, stat) in discovered.iter().zip(stats) {
+        let absolute = path.to_string_lossy().into_owned();
+        let relative = node_relative(root, path);
+        match stat {
+            FileStat::File { mtime_ms, size } => {
+                live.insert(relative.clone());
+                candidates.push(Candidate {
+                    extension: extension_of(&absolute),
+                    path: path.clone(),
+                    absolute,
+                    relative,
+                    mtime_ms,
+                    size,
+                });
+            }
+            FileStat::Failed(message) => {
+                // An unreadable path may still be live: keep its row.
+                live.insert(relative.clone());
+                failures.push(format!("{relative}: {message}"));
+            }
+            FileStat::Absent | FileStat::NotFile => {}
+        }
+    }
+    let total = candidates.len();
+    let mut summary = IndexSummary {
+        cached,
+        skipped: discovered.len() - total,
+        ..IndexSummary::default()
+    };
+
+    let t = Instant::now();
+    let mut plan = make_plan(root, store, &candidates, &live, &pool)?;
+    trace.macro_rules = millis(t);
+
+    let mut mode = "none";
+    let mut lock = None;
+    if plan.needs_write() {
+        lock = Some(
+            store
+                .lock_writer(&mut || hooks.writer_wait())
+                .map_err(store_error)?,
+        );
+        // Validate again from the committed state: another writer may have finished the work.
+        let t = Instant::now();
+        plan = make_plan(root, store, &candidates, &live, &pool)?;
+        trace.macro_rules += millis(t);
+    }
+    summary.removed = plan.removed.len();
+    summary.macro_rules = plan.macros.rules.clone();
+
+    if !plan.needs_write() {
+        for done in 0..total {
+            hooks.progress(done, total);
+        }
+        summary.skipped += total;
+    } else if plan.bulk {
+        mode = "bulk";
+        let refresh = !plan.versions_ok && !plan.stamps.is_empty();
+        run_bulk(
+            store,
+            &candidates,
+            &plan,
+            &pool,
+            options.threads,
+            hooks,
+            &mut summary,
+            &mut failures,
+            &mut trace,
+            refresh,
+        )?;
+    } else {
+        mode = "incremental";
+        run_incremental(
+            store,
+            &candidates,
+            &plan,
+            &pool,
+            options.threads,
+            hooks,
+            &mut summary,
+            &mut failures,
+            &mut trace,
+        )?;
+    }
+
+    if plan.needs_write() {
+        let t = Instant::now();
+        if plan.snapshot_changed {
+            store
+                .set_meta(META_MACRO_SNAPSHOT, &plan.macros.snapshot_text)
+                .map_err(store_error)?;
+        }
+        if plan.key_changed {
+            store
+                .set_meta(META_MACRO_RULES, &plan.macros.key)
+                .map_err(store_error)?;
+        }
+        if !plan.versions_ok {
+            store
+                .set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)
+                .map_err(store_error)?;
+            store
+                .set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)
+                .map_err(store_error)?;
+        }
+        trace.commit += millis(t);
+    }
+    drop(lock);
+
+    summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if options.trace {
+        hooks.trace(&trace.line(mode, options.threads, total, summary.indexed));
+    }
+    Ok(summary)
+}
+
+/// Chunk size for the worker pool: big enough to keep every worker busy, small enough to bound
+/// the results held before the writer commits them.
+fn chunk_size(threads: usize) -> usize {
+    (threads.max(1) * 32).max(128)
+}
+
+fn process_chunk(
+    pool: &rayon::ThreadPool,
+    chunk: &[Candidate],
+    plan: &Plan,
+    force: bool,
+) -> Vec<(Outcome, WorkTimes)> {
+    pool.install(|| {
+        chunk
+            .par_iter()
+            .map(|candidate| {
+                let existing = if force {
+                    None
+                } else {
+                    plan.stamps.get(&candidate.relative)
+                };
+                process_file(candidate, existing, force, &plan.macros.rules)
+            })
+            .collect()
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bulk(
+    store: &mut Store,
+    candidates: &[Candidate],
+    plan: &Plan,
+    pool: &rayon::ThreadPool,
+    threads: usize,
+    hooks: &mut dyn IndexHooks,
+    summary: &mut IndexSummary,
+    failures: &mut Vec<String>,
+    trace: &mut Trace,
+    refresh: bool,
+) -> Result<(), CliError> {
+    let total = candidates.len();
+    let mut writer = store.begin_bulk().map_err(store_error)?;
+    let mut done = 0;
+    for chunk in candidates.chunks(chunk_size(threads)) {
+        let t = Instant::now();
+        let outcomes = process_chunk(pool, chunk, plan, true);
+        trace.process_wall += millis(t);
+        let t = Instant::now();
+        for (outcome, times) in outcomes {
+            hooks.progress(done, total);
+            done += 1;
+            trace.read_hash += times.read_hash;
+            trace.parse_extract += times.parse_extract;
+            match outcome {
+                Outcome::Insert(extracted) => {
+                    writer
+                        .add_file(
+                            &extracted.record,
+                            &extracted.symbols,
+                            &extracted.imports,
+                            &extracted.references,
+                        )
+                        .map_err(store_error)?;
+                    summary.indexed += 1;
+                }
+                Outcome::Failed(message) => {
+                    failures.push(message);
+                    summary.skipped += 1;
+                }
+                Outcome::Unchanged | Outcome::Drop | Outcome::Touch { .. } => {
+                    summary.skipped += 1;
+                }
+            }
+        }
+        trace.load_rows += millis(t);
+    }
+    if refresh && !failures.is_empty() {
+        // Dropping the writer rolls back: the previous rows stay.
+        drop(writer);
+        return Err(refresh_failure(failures));
+    }
+    let t = Instant::now();
+    writer.finish().map_err(store_error)?;
+    trace.build_indexes = millis(t);
+    Ok(())
+}
+
+fn refresh_failure(failures: &[String]) -> CliError {
+    internal(format!(
+        "Reference index refresh failed for {} file(s); retry after resolving the errors.\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_incremental(
+    store: &mut Store,
+    candidates: &[Candidate],
+    plan: &Plan,
+    pool: &rayon::ThreadPool,
+    threads: usize,
+    hooks: &mut dyn IndexHooks,
+    summary: &mut IndexSummary,
+    failures: &mut Vec<String>,
+    trace: &mut Trace,
+) -> Result<(), CliError> {
+    if !plan.removed.is_empty() {
+        let t = Instant::now();
+        store
+            .transaction(|store| {
+                for path in &plan.removed {
+                    store.delete_file(path)?;
+                }
+                Ok(())
+            })
+            .map_err(store_error)?;
+        trace.commit += millis(t);
+    }
+    let total = candidates.len();
+    let mut done = 0;
+    for chunk in candidates.chunks(chunk_size(threads)) {
+        let t = Instant::now();
+        let outcomes = process_chunk(pool, chunk, plan, false);
+        trace.process_wall += millis(t);
+        let mut writes: Vec<(usize, Outcome)> = Vec::new();
+        for (index, (outcome, times)) in outcomes.into_iter().enumerate() {
+            hooks.progress(done, total);
+            done += 1;
+            trace.read_hash += times.read_hash;
+            trace.parse_extract += times.parse_extract;
+            match outcome {
+                Outcome::Unchanged => summary.skipped += 1,
+                Outcome::Failed(message) => {
+                    failures.push(message);
+                    summary.skipped += 1;
+                }
+                Outcome::Drop => {
+                    summary.skipped += 1;
+                    if plan.stamps.contains_key(&chunk[index].relative) {
+                        writes.push((index, Outcome::Drop));
+                    }
+                }
+                Outcome::Touch { id } => {
+                    summary.skipped += 1;
+                    writes.push((index, Outcome::Touch { id }));
+                }
+                Outcome::Insert(extracted) => {
+                    summary.indexed += 1;
+                    writes.push((index, Outcome::Insert(extracted)));
+                }
+            }
+        }
+        if writes.is_empty() {
+            continue;
+        }
+        let t = Instant::now();
+        let mut load = 0.0;
+        store
+            .transaction(|store| {
+                for (index, outcome) in &writes {
+                    let candidate = &chunk[*index];
+                    let t = Instant::now();
+                    match outcome {
+                        Outcome::Drop => store.delete_file(&candidate.relative)?,
+                        Outcome::Touch { id } => {
+                            store.touch_file(*id, candidate.mtime_ms, candidate.size)?;
+                        }
+                        Outcome::Insert(extracted) => {
+                            store.replace_file(
+                                &extracted.record,
+                                &extracted.symbols,
+                                &extracted.imports,
+                                &extracted.references,
+                            )?;
+                        }
+                        Outcome::Unchanged | Outcome::Failed(_) => {}
+                    }
+                    load += millis(t);
+                }
+                Ok(())
+            })
+            .map_err(store_error)?;
+        trace.load_rows += load;
+        trace.commit += millis(t) - load;
+    }
+    Ok(())
+}
+
+// ── validate_file (the inspect path) ─────────────────────────────
+
+/// One coherent snapshot of the inspected file: the exact text whose hash and symbol ranges were
+/// stored, so `inspect` renders it without a second, racing read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedFile {
+    pub source: String,
+    /// Root-relative path with `/` separators (the store key).
+    pub relative_path: String,
+    pub indexed: bool,
+}
+
+struct Snapshot {
+    mtime_ms: f64,
+    size: u64,
+    ino: u64,
+}
+
+fn snapshot_of(path: &Path) -> Result<Snapshot, CliError> {
+    let metadata = std::fs::metadata(path).map_err(|error| internal(error.to_string()))?;
+    Ok(Snapshot {
+        mtime_ms: metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1e6,
+        size: metadata.len(),
+        ino: metadata.ino(),
+    })
+}
+
+/// Indexes exactly one file (the `inspect` path): a C-family file runs a full `index_project`
+/// first (macro revalidation); then stat, read, stat again, retrying up to 3 times when mtime,
+/// size or inode changed; the file is indexed even under dot or ignored directories.
+pub fn validate_file(
+    root: &Path,
+    store: &mut Store,
+    file: &Path,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+) -> Result<ValidatedFile, CliError> {
+    let absolute = canonical_file_path(root, file);
+    let absolute_text = absolute.to_string_lossy().into_owned();
+    let extension = extension_of(&absolute_text);
+    let macro_rules = if is_c_family(&extension) {
+        index_project_with(root, store, hooks, options)?.macro_rules
+    } else {
+        Vec::new()
+    };
+    for _ in 0..3 {
+        let before = snapshot_of(&absolute)?;
+        let bytes = std::fs::read(&absolute).map_err(|error| internal(error.to_string()))?;
+        let source = String::from_utf8_lossy(&bytes).into_owned();
+        let after = snapshot_of(&absolute)?;
+        if before.mtime_ms != after.mtime_ms || before.size != after.size || before.ino != after.ino
+        {
+            continue;
+        }
+        let relative_path = node_relative(root, &absolute);
+        let indexed = index_supplied(
+            store,
+            hooks,
+            &absolute_text,
+            &relative_path,
+            &extension,
+            &after,
+            &source,
+            &macro_rules,
+        )?;
+        return Ok(ValidatedFile {
+            source,
+            relative_path,
+            indexed,
+        });
+    }
+    Err(internal(format!(
+        "File changed repeatedly while reading: {absolute_text}"
+    )))
+}
+
+/// `indexFileContent` with supplied content.
+#[allow(clippy::too_many_arguments)]
+fn index_supplied(
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    absolute: &str,
+    relative: &str,
+    extension: &str,
+    stat: &Snapshot,
+    source: &str,
+    macro_rules: &[MacroRule],
+) -> Result<bool, CliError> {
+    let rows = store.all_files().map_err(store_error)?;
+    let had_rows = !rows.is_empty();
+    let existing = rows.into_iter().find(|row| row.relative_path == relative);
+    let versions_ok = store
+        .get_meta(META_REFERENCE_VERSION)
+        .map_err(store_error)?
+        .as_deref()
+        == Some(REFERENCE_EXTRACTOR_VERSION)
+        && store
+            .get_meta(META_SYMBOL_VERSION)
+            .map_err(store_error)?
+            .as_deref()
+            == Some(SYMBOL_EXTRACTOR_VERSION);
+    let refresh = !versions_ok && had_rows;
+
+    if discovery::looks_binary_text(source)
+        || discovery::is_generated_name(base_name(absolute))
+        || discovery::looks_minified(extension, source)
+    {
+        if existing.is_some() {
+            let _lock = store
+                .lock_writer(&mut || hooks.writer_wait())
+                .map_err(store_error)?;
+            store.delete_file(relative).map_err(store_error)?;
+        }
+        return Ok(false);
+    }
+    let hash = hash_content(source);
+    if let Some(stamp) = &existing
+        && stamp.file_hash == hash
+        && !refresh
+    {
+        // `lastIndexed` is the only other effect of the oracle's touch; skip the write when
+        // nothing it stores would change.
+        if stamp.mtime_ms != stat.mtime_ms || stamp.size != stat.size {
+            let _lock = store
+                .lock_writer(&mut || hooks.writer_wait())
+                .map_err(store_error)?;
+            store
+                .touch_file(stamp.id, stat.mtime_ms, stat.size)
+                .map_err(store_error)?;
+        }
+        return Ok(false);
+    }
+    let rules: &[MacroRule] = if is_c_family(extension) {
+        macro_rules
+    } else {
+        &[]
+    };
+    let Some(extraction) = ace_lang::extract(extension, source, rules) else {
+        if existing.is_some() {
+            let _lock = store
+                .lock_writer(&mut || hooks.writer_wait())
+                .map_err(store_error)?;
+            store.delete_file(relative).map_err(store_error)?;
+        }
+        return Ok(false);
+    };
+    let record = FileRecord {
+        file_path: absolute.to_string(),
+        relative_path: relative.to_string(),
+        file_hash: hash,
+        total_tokens: estimate_tokens(source),
+        mtime_ms: stat.mtime_ms,
+        size: stat.size,
+        last_indexed: now_ms(),
+    };
+    let _lock = store
+        .lock_writer(&mut || hooks.writer_wait())
+        .map_err(store_error)?;
+    store
+        .transaction(|store| {
+            store.replace_file(
+                &record,
+                &extraction.symbols,
+                &extraction.imports,
+                &extraction.references,
+            )?;
+            if !had_rows {
+                // A first row in a fresh index: record the extractor versions it was made with.
+                store.set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)?;
+                store.set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)?;
+            }
+            Ok(())
+        })
+        .map_err(store_error)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_paths_follow_node() {
+        assert_eq!(
+            node_relative(Path::new("/a/b"), Path::new("/a/b/c/d.ts")),
+            "c/d.ts"
+        );
+        assert_eq!(node_relative(Path::new("/a/b"), Path::new("/a/b")), "");
+        assert_eq!(
+            node_relative(Path::new("/a/b"), Path::new("/a/x/y.ts")),
+            "../x/y.ts"
+        );
+        assert_eq!(node_relative(Path::new("/a/b"), Path::new("/a")), "..");
+    }
+
+    #[test]
+    fn snapshot_round_trips() {
+        let text = r#"{"/r/a.h":{"mtimeMs":1.5,"size":3,"rules":["A","B()","C(=)"]}}"#;
+        let parsed = parse_snapshot(Some(text));
+        let entry = parsed.get("/r/a.h").expect("entry");
+        assert_eq!(entry.mtime_ms, 1.5);
+        assert_eq!(entry.size, 3);
+        assert_eq!(entry.rules.len(), 3);
+        assert!(parse_snapshot(Some("not json")).is_empty());
+        assert!(parse_snapshot(None).is_empty());
+    }
 }
