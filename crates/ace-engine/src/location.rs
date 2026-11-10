@@ -45,11 +45,17 @@ pub enum GitProbe {
 const METADATA_REFRESH_MS: i64 = 3_600_000;
 
 fn usage(message: String) -> CliError {
-    CliError { code: ErrorCode::Usage, message }
+    CliError {
+        code: ErrorCode::Usage,
+        message,
+    }
 }
 
 fn internal(error: &std::io::Error) -> CliError {
-    CliError { code: ErrorCode::Internal, message: error.to_string() }
+    CliError {
+        code: ErrorCode::Internal,
+        message: error.to_string(),
+    }
 }
 
 /// `resolve(cwd, path)`.
@@ -67,10 +73,14 @@ pub fn canonical_root(root: &Path) -> PathBuf {
 fn ensure_directory(path: &str, source: &str, cwd: &Path) -> Result<PathBuf, CliError> {
     let root = resolve_against(cwd, path);
     match std::fs::metadata(&root) {
-        Err(_) => Err(usage(format!("{source} does not exist: {}", root.display()))),
-        Ok(info) if !info.is_dir() => {
-            Err(usage(format!("{source} is not a directory: {}", root.display())))
-        }
+        Err(_) => Err(usage(format!(
+            "{source} does not exist: {}",
+            root.display()
+        ))),
+        Ok(info) if !info.is_dir() => Err(usage(format!(
+            "{source} is not a directory: {}",
+            root.display()
+        ))),
         Ok(_) => Ok(root),
     }
 }
@@ -92,9 +102,13 @@ pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
         let marker = directory.join(".git");
         if let Ok(info) = std::fs::metadata(&marker) {
             let valid = if info.is_dir() {
-                std::fs::metadata(marker.join("HEAD")).map(|head| head.is_file()).unwrap_or(false)
+                std::fs::metadata(marker.join("HEAD"))
+                    .map(|head| head.is_file())
+                    .unwrap_or(false)
             } else {
-                std::fs::read(&marker).map(|bytes| bytes.starts_with(b"gitdir:")).unwrap_or(false)
+                std::fs::read(&marker)
+                    .map(|bytes| bytes.starts_with(b"gitdir:"))
+                    .unwrap_or(false)
             };
             if !valid || info.uid() != uid {
                 return GitProbe::Unknown;
@@ -127,7 +141,11 @@ fn detect_git_root(cwd: &Path, env: &Env) -> Option<PathBuf> {
             }
             let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
             let root = js_trim(&stdout);
-            if root.is_empty() { None } else { Some(resolve_path(Path::new(root))) }
+            if root.is_empty() {
+                None
+            } else {
+                Some(resolve_path(Path::new(root)))
+            }
         }
     }
 }
@@ -150,7 +168,11 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     if let Some(dir) = &env.ace_index_dir {
         return resolve_against(cwd, dir);
     }
-    let base = match env.xdg_cache_home.as_deref().filter(|value| !value.is_empty()) {
+    let base = match env
+        .xdg_cache_home
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
         Some(xdg) => PathBuf::from(xdg),
         None => {
             let home = env
@@ -168,7 +190,10 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
 pub fn root_key(root: &Path) -> String {
     let canonical = canonical_root(root);
     let digest = sha256::digest(canonical.to_string_lossy().as_bytes());
-    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Computes the index file for `root` (and, outside repo-local mode, creates its directory and keeps
@@ -179,19 +204,36 @@ pub fn locate_index(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation,
     let config = std::fs::read(root.join(".ace.json"))
         .ok()
         .and_then(|bytes| serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok());
-    let index_dir = config.as_ref().and_then(|value| value.as_object()).and_then(|map| map.get("indexDir"));
+    let index_dir = config
+        .as_ref()
+        .and_then(|value| value.as_object())
+        .and_then(|map| map.get("indexDir"));
     if let Some(value) = index_dir
         && value.as_str() != Some(".")
     {
-        return Err(usage(".ace.json: indexDir must be \".\" (repo-local mode)".to_string()));
+        return Err(usage(
+            ".ace.json: indexDir must be \".\" (repo-local mode)".to_string(),
+        ));
     }
     let repo_local = env.ace_index_dir.is_none() && index_dir.is_some();
     if repo_local {
-        return Ok(IndexLocation { db_path: root.join(".ace.db"), root, repo_local });
+        return Ok(IndexLocation {
+            db_path: root.join(".ace.db"),
+            root,
+            repo_local,
+        });
     }
     let directory = cache_directory(cwd, env).join(root_key(&root));
-    let location = IndexLocation { db_path: directory.join("ace.db"), root, repo_local };
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&directory).map_err(|e| internal(&e))?;
+    let location = IndexLocation {
+        db_path: directory.join("ace.db"),
+        root,
+        repo_local,
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&directory)
+        .map_err(|e| internal(&e))?;
     touch_root_metadata(&location, now_ms()).map_err(|e| internal(&e))?;
     Ok(location)
 }
@@ -218,10 +260,15 @@ pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Re
         .ok()
         .and_then(|bytes| serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok());
     let previous_object = previous.as_ref().and_then(Value::as_object);
-    let same_root = previous_object.and_then(|map| map.get("root")).and_then(Value::as_str) == Some(root.as_str());
+    let same_root = previous_object
+        .and_then(|map| map.get("root"))
+        .and_then(Value::as_str)
+        == Some(root.as_str());
     if same_root
-        && let Some(last_used) =
-            previous_object.and_then(|map| map.get("lastUsedAt")).and_then(Value::as_str).and_then(parse_date_ms)
+        && let Some(last_used) = previous_object
+            .and_then(|map| map.get("lastUsedAt"))
+            .and_then(Value::as_str)
+            .and_then(parse_date_ms)
         && now_ms - last_used < METADATA_REFRESH_MS
     {
         return Ok(());
@@ -236,7 +283,8 @@ pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Re
     body.insert("root".to_string(), Value::String(root));
     body.insert("createdAt".to_string(), created_at);
     body.insert("lastUsedAt".to_string(), timestamp);
-    let mut text = serde_json::to_string_pretty(&Value::Object(body)).map_err(std::io::Error::other)?;
+    let mut text =
+        serde_json::to_string_pretty(&Value::Object(body)).map_err(std::io::Error::other)?;
     text.push('\n');
     std::fs::write(path, text)
 }
@@ -247,7 +295,11 @@ pub fn worker_count(ace_threads: Option<&str>) -> usize {
         .map(js_trim)
         .and_then(|text| text.parse::<usize>().ok())
         .filter(|count| *count > 0)
-        .unwrap_or_else(|| std::thread::available_parallelism().map(usize::from).unwrap_or(1))
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+        })
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's algorithm).
@@ -265,11 +317,16 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_shifted = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_shifted + 2) / 5 + 1;
-    let month = if month_shifted < 10 { month_shifted + 3 } else { month_shifted - 9 };
+    let month = if month_shifted < 10 {
+        month_shifted + 3
+    } else {
+        month_shifted - 9
+    };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month, day)
 }
@@ -295,7 +352,11 @@ fn parse_date_ms(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     let number = |from: usize, to: usize| -> Option<i64> {
         let part = text.get(from..to)?;
-        if part.bytes().all(|byte| byte.is_ascii_digit()) { part.parse().ok() } else { None }
+        if part.bytes().all(|byte| byte.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
     };
     if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
@@ -319,7 +380,10 @@ fn parse_date_ms(text: &str) -> Option<i64> {
         second = number(index + 1, index + 3)?;
         index += 3;
         if bytes.get(index) == Some(&b'.') {
-            let digits = text[index + 1..].bytes().take_while(u8::is_ascii_digit).count();
+            let digits = text[index + 1..]
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count();
             if digits == 0 {
                 return None;
             }
@@ -335,11 +399,18 @@ fn parse_date_ms(text: &str) -> Option<i64> {
     ms += ((hour * 60 + minute) * 60 + second) * 1000 + millis;
     match &text[index..] {
         "Z" => Some(ms),
-        zone if zone.len() == 6 && (zone.starts_with('+') || zone.starts_with('-')) && &zone[3..4] == ":" => {
+        zone if zone.len() == 6
+            && (zone.starts_with('+') || zone.starts_with('-'))
+            && &zone[3..4] == ":" =>
+        {
             let hours = zone.get(1..3)?.parse::<i64>().ok()?;
             let minutes = zone.get(4..6)?.parse::<i64>().ok()?;
             let offset = (hours * 60 + minutes) * 60_000;
-            Some(if zone.starts_with('+') { ms - offset } else { ms + offset })
+            Some(if zone.starts_with('+') {
+                ms - offset
+            } else {
+                ms + offset
+            })
         }
         _ => None,
     }
@@ -366,15 +437,26 @@ mod sha256 {
             w[index] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         }
         for index in 16..64 {
-            let s0 = w[index - 15].rotate_right(7) ^ w[index - 15].rotate_right(18) ^ (w[index - 15] >> 3);
-            let s1 = w[index - 2].rotate_right(17) ^ w[index - 2].rotate_right(19) ^ (w[index - 2] >> 10);
-            w[index] = w[index - 16].wrapping_add(s0).wrapping_add(w[index - 7]).wrapping_add(s1);
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
+            w[index] = w[index - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[index - 7])
+                .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
         for index in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let choice = (e & f) ^ (!e & g);
-            let t1 = h.wrapping_add(s1).wrapping_add(choice).wrapping_add(K[index]).wrapping_add(w[index]);
+            let t1 = h
+                .wrapping_add(s1)
+                .wrapping_add(choice)
+                .wrapping_add(K[index])
+                .wrapping_add(w[index]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let majority = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(majority);
@@ -446,7 +528,10 @@ mod tests {
         assert_eq!(text, "2026-11-10T12:34:56.789Z");
         assert_eq!(parse_date_ms(&text), Some(ms));
         assert_eq!(parse_date_ms("2024-02-29"), Some(1_709_164_800_000));
-        assert_eq!(parse_date_ms("2024-02-29T01:00:00+01:00"), Some(1_709_164_800_000));
+        assert_eq!(
+            parse_date_ms("2024-02-29T01:00:00+01:00"),
+            Some(1_709_164_800_000)
+        );
         assert_eq!(parse_date_ms("garbage"), None);
     }
 }

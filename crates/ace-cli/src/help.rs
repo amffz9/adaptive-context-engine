@@ -1,7 +1,182 @@
 //! Help text, verbatim from the oracle's `cmdHelp`. Packet P8.
 
+/// The full help text, without a trailing newline.
+const HELP: &str = r#"ace — Adaptive Context Engine
+
+Efficient codebase retrieval for AI coding agents.
+Uses tree-sitter AST parsing to serve code at multiple detail levels.
+
+Commands:
+  ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
+      Read a file at the specified detail level (default: L1 signatures).
+
+  ace locate <path-fragment> [--max N] [--exact] [--from path]
+      Find indexed files by relative path, basename, or path segment.
+
+  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path]
+      Search for symbols by name, docs, signature, and path.
+
+  ace refs <symbol> [--exact] [--from path]
+      Find name-based candidate definitions, exports, imports, in-body usages, and member
+      accesses (obj.method()). Bindings are not resolved; --exact matches names
+      case-insensitively, including a qualified name's last segment.
+
+  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain]
+      Find likely files and symbols from a natural-language query.
+      Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;
+      --no-embed forces lexical-only, --embed-only uses dense vectors only, --exact is lexical.
+
+  ace embed [--model name] [--force] [--quiet]
+      Compute embeddings for every indexed symbol (incremental; --force recomputes all).
+      Model precedence: --model, then "embedModel" in .ace.json, then ACE_EMBED_MODEL.
+
+  ace ls [dir] [--tree]
+      List indexed files and their symbols in a directory.
+      Use --tree for a recursive view of all subdirectories.
+
+  ace stats
+      Show codebase statistics and token savings.
+
+  ace cache list [--json]
+      List cached indexes, sizes, last use, and root existence.
+  ace cache prune [--older-than <N>d]
+      Remove indexes unused for 30 days (default) and missing roots.
+  ace cache clear [--root <path> | --all]
+      Remove the current root's cached index, or every cached index.
+
+  ace reindex
+      Force a full reindex and save cache.
+
+Options:
+  --json         Render a machine-readable envelope on stdout
+  --quiet        Suppress indexing logs on stderr
+  --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
+
+Flag syntax:
+  Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
+  --model, --older-than) require a value: either "--flag value" or "--flag=value".
+  Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
+  --files-only, --no-embed, --embed-only, --force, --all) never consume the next argument as a
+  value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
+
+Environment:
+  ACE_INDEX_DIR    Override the index cache base directory
+  ACE_ROOT         Project root directory (used when --root is not set)
+  ACE_EMBED_MODEL  Default embedding model for "ace embed"
+  ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
+
+Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
+
+Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/index.db (default
+~/.cache/ace/indexes) on macOS/Linux, or %LOCALAPPDATA%\ace\indexes on Windows.
+ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
+.ace.json keeps .ace-index.db at the root. Existing root indexes migrate automatically.
+Relative paths are resolved from the project root. Only changed files are re-parsed."#;
+
 /// The help text, optionally for one command.
+///
+/// `None` (or a command with no entry) gives the full text exactly as `cmdHelp` returns it. With a
+/// command, the output is that command's entries from the "Commands:" section followed by the
+/// "Options:" section (a registered deviation: the oracle has no per-command help).
 pub fn help_text(command: Option<&str>) -> String {
-    let _ = command;
-    unimplemented!("packet P8")
+    let Some(command) = command else {
+        return HELP.to_string();
+    };
+    let blocks = command_blocks(command);
+    if blocks.is_empty() {
+        return HELP.to_string();
+    }
+    let mut out = String::new();
+    out.push_str("ace ");
+    out.push_str(command);
+    out.push_str("\n\n");
+    for line in &blocks {
+        out.push_str(line.strip_prefix("  ").unwrap_or(line));
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(&options_section());
+    out
+}
+
+/// The lines of every entry in "Commands:" whose second word is `command` (entries are a line
+/// starting with two spaces and `ace`, plus the lines indented by six spaces that follow).
+fn command_blocks(command: &str) -> Vec<&'static str> {
+    let mut collected = Vec::new();
+    let mut in_commands = false;
+    let mut in_block = false;
+    for line in HELP.lines() {
+        if line == "Commands:" {
+            in_commands = true;
+            continue;
+        }
+        if !in_commands {
+            continue;
+        }
+        if line == "Options:" {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("  ace ") {
+            in_block = rest.split_whitespace().next() == Some(command);
+            if in_block {
+                collected.push(line);
+            }
+        } else if in_block && line.starts_with("      ") {
+            collected.push(line);
+        } else {
+            in_block = false;
+        }
+    }
+    collected
+}
+
+/// The "Options:" section of the full text, up to the blank line that ends it.
+fn options_section() -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in HELP.lines() {
+        if line == "Options:" {
+            inside = true;
+        } else if inside && line.is_empty() {
+            break;
+        }
+        if inside {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_text_matches_the_oracle_capture() {
+        let captured = include_str!("../tests/fixtures/help.txt");
+        assert_eq!(format!("{}\n", help_text(None)), captured);
+    }
+
+    #[test]
+    fn command_help_has_the_entry_and_the_options() {
+        let text = help_text(Some("search"));
+        assert!(text.starts_with("ace search\n\nace search <query> [--max N]"));
+        assert!(text.contains("      Search for symbols by name, docs, signature, and path.\n"));
+        assert!(text.contains("\nOptions:\n  --json "));
+        assert!(!text.contains("ace locate"));
+    }
+
+    #[test]
+    fn grouped_entries_are_all_included() {
+        let text = help_text(Some("cache"));
+        assert!(text.contains("ace cache list [--json]"));
+        assert!(text.contains("ace cache prune"));
+        assert!(text.contains("ace cache clear"));
+    }
+
+    #[test]
+    fn a_command_without_an_entry_gets_the_full_text() {
+        assert_eq!(help_text(Some("nope")), help_text(None));
+    }
 }

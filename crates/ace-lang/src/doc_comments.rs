@@ -1,1 +1,191 @@
-//! Packet P3 (extraction). See `plans/rust-port/contracts/extraction.md`.
+//! Doc comments and the JavaScript-regex text helpers the extractors share. Packet P3 (unit C).
+//! Oracle: `parser.ts:159-252` (doc comments), `465-467` (`normalizeWhitespace`).
+//!
+//! Every `\s` in the oracle's regexes is JavaScript whitespace (`ace_core::text::JS_WHITESPACE_CLASS`),
+//! every `.` excludes the JavaScript line terminators, and `$` (no `m` flag) is end of input.
+
+use std::sync::LazyLock;
+
+use ace_core::text::{JS_WHITESPACE_CLASS, js_trim, js_trim_end, utf16_len};
+use regex::Regex;
+
+/// Builds a regex from a template where `\s` is written `{ws}` and `.` is written `{dot}`.
+pub(crate) fn js_regex(template: &str) -> Regex {
+    let pattern = template
+        .replace("{ws}", &format!("[{JS_WHITESPACE_CLASS}]"))
+        .replace("{dot}", "[^\\n\\r\\u{2028}\\u{2029}]");
+    match Regex::new(&pattern) {
+        Ok(regex) => regex,
+        // The templates are fixed strings in this crate, so this is a programming error that
+        // every unit test would hit at once.
+        Err(error) => panic!("invalid built-in regex {template:?}: {error}"),
+    }
+}
+
+static WS_RUN: LazyLock<Regex> = LazyLock::new(|| js_regex("{ws}+"));
+
+/// `text.replace(/\s+/g, " ")`.
+pub(crate) fn collapse_whitespace(text: &str) -> String {
+    WS_RUN.replace_all(text, " ").into_owned()
+}
+
+/// `normalizeWhitespace`: `text.replace(/\s+/g, " ").trim()`.
+pub(crate) fn normalize_whitespace(text: &str) -> String {
+    js_trim(&collapse_whitespace(text)).to_owned()
+}
+
+/// `text.replace(regex, "")` for a non-global regex: removes the first match only.
+pub(crate) fn remove_first(regex: &Regex, text: &str) -> String {
+    regex.replacen(text, 1, "").into_owned()
+}
+
+/// `^#\s*(include|define|...)\b`.
+fn is_c_preprocessor_line(text: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        js_regex(
+            "^#{ws}*(include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line)([^A-Za-z0-9_]|$)",
+        )
+    });
+    RE.is_match(text)
+}
+
+/// `isLineComment`.
+fn is_line_comment(text: &str) -> bool {
+    if text.starts_with("//") {
+        return true;
+    }
+    if text.starts_with('#') {
+        return !text.starts_with("#!") && !text.starts_with("#[") && !is_c_preprocessor_line(text);
+    }
+    false
+}
+
+/// `isRulerComment`.
+fn is_ruler_comment(text: &str) -> bool {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| js_regex(r"^(//|/\*|#)[-=*/#~_+ ]*(\*/)?$"));
+    RE.is_match(text) && utf16_len(text) > 2
+}
+
+/// `extractTrailingDocComment`: a trailing Doxygen comment on the symbol's own line.
+pub(crate) fn extract_trailing_doc_comment(line: Option<&str>) -> Option<String> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        js_regex(r"//[!/]<{ws}*({dot}*?){ws}*$|/\*[!*]<{ws}*({dot}*?){ws}*\*/")
+    });
+    let line = line?;
+    if line.is_empty() {
+        return None;
+    }
+    let caps = RE.captures(line)?;
+    let text = caps.get(1).or_else(|| caps.get(2))?.as_str();
+    if text.is_empty() {
+        return None;
+    }
+    Some(js_trim(text).to_owned())
+}
+
+fn is_block_comment_end(text: &str) -> bool {
+    text.contains("*/") || text.contains("-->")
+}
+
+fn is_block_comment_start(text: &str) -> bool {
+    text.contains("/*") || text.contains("<!--")
+}
+
+/// `extractLeadingDocComment(source, lineStart)`, with the source already split into lines.
+pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Option<String> {
+    let end = line_start as i64 - 2;
+    if end < 0 {
+        return None;
+    }
+    let end = end as usize;
+    let line_at = |i: usize| -> &str { lines.get(i).copied().unwrap_or("") };
+
+    if js_trim(line_at(end)).is_empty() {
+        return None;
+    }
+
+    if is_line_comment(js_trim(line_at(end))) {
+        let mut start = end;
+        while start > 0 && is_line_comment(js_trim(line_at(start - 1))) {
+            start -= 1;
+        }
+        if start > 0 && !js_trim(line_at(start - 1)).is_empty() {
+            return None;
+        }
+        let doc_lines: Vec<&str> = (start..=end)
+            .map(line_at)
+            .filter(|line| !is_ruler_comment(js_trim(line)))
+            .collect();
+        if doc_lines.is_empty() {
+            return None;
+        }
+        return Some(js_trim_end(&doc_lines.join("\n")).to_owned());
+    }
+
+    if is_block_comment_end(js_trim(line_at(end))) {
+        let mut start = end as i64;
+        while start >= 0 {
+            let trimmed = js_trim(line_at(start as usize));
+            if trimmed.is_empty() {
+                return None;
+            }
+            if is_block_comment_start(trimmed) {
+                break;
+            }
+            start -= 1;
+        }
+        if start < 0 {
+            return None;
+        }
+        let start = start as usize;
+        if start > 0 && !js_trim(line_at(start - 1)).is_empty() {
+            return None;
+        }
+        let joined = (start..=end).map(line_at).collect::<Vec<_>>().join("\n");
+        return Some(js_trim_end(&joined).to_owned());
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_follows_javascript() {
+        assert_eq!(normalize_whitespace("  a\u{FEFF}\t b \u{85}"), "a b \u{85}");
+    }
+
+    #[test]
+    fn trailing_doxygen() {
+        assert_eq!(
+            extract_trailing_doc_comment(Some("int x; ///< The x.  ")),
+            Some("The x.".into())
+        );
+        assert_eq!(
+            extract_trailing_doc_comment(Some("int y; /**< Why */")),
+            Some("Why".into())
+        );
+        assert_eq!(extract_trailing_doc_comment(Some("int z; ///<")), None);
+    }
+
+    #[test]
+    fn leading_comment_runs() {
+        let lines = ["", "// one", "// two", "int a;"];
+        assert_eq!(
+            extract_leading_doc_comment(&lines, 4),
+            Some("// one\n// two".into())
+        );
+        let lines = ["x", "// one", "int a;"];
+        assert_eq!(extract_leading_doc_comment(&lines, 3), None);
+        let lines = ["/**", " * doc", " */", "int a;"];
+        assert_eq!(
+            extract_leading_doc_comment(&lines, 4),
+            Some("/**\n * doc\n */".into())
+        );
+        let lines = ["#include <x>", "int a;"];
+        assert_eq!(extract_leading_doc_comment(&lines, 2), None);
+    }
+}

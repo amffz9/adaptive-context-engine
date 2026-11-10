@@ -47,7 +47,9 @@ pub fn candidate_extensions() -> Vec<&'static str> {
         .iter()
         .chain(RAW_TEXT_EXTENSIONS.iter())
         .copied()
-        .filter(|extension| RAW_TEXT_EXTENSIONS.contains(extension) || ace_lang::has_language(extension))
+        .filter(|extension| {
+            RAW_TEXT_EXTENSIONS.contains(extension) || ace_lang::has_language(extension)
+        })
         .collect()
 }
 
@@ -94,7 +96,10 @@ fn is_swallowed(error: &std::io::Error) -> bool {
 }
 
 fn list_directory(directory: &Path, extensions: &[&str]) -> std::io::Result<Listing> {
-    let mut listing = Listing { directories: Vec::new(), files: Vec::new() };
+    let mut listing = Listing {
+        directories: Vec::new(),
+        files: Vec::new(),
+    };
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if is_swallowed(&error) => return Ok(listing),
@@ -169,7 +174,10 @@ pub fn is_discoverable_path(root: &Path, file_path: &Path, extensions: &[&str]) 
     if names.iter().any(|segment| segment.starts_with('.')) {
         return false;
     }
-    if directories.iter().any(|segment| is_ignored_directory(segment)) {
+    if directories
+        .iter()
+        .any(|segment| is_ignored_directory(segment))
+    {
         return false;
     }
     has_supported_extension(name, extensions) && !is_generated_name(name)
@@ -181,7 +189,9 @@ pub(crate) fn resolve_path(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
     };
     let mut resolved = PathBuf::new();
     for component in absolute.components() {
@@ -232,9 +242,16 @@ fn node_style_message(error: &std::io::Error, syscall: &str, path: &Path) -> Str
             (Errno::MFILE, "EMFILE", "too many open files"),
             (Errno::NAMETOOLONG, "ENAMETOOLONG", "name too long"),
             (Errno::LOOP, "ELOOP", "too many symbolic links encountered"),
-            (Errno::OVERFLOW, "EOVERFLOW", "value too large for defined data type"),
+            (
+                Errno::OVERFLOW,
+                "EOVERFLOW",
+                "value too large for defined data type",
+            ),
         ];
-        known.iter().find(|(candidate, _, _)| *candidate == errno).map(|(_, code, text)| (*code, *text))
+        known
+            .iter()
+            .find(|(candidate, _, _)| *candidate == errno)
+            .map(|(_, code, text)| (*code, *text))
     });
     match described {
         Some((code, text)) => format!("{code}: {text}, {syscall} '{}'", path.display()),
