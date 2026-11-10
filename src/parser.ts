@@ -1632,10 +1632,10 @@ function isPartOfDefinitionName(node: Parser.SyntaxNode): boolean {
   // Only the *declarator* side counts; `ui::Widget w;` names a type in the
   // `type` field and is a real usage.
   if (cDeclaratorWrapperTypes.has(current.type)) {
-    return innerDeclarator(current) === chainTop;
+    return innerDeclarator(current)?.id === chainTop.id;
   }
   if (["function_definition", "declaration", "field_declaration"].includes(current.type)) {
-    return current.childrenForFieldName("declarator").includes(chainTop);
+    return current.childrenForFieldName("declarator").some((child) => child.id === chainTop.id);
   }
   return false;
 }
