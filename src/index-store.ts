@@ -3,7 +3,7 @@ import { resolveIndexLocation, prepareIndexLocation } from "./index-location.js"
 import { realpathSync, unlinkSync } from "fs";
 import { readFile, stat } from "fs/promises";
 import { resolve, relative, isAbsolute, dirname, basename, sep } from "path";
-import { discoverSourceFiles, isDiscoverablePath, isGeneratedFileName, looksMinified } from "./file-discovery.js";
+import { discoverSourceFiles, fileLooksBinary, isDiscoverablePath, isGeneratedFileName, looksBinary, looksMinified } from "./file-discovery.js";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
 import type { FileCandidate, FileIdentity, QueryCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
 import { hashContent, estimateTokens, getExtension } from "./util.js";
@@ -1315,8 +1315,9 @@ export class IndexStore {
       return false;
     }
 
-    const content = suppliedContent ?? await readFile(absPath, "utf-8");
-    if (isGeneratedFileName(basename(absPath)) || looksMinified(getExtension(absPath), content)) {
+    const binary = suppliedContent === undefined ? await fileLooksBinary(absPath) : looksBinary(suppliedContent);
+    const content = binary ? "" : suppliedContent ?? await readFile(absPath, "utf-8");
+    if (binary || isGeneratedFileName(basename(absPath)) || looksMinified(getExtension(absPath), content)) {
       if (existing) {
         this.stmts.deleteFileById.run(existing.id);
         this.invalidateCaches();

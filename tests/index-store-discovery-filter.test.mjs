@@ -73,3 +73,21 @@ test("a leaf symlink that becomes broken is removed from the live index", async 
   assert.equal(refreshed.skipped, 1);
   assert.equal(store.fileCount, 0);
 });
+
+test("binary data under a source extension is skipped, not parsed", async (t) => {
+  const root = await fixture(t);
+  await writeFile(join(root, "main.ts"), "export function main() { return 1; }\n");
+  // An MPEG transport stream: 188-byte packets starting with the 0x47 sync byte.
+  const packet = Buffer.alloc(188, 0xff);
+  packet[0] = 0x47;
+  packet.fill(0, 4, 40);
+  await writeFile(join(root, "seg0.ts"), Buffer.concat(Array.from({ length: 4000 }, () => packet)));
+
+  const store = new IndexStore(root);
+  t.after(() => store.close());
+  const start = Date.now();
+  const result = await store.indexProject();
+  assert.ok(Date.now() - start < 5_000, `indexing took ${Date.now() - start}ms`);
+  assert.equal(result.indexed, 1);
+  assert.equal(store.fileCount, 1);
+});

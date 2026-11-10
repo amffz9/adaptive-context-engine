@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const IGNORED_DIRECTORY_NAMES = new Set([
@@ -52,6 +52,34 @@ export function looksMinified(extension: string, content: string): boolean {
   const lines = sample.split("\n");
   if (!lines.some((line) => line.length > MINIFIED_LONG_LINE_CHARS)) return false;
   return sample.length / lines.length > MINIFIED_AVERAGE_LINE_CHARS;
+}
+
+const BINARY_SAMPLE_CHARS = 8000;
+
+/**
+ * Whether a file is binary data under a source extension, such as an MPEG
+ * transport stream saved as `.ts`. Judged as Git does: a NUL in the first
+ * 8,000 characters. Tree-sitter time grows roughly quadratically on such
+ * input (a 775 KB stream took 111 s), so one recording stalls a whole index.
+ */
+export function looksBinary(content: string): boolean {
+  return content.slice(0, BINARY_SAMPLE_CHARS).includes("\0");
+}
+
+/**
+ * `looksBinary` from the file's first bytes only. A skipped file has no index
+ * row, so every full validation checks it again: this keeps that check from
+ * reading a whole recording into memory on each command.
+ */
+export async function fileLooksBinary(path: string): Promise<boolean> {
+  const handle = await open(path, "r");
+  try {
+    const sample = Buffer.alloc(BINARY_SAMPLE_CHARS);
+    const { bytesRead } = await handle.read(sample, 0, sample.length, 0);
+    return sample.subarray(0, bytesRead).includes(0);
+  } finally {
+    await handle.close();
+  }
 }
 
 export function isIgnoredDirectory(name: string): boolean {

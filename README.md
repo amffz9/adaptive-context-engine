@@ -396,6 +396,9 @@ the refresh flow.
   average). Signatures are capped at 1,000 characters for functions, methods,
   classes, and interfaces and 200 for values; `ace inspect` still shows the
   full text.
+- Binary files are skipped even under a source extension (a NUL in the first
+  8,000 characters, as Git judges it), such as MPEG transport streams saved
+  as `.ts`.
 - When no result matches a search by name, the text output starts with
   `No symbol named "<query>". Partial matches:` and JSON sets `nameMatched`
   to false.
