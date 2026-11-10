@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/ace-core",
+  "crates/ace-lang",
+  "crates/ace-store",
+  "crates/ace-embed",
+  "crates/ace-engine",
+  "crates/ace-cli",
+  "xtask",
+]
+default-members = ["crates/ace-cli"]
+
+[workspace.package]
+version = "3.0.0-dev"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+repository = "https://github.com/amffz9/adaptive-context-engine-public"
+
+[workspace.dependencies]
+ace-core = { path = "crates/ace-core" }
+ace-lang = { path = "crates/ace-lang" }
+ace-store = { path = "crates/ace-store" }
+ace-embed = { path = "crates/ace-embed" }
+ace-engine = { path = "crates/ace-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

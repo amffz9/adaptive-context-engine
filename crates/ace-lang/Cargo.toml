@@ -1,0 +1,14 @@
+[package]
+name = "ace-lang"
+description = "Extraction: one file's text to symbols, imports and references, through per-language specs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ace-core.workspace = true
+
+[lints]
+workspace = true

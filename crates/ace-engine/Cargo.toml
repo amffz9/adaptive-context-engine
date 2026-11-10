@@ -1,0 +1,17 @@
+[package]
+name = "ace-engine"
+description = "Discovery, indexing, ranking, inspection and the command functions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ace-core.workspace = true
+ace-lang.workspace = true
+ace-store.workspace = true
+ace-embed.workspace = true
+
+[lints]
+workspace = true
