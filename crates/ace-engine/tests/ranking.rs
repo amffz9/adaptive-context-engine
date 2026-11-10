@@ -2,12 +2,12 @@
 //! (`node dist/cli.js search|locate|refs ... --json`) on the fixtures reproduced as in-memory
 //! rows, plus the examples of `plans/rust-port/contracts/ranking.md`.
 
+use SymbolKind::{Class, Constant, Function, Interface, Method, Namespace, Variable};
 use ace_core::{FileIndex, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind};
 use ace_engine::ranking::{
     Intent, RankOptions, parse_search_intent, rank_files, rank_files_with_fallback,
     rank_references, rank_symbols, rank_symbols_with, score_file, score_symbol,
 };
-use SymbolKind::{Class, Constant, Function, Interface, Method, Namespace, Variable};
 
 // ── Row builders ──────────────────────────────────────────────────
 
@@ -143,7 +143,10 @@ fn intent(kinds: &[SymbolKind], name: &str, owner: Option<&str>) -> Option<Inten
 
 #[test]
 fn intent_declaration_keywords() {
-    assert_eq!(parse_search_intent("class Asset"), intent(&[Class], "Asset", None));
+    assert_eq!(
+        parse_search_intent("class Asset"),
+        intent(&[Class], "Asset", None)
+    );
     assert_eq!(
         parse_search_intent("  CLASS Asset  "),
         intent(&[Class], "Asset", None)
@@ -219,10 +222,7 @@ fn intent_qualifiers() {
         parse_search_intent("App\\Models\\Asset"),
         intent(&[], "Asset", Some("App\\Models"))
     );
-    assert_eq!(
-        parse_search_intent("a.b.c"),
-        intent(&[], "c", Some("a.b"))
-    );
+    assert_eq!(parse_search_intent("a.b.c"), intent(&[], "c", Some("a.b")));
     // Greedy: the owner keeps every colon but the separator's two.
     assert_eq!(parse_search_intent("a:::b"), intent(&[], "b", Some("a:")));
     // Keyword and qualifier together.
@@ -312,8 +312,13 @@ fn exact_mode_drops_everything_but_exact_names() {
     let sym = s("drawAll", Function, 1);
     assert_eq!(score_one("a.ts", &sym, &[], "draw", None, &exact()), None);
     // Exact mode never looks at signature, docs or paths.
-    let doc = s("other", Function, 1).sig("function draw()").doc("draw things");
-    assert_eq!(score_one("draw.ts", &doc, &[], "draw", None, &exact()), None);
+    let doc = s("other", Function, 1)
+        .sig("function draw()")
+        .doc("draw things");
+    assert_eq!(
+        score_one("draw.ts", &doc, &[], "draw", None, &exact()),
+        None
+    );
 }
 
 #[test]
@@ -329,7 +334,14 @@ fn name_reasons_and_their_scores() {
         Some((1000, "exact-qualified-segment".into(), true))
     );
     assert_eq!(
-        score_one("a.ts", &s("drawAll", Function, 1), &[], "draw", None, &opts()),
+        score_one(
+            "a.ts",
+            &s("drawAll", Function, 1),
+            &[],
+            "draw",
+            None,
+            &opts()
+        ),
         Some((900, "prefix-name".into(), true))
     );
     // Prefix of the last qualified segment counts too.
@@ -338,7 +350,14 @@ fn name_reasons_and_their_scores() {
         Some((900, "prefix-name".into(), true))
     );
     assert_eq!(
-        score_one("a.ts", &s("redraw", Function, 1), &[], "draw", None, &opts()),
+        score_one(
+            "a.ts",
+            &s("redraw", Function, 1),
+            &[],
+            "draw",
+            None,
+            &opts()
+        ),
         Some((800, "substring-name".into(), true))
     );
 }
@@ -361,7 +380,14 @@ fn signature_doc_and_path_tokens() {
     );
     // Path tokens count 10 each.
     assert_eq!(
-        score_one("src/Asset.php", &s("search", Method, 6), &[], "asset", None, &opts()),
+        score_one(
+            "src/Asset.php",
+            &s("search", Method, 6),
+            &[],
+            "asset",
+            None,
+            &opts()
+        ),
         Some((10, "path-token".into(), false))
     );
 }
@@ -372,19 +398,28 @@ fn coverage_rule_for_name_less_matches() {
     let alpha = s("alphaOne", Function, 1)
         .sig("function alphaOne()")
         .exported();
-    assert_eq!(score_one("widget.ts", &alpha, &[], "alphaTwo", None, &opts()), None);
+    assert_eq!(
+        score_one("widget.ts", &alpha, &[], "alphaTwo", None, &opts()),
+        None
+    );
     assert_eq!(
         score_one("widget.ts", &alpha, &[], "alphaOne", None, &opts()),
         Some((1025, "exact-name+exported".into(), true))
     );
     // `q run`: the short word `q` is not a word of `$query`, only `run` hits.
     let run = s("runQuery", Function, 2).sig("function runQuery($query)");
-    assert_eq!(score_one("src/db.php", &run, &[], "q run", None, &opts()), None);
+    assert_eq!(
+        score_one("src/db.php", &run, &[], "q run", None, &opts()),
+        None
+    );
     // `$tQ` splits into `$t` and `q`; neither is a word of the signature.
     let paginate = s("pm_paginate", Function, 4)
         .sig("function pm_paginate($query, $bindings, $tiebreaker_column)")
         .doc("Paginate a query.");
-    assert_eq!(score_one("src/pm.php", &paginate, &[], "$tQ", None, &opts()), None);
+    assert_eq!(
+        score_one("src/pm.php", &paginate, &[], "$tQ", None, &opts()),
+        None
+    );
     // `query tracked` is two tokens: both must hit across signature, doc and path.
     let mark = s("markRow", Function, 7)
         .sig("function markRow($queryRow, $trackId)")
@@ -395,7 +430,10 @@ fn coverage_rule_for_name_less_matches() {
     );
     // Three tokens need two unique hits, and one hit gives None.
     let one = s("zzz", Function, 1).sig("function zzz(alpha)");
-    assert_eq!(score_one("a.ts", &one, &[], "alpha beta gamma", None, &opts()), None);
+    assert_eq!(
+        score_one("a.ts", &one, &[], "alpha beta gamma", None, &opts()),
+        None
+    );
 }
 
 #[test]
@@ -403,20 +441,48 @@ fn owner_bonus_rules() {
     let select = s("Select", Method, 6).parent("Component");
     // Parent equals the last segment of the owner, case-insensitively.
     assert_eq!(
-        score_one("src/Component.php", &select, &[], "Select", Some("component"), &opts()),
+        score_one(
+            "src/Component.php",
+            &select,
+            &[],
+            "Select",
+            Some("component"),
+            &opts()
+        ),
         Some((1500, "exact-name+owner".into(), true))
     );
     assert_eq!(
-        score_one("src/Picker.php", &select, &[], "Select", Some("Component"), &opts()),
+        score_one(
+            "src/Picker.php",
+            &select,
+            &[],
+            "Select",
+            Some("Component"),
+            &opts()
+        ),
         Some((1500, "exact-name+owner".into(), true))
     );
     // `->` in the owner reads as `::`; the last segment is compared.
     assert_eq!(
-        score_one("a.php", &select, &[], "Select", Some("COC\\UI\\Component"), &opts()),
+        score_one(
+            "a.php",
+            &select,
+            &[],
+            "Select",
+            Some("COC\\UI\\Component"),
+            &opts()
+        ),
         Some((1500, "exact-name+owner".into(), true))
     );
     assert_eq!(
-        score_one("a.php", &select, &[], "Select", Some("Component->X::Component"), &opts()),
+        score_one(
+            "a.php",
+            &select,
+            &[],
+            "Select",
+            Some("Component->X::Component"),
+            &opts()
+        ),
         Some((1500, "exact-name+owner".into(), true))
     );
     // A different owner gives nothing.
@@ -438,7 +504,14 @@ fn owner_bonus_rules() {
     let asset = s("Asset", Class, 4);
     let namespace = s("App\\Models", Namespace, 2);
     assert_eq!(
-        score_one("src/Asset.php", &asset, &[namespace.clone()], "Asset", Some("App\\Models"), &opts()),
+        score_one(
+            "src/Asset.php",
+            &asset,
+            std::slice::from_ref(&namespace),
+            "Asset",
+            Some("App\\Models"),
+            &opts()
+        ),
         Some((1510, "exact-name+path-token+owner".into(), true))
     );
     // But not when the symbol has a parent, or the namespace differs.
@@ -446,7 +519,7 @@ fn owner_bonus_rules() {
         score_one(
             "src/Asset.php",
             &s("Asset", Class, 4).parent("Other"),
-            &[namespace.clone()],
+            std::slice::from_ref(&namespace),
             "Asset",
             Some("App\\Models"),
             &opts()
@@ -454,7 +527,14 @@ fn owner_bonus_rules() {
         Some((1010, "exact-name+path-token".into(), true))
     );
     assert_eq!(
-        score_one("src/Asset.php", &asset, &[namespace], "Asset", Some("App"), &opts()),
+        score_one(
+            "src/Asset.php",
+            &asset,
+            &[namespace],
+            "Asset",
+            Some("App"),
+            &opts()
+        ),
         Some((1010, "exact-name+path-token".into(), true))
     );
 }
@@ -579,7 +659,12 @@ fn namespace_qualified_query_uses_the_namespace_symbol_as_owner() {
     assert_eq!(
         summary(&results),
         vec![
-            row("src/Asset.php", "Asset", 1510, "exact-name+path-token+owner"),
+            row(
+                "src/Asset.php",
+                "Asset",
+                1510,
+                "exact-name+path-token+owner"
+            ),
             row(
                 "src/assets.js",
                 "assetList",
@@ -672,17 +757,14 @@ fn kinds_filter_and_max_truncation() {
         ..opts()
     };
     let results = rank_symbols(&files, "asset", &only_methods);
-    assert_eq!(summary(&results), vec![row("src/Asset.php", "search", 10, "path-token")]);
+    assert_eq!(
+        summary(&results),
+        vec![row("src/Asset.php", "search", 10, "path-token")]
+    );
 
-    let two = RankOptions {
-        max: 2,
-        ..opts()
-    };
+    let two = RankOptions { max: 2, ..opts() };
     assert_eq!(rank_symbols(&files, "asset", &two).len(), 2);
-    let none = RankOptions {
-        max: 0,
-        ..opts()
-    };
+    let none = RankOptions { max: 0, ..opts() };
     assert!(rank_symbols(&files, "asset", &none).is_empty());
 }
 
@@ -721,7 +803,10 @@ fn intent_falls_back_to_the_plain_query_without_an_exact_hit() {
     let results = rank_symbols(&files, "function openDialo", &opts());
     // Tokens [function, open, dialo]: signature hit `function`, `open`; needs two. Node ranks
     // openDialog first.
-    assert_eq!(results.first().map(|r| r.symbol.name.as_str()), Some("openDialog"));
+    assert_eq!(
+        results.first().map(|r| r.symbol.name.as_str()),
+        Some("openDialog")
+    );
     // The intent pass alone would have been prefix-name 900; the fallback has no name reason.
     assert!(results.iter().all(|r| !r.name_match));
 }
@@ -792,15 +877,18 @@ fn exact_search_with_from_adds_the_path_bias() {
 fn path_only_matches_use_all_symbols_in_the_file() {
     // Node: `search src` scores every symbol in the matching files by path token alone.
     let files = vec![
-        file("src/widget.ts", &[
-            s("alphaOne", Function, 1).exported(),
-            s("alphaFinal", Function, 2).exported(),
-        ]),
+        file(
+            "src/widget.ts",
+            &[
+                s("alphaOne", Function, 1).exported(),
+                s("alphaFinal", Function, 2).exported(),
+            ],
+        ),
         file("src/assets.js", &[s("assetList", Function, 2).exported()]),
-        file("src/db.php", &[
-            s("runQuery", Function, 2),
-            s("splitBatches", Function, 5),
-        ]),
+        file(
+            "src/db.php",
+            &[s("runQuery", Function, 2), s("splitBatches", Function, 5)],
+        ),
     ];
     let results = rank_symbols(&files, "src", &opts());
     assert_eq!(
@@ -889,9 +977,21 @@ fn locate_orders_like_node() {
                 985,
                 "prefix-basename+basename-token+segment-token+path-token"
             ),
-            lrow("src/asset.test.ts", 135, "basename-token+segment-token+path-token"),
-            lrow("src/lib/assets.ts", 135, "basename-token+segment-token+path-token"),
-            lrow("docs/asset-notes.ts", 135, "basename-token+segment-token+path-token"),
+            lrow(
+                "src/asset.test.ts",
+                135,
+                "basename-token+segment-token+path-token"
+            ),
+            lrow(
+                "src/lib/assets.ts",
+                135,
+                "basename-token+segment-token+path-token"
+            ),
+            lrow(
+                "docs/asset-notes.ts",
+                135,
+                "basename-token+segment-token+path-token"
+            ),
         ]
     );
 }
@@ -920,8 +1020,16 @@ fn locate_path_prefix_and_segments() {
     assert_eq!(
         located("src/ui", &opts()),
         vec![
-            lrow("src/ui/Asset.tsx", 1010, "prefix-path+segment-token+path-token"),
-            lrow("src/ui/button.ts", 1010, "prefix-path+segment-token+path-token"),
+            lrow(
+                "src/ui/Asset.tsx",
+                1010,
+                "prefix-path+segment-token+path-token"
+            ),
+            lrow(
+                "src/ui/button.ts",
+                1010,
+                "prefix-path+segment-token+path-token"
+            ),
             lrow("src/Asset.ts", 55, "segment-token+path-token"),
             lrow("src/lib/util.ts", 55, "segment-token+path-token"),
             lrow("src/asset.test.ts", 55, "segment-token+path-token"),
@@ -940,7 +1048,11 @@ fn locate_extension_tokens_are_dropped_from_multi_token_queries() {
     assert_eq!(
         located("ui button", &opts()),
         vec![
-            lrow("src/ui/button.ts", 190, "basename-token+segment-token+path-token"),
+            lrow(
+                "src/ui/button.ts",
+                190,
+                "basename-token+segment-token+path-token"
+            ),
             lrow("src/ui/Asset.tsx", 55, "segment-token+path-token"),
         ]
     );
@@ -991,7 +1103,10 @@ fn locate_exact_and_no_match() {
         vec![lrow("src/Asset.ts", 1000, "exact-basename")]
     );
     assert!(located("zzz", &opts()).is_empty());
-    assert_eq!(located("src/ui/asset.tsx", &opts())[0], lrow("src/ui/Asset.tsx", 1200, "exact-path"));
+    assert_eq!(
+        located("src/ui/asset.tsx", &opts())[0],
+        lrow("src/ui/Asset.tsx", 1200, "exact-path")
+    );
 }
 
 #[test]
@@ -1023,10 +1138,7 @@ fn locate_substring_scores() {
 
 #[test]
 fn locate_max_and_fallback() {
-    let two = RankOptions {
-        max: 2,
-        ..opts()
-    };
+    let two = RankOptions { max: 2, ..opts() };
     assert_eq!(rank_files(&locate_paths(), "asset", &two).len(), 2);
 
     // Candidates that score nothing fall back to the wider list, unless the search is exact.
@@ -1098,17 +1210,39 @@ fn import_rows_at_the_same_position_order_by_name() {
     // `import zed from "./zed"` gives two import rows at 1:8: `zed` (by name) and `default`
     // (only through its source). Node (refs-order test): default before zed.
     let refs = vec![
-        (1, "p/a.ts".to_string(), with_source(reference(ReferenceKind::Import, "zed", 1, 8), "./zed")),
-        (2, "p/a.ts".to_string(), with_source(reference(ReferenceKind::Import, "default", 1, 8), "./zed")),
-        (3, "p/a.ts".to_string(), reference(ReferenceKind::Usage, "zed", 2, 1)),
+        (
+            1,
+            "p/a.ts".to_string(),
+            with_source(reference(ReferenceKind::Import, "zed", 1, 8), "./zed"),
+        ),
+        (
+            2,
+            "p/a.ts".to_string(),
+            with_source(reference(ReferenceKind::Import, "default", 1, 8), "./zed"),
+        ),
+        (
+            3,
+            "p/a.ts".to_string(),
+            reference(ReferenceKind::Usage, "zed", 2, 1),
+        ),
     ];
     let grouped = rank_references(&[], &refs, "zed", &opts());
     let imports: Vec<(&str, u32, u32, &str)> = grouped
         .imports
         .iter()
-        .map(|e| (e.relative_path.as_str(), e.reference.line, e.reference.column, e.reference.name.as_str()))
+        .map(|e| {
+            (
+                e.relative_path.as_str(),
+                e.reference.line,
+                e.reference.column,
+                e.reference.name.as_str(),
+            )
+        })
         .collect();
-    assert_eq!(imports, vec![("p/a.ts", 1, 8, "default"), ("p/a.ts", 1, 8, "zed")]);
+    assert_eq!(
+        imports,
+        vec![("p/a.ts", 1, 8, "default"), ("p/a.ts", 1, 8, "zed")]
+    );
     assert_eq!(grouped.usages.len(), 1);
     // Scores: `default` matches only by source, so it scores 0 plus the (absent) bias.
     assert_eq!(grouped.imports[0].score, 0);
@@ -1123,9 +1257,27 @@ fn import_rows_at_the_same_position_order_by_name() {
 fn reference_ties_break_by_kind_name_source_then_context() {
     let at = |id: i64, r: ReferenceInfo| (id, "a.ts".to_string(), r);
     let refs = vec![
-        at(1, with_context(with_source(reference(ReferenceKind::Usage, "x", 1, 1), "s2"), "c1")),
-        at(2, with_context(with_source(reference(ReferenceKind::Usage, "x", 1, 1), "s1"), "c2")),
-        at(3, with_context(with_source(reference(ReferenceKind::Usage, "x", 1, 1), "s1"), "c1")),
+        at(
+            1,
+            with_context(
+                with_source(reference(ReferenceKind::Usage, "x", 1, 1), "s2"),
+                "c1",
+            ),
+        ),
+        at(
+            2,
+            with_context(
+                with_source(reference(ReferenceKind::Usage, "x", 1, 1), "s1"),
+                "c2",
+            ),
+        ),
+        at(
+            3,
+            with_context(
+                with_source(reference(ReferenceKind::Usage, "x", 1, 1), "s1"),
+                "c1",
+            ),
+        ),
         at(4, reference(ReferenceKind::Usage, "x", 1, 1)),
         at(5, reference(ReferenceKind::Usage, "X", 1, 1)),
     ];
@@ -1157,23 +1309,49 @@ fn reference_ties_break_by_kind_name_source_then_context() {
 #[test]
 fn references_are_ordered_by_path_line_and_column_not_score() {
     let refs = vec![
-        (1, "b.ts".to_string(), reference(ReferenceKind::Usage, "draw", 1, 1)),
-        (2, "a.ts".to_string(), reference(ReferenceKind::Usage, "drawAll", 9, 1)),
-        (3, "a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 9, 5)),
-        (4, "a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 2, 7)),
-        (5, "B.ts".to_string(), reference(ReferenceKind::Usage, "draw", 1, 1)),
+        (
+            1,
+            "b.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 1, 1),
+        ),
+        (
+            2,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "drawAll", 9, 1),
+        ),
+        (
+            3,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 9, 5),
+        ),
+        (
+            4,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 2, 7),
+        ),
+        (
+            5,
+            "B.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 1, 1),
+        ),
     ];
     let grouped = rank_references(&[], &refs, "draw", &opts());
     let order: Vec<i64> = grouped
         .usages
         .iter()
-        .map(|e| match (e.relative_path.as_str(), e.reference.line, e.reference.column) {
-            ("B.ts", 1, 1) => 5,
-            ("a.ts", 2, 7) => 4,
-            ("a.ts", 9, 1) => 2,
-            ("a.ts", 9, 5) => 3,
-            ("b.ts", 1, 1) => 1,
-            other => panic!("{other:?}"),
+        .map(|e| {
+            match (
+                e.relative_path.as_str(),
+                e.reference.line,
+                e.reference.column,
+            ) {
+                ("B.ts", 1, 1) => 5,
+                ("a.ts", 2, 7) => 4,
+                ("a.ts", 9, 1) => 2,
+                ("a.ts", 9, 5) => 3,
+                ("b.ts", 1, 1) => 1,
+                other => panic!("{other:?}"),
+            }
         })
         .collect();
     assert_eq!(order, vec![5, 4, 2, 3, 1]);
@@ -1182,33 +1360,83 @@ fn references_are_ordered_by_path_line_and_column_not_score() {
 #[test]
 fn reference_scores() {
     let refs = vec![
-        (1, "src/ui/a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 1, 1)),
-        (2, "src/ui/a.ts".to_string(), reference(ReferenceKind::Usage, "drawAll", 2, 1)),
-        (3, "src/ui/a.ts".to_string(), reference(ReferenceKind::Usage, "redraw", 3, 1)),
-        (4, "src/ui/a.ts".to_string(), reference(ReferenceKind::Member, "Widget::draw", 4, 1)),
-        (5, "lib/a.ts".to_string(), reference(ReferenceKind::Export, "DRAW", 5, 1)),
+        (
+            1,
+            "src/ui/a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 1, 1),
+        ),
+        (
+            2,
+            "src/ui/a.ts".to_string(),
+            reference(ReferenceKind::Usage, "drawAll", 2, 1),
+        ),
+        (
+            3,
+            "src/ui/a.ts".to_string(),
+            reference(ReferenceKind::Usage, "redraw", 3, 1),
+        ),
+        (
+            4,
+            "src/ui/a.ts".to_string(),
+            reference(ReferenceKind::Member, "Widget::draw", 4, 1),
+        ),
+        (
+            5,
+            "lib/a.ts".to_string(),
+            reference(ReferenceKind::Export, "DRAW", 5, 1),
+        ),
     ];
     let grouped = rank_references(&[], &refs, "draw", &from("src/ui"));
     let scores: Vec<i64> = grouped.usages.iter().map(|e| e.score).collect();
     // exact 100 + 2*10, prefix 80 + 20, substring 60 + 20.
     assert_eq!(scores, vec![120, 100, 80]);
-    assert_eq!(grouped.members[0].score, 120, "last qualified segment is exact");
+    assert_eq!(
+        grouped.members[0].score, 120,
+        "last qualified segment is exact"
+    );
     assert_eq!(grouped.exports[0].score, 100);
     // Integer scores.
     let none = rank_references(&[], &refs, "draw", &opts());
-    assert_eq!(none.usages.iter().map(|e| e.score).collect::<Vec<_>>(), vec![100, 80, 60]);
+    assert_eq!(
+        none.usages.iter().map(|e| e.score).collect::<Vec<_>>(),
+        vec![100, 80, 60]
+    );
 }
 
 #[test]
 fn reference_filtering_groups_and_exact_mode() {
     let refs = vec![
-        (1, "a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 1, 1)),
-        (2, "a.ts".to_string(), reference(ReferenceKind::Usage, "drawAll", 2, 1)),
-        (3, "a.ts".to_string(), with_source(reference(ReferenceKind::Import, "thing", 3, 1), "./Draw")),
-        (4, "a.ts".to_string(), reference(ReferenceKind::Usage, "other", 4, 1)),
+        (
+            1,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 1, 1),
+        ),
+        (
+            2,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "drawAll", 2, 1),
+        ),
+        (
+            3,
+            "a.ts".to_string(),
+            with_source(reference(ReferenceKind::Import, "thing", 3, 1), "./Draw"),
+        ),
+        (
+            4,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "other", 4, 1),
+        ),
         // Same row seen again through the source query: merged by row id.
-        (1, "a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 1, 1)),
-        (6, "a.ts".to_string(), reference(ReferenceKind::Usage, "Widget.draw", 6, 1)),
+        (
+            1,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 1, 1),
+        ),
+        (
+            6,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "Widget.draw", 6, 1),
+        ),
     ];
     let grouped = rank_references(&[], &refs, "draw", &opts());
     assert_eq!(grouped.usages.len(), 3);
@@ -1217,7 +1445,11 @@ fn reference_filtering_groups_and_exact_mode() {
 
     // --exact keeps names equal to the query (full or last segment); the source still matches.
     let strict = rank_references(&[], &refs, "draw", &exact());
-    let names: Vec<&str> = strict.usages.iter().map(|e| e.reference.name.as_str()).collect();
+    let names: Vec<&str> = strict
+        .usages
+        .iter()
+        .map(|e| e.reference.name.as_str())
+        .collect();
     assert_eq!(names, vec!["draw", "Widget.draw"]);
     assert_eq!(strict.imports.len(), 1);
 }
@@ -1241,7 +1473,12 @@ fn definitions_filter_and_order() {
     // Ties on path and line keep the per-file order (`draw` before `Widget::draw`).
     assert_eq!(
         order,
-        vec![("a.ts", "draw"), ("a.ts", "Widget::draw"), ("a.ts", "drawAll"), ("b.ts", "draw")]
+        vec![
+            ("a.ts", "draw"),
+            ("a.ts", "Widget::draw"),
+            ("a.ts", "drawAll"),
+            ("b.ts", "draw")
+        ]
     );
     let strict = rank_references(&symbols, &[], "draw", &exact());
     assert_eq!(strict.definitions.len(), 3);
@@ -1250,13 +1487,24 @@ fn definitions_filter_and_order() {
 #[test]
 fn reference_options_max_and_kinds_are_ignored() {
     let refs = vec![
-        (1, "a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 1, 1)),
-        (2, "a.ts".to_string(), reference(ReferenceKind::Usage, "draw", 2, 1)),
+        (
+            1,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 1, 1),
+        ),
+        (
+            2,
+            "a.ts".to_string(),
+            reference(ReferenceKind::Usage, "draw", 2, 1),
+        ),
     ];
     let options = RankOptions {
         max: 1,
         kinds: vec![Class],
         ..opts()
     };
-    assert_eq!(rank_references(&[], &refs, "draw", &options).usages.len(), 2);
+    assert_eq!(
+        rank_references(&[], &refs, "draw", &options).usages.len(),
+        2
+    );
 }

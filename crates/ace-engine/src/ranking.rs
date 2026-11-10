@@ -107,20 +107,14 @@ pub struct Grouped {
 fn is_js_ws(c: char) -> bool {
     matches!(
         c,
-        '\t' | '\n'
-            | '\u{0B}'
-            | '\u{0C}'
-            | '\r'
-            | ' '
-            | '\u{A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
     )
 }
 
@@ -215,9 +209,8 @@ fn is_owner_path(text: &str) -> bool {
         Some(c) if c.is_ascii_alphabetic() || c == '_' || c == '$' || c == '\\' => {}
         _ => return false,
     }
-    chars.all(|c| {
-        c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\' | ':' | '.' | '>' | '-')
-    })
+    chars
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\' | ':' | '.' | '>' | '-'))
 }
 
 /// `/^(.+)(?:::|->|\\|\.)([A-Za-z_$][\w$]*)$/`: greedy, so the split is at the last separator whose
@@ -297,8 +290,7 @@ fn owner_matches(file_symbols: &[SymbolInfo], symbol: &SymbolInfo, owner: &str) 
     }
     let parent = symbol.parent.as_deref().unwrap_or("");
     for candidate in [parent, qualifier.as_str()] {
-        if !candidate.is_empty()
-            && normalize_text(last_qualified_segment(candidate)) == owner_name
+        if !candidate.is_empty() && normalize_text(last_qualified_segment(candidate)) == owner_name
         {
             return true;
         }
@@ -335,7 +327,12 @@ impl<'a> SymbolQuery<'a> {
     }
 
     /// `scoreSearchCandidate`; `path_hits` is `matching_words(tokens, relative_path)`.
-    fn score(&self, relative_path: &str, path_hits: &[String], symbol: &SymbolInfo) -> Option<Scored> {
+    fn score(
+        &self,
+        relative_path: &str,
+        path_hits: &[String],
+        symbol: &SymbolInfo,
+    ) -> Option<Scored> {
         let name = normalize_text(&symbol.name);
         let qualified = normalize_text(last_qualified_segment(&symbol.name));
         let mut reasons: Vec<&'static str> = Vec::new();
@@ -443,7 +440,14 @@ pub fn score_symbol(
     } else {
         matching_words(&prepared.tokens, relative_path)
     };
-    score_with_owner(&prepared, relative_path, &path_hits, symbol, file_symbols, owner)
+    score_with_owner(
+        &prepared,
+        relative_path,
+        &path_hits,
+        symbol,
+        file_symbols,
+        owner,
+    )
 }
 
 fn score_with_owner(
@@ -508,9 +512,7 @@ fn rank_pass(
     hits.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| {
-                compare_code_points(&files[a.2].relative_path, &files[b.2].relative_path)
-            })
+            .then_with(|| compare_code_points(&files[a.2].relative_path, &files[b.2].relative_path))
             .then_with(|| {
                 files[a.2].symbols[a.3]
                     .line_start
@@ -519,13 +521,15 @@ fn rank_pass(
     });
 
     hits.into_iter()
-        .map(|(score, _, file_index, symbol_index, scored)| SearchResult {
-            relative_path: files[file_index].relative_path.clone(),
-            symbol: files[file_index].symbols[symbol_index].clone(),
-            score,
-            reasons: scored.reasons,
-            name_match: scored.name_match,
-        })
+        .map(
+            |(score, _, file_index, symbol_index, scored)| SearchResult {
+                relative_path: files[file_index].relative_path.clone(),
+                symbol: files[file_index].symbols[symbol_index].clone(),
+                score,
+                reasons: scored.reasons,
+                name_match: scored.name_match,
+            },
+        )
         .collect()
 }
 
@@ -563,11 +567,19 @@ pub fn rank_symbols_with<E>(
         && let Some(kinds) = intent_pass_kinds(&intent, options)
     {
         let files = load(&intent.name)?;
-        let mut results = rank_pass(&files, &intent.name, &kinds, intent.owner.as_deref(), options);
-        if results
-            .iter()
-            .any(|result| result.reasons.iter().any(|reason| reason.starts_with("exact-")))
-        {
+        let mut results = rank_pass(
+            &files,
+            &intent.name,
+            &kinds,
+            intent.owner.as_deref(),
+            options,
+        );
+        if results.iter().any(|result| {
+            result
+                .reasons
+                .iter()
+                .any(|reason| reason.starts_with("exact-"))
+        }) {
             results.truncate(options.max);
             return Ok(results);
         }
@@ -603,7 +615,11 @@ fn path_query_tokens(query: &str) -> Vec<String> {
         .filter(|token| !is_supported_extension(token))
         .cloned()
         .collect();
-    if filtered.is_empty() { tokens } else { filtered }
+    if filtered.is_empty() {
+        tokens
+    } else {
+        filtered
+    }
 }
 
 struct FileQuery<'a> {
@@ -653,7 +669,11 @@ impl<'a> FileQuery<'a> {
                 reasons.push("substring-path");
             }
 
-            let basename_hits = self.tokens.iter().filter(|t| base.contains(t.as_str())).count();
+            let basename_hits = self
+                .tokens
+                .iter()
+                .filter(|t| base.contains(t.as_str()))
+                .count();
             let segment_hits = self
                 .tokens
                 .iter()
@@ -663,7 +683,11 @@ impl<'a> FileQuery<'a> {
                         .any(|segment| segment.contains(token.as_str()))
                 })
                 .count();
-            let path_hits = self.tokens.iter().filter(|t| path.contains(t.as_str())).count();
+            let path_hits = self
+                .tokens
+                .iter()
+                .filter(|t| path.contains(t.as_str()))
+                .count();
 
             if basename_hits > 0 {
                 score += 80 * basename_hits as i64;
@@ -766,7 +790,11 @@ fn matches_reference(reference_name: &str, query: &str, exact: bool) -> bool {
 
 /// `referenceScore`.
 fn reference_score(name: &str, query: &str, from: Option<&str>, path: &str, exact: bool) -> i64 {
-    let mut score: i64 = if matches_exact_name(name, query) { 100 } else { 0 };
+    let mut score: i64 = if matches_exact_name(name, query) {
+        100
+    } else {
+        0
+    };
     if score == 0 && !exact {
         let lower_name = normalize_text(name);
         let lower_query = normalize_text(query);
@@ -842,10 +870,9 @@ pub fn rank_references(
         if !seen.insert(*row_id) {
             continue;
         }
-        let source_hit = reference
-            .source
-            .as_deref()
-            .is_some_and(|source| !source.is_empty() && normalize_text(source).contains(&lower_query));
+        let source_hit = reference.source.as_deref().is_some_and(|source| {
+            !source.is_empty() && normalize_text(source).contains(&lower_query)
+        });
         if !matches_reference(&reference.name, query, exact) && !source_hit {
             continue;
         }
