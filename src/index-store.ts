@@ -1876,7 +1876,15 @@ export class IndexStore {
       const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       if (a.line !== b.line) return a.line - b.line;
-      return a.column - b.column;
+      if (a.column !== b.column) return a.column - b.column;
+      // Ties used to follow SQL row order (name-matched rows, then source-only rows), which
+      // depends on the query plan and on re-indexing. Order by content instead.
+      return (
+        compareCodePoints(a.kind, b.kind) ||
+        compareCodePoints(a.name, b.name) ||
+        compareCodePoints(a.source ?? "", b.source ?? "") ||
+        compareCodePoints(a.contextSymbol ?? "", b.contextSymbol ?? "")
+      );
     };
 
     definitions.sort((a, b) => {
