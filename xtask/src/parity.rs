@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Fields masked everywhere in CLI output: they depend on the machine or the build.
-const MASKED_KEYS: [&str; 5] = [
+const MASKED_KEYS: [&str; 6] = [
     "root",
+    "schemaVersion",
     "elapsedMs",
     "cacheElapsedMs",
     "lastIndexed",
@@ -29,7 +30,10 @@ struct Options {
     rust_cmd: Vec<String>,
     oracle_cli: PathBuf,
     node: String,
-    extensions: Option<Vec<String>>,
+    slice_ext: Option<Vec<String>>,
+    keep_slice: Option<PathBuf>,
+    skip: Vec<String>,
+    threads_stage: bool,
     edit_sequence: bool,
     max_diffs: usize,
 }
@@ -42,7 +46,10 @@ fn usage() -> &'static str {
      --rust-cmd \"<exe> [args]\"  how to run the Rust build, one quoted value (default: target/release/ace)\n\
      --oracle-cli <file>   the oracle's entry point (default: dist/cli.js)\n\
      --node <exe>          Node binary for the oracle (default: node)\n\
-     --ext a,b,c           compare only files with these extensions (both sides)\n\
+     --slice-ext a,b,c     run both builds on a copy holding only these extensions (see `cargo xtask slice`)\n\
+     --keep-slice <dir>    keep that copy in <dir> so the bench and the Node baseline can use the same files\n\
+     --skip <prefix>       skip workload rows whose id starts with prefix (repeatable)\n\
+     --no-threads-stage    skip the check that ACE_THREADS=1 and =4 give the same index\n\
      --no-edit-sequence    skip the edit, add and delete sequence\n\
      --max-diffs <n>       differences to print per stage (default 10)"
 }
@@ -55,7 +62,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
         rust_cmd: vec!["target/release/ace".into()],
         oracle_cli: PathBuf::from("dist/cli.js"),
         node: "node".into(),
-        extensions: None,
+        slice_ext: None,
+        keep_slice: None,
+        skip: Vec::new(),
+        threads_stage: true,
         edit_sequence: true,
         max_diffs: 10,
     };
@@ -84,9 +94,21 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 o.node = value(i)?;
                 i += 2;
             }
-            "--ext" => {
-                o.extensions = Some(value(i)?.split(',').map(str::to_owned).collect());
+            "--slice-ext" => {
+                o.slice_ext = Some(value(i)?.split(',').map(str::to_owned).collect());
                 i += 2;
+            }
+            "--keep-slice" => {
+                o.keep_slice = Some(value(i)?.into());
+                i += 2;
+            }
+            "--skip" => {
+                o.skip.push(value(i)?);
+                i += 2;
+            }
+            "--no-threads-stage" => {
+                o.threads_stage = false;
+                i += 1;
             }
             "--max-diffs" => {
                 o.max_diffs = value(i)?
@@ -171,6 +193,17 @@ fn run_inner(o: &Options) -> Result<usize, String> {
     let work = std::env::temp_dir().join(format!("ace-parity-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    // Both builds run on the slice copy, so they index exactly the same files.
+    let corpus = match &o.slice_ext {
+        None => corpus,
+        Some(extensions) => {
+            let target = o.keep_slice.clone().unwrap_or_else(|| work.join("slice"));
+            let count = crate::slice::build(&corpus, extensions, &target)
+                .map_err(|e| format!("building the slice copy: {e}"))?;
+            println!("== slice copy: {count} files in {}", target.display());
+            target
+        }
+    };
     let result = stages(o, &corpus, &work);
     let _ = fs::remove_dir_all(&work);
     result
@@ -185,6 +218,11 @@ fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<usize, String> {
 
     println!("== index content, cold ({})", corpus.display());
     total += compare_dumps(o, &sides, corpus)?;
+
+    if o.threads_stage {
+        println!("== thread count: ACE_THREADS=1 against ACE_THREADS=4");
+        total += compare_threads(o, work, corpus)?;
+    }
 
     if let (Some(workloads), Some(name)) = (&o.workloads, &o.name) {
         println!("== command output ({name})");
@@ -201,7 +239,7 @@ fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<usize, String> {
         };
         println!("== edit sequence: cold build of the copy");
         total += compare_dumps(o, &seq, &copy)?;
-        for step in edit_steps(o, &copy)? {
+        for step in edit_steps(&copy)? {
             step.apply(&copy)?;
             println!("== edit sequence: {}", step.label);
             total += compare_dumps(o, &seq, &copy)?;
@@ -213,16 +251,6 @@ fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<usize, String> {
 struct Sides {
     oracle_index: PathBuf,
     rust_index: PathBuf,
-}
-
-fn extension_allowed(o: &Options, path: &str) -> bool {
-    match &o.extensions {
-        None => true,
-        Some(list) => Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| list.iter().any(|x| x == e)),
-    }
 }
 
 /// Runs one side's dump and returns its file lines keyed by path.
@@ -278,13 +306,6 @@ fn compare_dumps(o: &Options, sides: &Sides, root: &Path) -> Result<usize, Strin
         .env("ACE_NO_DAEMON", "1");
     let expected = dump(&mut oracle, "oracle")?;
     let actual = dump(&mut rust, "rust")?;
-    let keep = |m: BTreeMap<String, Value>| -> BTreeMap<String, Value> {
-        m.into_iter()
-            .filter(|(p, _)| extension_allowed(o, p))
-            .collect()
-    };
-    let (expected, actual) = (keep(expected), keep(actual));
-
     let mut differences = 0;
     let mut printed = 0;
     let mut note = |message: String| {
@@ -324,6 +345,36 @@ fn compare_dumps(o: &Options, sides: &Sides, root: &Path) -> Result<usize, Strin
         println!("  ({} more not shown)", differences - printed);
     }
     Ok(differences)
+}
+
+/// The Rust build must produce the same index whatever its worker count.
+fn compare_threads(o: &Options, work: &Path, root: &Path) -> Result<usize, String> {
+    let run = |threads: &str, dir: &str| -> Result<BTreeMap<String, Value>, String> {
+        let mut rust = Command::new(&o.rust_cmd[0]);
+        rust.args(&o.rust_cmd[1..])
+            .args(["debug", "dump-index", "--root"])
+            .arg(root)
+            .env("ACE_INDEX_DIR", work.join(dir))
+            .env("ACE_NO_DAEMON", "1")
+            .env("ACE_THREADS", threads);
+        dump(&mut rust, &format!("rust (ACE_THREADS={threads})"))
+    };
+    let one = run("1", "rust-index-t1")?;
+    let four = run("4", "rust-index-t4")?;
+    let differing: Vec<&String> = one
+        .keys()
+        .filter(|path| one.get(*path) != four.get(*path))
+        .chain(four.keys().filter(|path| !one.contains_key(*path)))
+        .collect();
+    for path in differing.iter().take(o.max_diffs) {
+        println!("  differs between 1 and 4 threads: {path}");
+    }
+    println!(
+        "  {} files compared: {} difference(s)",
+        one.len(),
+        differing.len()
+    );
+    Ok(differing.len())
 }
 
 /// A short description of where two JSON values first diverge.
@@ -392,6 +443,7 @@ fn compare_commands(
             || ["index.", "startup.", "embed.", "hybrid."]
                 .iter()
                 .any(|p| id.starts_with(p))
+            || o.skip.iter().any(|p| id.starts_with(p.as_str()))
         {
             continue;
         }
@@ -586,7 +638,7 @@ const SNIPPETS: [(&str, &str, &str); 10] = [
     ),
 ];
 
-fn edit_steps(o: &Options, root: &Path) -> Result<Vec<Step>, String> {
+fn edit_steps(root: &Path) -> Result<Vec<Step>, String> {
     let mut files = Vec::new();
     walk(root, root, &mut files).map_err(|e| e.to_string())?;
     files.sort();
@@ -594,12 +646,9 @@ fn edit_steps(o: &Options, root: &Path) -> Result<Vec<Step>, String> {
         let ext = p.extension()?.to_str()?;
         SNIPPETS.iter().find(|s| s.0 == ext)
     };
-    let candidates: Vec<&PathBuf> = files
-        .iter()
-        .filter(|p| extension_allowed(o, &p.to_string_lossy()) && snippet_for(p).is_some())
-        .collect();
+    let candidates: Vec<&PathBuf> = files.iter().filter(|p| snippet_for(p).is_some()).collect();
     if candidates.len() < 3 {
-        return Err("the corpus has fewer than 3 files the edit sequence can change; use --no-edit-sequence or a wider --ext".into());
+        return Err("the corpus has fewer than 3 files the edit sequence can change; use --no-edit-sequence or a wider --slice-ext".into());
     }
     let edit = candidates[0];
     let delete = candidates[candidates.len() - 1];
@@ -608,7 +657,13 @@ fn edit_steps(o: &Options, root: &Path) -> Result<Vec<Step>, String> {
         .ok_or("no snippet")?;
     let mut added_path = edit.clone();
     added_path.set_file_name(format!("ace_parity_added.{ext}"));
-    Ok(vec![
+    // A header edit that changes the macro rules: the next index must re-extract every C-family file.
+    let header = files.iter().find(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ["h", "hpp", "hh", "hxx"].contains(&e))
+    });
+    let mut steps = vec![
         Step {
             label: format!("edit {}", edit.display()),
             path: edit.clone(),
@@ -619,12 +674,23 @@ fn edit_steps(o: &Options, root: &Path) -> Result<Vec<Step>, String> {
             path: added_path,
             action: Action::Write(added.into()),
         },
-        Step {
-            label: format!("delete {}", delete.display()),
-            path: delete.clone(),
-            action: Action::Delete,
-        },
-    ])
+    ];
+    if let Some(header) = header {
+        steps.push(Step {
+            label: format!(
+                "macro rules: append an empty #define to {}",
+                header.display()
+            ),
+            path: header.clone(),
+            action: Action::Append("\n#define ACE_PARITY_EMPTY_MACRO\n".into()),
+        });
+    }
+    steps.push(Step {
+        label: format!("delete {}", delete.display()),
+        path: delete.clone(),
+        action: Action::Delete,
+    });
+    Ok(steps)
 }
 
 fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
