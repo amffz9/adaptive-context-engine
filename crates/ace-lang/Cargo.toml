@@ -9,6 +9,13 @@ repository.workspace = true
 
 [dependencies]
 ace-core.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+tree-sitter.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-json.workspace = true
 
 [lints]
 workspace = true

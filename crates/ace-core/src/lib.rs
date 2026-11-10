@@ -3,6 +3,12 @@
 //! This crate does no I/O and depends on nothing but `serde`. Field names serialise exactly as
 //! the Node build's `src/types.ts` does, so envelopes and index dumps compare equal.
 
+pub mod envelope;
+pub mod extensions;
+pub mod relevance;
+pub mod request;
+pub mod text;
+
 use serde::{Deserialize, Serialize};
 
 /// What a symbol is. Serialised in lower case, as in `VALID_SYMBOL_KINDS`.

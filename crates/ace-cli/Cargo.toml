@@ -12,7 +12,9 @@ name = "ace"
 path = "src/main.rs"
 
 [dependencies]
+ace-core.workspace = true
 ace-engine.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
