@@ -181,6 +181,56 @@ fn golden_cpp() {
     run_extensions(&["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h"]);
 }
 
+#[test]
+fn golden_bash() {
+    run_extensions(&["sh", "bash", "zsh"]);
+}
+
+#[test]
+fn golden_csharp() {
+    run_extensions(&["cs"]);
+}
+
+#[test]
+fn golden_css() {
+    run_extensions(&["css"]);
+}
+
+#[test]
+fn golden_go() {
+    run_extensions(&["go"]);
+}
+
+#[test]
+fn golden_html() {
+    run_extensions(&["html", "htm"]);
+}
+
+#[test]
+fn golden_java() {
+    run_extensions(&["java"]);
+}
+
+#[test]
+fn golden_php() {
+    run_extensions(&["php", "phtml"]);
+}
+
+#[test]
+fn golden_python() {
+    run_extensions(&["py"]);
+}
+
+#[test]
+fn golden_rust() {
+    run_extensions(&["rs"]);
+}
+
+#[test]
+fn golden_scss() {
+    run_extensions(&["scss"]);
+}
+
 /// The oracle was nondeterministic on this input before `2918c82`; 300 parses give one result
 /// and no usage reference for the definition's own qualified name.
 #[test]
@@ -197,6 +247,5 @@ fn qualified_definition_is_deterministic() {
 #[test]
 fn unknown_extensions() {
     assert!(extract("c", "int x;", &[]).is_none());
-    assert!(extract("py", "x = 1", &[]).is_none());
     assert!(extract("", "", &[]).is_none());
 }

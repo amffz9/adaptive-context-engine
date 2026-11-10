@@ -21,6 +21,16 @@ pub enum LanguageId {
     Tsx,
     Cpp,
     Json,
+    Bash,
+    CSharp,
+    Css,
+    Go,
+    Html,
+    Java,
+    Php,
+    Python,
+    Rust,
+    Scss,
     /// `sql`, `yaml`, `yml`: indexed as files, never any symbols.
     RawText,
 }
@@ -33,6 +43,16 @@ impl LanguageId {
             LanguageId::Tsx => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
             LanguageId::Cpp => Some(tree_sitter_cpp::LANGUAGE.into()),
             LanguageId::Json => Some(tree_sitter_json::LANGUAGE.into()),
+            LanguageId::Bash => Some(tree_sitter_bash::LANGUAGE.into()),
+            LanguageId::CSharp => Some(tree_sitter_c_sharp::LANGUAGE.into()),
+            LanguageId::Css => Some(tree_sitter_css::LANGUAGE.into()),
+            LanguageId::Go => Some(tree_sitter_go::LANGUAGE.into()),
+            LanguageId::Html => Some(tree_sitter_html::LANGUAGE.into()),
+            LanguageId::Java => Some(tree_sitter_java::LANGUAGE.into()),
+            LanguageId::Php => Some(tree_sitter_php::LANGUAGE_PHP.into()),
+            LanguageId::Python => Some(tree_sitter_python::LANGUAGE.into()),
+            LanguageId::Rust => Some(tree_sitter_rust::LANGUAGE.into()),
+            LanguageId::Scss => Some(tree_sitter_scss::language()),
             LanguageId::RawText => None,
         }
     }
@@ -44,7 +64,17 @@ impl LanguageId {
             LanguageId::Tsx => 2,
             LanguageId::Cpp => 3,
             LanguageId::Json => 4,
-            LanguageId::RawText => 5,
+            LanguageId::Bash => 5,
+            LanguageId::CSharp => 6,
+            LanguageId::Css => 7,
+            LanguageId::Go => 8,
+            LanguageId::Html => 9,
+            LanguageId::Java => 10,
+            LanguageId::Php => 11,
+            LanguageId::Python => 12,
+            LanguageId::Rust => 13,
+            LanguageId::Scss => 14,
+            LanguageId::RawText => 15,
         }
     }
 }
@@ -65,6 +95,16 @@ pub fn language_for_extension(extension: &str) -> Option<LanguageId> {
         "tsx" => LanguageId::Tsx,
         "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "h" => LanguageId::Cpp,
         "json" => LanguageId::Json,
+        "sh" | "bash" | "zsh" => LanguageId::Bash,
+        "cs" => LanguageId::CSharp,
+        "css" => LanguageId::Css,
+        "go" => LanguageId::Go,
+        "html" | "htm" => LanguageId::Html,
+        "java" => LanguageId::Java,
+        "php" | "phtml" => LanguageId::Php,
+        "py" => LanguageId::Python,
+        "rs" => LanguageId::Rust,
+        "scss" => LanguageId::Scss,
         "sql" | "yaml" | "yml" => LanguageId::RawText,
         _ => return None,
     })
@@ -77,7 +117,7 @@ pub fn has_language(extension: &str) -> bool {
 
 thread_local! {
     /// One parser per language per thread, created on first use.
-    static PARSERS: RefCell<[Option<Parser>; 6]> = const { RefCell::new([None, None, None, None, None, None]) };
+    static PARSERS: RefCell<[Option<Parser>; 16]> = const { RefCell::new([const { None }; 16]) };
 }
 
 fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
