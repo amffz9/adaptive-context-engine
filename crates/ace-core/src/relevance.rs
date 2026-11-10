@@ -184,6 +184,63 @@ pub fn build_query_terms(query: &str) -> QueryTerms {
     }
 }
 
+/// Which of `candidates` match a word of `text`, scanning the words in place (no token list is
+/// built). The words are `tokenize_text`'s (same split, same lower-casing; its de-duplication
+/// cannot change an "any word matches" test), each also tried without a leading `$`.
+fn scan_matching_words(candidates: &[&String], text: &str) -> Vec<String> {
+    let long: Vec<bool> = candidates
+        .iter()
+        .map(|token| utf16_len(token) >= 4)
+        .collect();
+    let mut hit = vec![false; candidates.len()];
+    let mut missing = candidates.len();
+    let mut word = String::new();
+    let check = |word: &str, hit: &mut Vec<bool>, missing: &mut usize| {
+        if word.is_empty() {
+            return;
+        }
+        let bare = (word.starts_with('$') && utf16_len(word) > 1).then(|| &word[1..]);
+        for (index, token) in candidates.iter().enumerate() {
+            if hit[index] {
+                continue;
+            }
+            let matches =
+                |w: &str| w == token.as_str() || (long[index] && w.starts_with(token.as_str()));
+            if matches(word) || bare.is_some_and(matches) {
+                hit[index] = true;
+                *missing -= 1;
+            }
+        }
+    };
+    let mut prev_lower_or_digit = false;
+    for c in text.chars() {
+        if missing == 0 {
+            break;
+        }
+        if c.is_ascii_alphanumeric() || c == '$' {
+            if c.is_ascii_uppercase() && prev_lower_or_digit {
+                check(&word, &mut hit, &mut missing);
+                word.clear();
+            }
+            word.push(c.to_ascii_lowercase());
+            prev_lower_or_digit = c.is_ascii_lowercase() || c.is_ascii_digit();
+        } else {
+            check(&word, &mut hit, &mut missing);
+            word.clear();
+            prev_lower_or_digit = false;
+        }
+    }
+    if missing > 0 {
+        check(&word, &mut hit, &mut missing);
+    }
+    candidates
+        .iter()
+        .zip(hit)
+        .filter(|(_, hit)| *hit)
+        .map(|(token, _)| (*token).clone())
+        .collect()
+}
+
 /// Tokens of `tokens` that match `text` (exact word, or prefix when the token has 4 or more characters).
 pub fn matching_words(tokens: &[String], text: &str) -> Vec<String> {
     // Every word match is also a substring match, so most texts skip tokenizing.
@@ -195,22 +252,7 @@ pub fn matching_words(tokens: &[String], text: &str) -> Vec<String> {
     if candidates.is_empty() {
         return Vec::new();
     }
-    let mut words: Vec<String> = Vec::new();
-    for word in tokenize_text(text) {
-        if word.starts_with('$') && utf16_len(&word) > 1 {
-            words.push(word[1..].to_string());
-        }
-        words.push(word);
-    }
-    candidates
-        .into_iter()
-        .filter(|token| {
-            words.iter().any(|word| {
-                word == *token || (utf16_len(token) >= 4 && word.starts_with(token.as_str()))
-            })
-        })
-        .cloned()
-        .collect()
+    scan_matching_words(&candidates, text)
 }
 
 #[cfg(test)]

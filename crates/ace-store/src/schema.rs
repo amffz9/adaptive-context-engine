@@ -3,7 +3,7 @@
 //! bulk build can load rows with no secondary index or trigger live and create them at the end.
 
 /// Stored under meta key `version`. A different value drops and recreates every table.
-pub const SCHEMA_VERSION: &str = "ace-rs-1";
+pub const SCHEMA_VERSION: &str = "ace-rs-2";
 
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS meta (
@@ -48,16 +48,22 @@ CREATE TABLE IF NOT EXISTS imports (
   line     INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS refs (
-  id            INTEGER PRIMARY KEY,
-  fileId        INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-  kind          TEXT NOT NULL,
-  name          TEXT NOT NULL,
-  baseName      TEXT NOT NULL,
-  line          INTEGER NOT NULL,
-  col           INTEGER NOT NULL,
-  source        TEXT,
-  contextSymbol TEXT
+-- References (`refs_blob.rs`): one blob per file in extraction order, names and sources once.
+CREATE TABLE IF NOT EXISTS ref_names (
+  id       INTEGER PRIMARY KEY,
+  name     TEXT NOT NULL UNIQUE,
+  baseName TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ref_sources (
+  id     INTEGER PRIMARY KEY,
+  source TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS file_refs (
+  fileId INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  n      INTEGER NOT NULL,
+  data   BLOB NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
@@ -72,10 +78,8 @@ CREATE INDEX IF NOT EXISTS idx_sym_fileId ON symbols(fileId);
 CREATE INDEX IF NOT EXISTS idx_sym_name ON symbols(name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_sym_baseName ON symbols(baseName COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_imp_fileId ON imports(fileId);
-CREATE INDEX IF NOT EXISTS idx_ref_fileId ON refs(fileId);
-CREATE INDEX IF NOT EXISTS idx_ref_name ON refs(name COLLATE NOCASE);
-CREATE INDEX IF NOT EXISTS idx_ref_baseName ON refs(baseName COLLATE NOCASE);
-CREATE INDEX IF NOT EXISTS idx_ref_source ON refs(source COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_rn_name ON ref_names(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_rn_baseName ON ref_names(baseName COLLATE NOCASE);
 ";
 
 pub(crate) const DROP_INDEXES: &str = "
@@ -84,10 +88,8 @@ DROP INDEX IF EXISTS idx_sym_fileId;
 DROP INDEX IF EXISTS idx_sym_name;
 DROP INDEX IF EXISTS idx_sym_baseName;
 DROP INDEX IF EXISTS idx_imp_fileId;
-DROP INDEX IF EXISTS idx_ref_fileId;
-DROP INDEX IF EXISTS idx_ref_name;
-DROP INDEX IF EXISTS idx_ref_baseName;
-DROP INDEX IF EXISTS idx_ref_source;
+DROP INDEX IF EXISTS idx_rn_name;
+DROP INDEX IF EXISTS idx_rn_baseName;
 ";
 
 pub(crate) const TRIGGERS: &str = "
@@ -113,7 +115,8 @@ DROP TRIGGER IF EXISTS sym_ad;
 DROP TRIGGER IF EXISTS sym_au;
 ";
 
-/// Everything a schema mismatch removes (children before parents, as the oracle does).
+/// Everything a schema mismatch removes (children before parents, as the oracle does), including
+/// the per-reference `refs` table of schema `ace-rs-1`.
 pub(crate) const DROP_ALL: &str = "
 DROP TRIGGER IF EXISTS sym_ai;
 DROP TRIGGER IF EXISTS sym_ad;
@@ -121,6 +124,9 @@ DROP TRIGGER IF EXISTS sym_au;
 DROP TABLE IF EXISTS symbols_fts;
 DROP TABLE IF EXISTS symbol_vectors;
 DROP TABLE IF EXISTS vector_cache;
+DROP TABLE IF EXISTS file_refs;
+DROP TABLE IF EXISTS ref_sources;
+DROP TABLE IF EXISTS ref_names;
 DROP TABLE IF EXISTS refs;
 DROP TABLE IF EXISTS imports;
 DROP TABLE IF EXISTS symbols;

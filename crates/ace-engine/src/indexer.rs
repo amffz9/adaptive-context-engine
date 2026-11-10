@@ -38,6 +38,51 @@ const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
 const META_MACRO_RULES: &str = "macroRules";
 const META_MACRO_SNAPSHOT: &str = "macroSourceSnapshot";
+/// Candidates that produced no row, as `[[relativePath, mtimeBits, size]]`.
+const META_DROPPED: &str = "droppedCandidates";
+
+/// Relative path to (mtime as `f64` bits, size) of candidates known to produce no row (binary,
+/// minified, generated, unparseable). Without it such a file would count as dirty on every
+/// command: the writer lock taken, the plan made twice and the file read again.
+type Dropped = HashMap<String, (u64, u64)>;
+
+fn parse_dropped(text: Option<&str>) -> Dropped {
+    let mut out = Dropped::new();
+    let Some(Value::Array(entries)) = text.and_then(|t| serde_json::from_str::<Value>(t).ok())
+    else {
+        return out;
+    };
+    for entry in entries {
+        if let (Some(path), Some(bits), Some(size)) = (
+            entry.get(0).and_then(Value::as_str),
+            entry.get(1).and_then(Value::as_u64),
+            entry.get(2).and_then(Value::as_u64),
+        ) {
+            out.insert(path.to_string(), (bits, size));
+        }
+    }
+    out
+}
+
+fn format_dropped(dropped: &Dropped) -> String {
+    let mut entries: Vec<(&String, &(u64, u64))> = dropped.iter().collect();
+    entries.sort();
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|(path, (bits, size))| json!([path, bits, size]))
+            .collect(),
+    )
+    .to_string()
+}
+
+fn is_known_dropped(dropped: &Dropped, candidate: &Candidate) -> bool {
+    dropped
+        .get(&candidate.relative)
+        .is_some_and(|(bits, size)| {
+            *bits == candidate.mtime_ms.to_bits() && *size == candidate.size
+        })
+}
 
 /// The 8,000-byte NUL sniff (`fileLooksBinary`).
 const BINARY_SNIFF_BYTES: usize = 8000;
@@ -269,6 +314,27 @@ pub(crate) fn node_relative(from: &Path, to: &Path) -> String {
     out.join("/")
 }
 
+/// `node_relative(root, path)` for a discovered path, by prefix strip. Discovery
+/// builds every path as `root` joined with entry names, so the path is `root + "/" + relative`
+/// byte for byte and the relative form is the rest (lossily decoded, as `node_relative` decodes
+/// each component). Anything else (no such prefix, an empty or doubled separator) takes the
+/// component walk.
+fn discovered_relative(root: &Path, path: &Path, root_prefix: &[u8]) -> String {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if let Some(rest) = bytes.strip_prefix(root_prefix)
+        && !rest.is_empty()
+        && !rest.starts_with(b"/")
+        && !rest.ends_with(b"/")
+        && !rest.windows(2).any(|pair| pair == b"//")
+        && !rest
+            .split(|byte| *byte == b'/')
+            .any(|part| part == b"." || part == b"..")
+    {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    node_relative(root, path)
+}
+
 /// `resolve(root, input)`: absolute, `.` and `..` folded (no symlinks resolved).
 pub(crate) fn resolve_against(root: &Path, input: &str) -> PathBuf {
     discovery::resolve_path(&root.join(input))
@@ -447,6 +513,10 @@ struct Plan {
     bulk: bool,
     /// Some file may need reading (no row, or mtime or size changed).
     files_dirty: bool,
+    /// The stored dropped-candidate map.
+    dropped: Dropped,
+    /// The stored text of that map.
+    dropped_text: Option<String>,
 }
 
 impl Plan {
@@ -466,8 +536,14 @@ fn make_plan(
     candidates: &[Candidate],
     live: &HashSet<String>,
     pool: &rayon::ThreadPool,
+    known_rows: Option<Vec<FileStamp>>,
 ) -> Result<Plan, CliError> {
-    let rows = store.all_files().map_err(store_error)?;
+    let rows = match known_rows {
+        Some(rows) => rows,
+        None => store.all_files().map_err(store_error)?,
+    };
+    let dropped_text = store.get_meta(META_DROPPED).map_err(store_error)?;
+    let dropped = parse_dropped(dropped_text.as_deref());
     let removed: Vec<String> = rows
         .iter()
         .filter(|row| !live.contains(&row.relative_path))
@@ -494,11 +570,12 @@ fn make_plan(
         .collect();
     let surviving = stamps.len() - removed.len();
     let bulk = surviving == 0 || key_changed || !versions_ok;
-    let files_dirty = candidates.iter().any(|candidate| {
-        stamps.get(&candidate.relative).is_none_or(|stamp| {
-            stamp.mtime_ms != candidate.mtime_ms || stamp.size != candidate.size
-        })
-    });
+    let files_dirty = candidates
+        .iter()
+        .any(|candidate| match stamps.get(&candidate.relative) {
+            Some(stamp) => stamp.mtime_ms != candidate.mtime_ms || stamp.size != candidate.size,
+            None => !is_known_dropped(&dropped, candidate),
+        });
     Ok(Plan {
         stamps,
         removed,
@@ -508,6 +585,8 @@ fn make_plan(
         versions_ok,
         bulk: bulk && (!candidates.is_empty() || surviving > 0 || key_changed || !versions_ok),
         files_dirty,
+        dropped,
+        dropped_text,
     })
 }
 
@@ -518,6 +597,8 @@ enum Outcome {
     Unchanged,
     /// Binary, generated, minified or unparseable: no row (an existing one is removed).
     Drop,
+    /// Known from the stored map to produce no row; nothing read.
+    KnownDrop,
     /// Same content: only mtime and size are stored.
     Touch { id: i64 },
     /// New or changed content.
@@ -562,6 +643,7 @@ fn process_file(
     existing: Option<&FileStamp>,
     force: bool,
     macro_rules: &[MacroRule],
+    known_dropped: bool,
 ) -> (Outcome, WorkTimes) {
     let mut times = WorkTimes::default();
     if !force
@@ -570,6 +652,9 @@ fn process_file(
         && stamp.size == candidate.size
     {
         return (Outcome::Unchanged, times);
+    }
+    if !force && existing.is_none() && known_dropped {
+        return (Outcome::KnownDrop, times);
     }
     let started = Instant::now();
     let bytes = match read_unless_binary(&candidate.path) {
@@ -708,7 +793,9 @@ pub fn index_project_mode(
     let started = Instant::now();
     let mut trace = Trace::default();
     let pool = build_pool(options.threads)?;
-    let cached = store.all_files().map_err(store_error)?.len();
+    // Read once: the count here and the plan below both need the stamps.
+    let mut first_rows = Some(store.all_files().map_err(store_error)?);
+    let cached = first_rows.as_ref().map_or(0, Vec::len);
 
     let t = Instant::now();
     let discovered = pool
@@ -720,12 +807,16 @@ pub fn index_project_mode(
     let stats = pool.install(|| discovery::stat_sweep(&discovered));
     trace.stat_sweep = millis(t);
 
+    let mut root_prefix = root.as_os_str().as_encoded_bytes().to_vec();
+    if root_prefix.last() != Some(&b'/') {
+        root_prefix.push(b'/');
+    }
     let mut candidates = Vec::with_capacity(discovered.len());
     let mut live: HashSet<String> = HashSet::with_capacity(discovered.len());
     let mut failures: Vec<String> = Vec::new();
     for (path, stat) in discovered.iter().zip(stats) {
         let absolute = path.to_string_lossy().into_owned();
-        let relative = node_relative(root, path);
+        let relative = discovered_relative(root, path, &root_prefix);
         match stat {
             FileStat::File { mtime_ms, size } => {
                 live.insert(relative.clone());
@@ -762,9 +853,10 @@ pub fn index_project_mode(
         );
         // Rows committed by a writer this one waited for count as the rows before the run.
         summary.cached = store.all_files().map_err(store_error)?.len();
+        first_rows = None;
     }
     let t = Instant::now();
-    let mut plan = make_plan(root, store, &candidates, &live, &pool)?;
+    let mut plan = make_plan(root, store, &candidates, &live, &pool, first_rows)?;
     trace.macro_rules = millis(t);
 
     let mut trace_mode = "none";
@@ -776,12 +868,13 @@ pub fn index_project_mode(
         );
         // Validate again from the committed state: another writer may have finished the work.
         let t = Instant::now();
-        plan = make_plan(root, store, &candidates, &live, &pool)?;
+        plan = make_plan(root, store, &candidates, &live, &pool, None)?;
         trace.macro_rules += millis(t);
     }
     summary.removed = plan.removed.len();
     summary.macro_rules = plan.macros.rules.clone();
 
+    let mut new_dropped = Dropped::new();
     let writes = rebuild || plan.needs_write();
     if !writes {
         for done in 0..total {
@@ -802,6 +895,7 @@ pub fn index_project_mode(
             &mut failures,
             &mut trace,
             refresh,
+            &mut new_dropped,
         )?;
     } else {
         trace_mode = "incremental";
@@ -815,6 +909,7 @@ pub fn index_project_mode(
             &mut summary,
             &mut failures,
             &mut trace,
+            &mut new_dropped,
         )?;
     }
 
@@ -829,6 +924,10 @@ pub fn index_project_mode(
             store
                 .set_meta(META_MACRO_RULES, &plan.macros.key)
                 .map_err(store_error)?;
+        }
+        let text = format_dropped(&new_dropped);
+        if plan.dropped_text.as_deref() != Some(text.as_str()) {
+            store.set_meta(META_DROPPED, &text).map_err(store_error)?;
         }
         if !plan.versions_ok {
             store
@@ -870,7 +969,8 @@ fn process_chunk(
                 } else {
                     plan.stamps.get(&candidate.relative)
                 };
-                process_file(candidate, existing, force, &plan.macros.rules)
+                let known = !force && is_known_dropped(&plan.dropped, candidate);
+                process_file(candidate, existing, force, &plan.macros.rules, known)
             })
             .collect()
     })
@@ -888,18 +988,17 @@ fn run_bulk(
     failures: &mut Vec<String>,
     trace: &mut Trace,
     refresh: bool,
+    new_dropped: &mut Dropped,
 ) -> Result<(), CliError> {
     let total = candidates.len();
     let mut writer = store.begin_bulk().map_err(store_error)?;
-    let mut done = 0;
-    for chunk in candidates.chunks(chunk_size(threads)) {
-        let t = Instant::now();
-        let outcomes = process_chunk(pool, chunk, plan, true);
-        trace.process_wall += millis(t);
-        let t = Instant::now();
-        for (outcome, times) in outcomes {
-            hooks.progress(done, total);
-            done += 1;
+    crate::pipeline::run(
+        pool,
+        threads,
+        candidates,
+        &|candidate| process_file(candidate, None, true, &plan.macros.rules, false),
+        &mut |index, (outcome, times): (Outcome, WorkTimes)| {
+            hooks.progress(index, total);
             trace.read_hash += times.read_hash;
             trace.parse_extract += times.parse_extract;
             match outcome {
@@ -907,6 +1006,7 @@ fn run_bulk(
                     if would_normally_write(plan, &extracted.record) {
                         summary.changed += 1;
                     }
+                    let t = Instant::now();
                     writer
                         .add_file(
                             &extracted.record,
@@ -915,19 +1015,25 @@ fn run_bulk(
                             &extracted.references,
                         )
                         .map_err(store_error)?;
+                    trace.load_rows += millis(t);
                     summary.indexed += 1;
                 }
                 Outcome::Failed(message) => {
                     failures.push(message);
                     summary.skipped += 1;
                 }
-                Outcome::Unchanged | Outcome::Drop | Outcome::Touch { .. } => {
+                Outcome::Drop | Outcome::KnownDrop => {
+                    note_dropped(new_dropped, &candidates[index]);
+                    summary.skipped += 1;
+                }
+                Outcome::Unchanged | Outcome::Touch { .. } => {
                     summary.skipped += 1;
                 }
             }
-        }
-        trace.load_rows += millis(t);
-    }
+            Ok(())
+        },
+        &mut trace.process_wall,
+    )?;
     if refresh && !failures.is_empty() {
         // Dropping the writer rolls back: the previous rows stay.
         drop(writer);
@@ -937,6 +1043,14 @@ fn run_bulk(
     writer.finish().map_err(store_error)?;
     trace.build_indexes = millis(t);
     Ok(())
+}
+
+/// Remembers a candidate that produced no row.
+fn note_dropped(dropped: &mut Dropped, candidate: &Candidate) {
+    dropped.insert(
+        candidate.relative.clone(),
+        (candidate.mtime_ms.to_bits(), candidate.size),
+    );
 }
 
 /// Whether a normal run would have written this freshly extracted file: always for a bulk build
@@ -976,6 +1090,7 @@ fn run_incremental(
     summary: &mut IndexSummary,
     failures: &mut Vec<String>,
     trace: &mut Trace,
+    new_dropped: &mut Dropped,
 ) -> Result<(), CliError> {
     if !plan.removed.is_empty() {
         let t = Instant::now();
@@ -1007,8 +1122,13 @@ fn run_incremental(
                     failures.push(message);
                     summary.skipped += 1;
                 }
+                Outcome::KnownDrop => {
+                    summary.skipped += 1;
+                    note_dropped(new_dropped, &chunk[index]);
+                }
                 Outcome::Drop => {
                     summary.skipped += 1;
+                    note_dropped(new_dropped, &chunk[index]);
                     if plan.stamps.contains_key(&chunk[index].relative) {
                         writes.push((index, Outcome::Drop));
                     }
@@ -1047,7 +1167,7 @@ fn run_incremental(
                                 &extracted.references,
                             )?;
                         }
-                        Outcome::Unchanged | Outcome::Failed(_) => {}
+                        Outcome::Unchanged | Outcome::KnownDrop | Outcome::Failed(_) => {}
                     }
                     load += millis(t);
                 }

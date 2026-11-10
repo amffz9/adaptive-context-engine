@@ -9,6 +9,7 @@ pub mod indexer;
 pub mod inspect_render;
 pub mod location;
 pub mod maintenance;
+mod pipeline;
 pub mod query;
 pub mod ranking;
 

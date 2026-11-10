@@ -5,7 +5,9 @@
 //! command prepares only what it runs. Rows of one file come back in insertion (row-id) order,
 //! which is extraction order.
 
+mod lean;
 mod lock;
+mod refs_blob;
 mod rows;
 mod schema;
 mod sql;
@@ -16,7 +18,7 @@ use ace_core::relevance::{
     escape_like_pattern, last_qualified_segment, normalize_path, normalize_text,
 };
 use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind};
-use rows::{FileRow, REFERENCE_WIDTH, SYMBOL_WIDTH};
+use rows::{FileRow, SYMBOL_WIDTH};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, params};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -87,9 +89,10 @@ pub struct SymbolHit {
     pub symbol: SymbolInfo,
 }
 
-/// A reference row with its identity (the merge key for name and source matches) and file.
+/// A reference with its identity (the merge key for name and source matches) and file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReferenceHit {
+    /// `(fileId << 32) | position in the file`: sorts as the oracle's reference row ids do.
     pub row_id: i64,
     pub relative_path: String,
     pub reference: ReferenceInfo,
@@ -414,12 +417,13 @@ impl Store {
         let writer = BulkWriter {
             store: self,
             finished: false,
+            interner: refs_blob::Interner::fresh(),
         };
         writer.store.conn.flush_prepared_statement_cache();
         writer.store.conn.execute_batch(schema::DROP_TRIGGERS)?;
+        writer.store.conn.execute_batch(refs_blob::DELETE_ALL)?;
         writer.store.conn.execute_batch(
             "INSERT INTO symbols_fts(symbols_fts) VALUES('delete-all');
-             DELETE FROM refs;
              DELETE FROM imports;
              DELETE FROM symbols;
              DELETE FROM files;",
@@ -434,6 +438,7 @@ impl Store {
         symbols: &[SymbolInfo],
         imports: &[ImportInfo],
         references: &[ReferenceInfo],
+        interner: &mut refs_blob::Interner,
     ) -> StoreResult<i64> {
         self.stmt(sql::INSERT_FILE)?.execute(params![
             record.file_path,
@@ -489,21 +494,7 @@ impl Store {
             }
         }
 
-        if !references.is_empty() {
-            let mut insert = self.stmt(sql::INSERT_REF)?;
-            for reference in references {
-                insert.execute(params![
-                    file_id,
-                    rows::reference_kind_str(reference.kind),
-                    reference.name,
-                    last_qualified_segment(&reference.name),
-                    reference.line,
-                    reference.column,
-                    reference.source,
-                    reference.context_symbol,
-                ])?;
-            }
-        }
+        self.blob_insert_references(file_id, references, interner)?;
         Ok(file_id)
     }
 
@@ -520,7 +511,13 @@ impl Store {
             store
                 .stmt(sql::DELETE_FILE_BY_PATH)?
                 .execute([&record.file_path])?;
-            store.insert_file_rows(record, symbols, imports, references)
+            store.insert_file_rows(
+                record,
+                symbols,
+                imports,
+                references,
+                &mut refs_blob::Interner::default(),
+            )
         })
     }
 
@@ -592,12 +589,6 @@ impl Store {
     fn imports_of(&self, file_id: i64) -> StoreResult<Vec<ImportInfo>> {
         let mut statement = self.stmt(sql::IMPORTS_BY_FILE)?;
         let rows = statement.query_map([file_id], rows::import_from_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    fn references_of(&self, file_id: i64) -> StoreResult<Vec<ReferenceInfo>> {
-        let mut statement = self.stmt(sql::REFS_BY_FILE)?;
-        let rows = statement.query_map([file_id], |row| Ok(rows::reference_from_row(row)?.1))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -916,7 +907,8 @@ impl Store {
     /// files of the best 500 FTS rows for `"t1" OR "t2"` over `tokens` (FTS errors are ignored),
     /// then files with a symbol name `LIKE %lower(query)%` (escaped, ASCII case folding), then
     /// files whose path contains a token; every file when none matched. `tokens` is
-    /// `tokenize_text(query)`. Symbols and imports loaded, references empty.
+    /// `tokenize_text(query)`. Symbols loaded without `children`; imports and references empty
+    /// (ranking reads none of them).
     pub fn search_candidates(&self, query: &str, tokens: &[String]) -> StoreResult<Vec<FileIndex>> {
         let lower = normalize_text(query);
         let mut ids: Vec<i64> = Vec::new();
@@ -962,19 +954,11 @@ impl Store {
             }
         }
 
+        // Ranking reads neither imports nor `children`: the lean loaders leave both empty.
         if ids.is_empty() {
-            return self.all_files_without_references();
+            return self.lean_all_files();
         }
-
-        let mut files = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(row) = self.file_row_by_id(id)? {
-                let symbols = self.symbols_of(row.id)?;
-                let imports = self.imports_of(row.id)?;
-                files.push(row.into_index(symbols, imports, Vec::new()));
-            }
-        }
-        Ok(files)
+        self.lean_files_by_ids(&ids)
     }
 
     /// Relative paths for `locate`'s prefilter (`searchFilesDetailed`): paths `LIKE
@@ -1019,8 +1003,9 @@ impl Store {
     /// with `q = normalize_text(query)`:
     /// - symbols: `name = q COLLATE NOCASE OR baseName = q COLLATE NOCASE` (exact), else
     ///   `name LIKE %escape(q)% ESCAPE '\' COLLATE NOCASE`; in row-id order;
-    /// - references matched by name (same two forms), then those matched only by `source`
-    ///   (`= q COLLATE NOCASE` or `LIKE`), merged by row identity, each part in row-id order.
+    /// - references matched by name (same two forms, on the `ref_names` dictionary), then those
+    ///   matched only by `source` (`= q COLLATE NOCASE` or `LIKE`, on `ref_sources`), merged by
+    ///   identity, each part in identity order (file id, then extraction order).
     ///
     /// The JavaScript-side filter (`matchesReference`) and sorting are the caller's.
     pub fn reference_candidates(
@@ -1051,39 +1036,12 @@ impl Store {
             rows.collect::<Result<_, _>>()?
         };
 
-        let mut references: Vec<ReferenceHit> = Vec::new();
-        let mut seen: HashSet<i64> = HashSet::new();
-        let (by_name, by_source) = if exact {
-            (sql::REFS_EXACT_NAME, sql::REFS_EXACT_SOURCE)
-        } else {
-            (sql::REFS_FUZZY_NAME, sql::REFS_FUZZY_SOURCE)
-        };
-        for sql in [by_name, by_source] {
-            let mut statement = self.stmt(sql)?;
-            let rows = statement.query_map([&parameter], |row| {
-                let (row_id, reference) = rows::reference_from_row(row)?;
-                Ok(ReferenceHit {
-                    row_id,
-                    relative_path: row.get(REFERENCE_WIDTH)?,
-                    reference,
-                })
-            })?;
-            for row in rows {
-                let hit = row?;
-                if seen.insert(hit.row_id) {
-                    references.push(hit);
-                }
-            }
-        }
-        Ok(ReferenceCandidates {
-            symbols,
-            references,
-        })
+        self.blob_reference_candidates(&parameter, exact, symbols)
     }
 
     /// Files under the directory `prefix` (a root-relative path without a trailing `/`; `""` for
-    /// the root), at any depth, sorted by code point, with symbols (imports and references empty).
-    /// The SQL prefilter is the oracle's `relativePath LIKE 'prefix/%'` with no `ESCAPE`; the
+    /// the root), at any depth, sorted by code point, with the symbol fields `ls` prints (kind,
+    /// name, exported; imports and references empty). The SQL prefilter is the oracle's `relativePath LIKE 'prefix/%'` with no `ESCAPE`; the
     /// oracle's `relative(dir, filePath)` containment check then keeps exact prefixes only, and
     /// drops files outside the root when listing the root.
     pub fn list_directory(&self, prefix: &str) -> StoreResult<Vec<FileIndex>> {
@@ -1097,19 +1055,22 @@ impl Store {
             let rows = statement.query_map([pattern], FileRow::from_row)?;
             rows.collect::<Result<_, _>>()?
         };
-        let mut files = Vec::new();
+        let rows: Vec<FileRow> = rows
+            .into_iter()
+            .filter(|row| {
+                let path = row.relative_path.as_str();
+                if required.is_empty() {
+                    !path.is_empty() && path != ".." && !path.starts_with("../")
+                } else {
+                    path.len() > required.len() && path.starts_with(&required)
+                }
+            })
+            .collect();
+        let mut symbols = self.ls_symbols(&rows)?;
+        let mut files = Vec::with_capacity(rows.len());
         for row in rows {
-            let path = row.relative_path.as_str();
-            let inside = if required.is_empty() {
-                !path.is_empty() && path != ".." && !path.starts_with("../")
-            } else {
-                path.len() > required.len() && path.starts_with(&required)
-            };
-            if !inside {
-                continue;
-            }
-            let symbols = self.symbols_of(row.id)?;
-            files.push(row.into_index(symbols, Vec::new(), Vec::new()));
+            let list = symbols.remove(&row.id).unwrap_or_default();
+            files.push(row.into_index(list, Vec::new(), Vec::new()));
         }
         files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Ok(files)
@@ -1147,10 +1108,17 @@ impl Store {
             let rows = statement.query_map([], FileRow::from_row)?;
             rows.collect::<Result<_, _>>()?
         };
+        let mut symbol_statement = self.stmt(sql::SYMBOLS_BY_FILE)?;
+        let mut import_statement = self.stmt(sql::IMPORTS_BY_FILE)?;
+        let mut read_references = self.blob_reference_reader()?;
         for row in rows {
-            let symbols = self.symbols_of(row.id)?;
-            let imports = self.imports_of(row.id)?;
-            let references = self.references_of(row.id)?;
+            let symbols = symbol_statement
+                .query_map([row.id], rows::symbol_from_row)?
+                .collect::<Result<_, _>>()?;
+            let imports = import_statement
+                .query_map([row.id], rows::import_from_row)?
+                .collect::<Result<_, _>>()?;
+            let references = read_references(row.id)?;
             visit(row.into_index(symbols, imports, references));
         }
         Ok(())
@@ -1173,6 +1141,8 @@ pub struct WriterLock {
 pub struct BulkWriter<'a> {
     store: &'a mut Store,
     finished: bool,
+    /// Reference names and sources interned so far.
+    interner: refs_blob::Interner,
 }
 
 impl BulkWriter<'_> {
@@ -1186,7 +1156,7 @@ impl BulkWriter<'_> {
         references: &[ReferenceInfo],
     ) -> StoreResult<i64> {
         self.store
-            .insert_file_rows(record, symbols, imports, references)
+            .insert_file_rows(record, symbols, imports, references, &mut self.interner)
     }
 
     /// Creates the secondary and full-text indexes, commits, truncates the WAL.

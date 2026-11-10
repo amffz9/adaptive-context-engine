@@ -243,12 +243,21 @@ pub(crate) fn phantom_enum_signature(ctx: &Ctx, target: Node, init: Node) -> Str
     ))
 }
 
+fn is_name_chain_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "qualified_identifier" | "template_function" | "template_method" | "destructor_name"
+    )
+}
+
 /// `isQualifiedCallName`: the `name` side of a qualified identifier whose chain is a callee.
-pub(crate) fn is_qualified_call_name(node: Node) -> bool {
-    let Some(parent) = node.parent() else {
+/// `parent` is `node.parent()`, which the caller already holds (computing it from the tree is
+/// costly), and `parent_kind` its type.
+pub(crate) fn is_qualified_call_name(node: Node, parent: Option<Node>, parent_kind: &str) -> bool {
+    let Some(parent) = parent else {
         return false;
     };
-    if parent.kind() != "qualified_identifier" {
+    if parent_kind != "qualified_identifier" {
         return false;
     }
     if field(parent, "name").map(|n| n.id()) != Some(node.id()) {
@@ -268,16 +277,22 @@ pub(crate) fn is_qualified_call_name(node: Node) -> bool {
         && field(call, "function").map(|n| n.id()) == Some(chain_top.id())
 }
 
-/// `isPartOfDefinitionName`.
-pub(crate) fn is_part_of_definition_name(node: Node) -> bool {
+/// `isPartOfDefinitionName`. `parent` is `node.parent()` and `parent_kind` its type; the walk up
+/// only starts when the parent extends a qualified name, so for every other node (all of them in
+/// JavaScript) the answer is `false` without touching the tree.
+pub(crate) fn is_part_of_definition_name(
+    node: Node,
+    parent: Option<Node>,
+    parent_kind: &str,
+) -> bool {
+    if parent.is_none() || !is_name_chain_kind(parent_kind) {
+        return false;
+    }
     let mut chain_top = node;
     let mut looped = false;
-    let mut current = node.parent();
+    let mut current = parent;
     while let Some(up) = current {
-        if !matches!(
-            up.kind(),
-            "qualified_identifier" | "template_function" | "template_method" | "destructor_name"
-        ) {
+        if !is_name_chain_kind(up.kind()) {
             break;
         }
         chain_top = up;

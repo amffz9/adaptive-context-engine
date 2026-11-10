@@ -12,11 +12,6 @@ macro_rules! import_columns {
         "i.source, i.names, i.bindings, i.line"
     };
 }
-macro_rules! reference_columns {
-    () => {
-        "r.id, r.kind, r.name, r.line, r.col, r.source, r.contextSymbol"
-    };
-}
 macro_rules! file_columns {
     () => {
         "f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed"
@@ -32,7 +27,6 @@ pub(crate) const INSERT_FILE: &str = "INSERT INTO files (filePath, relativePath,
 pub(crate) const INSERT_SYMBOL: &str = "INSERT INTO symbols (fileId, name, baseName, kind, lineStart, lineEnd, docComment, signature, tokens, signatureTokens, children, exported, parent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
 pub(crate) const INSERT_IMPORT: &str =
     "INSERT INTO imports (fileId, source, names, bindings, line) VALUES (?1, ?2, ?3, ?4, ?5)";
-pub(crate) const INSERT_REF: &str = "INSERT INTO refs (fileId, kind, name, baseName, line, col, source, contextSymbol) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 pub(crate) const DELETE_FILE_BY_PATH: &str = "DELETE FROM files WHERE filePath = ?1";
 pub(crate) const DELETE_FILE_BY_RELATIVE_PATH: &str = "DELETE FROM files WHERE relativePath = ?1";
 pub(crate) const TOUCH_FILE: &str =
@@ -67,11 +61,6 @@ pub(crate) const IMPORTS_BY_FILE: &str = concat!(
     "SELECT ",
     import_columns!(),
     " FROM imports i WHERE i.fileId = ?1 ORDER BY i.id"
-);
-pub(crate) const REFS_BY_FILE: &str = concat!(
-    "SELECT ",
-    reference_columns!(),
-    " FROM refs r WHERE r.fileId = ?1 ORDER BY r.id"
 );
 
 // ── every file at once (the oracle's `getAllFiles(false)`: `ORDER BY fileId, lineStart` and
@@ -129,30 +118,6 @@ pub(crate) const SYMBOLS_FUZZY_NAME: &str = concat!(
     symbol_columns!(),
     ", f.relativePath FROM symbols s JOIN files f ON s.fileId = f.id",
     " WHERE s.name LIKE ?1 ESCAPE '\\' COLLATE NOCASE ORDER BY s.id"
-);
-pub(crate) const REFS_EXACT_NAME: &str = concat!(
-    "SELECT ",
-    reference_columns!(),
-    ", f.relativePath FROM refs r JOIN files f ON r.fileId = f.id",
-    " WHERE r.name = ?1 COLLATE NOCASE OR r.baseName = ?1 COLLATE NOCASE ORDER BY r.id"
-);
-pub(crate) const REFS_FUZZY_NAME: &str = concat!(
-    "SELECT ",
-    reference_columns!(),
-    ", f.relativePath FROM refs r JOIN files f ON r.fileId = f.id",
-    " WHERE r.name LIKE ?1 ESCAPE '\\' COLLATE NOCASE ORDER BY r.id"
-);
-pub(crate) const REFS_EXACT_SOURCE: &str = concat!(
-    "SELECT ",
-    reference_columns!(),
-    ", f.relativePath FROM refs r JOIN files f ON r.fileId = f.id",
-    " WHERE r.source = ?1 COLLATE NOCASE ORDER BY r.id"
-);
-pub(crate) const REFS_FUZZY_SOURCE: &str = concat!(
-    "SELECT ",
-    reference_columns!(),
-    ", f.relativePath FROM refs r JOIN files f ON r.fileId = f.id",
-    " WHERE r.source LIKE ?1 ESCAPE '\\' COLLATE NOCASE ORDER BY r.id"
 );
 
 // ── ls (`index-store.ts:1920-1935`): no ESCAPE, as in the oracle ──

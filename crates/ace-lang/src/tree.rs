@@ -7,7 +7,75 @@
 //! parses the same UTF-16 code units: node byte offsets and columns are UTF-16 bytes (two per
 //! code unit), mapped back to UTF-8 byte offsets for slicing the `&str` source.
 
-use tree_sitter::Node;
+use std::rc::Rc;
+
+use tree_sitter::{Language, Node};
+
+use crate::tables::{
+    IMPORT_NODE_TYPES, NAMED_DECLARATION_TYPES, REFERENCE_IDENTIFIER_TYPES,
+    REFERENCE_SKIP_PARENT_TYPES,
+};
+
+/// Kind-id keyed facts about one grammar: the kind names (`Node::kind` decodes a C string and
+/// validates UTF-8 on every call; this is one array read) and the membership of each kind in the
+/// tables the reference pass tests for every node.
+#[derive(Debug)]
+pub(crate) struct KindTable {
+    names: Vec<&'static str>,
+    flags: Vec<u8>,
+}
+
+/// The kind is in `IMPORT_NODE_TYPES`.
+pub(crate) const IS_IMPORT_NODE: u8 = 1;
+/// The kind is in `REFERENCE_IDENTIFIER_TYPES`.
+pub(crate) const IS_REFERENCE_IDENTIFIER: u8 = 2;
+/// The kind is in `REFERENCE_SKIP_PARENT_TYPES`.
+pub(crate) const IS_SKIP_PARENT: u8 = 4;
+/// The kind is in `NAMED_DECLARATION_TYPES`.
+pub(crate) const IS_NAMED_DECLARATION: u8 = 8;
+/// The kind extends a C++ qualified name (`isPartOfDefinitionName`'s chain).
+pub(crate) const IS_NAME_CHAIN: u8 = 16;
+
+/// The `IS_*` flags of a kind name.
+fn flags_of_name(name: &str) -> u8 {
+    let mut bits = 0;
+    if IMPORT_NODE_TYPES.contains(&name) {
+        bits |= IS_IMPORT_NODE;
+    }
+    if REFERENCE_IDENTIFIER_TYPES.contains(&name) {
+        bits |= IS_REFERENCE_IDENTIFIER;
+    }
+    if REFERENCE_SKIP_PARENT_TYPES.contains(&name) {
+        bits |= IS_SKIP_PARENT;
+    }
+    if NAMED_DECLARATION_TYPES.contains(&name) {
+        bits |= IS_NAMED_DECLARATION;
+    }
+    if matches!(
+        name,
+        "qualified_identifier" | "template_function" | "template_method" | "destructor_name"
+    ) {
+        bits |= IS_NAME_CHAIN;
+    }
+    bits
+}
+
+impl KindTable {
+    pub(crate) fn new(language: &Language) -> KindTable {
+        let count = language.node_kind_count();
+        let mut names = Vec::with_capacity(count);
+        let mut flags = Vec::with_capacity(count);
+        for id in 0..count {
+            let name = u16::try_from(id)
+                .ok()
+                .and_then(|id| language.node_kind_for_id(id))
+                .unwrap_or("");
+            names.push(name);
+            flags.push(flags_of_name(name));
+        }
+        KindTable { names, flags }
+    }
+}
 
 /// The source text, its UTF-16 code units (what is parsed), and its lines split the way the
 /// oracle splits them (`/\r?\n/`).
@@ -20,6 +88,8 @@ pub(crate) struct Ctx<'s> {
     /// UTF-8 byte offset of each UTF-16 code-unit index (plus one past the end). The second unit
     /// of a surrogate pair maps to the end of the character; node bounds never fall there.
     offsets: Vec<u32>,
+    /// The grammar's kind table, set once the language is known.
+    kinds: Option<Rc<KindTable>>,
 }
 
 impl<'s> Ctx<'s> {
@@ -41,6 +111,36 @@ impl<'s> Ctx<'s> {
             lines: split_lines(src),
             units,
             offsets,
+            kinds: None,
+        }
+    }
+
+    /// Attaches the grammar's kind table (`kind` and `kind_flags` use it; they work without it).
+    pub fn with_kinds(mut self, kinds: Rc<KindTable>) -> Self {
+        self.kinds = Some(kinds);
+        self
+    }
+
+    /// `node.type`, without decoding the name.
+    pub fn kind(&self, node: Node) -> &'static str {
+        match &self.kinds {
+            Some(table) => table
+                .names
+                .get(usize::from(node.kind_id()))
+                .copied()
+                .unwrap_or_else(|| node.kind()),
+            None => node.kind(),
+        }
+    }
+
+    /// The `IS_*` flags of a node's kind.
+    pub fn kind_flags(&self, node: Node) -> u8 {
+        match &self.kinds {
+            Some(table) => match table.flags.get(usize::from(node.kind_id())) {
+                Some(bits) => *bits,
+                None => flags_of_name(node.kind()),
+            },
+            None => flags_of_name(node.kind()),
         }
     }
 

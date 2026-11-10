@@ -1,15 +1,11 @@
 //! Row conversion between `ace-core` types and SQL rows (`index-store.ts:639-674`).
 
-use ace_core::{
-    FileIndex, ImportBinding, ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind,
-};
+use ace_core::{FileIndex, ImportBinding, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind};
 use rusqlite::Row;
 use rusqlite::types::Type;
 
 /// Number of columns in `symbol_columns!()`; joined columns start here.
 pub(crate) const SYMBOL_WIDTH: usize = 12;
-/// Number of columns in `reference_columns!()`; joined columns start here.
-pub(crate) const REFERENCE_WIDTH: usize = 7;
 
 /// Reads a non-negative integer column (rusqlite has no infallible `u64` conversion).
 pub(crate) fn get_u64(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
@@ -70,43 +66,6 @@ pub(crate) fn import_from_row(row: &Row<'_>) -> rusqlite::Result<ImportInfo> {
         line: row.get(3)?,
         bindings: Some(json_bindings(row, 2)?),
     })
-}
-
-/// The row id with the reference.
-pub(crate) fn reference_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, ReferenceInfo)> {
-    let kind_text: String = row.get(1)?;
-    let kind = match kind_text.as_str() {
-        "import" => ReferenceKind::Import,
-        "export" => ReferenceKind::Export,
-        "usage" => ReferenceKind::Usage,
-        "member" => ReferenceKind::Member,
-        _ => {
-            return Err(bad_column(
-                1,
-                format!("unknown reference kind {kind_text:?}"),
-            ));
-        }
-    };
-    Ok((
-        row.get(0)?,
-        ReferenceInfo {
-            kind,
-            name: row.get(2)?,
-            line: row.get(3)?,
-            column: row.get(4)?,
-            source: row.get(5)?,
-            context_symbol: row.get(6)?,
-        },
-    ))
-}
-
-pub(crate) fn reference_kind_str(kind: ReferenceKind) -> &'static str {
-    match kind {
-        ReferenceKind::Import => "import",
-        ReferenceKind::Export => "export",
-        ReferenceKind::Usage => "usage",
-        ReferenceKind::Member => "member",
-    }
 }
 
 /// One `files` row.

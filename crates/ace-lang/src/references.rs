@@ -2,10 +2,14 @@
 //! (classification) and `1879-2161` (`extractImportsAndReferences`).
 //!
 //! The oracle's `visit` recurses; this is the same pre-order walk with an explicit stack, carrying
-//! the same `(parent, inImport, inDeclarationName)` state. Upward checks use `Node::parent`, as the
-//! oracle's `.parent` does.
+//! the same `(parent, inImport, inDeclarationName)` state. The parent and its type are carried
+//! down the stack (`Node::parent` searches from the root in tree-sitter), node types are read from
+//! the grammar's kind table (`tree.rs`), and the de-duplication key is a tuple, not a string;
+//! longer upward checks (C++ qualified names) still use `Node::parent`, as the oracle's `.parent`
+//! does.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use ace_core::{ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo};
 use tree_sitter::Node;
@@ -14,12 +18,10 @@ use crate::cpp::{is_part_of_definition_name, is_qualified_call_name};
 use crate::imports::{
     extract_js_reexport_bindings, strip_string_quotes, unique_binding_names, visit_imports,
 };
-use crate::tables::{
-    IMPORT_NODE_TYPES, NAMED_DECLARATION_TYPES, REFERENCE_IDENTIFIER_TYPES,
-    REFERENCE_SKIP_PARENT_TYPES, member_access_field,
-};
+use crate::tables::{REFERENCE_SKIP_PARENT_TYPES, member_access_field};
 use crate::tree::{
-    Ctx, children, field, fields, find_child, find_descendants, named_children, start_line,
+    Ctx, IS_IMPORT_NODE, IS_NAMED_DECLARATION, IS_REFERENCE_IDENTIFIER, field, fields, find_child,
+    find_descendants, named_children, start_line,
 };
 
 /// `findEnclosingSymbol`, cached per line: the smallest line span containing the line, ties to
@@ -57,55 +59,92 @@ impl<'a> Enclosing<'a> {
 }
 
 /// `memberAccessRole`: true when `node` is the member side of a member access or scoped call.
-fn is_member_access(ctx: &Ctx, node: Node, parent: Option<Node>) -> bool {
+/// `kind` is the node's type; `parent_kind` the type of `parent`.
+fn is_member_access(
+    ctx: &Ctx,
+    node: Node,
+    kind: &str,
+    parent: Option<Node>,
+    parent_kind: &str,
+) -> bool {
     let Some(parent) = parent else {
         return false;
     };
-    if node.kind() == "name" {
+    if kind == "name" {
         return matches!(
-            parent.kind(),
+            parent_kind,
             "member_call_expression" | "member_access_expression" | "scoped_call_expression"
         ) && field(parent, "name").map(|n| n.id()) == Some(node.id());
     }
-    if !REFERENCE_IDENTIFIER_TYPES.contains(&node.kind()) {
+    if ctx.kind_flags(node) & IS_REFERENCE_IDENTIFIER == 0 {
         return false;
     }
     if ctx.text(node) == "prototype" {
         return false;
     }
-    if let Some(field_name) = member_access_field(parent.kind())
+    if let Some(field_name) = member_access_field(parent_kind)
         && field(parent, field_name).map(|n| n.id()) == Some(node.id())
     {
         return true;
     }
-    is_qualified_call_name(node) && !is_part_of_definition_name(node)
+    is_qualified_call_name(node, Some(parent), parent_kind)
+        && !is_part_of_definition_name(node, Some(parent), parent_kind)
 }
 
-/// `childIsDeclarationName`.
-fn child_is_declaration_name(parent: Node, child: Node, inherited: bool) -> bool {
-    if inherited {
-        return true;
+/// How the children of one node relate to `childIsDeclarationName`, worked out once per parent
+/// (the oracle repeats the parent's type tests and field lookups for every child).
+enum ChildNames {
+    /// No child is a declaration name.
+    None,
+    /// Every child is (`package_clause`, `package_declaration`).
+    All,
+    /// Children of type `identifier` are (`class_name`, `id_name`, `tag_name`).
+    Identifiers,
+    /// The children with these node ids are.
+    Ids(Vec<usize>),
+}
+
+impl ChildNames {
+    fn of(ctx: &Ctx, parent: Node, kind: &str) -> ChildNames {
+        match kind {
+            "package_clause" | "package_declaration" => return ChildNames::All,
+            "class_name" | "id_name" | "tag_name" => return ChildNames::Identifiers,
+            "type_parameter" => {
+                let name =
+                    field(parent, "name").or_else(|| named_children(parent).into_iter().next());
+                return ChildNames::Ids(name.map(|n| n.id()).into_iter().collect());
+            }
+            "let_declaration" => {
+                return ChildNames::Ids(
+                    field(parent, "pattern")
+                        .map(|n| n.id())
+                        .into_iter()
+                        .collect(),
+                );
+            }
+            _ => {}
+        }
+        if ctx.kind_flags(parent) & IS_NAMED_DECLARATION == 0 {
+            return ChildNames::None;
+        }
+        ChildNames::Ids(
+            fields(parent, "name")
+                .into_iter()
+                .chain(fields(parent, "pattern"))
+                .map(|n| n.id())
+                .collect(),
+        )
     }
-    if matches!(parent.kind(), "package_clause" | "package_declaration") {
-        return true;
+
+    /// `childIsDeclarationName` for one child (the inherited case is the caller's).
+    fn contains(&self, ctx: &Ctx, child: Node) -> bool {
+        match self {
+            ChildNames::None => false,
+            ChildNames::All => true,
+            ChildNames::Identifiers => ctx.kind(child) == "identifier",
+            ChildNames::Ids(ids) => ids.contains(&child.id()),
+        }
     }
-    if matches!(parent.kind(), "class_name" | "id_name" | "tag_name") {
-        return child.kind() == "identifier";
-    }
-    if parent.kind() == "type_parameter" {
-        let name = field(parent, "name").or_else(|| named_children(parent).into_iter().next());
-        return name.map(|n| n.id()) == Some(child.id());
-    }
-    if parent.kind() == "let_declaration" {
-        return field(parent, "pattern").map(|n| n.id()) == Some(child.id());
-    }
-    if !NAMED_DECLARATION_TYPES.contains(&parent.kind()) {
-        return false;
-    }
-    fields(parent, "name")
-        .into_iter()
-        .chain(fields(parent, "pattern"))
-        .any(|name| name.id() == child.id())
 }
 
 /// `shouldSkipUsageNode`.
@@ -113,10 +152,11 @@ fn should_skip_usage_node(
     ctx: &Ctx,
     node: Node,
     parent: Option<Node>,
+    parent_kind: &str,
     in_import: bool,
     in_declaration_name: bool,
 ) -> bool {
-    if !REFERENCE_IDENTIFIER_TYPES.contains(&node.kind()) {
+    if ctx.kind_flags(node) & IS_REFERENCE_IDENTIFIER == 0 {
         return true;
     }
     if ctx.text(node) == "prototype" {
@@ -125,10 +165,10 @@ fn should_skip_usage_node(
     let Some(parent) = parent else {
         return false;
     };
-    if REFERENCE_SKIP_PARENT_TYPES.contains(&parent.kind()) {
+    if REFERENCE_SKIP_PARENT_TYPES.contains(&parent_kind) {
         return true;
     }
-    if is_part_of_definition_name(node) {
+    if is_part_of_definition_name(node, Some(parent), parent_kind) {
         return true;
     }
     in_import || in_declaration_name
@@ -147,14 +187,18 @@ pub(crate) fn extract_imports_and_references(
         cache: HashMap::new(),
     };
 
-    // (node, parent, inImport, inDeclarationName)
-    let mut stack: Vec<(Node, Option<Node>, bool, bool)> = vec![(root, None, false, false)];
-    while let Some((current, parent, in_import, in_declaration_name)) = stack.pop() {
-        let current_type = current.kind();
+    // (node, parent, parent type, inImport, inDeclarationName)
+    let mut stack: Vec<(Node, Option<Node>, &'static str, bool, bool)> =
+        vec![(root, None, "", false, false)];
+    // One cursor and one child buffer for the whole walk.
+    let mut cursor = root.walk();
+    let mut kids: Vec<Node> = Vec::new();
+    while let Some((current, parent, parent_kind, in_import, in_declaration_name)) = stack.pop() {
+        let current_type = ctx.kind(current);
         let source_reexport = current_type == "export_statement"
             && (field(current, "source").is_some() || find_child(current, &["string"]).is_some());
         let child_in_import =
-            in_import || IMPORT_NODE_TYPES.contains(&current_type) || source_reexport;
+            in_import || ctx.kind_flags(current) & IS_IMPORT_NODE != 0 || source_reexport;
 
         visit_imports(ctx, current, &mut imports, &mut references);
 
@@ -189,14 +233,22 @@ pub(crate) fn extract_imports_and_references(
         }
 
         let php_call = parent.is_some_and(|p| {
-            p.kind() == "function_call_expression"
+            parent_kind == "function_call_expression"
                 && field(p, "function").map(|n| n.id()) == Some(current.id())
         }) && matches!(current_type, "name" | "qualified_name" | "relative_name");
-        let member =
-            !child_in_import && !in_declaration_name && is_member_access(ctx, current, parent);
+        let member = !child_in_import
+            && !in_declaration_name
+            && is_member_access(ctx, current, current_type, parent, parent_kind);
         if php_call
             || member
-            || !should_skip_usage_node(ctx, current, parent, child_in_import, in_declaration_name)
+            || !should_skip_usage_node(
+                ctx,
+                current,
+                parent,
+                parent_kind,
+                child_in_import,
+                in_declaration_name,
+            )
         {
             let line = start_line(current);
             let column = ctx.column(current);
@@ -214,31 +266,98 @@ pub(crate) fn extract_imports_and_references(
             });
         }
 
-        let kids = children(current);
-        for child in kids.into_iter().rev() {
-            let declaration_name = child_is_declaration_name(current, child, in_declaration_name);
-            stack.push((child, Some(current), child_in_import, declaration_name));
+        kids.clear();
+        kids.extend(current.children(&mut cursor));
+        if kids.is_empty() {
+            continue;
+        }
+        let names = if in_declaration_name {
+            ChildNames::None
+        } else {
+            ChildNames::of(ctx, current, current_type)
+        };
+        for child in kids.iter().rev() {
+            let declaration_name = in_declaration_name || names.contains(ctx, *child);
+            stack.push((
+                *child,
+                Some(current),
+                current_type,
+                child_in_import,
+                declaration_name,
+            ));
         }
     }
 
-    let mut seen: HashSet<String> = HashSet::new();
-    references.retain(|reference| {
-        let kind = match reference.kind {
-            ReferenceKind::Import => "import",
-            ReferenceKind::Export => "export",
-            ReferenceKind::Usage => "usage",
-            ReferenceKind::Member => "member",
-        };
-        let key = format!(
-            "{}:{}:{}:{}:{}:{}",
-            kind,
-            reference.name,
-            reference.line,
-            reference.column,
-            reference.source.as_deref().unwrap_or(""),
-            reference.context_symbol.as_deref().unwrap_or("")
-        );
-        seen.insert(key)
+    // The oracle's de-duplication key, `kind:name:line:column:source:contextSymbol`, compared as a
+    // tuple (no per-reference string) with a cheap hash; the first occurrence of each key stays.
+    let keep: Vec<bool> = {
+        let mut seen: HashSet<DedupKey<'_>, BuildHasherDefault<FxHasher>> =
+            HashSet::with_capacity_and_hasher(references.len(), BuildHasherDefault::default());
+        references
+            .iter()
+            .map(|reference| {
+                seen.insert((
+                    reference.kind as u8,
+                    reference.name.as_str(),
+                    reference.line,
+                    reference.column,
+                    reference.source.as_deref().unwrap_or(""),
+                    reference.context_symbol.as_deref().unwrap_or(""),
+                ))
+            })
+            .collect()
+    };
+    let mut index = 0;
+    references.retain(|_| {
+        index += 1;
+        keep[index - 1]
     });
     (imports, references)
+}
+
+/// `(kind, name, line, column, source, contextSymbol)`.
+type DedupKey<'a> = (u8, &'a str, u32, u32, &'a str, &'a str);
+
+/// A small multiplicative hasher (the one `rustc` uses) for the de-duplication set: the keys are
+/// short and not attacker-chosen, and SipHash was a measurable share of extraction.
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl FxHasher {
+    const SEED: u64 = 0x517c_c1b7_2722_0a95;
+
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+    }
+}
+
+impl Hasher for FxHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.add(u64::from_le_bytes(chunk.try_into().expect("8 bytes")));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut word = [0u8; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(word) ^ ((rest.len() as u64) << 56));
+        }
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.add(u64::from(value));
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.add(u64::from(value));
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.add(value as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }

@@ -274,10 +274,8 @@ fn bulk_build_creates_indexes_triggers_and_fts() {
         [
             "idx_files_relPath",
             "idx_imp_fileId",
-            "idx_ref_baseName",
-            "idx_ref_fileId",
-            "idx_ref_name",
-            "idx_ref_source",
+            "idx_rn_baseName",
+            "idx_rn_name",
             "idx_sym_baseName",
             "idx_sym_fileId",
             "idx_sym_name",
@@ -670,6 +668,45 @@ fn list_directory_keeps_exact_prefixes_in_code_point_order() {
         ]
     );
     assert_eq!(store.list_directory("src").unwrap()[0].symbols.len(), 1);
+}
+
+#[test]
+fn row_schema_index_is_replaced_by_the_blob_layout() {
+    let scratch = Scratch::new("row-schema");
+    {
+        let mut store = Store::open(&scratch.db()).unwrap();
+        store
+            .replace_file(&record("a.ts"), &[], &[], &sample_references())
+            .unwrap();
+    }
+    {
+        // What schema `ace-rs-1` left: a per-reference table with its indexes.
+        let raw = rusqlite::Connection::open(scratch.db()).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE refs (id INTEGER PRIMARY KEY, fileId INTEGER, name TEXT);
+             CREATE INDEX idx_ref_name ON refs(name COLLATE NOCASE);
+             UPDATE meta SET value = 'ace-rs-1' WHERE key = 'version';",
+        )
+        .unwrap();
+    }
+    let mut store = Store::open(&scratch.db()).unwrap();
+    assert_eq!(store.stats().unwrap().files, 0);
+    store
+        .replace_file(&record("a.ts"), &[], &[], &sample_references())
+        .unwrap();
+    let mut dumped = Vec::new();
+    store.for_each_file(&mut |file| dumped.push(file)).unwrap();
+    assert_eq!(dumped[0].references, sample_references());
+    drop(store);
+    let raw = rusqlite::Connection::open(scratch.db()).unwrap();
+    let leftovers: i64 = raw
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('refs', 'idx_ref_name')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftovers, 0);
 }
 
 #[test]

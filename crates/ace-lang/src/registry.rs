@@ -2,6 +2,7 @@
 //! Contract: `plans/rust-port/contracts/extraction.md`. Oracle: `parser.ts:2187-2220` (`parseFile`).
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use ace_core::extensions::C_FAMILY_EXTENSIONS;
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
@@ -11,7 +12,7 @@ use crate::macros::{MacroRule, strip_macros};
 use crate::references::extract_imports_and_references;
 use crate::signatures::cap_signature;
 use crate::symbols::{attach_child_symbols, extract_symbols};
-use crate::tree::Ctx;
+use crate::tree::{Ctx, KindTable};
 
 /// The languages this build can extract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,6 +119,19 @@ pub fn has_language(extension: &str) -> bool {
 thread_local! {
     /// One parser per language per thread, created on first use.
     static PARSERS: RefCell<[Option<Parser>; 16]> = const { RefCell::new([const { None }; 16]) };
+    /// One kind table per language per thread, created on first use.
+    static KIND_TABLES: RefCell<[Option<Rc<KindTable>>; 16]> = const { RefCell::new([const { None }; 16]) };
+}
+
+fn kind_table(language: LanguageId) -> Option<Rc<KindTable>> {
+    let grammar = language.grammar()?;
+    KIND_TABLES.with(|cell| {
+        let mut tables = cell.borrow_mut();
+        let slot = &mut tables[language.slot()];
+        Some(Rc::clone(
+            slot.get_or_insert_with(|| Rc::new(KindTable::new(&grammar))),
+        ))
+    })
 }
 
 fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
@@ -192,10 +206,13 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     } else {
         text
     };
-    let ctx = Ctx::new(content);
+    let mut ctx = Ctx::new(content);
     let Some(tree) = parse(language, &ctx.units) else {
         return Some(Extraction::default());
     };
+    if let Some(table) = kind_table(language) {
+        ctx = ctx.with_kinds(table);
+    }
     let root = tree.root_node();
     let mut symbols = extract_symbols(&ctx, root, None, false, None);
     attach_child_symbols(&mut symbols);

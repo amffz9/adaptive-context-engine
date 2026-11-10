@@ -171,6 +171,77 @@ pub struct QueryMatch {
     pub dense_similarity: Option<f64>,
 }
 
+// ── pretty JSON text ─────────────────────────────────────────────
+
+/// A float with a whole value (within the exact-integer range), as an integer: what
+/// `JSON.stringify` prints for it.
+pub fn whole_float(number: &serde_json::Number) -> Option<i64> {
+    let float = number.as_f64().filter(|_| number.is_f64())?;
+    (float.is_finite() && float.fract() == 0.0 && float.abs() < 9.007_199_254_740_992e15)
+        .then_some(float as i64)
+}
+
+/// A JSON value serialised with whole floats as integers, without copying it first.
+struct Normalised<'a>(&'a Value);
+
+impl Serialize for Normalised<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Number(number) => match whole_float(number) {
+                Some(whole) => serializer.serialize_i64(whole),
+                None => number.serialize(serializer),
+            },
+            Value::Array(items) => serializer.collect_seq(items.iter().map(Normalised)),
+            Value::Object(map) => {
+                serializer.collect_map(map.iter().map(|(key, value)| (key, Normalised(value))))
+            }
+            other => other.serialize(serializer),
+        }
+    }
+}
+
+/// The envelope's fields in declaration order, borrowing everything.
+#[derive(Serialize)]
+struct EnvelopeView<'a> {
+    ok: bool,
+    command: &'a str,
+    root: &'a str,
+    data: Normalised<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Normalised<'a>>,
+    warnings: &'a [String],
+    suggestions: Normalised<'a>,
+    stats: Normalised<'a>,
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
+}
+
+/// The 2-space pretty JSON text of an envelope plus a newline, with whole floats printed as
+/// integers as `JSON.stringify` does (a float `3.0` would otherwise print as `3.0`). Serialised
+/// once: `data` and `stats` (the large parts) are walked in place; the small `error` and
+/// `suggestions` parts are copied to values first.
+pub fn to_pretty_json(envelope: &Envelope) -> String {
+    let error = envelope
+        .error
+        .as_ref()
+        .map(|body| serde_json::to_value(body).unwrap_or(Value::Null));
+    let suggestions = serde_json::to_value(&envelope.suggestions).unwrap_or(Value::Null);
+    let view = EnvelopeView {
+        ok: envelope.ok,
+        command: &envelope.command,
+        root: &envelope.root,
+        data: Normalised(&envelope.data),
+        error: error.as_ref().map(Normalised),
+        warnings: &envelope.warnings,
+        suggestions: Normalised(&suggestions),
+        stats: Normalised(&envelope.stats),
+        schema_version: envelope.schema_version,
+    };
+    let mut text = serde_json::to_string_pretty(&view).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

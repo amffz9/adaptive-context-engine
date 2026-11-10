@@ -1,7 +1,7 @@
 //! JSON and text renderers for envelopes. Packet P8.
 //! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
 
-use ace_core::envelope::Envelope;
+use ace_core::envelope::{Envelope, whole_float};
 use ace_core::text::js_trim_end;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -12,31 +12,7 @@ use std::path::{Component, Path};
 /// Numbers that are whole print as integers, as `JSON.stringify` does (a float `3.0` would
 /// otherwise print as `3.0`).
 pub fn render_json(envelope: &Envelope) -> String {
-    let mut value = serde_json::to_value(envelope).unwrap_or(Value::Null);
-    normalise_numbers(&mut value);
-    let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
-    text.push('\n');
-    text
-}
-
-/// A float with a whole value (and within the exact-integer range), as an integer.
-fn whole_float(number: &serde_json::Number) -> Option<i64> {
-    let float = number.as_f64().filter(|_| number.is_f64())?;
-    (float.is_finite() && float.fract() == 0.0 && float.abs() < 9.007_199_254_740_992e15)
-        .then_some(float as i64)
-}
-
-fn normalise_numbers(value: &mut Value) {
-    match value {
-        Value::Number(number) => {
-            if let Some(whole) = whole_float(number) {
-                *value = Value::from(whole);
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(normalise_numbers),
-        Value::Object(map) => map.values_mut().for_each(normalise_numbers),
-        _ => {}
-    }
+    ace_core::envelope::to_pretty_json(envelope)
 }
 
 /// Text output for a command's envelope, trimmed and newline-terminated.
