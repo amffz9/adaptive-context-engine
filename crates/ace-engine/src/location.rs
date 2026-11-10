@@ -1,7 +1,12 @@
 //! Root resolution and index location. Packet P5.
 //! Contract: `plans/rust-port/contracts/discovery-location.md`.
+//! Oracle: `src/engine.ts:181-267` (root and Git work tree), `src/index-location.ts`.
 
-use ace_core::envelope::CliError;
+use crate::discovery::resolve_path;
+use ace_core::envelope::{CliError, ErrorCode};
+use ace_core::text::js_trim;
+use serde_json::{Map, Value};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// The environment the resolution reads, passed in so tests need no process state.
@@ -24,16 +29,424 @@ pub struct IndexLocation {
     pub repo_local: bool,
 }
 
+/// What a walk up to a `.git` entry could say about the enclosing work tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitProbe {
+    /// The work tree (the real path of the directory that holds `.git`).
+    Found(PathBuf),
+    /// No `.git` entry up to the filesystem root.
+    NotRepository,
+    /// Git itself could answer differently (`GIT_*` variable, other owner, device boundary,
+    /// unreadable marker): ask `git rev-parse`.
+    Unknown,
+}
+
+/// Same-process one-hour window after which `root.json` is rewritten.
+const METADATA_REFRESH_MS: i64 = 3_600_000;
+
+fn usage(message: String) -> CliError {
+    CliError { code: ErrorCode::Usage, message }
+}
+
+fn internal(error: &std::io::Error) -> CliError {
+    CliError { code: ErrorCode::Internal, message: error.to_string() }
+}
+
+/// `resolve(cwd, path)`.
+fn resolve_against(cwd: &Path, path: &str) -> PathBuf {
+    resolve_path(&cwd.join(path))
+}
+
+/// `realpath` of the resolved root, or the resolved path when that fails (`canonicalRoot`).
+pub fn canonical_root(root: &Path) -> PathBuf {
+    let absolute = resolve_path(root);
+    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+}
+
+/// `ensureDirectory`: the resolved path must exist and be a directory.
+fn ensure_directory(path: &str, source: &str, cwd: &Path) -> Result<PathBuf, CliError> {
+    let root = resolve_against(cwd, path);
+    match std::fs::metadata(&root) {
+        Err(_) => Err(usage(format!("{source} does not exist: {}", root.display()))),
+        Ok(info) if !info.is_dir() => {
+            Err(usage(format!("{source} is not a directory: {}", root.display())))
+        }
+        Ok(_) => Ok(root),
+    }
+}
+
+/// The enclosing Git work tree, found by walking up to a `.git` entry (`findGitWorkTree`).
+pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
+    if env.any_git_var {
+        return GitProbe::Unknown;
+    }
+    let Ok(mut directory) = std::fs::canonicalize(resolve_path(cwd)) else {
+        return GitProbe::Unknown;
+    };
+    let Ok(start) = std::fs::metadata(&directory) else {
+        return GitProbe::Unknown;
+    };
+    let device = start.dev();
+    let uid = rustix::process::getuid().as_raw();
+    loop {
+        let marker = directory.join(".git");
+        if let Ok(info) = std::fs::metadata(&marker) {
+            let valid = if info.is_dir() {
+                std::fs::metadata(marker.join("HEAD")).map(|head| head.is_file()).unwrap_or(false)
+            } else {
+                std::fs::read(&marker).map(|bytes| bytes.starts_with(b"gitdir:")).unwrap_or(false)
+            };
+            if !valid || info.uid() != uid {
+                return GitProbe::Unknown;
+            }
+            return GitProbe::Found(directory);
+        }
+        let Some(parent) = directory.parent().map(Path::to_path_buf) else {
+            return GitProbe::NotRepository;
+        };
+        match std::fs::metadata(&parent) {
+            Ok(info) if info.dev() == device => directory = parent,
+            _ => return GitProbe::Unknown,
+        }
+    }
+}
+
+/// `detectGitRoot`: the walk, then `git rev-parse --show-toplevel` when the walk cannot decide.
+fn detect_git_root(cwd: &Path, env: &Env) -> Option<PathBuf> {
+    match find_git_work_tree(cwd, env) {
+        GitProbe::Found(root) => Some(root),
+        GitProbe::NotRepository => None,
+        GitProbe::Unknown => {
+            let output = std::process::Command::new("git")
+                .args(["rev-parse", "--show-toplevel"])
+                .current_dir(cwd)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let root = js_trim(&stdout);
+            if root.is_empty() { None } else { Some(resolve_path(Path::new(root))) }
+        }
+    }
+}
+
 /// `--root`, then `ACE_ROOT`, then the Git work tree, then `cwd`; returns the canonical root.
 /// Usage errors carry the oracle's messages (`--root does not exist: <abs>` ...).
 pub fn resolve_root(cwd: &Path, env: &Env, root_arg: Option<&str>) -> Result<PathBuf, CliError> {
-    let _ = (cwd, env, root_arg);
-    unimplemented!("packet P5")
+    if let Some(flag) = root_arg.filter(|value| !value.is_empty()) {
+        return ensure_directory(flag, "--root", cwd).map(|root| canonical_root(&root));
+    }
+    if let Some(variable) = env.ace_root.as_deref().filter(|value| !value.is_empty()) {
+        return ensure_directory(variable, "ACE_ROOT", cwd).map(|root| canonical_root(&root));
+    }
+    let root = detect_git_root(cwd, env).unwrap_or_else(|| resolve_path(cwd));
+    Ok(canonical_root(&root))
+}
+
+/// The directory that holds every per-root index directory (`cacheDirectory`).
+pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
+    if let Some(dir) = &env.ace_index_dir {
+        return resolve_against(cwd, dir);
+    }
+    let base = match env.xdg_cache_home.as_deref().filter(|value| !value.is_empty()) {
+        Some(xdg) => PathBuf::from(xdg),
+        None => {
+            let home = env
+                .home
+                .clone()
+                .or_else(|| std::env::var("HOME").ok())
+                .unwrap_or_else(|| "/".to_string());
+            Path::new(&home).join(".cache")
+        }
+    };
+    resolve_path(&cwd.join(base).join("ace").join("indexes"))
+}
+
+/// First 16 hex digits of the SHA-256 of the canonical root path (`rootKey`).
+pub fn root_key(root: &Path) -> String {
+    let canonical = canonical_root(root);
+    let digest = sha256::digest(canonical.to_string_lossy().as_bytes());
+    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Computes the index file for `root` (and, outside repo-local mode, creates its directory and keeps
 /// `root.json`).
 pub fn locate_index(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation, CliError> {
-    let _ = (root, cwd, env);
-    unimplemented!("packet P5")
+    let root = canonical_root(root);
+    // Missing, unreadable or invalid JSON is ignored here; the macro loader reports it.
+    let config = std::fs::read(root.join(".ace.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok());
+    let index_dir = config.as_ref().and_then(|value| value.as_object()).and_then(|map| map.get("indexDir"));
+    if let Some(value) = index_dir
+        && value.as_str() != Some(".")
+    {
+        return Err(usage(".ace.json: indexDir must be \".\" (repo-local mode)".to_string()));
+    }
+    let repo_local = env.ace_index_dir.is_none() && index_dir.is_some();
+    if repo_local {
+        return Ok(IndexLocation { db_path: root.join(".ace.db"), root, repo_local });
+    }
+    let directory = cache_directory(cwd, env).join(root_key(&root));
+    let location = IndexLocation { db_path: directory.join("ace.db"), root, repo_local };
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&directory).map_err(|e| internal(&e))?;
+    touch_root_metadata(&location, now_ms()).map_err(|e| internal(&e))?;
+    Ok(location)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Keeps `root.json` (`touchRootMetadata`): written only when missing or unreadable, for another
+/// root, or when `lastUsedAt` is an hour old or unparseable. Repo-local mode writes nothing.
+pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Result<()> {
+    if location.repo_local {
+        return Ok(());
+    }
+    let Some(directory) = location.db_path.parent() else {
+        return Ok(());
+    };
+    let path = directory.join("root.json");
+    let root = location.root.to_string_lossy().into_owned();
+    let previous = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok());
+    let previous_object = previous.as_ref().and_then(Value::as_object);
+    let same_root = previous_object.and_then(|map| map.get("root")).and_then(Value::as_str) == Some(root.as_str());
+    if same_root
+        && let Some(last_used) =
+            previous_object.and_then(|map| map.get("lastUsedAt")).and_then(Value::as_str).and_then(parse_date_ms)
+        && now_ms - last_used < METADATA_REFRESH_MS
+    {
+        return Ok(());
+    }
+    let timestamp = Value::String(iso_timestamp(now_ms));
+    let created_at = previous_object
+        .and_then(|map| map.get("createdAt"))
+        .filter(|value| !value.is_null())
+        .cloned()
+        .unwrap_or_else(|| timestamp.clone());
+    let mut body = Map::new();
+    body.insert("root".to_string(), Value::String(root));
+    body.insert("createdAt".to_string(), created_at);
+    body.insert("lastUsedAt".to_string(), timestamp);
+    let mut text = serde_json::to_string_pretty(&Value::Object(body)).map_err(std::io::Error::other)?;
+    text.push('\n');
+    std::fs::write(path, text)
+}
+
+/// `ACE_THREADS`: a positive integer, else all cores.
+pub fn worker_count(ace_threads: Option<&str>) -> usize {
+    ace_threads
+        .map(js_trim)
+        .and_then(|text| text.parse::<usize>().ok())
+        .filter(|count| *count > 0)
+        .unwrap_or_else(|| std::thread::available_parallelism().map(usize::from).unwrap_or(1))
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_shifted = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_shifted + 2) / 5 + 1;
+    let month = if month_shifted < 10 { month_shifted + 3 } else { month_shifted - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// `new Date(ms).toISOString()` for years 0000..=9999.
+fn iso_timestamp(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let in_day = ms.rem_euclid(86_400_000);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        in_day / 3_600_000,
+        in_day / 60_000 % 60,
+        in_day / 1000 % 60,
+        in_day % 1000
+    )
+}
+
+/// `Date.parse` for the ISO forms this module writes (`YYYY-MM-DD`, optional time with `Z` or a
+/// numeric offset). Anything else is `None` (JavaScript would give NaN or a local-time guess), which
+/// makes the caller rewrite the file.
+fn parse_date_ms(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    let number = |from: usize, to: usize| -> Option<i64> {
+        let part = text.get(from..to)?;
+        if part.bytes().all(|byte| byte.is_ascii_digit()) { part.parse().ok() } else { None }
+    };
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut ms = days_from_civil(year, month, day) * 86_400_000;
+    if bytes.len() == 10 {
+        return Some(ms);
+    }
+    if bytes[10] != b'T' || bytes.len() < 17 || bytes[13] != b':' {
+        return None;
+    }
+    let (hour, minute) = (number(11, 13)?, number(14, 16)?);
+    let mut index = 16;
+    let mut second = 0;
+    let mut millis = 0;
+    if bytes.get(index) == Some(&b':') {
+        second = number(index + 1, index + 3)?;
+        index += 3;
+        if bytes.get(index) == Some(&b'.') {
+            let digits = text[index + 1..].bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            let fraction = &text[index + 1..index + 1 + digits];
+            let leading = format!("{:0<3}", &fraction[..digits.min(3)]);
+            millis = leading.parse::<i64>().ok()?;
+            index += 1 + digits;
+        }
+    }
+    if hour > 24 || minute > 59 || second > 59 {
+        return None;
+    }
+    ms += ((hour * 60 + minute) * 60 + second) * 1000 + millis;
+    match &text[index..] {
+        "Z" => Some(ms),
+        zone if zone.len() == 6 && (zone.starts_with('+') || zone.starts_with('-')) && &zone[3..4] == ":" => {
+            let hours = zone.get(1..3)?.parse::<i64>().ok()?;
+            let minutes = zone.get(4..6)?.parse::<i64>().ok()?;
+            let offset = (hours * 60 + minutes) * 60_000;
+            Some(if zone.starts_with('+') { ms - offset } else { ms + offset })
+        }
+        _ => None,
+    }
+}
+
+/// SHA-256 (FIPS 180-4) for the index directory name. Private so no dependency is needed.
+mod sha256 {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    fn compress(state: &mut [u32; 8], block: &[u8]) {
+        let mut w = [0u32; 64];
+        for (index, chunk) in block.chunks_exact(4).enumerate() {
+            w[index] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        }
+        for index in 16..64 {
+            let s0 = w[index - 15].rotate_right(7) ^ w[index - 15].rotate_right(18) ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17) ^ w[index - 2].rotate_right(19) ^ (w[index - 2] >> 10);
+            w[index] = w[index - 16].wrapping_add(s0).wrapping_add(w[index - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+        for index in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choice = (e & f) ^ (!e & g);
+            let t1 = h.wrapping_add(s1).wrapping_add(choice).wrapping_add(K[index]).wrapping_add(w[index]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(majority);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+            *slot = slot.wrapping_add(value);
+        }
+    }
+
+    pub fn digest(data: &[u8]) -> [u8; 32] {
+        let mut state: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        let mut padded = data.to_vec();
+        padded.push(0x80);
+        while padded.len() % 64 != 56 {
+            padded.push(0);
+        }
+        padded.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+        for block in padded.chunks_exact(64) {
+            compress(&mut state, block);
+        }
+        let mut out = [0u8; 32];
+        for (chunk, word) in out.chunks_exact_mut(4).zip(state) {
+            chunk.copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn sha256_known_vectors() {
+        assert_eq!(
+            hex(&sha256::digest(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(&sha256::digest(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let long = "a".repeat(1000);
+        assert_eq!(
+            hex(&sha256::digest(long.as_bytes())),
+            "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
+        );
+    }
+
+    #[test]
+    fn iso_round_trip() {
+        let ms = 1_794_314_096_789;
+        let text = iso_timestamp(ms);
+        assert_eq!(text, "2026-11-10T12:34:56.789Z");
+        assert_eq!(parse_date_ms(&text), Some(ms));
+        assert_eq!(parse_date_ms("2024-02-29"), Some(1_709_164_800_000));
+        assert_eq!(parse_date_ms("2024-02-29T01:00:00+01:00"), Some(1_709_164_800_000));
+        assert_eq!(parse_date_ms("garbage"), None);
+    }
 }
