@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod indexer;
 pub mod inspect_render;
 pub mod location;
+pub mod maintenance;
 pub mod query;
 pub mod ranking;
 
