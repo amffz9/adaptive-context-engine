@@ -112,6 +112,25 @@ pub struct StoreStats {
     pub relative_paths: Vec<String>,
 }
 
+/// What `ace query`'s FTS seeding reads about one symbol row (`symbolSeedInfoById`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolSeed {
+    pub file_id: i64,
+    pub name: String,
+    pub signature: String,
+    pub doc_comment: Option<String>,
+}
+
+/// How much of the index has vectors (`getEmbeddingStatus`). Milestone 2 stores no vectors, so
+/// `model` and `dim` are `None` and `embedded` is 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddingStatus {
+    pub model: Option<String>,
+    pub dim: Option<u32>,
+    pub embedded: u64,
+    pub total: u64,
+}
+
 /// The index for one root.
 #[derive(Debug)]
 pub struct Store {
@@ -530,9 +549,65 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// One symbol row's file id and searchable text, for `ace query`'s FTS seeds
+    /// (`SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?1`).
+    pub fn query_symbol_seed(&self, symbol_id: i64) -> StoreResult<Option<SymbolSeed>> {
+        Ok(self
+            .stmt(sql::SYMBOL_SEED_BY_ID)?
+            .query_row([symbol_id], |row| {
+                Ok(SymbolSeed {
+                    file_id: row.get(0)?,
+                    name: row.get(1)?,
+                    signature: row.get(2)?,
+                    doc_comment: row.get(3)?,
+                })
+            })
+            .optional()?)
+    }
+
+    /// File ids whose relative path is `LIKE pattern COLLATE NOCASE` (no `ESCAPE`), in id order.
+    pub fn file_ids_by_path_like(&self, pattern: &str) -> StoreResult<Vec<i64>> {
+        let mut statement = self.stmt(sql::FILE_IDS_BY_RELATIVE_PATH_LIKE)?;
+        let rows = statement.query_map([pattern], |row| row.get::<_, i64>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Distinct file ids with an import whose `source` or stored `names` JSON text is `LIKE pattern
+    /// COLLATE NOCASE` (no `ESCAPE`), in id order (`fileIdsByImportLike`).
+    pub fn file_ids_by_import_like(&self, pattern: &str) -> StoreResult<Vec<i64>> {
+        let mut statement = self.stmt(sql::FILE_IDS_BY_IMPORT_LIKE)?;
+        let rows = statement.query_map([pattern], |row| row.get::<_, i64>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// One file by row id with its symbols and imports in row-id order, no references (the
+    /// oracle's `reconstructFile(row, false)`).
+    pub fn file_by_id(&self, id: i64) -> StoreResult<Option<FileIndex>> {
+        let Some(row) = self.file_row_by_id(id)? else {
+            return Ok(None);
+        };
+        let symbols = self.symbols_of(row.id)?;
+        let imports = self.imports_of(row.id)?;
+        Ok(Some(row.into_index(symbols, imports, Vec::new())))
+    }
+
+    /// `getEmbeddingStatus`. No vector rows exist before milestone 3: the model is absent and
+    /// `total` is the symbol count.
+    pub fn embedding_status(&self) -> StoreResult<EmbeddingStatus> {
+        let total = self
+            .stmt(sql::SYMBOL_COUNT)?
+            .query_row([], |row| rows::get_u64(row, 0))?;
+        Ok(EmbeddingStatus {
+            model: None,
+            dim: None,
+            embedded: 0,
+            total,
+        })
+    }
+
     /// Every file with symbols and imports, the oracle's `getAllFiles(false)`: files in id order,
     /// symbols by `lineStart` then row id, imports by `line` then row id.
-    fn all_files_without_references(&self) -> StoreResult<Vec<FileIndex>> {
+    pub fn all_files_without_references(&self) -> StoreResult<Vec<FileIndex>> {
         let files: Vec<FileRow> = {
             let mut statement = self.stmt(sql::ALL_FILES_BY_ID)?;
             let rows = statement.query_map([], FileRow::from_row)?;

@@ -101,6 +101,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Locate(_) => "locate",
         Command::Search(_) => "search",
         Command::Refs(_) => "refs",
+        Command::Query(_) => "query",
         Command::Ls(_) => "ls",
         Command::Stats => "stats",
         Command::DumpIndex => "debug",

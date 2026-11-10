@@ -4,7 +4,7 @@
 
 use crate::discovery::resolve_path;
 use ace_core::envelope::{CliError, ErrorCode};
-use ace_core::text::js_trim;
+use ace_core::text::{compare_code_points, js_trim};
 use serde_json::{Map, Value};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -163,6 +163,15 @@ pub fn resolve_root(cwd: &Path, env: &Env, root_arg: Option<&str>) -> Result<Pat
     Ok(canonical_root(&root))
 }
 
+/// The Rust index file in a per-root cache directory.
+pub const INDEX_FILE_NAME: &str = "ace.db";
+/// The Rust index file at the root in repo-local mode.
+pub const REPO_LOCAL_FILE_NAME: &str = ".ace.db";
+/// The Node build's index file in the same per-root cache directory.
+pub const NODE_INDEX_FILE_NAME: &str = "index.db";
+/// Siblings SQLite and the writer lock keep beside an index file (the file itself is `""`).
+const INDEX_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-lock"];
+
 /// The directory that holds every per-root index directory (`cacheDirectory`).
 pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     if let Some(dir) = &env.ace_index_dir {
@@ -175,15 +184,38 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     {
         Some(xdg) => PathBuf::from(xdg),
         None => {
+            // `options.home ?? os.homedir()`: the request's HOME, else the process's HOME, else
+            // the account's home directory from the password database.
             let home = env
                 .home
                 .clone()
                 .or_else(|| std::env::var("HOME").ok())
+                .or_else(password_database_home)
                 .unwrap_or_else(|| "/".to_string());
             Path::new(&home).join(".cache")
         }
     };
     resolve_path(&cwd.join(base).join("ace").join("indexes"))
+}
+
+/// The current user's home directory from the password database (`os.homedir()` with `HOME`
+/// unset). Reads the `files` source (`/etc/passwd`) only: no unsafe `getpwuid_r` call, so an
+/// account known only to another NSS source (LDAP, systemd-homed) gets `None`.
+pub fn password_database_home() -> Option<String> {
+    let uid = rustix::process::getuid().as_raw().to_string();
+    let bytes = std::fs::read("/etc/passwd").ok()?;
+    home_for_uid(&String::from_utf8_lossy(&bytes), &uid)
+}
+
+/// The home field (6th) of the first `passwd(5)` line whose uid field (3rd) is `uid`.
+fn home_for_uid(passwd: &str, uid: &str) -> Option<String> {
+    passwd
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split(':').collect::<Vec<_>>())
+        .find(|fields| fields.len() >= 6 && fields[2] == uid)
+        .map(|fields| fields[5].to_string())
+        .filter(|home| !home.is_empty())
 }
 
 /// First 16 hex digits of the SHA-256 of the canonical root path (`rootKey`).
@@ -196,11 +228,18 @@ pub fn root_key(root: &Path) -> String {
         .collect()
 }
 
-/// Computes the index file for `root` (and, outside repo-local mode, creates its directory and keeps
-/// `root.json`).
-pub fn locate_index(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation, CliError> {
+/// `<base>/<root_key(root)>`: the per-user cache directory for `root` (whatever `.ace.json` says).
+pub fn index_directory(root: &Path, cwd: &Path, env: &Env) -> PathBuf {
+    cache_directory(cwd, env).join(root_key(root))
+}
+
+/// Computes where the index for `root` lives (`resolveIndexLocation`), touching nothing.
+///
+/// `.ace.json` missing, unreadable or invalid JSON means no setting (the macro loader reports bad
+/// JSON); a present `indexDir` other than the string `"."` (including `null`) is a usage error.
+/// Repo-local mode (`<root>/.ace.db`) needs `indexDir: "."` and `ACE_INDEX_DIR` unset.
+pub fn index_location(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation, CliError> {
     let root = canonical_root(root);
-    // Missing, unreadable or invalid JSON is ignored here; the macro loader reports it.
     let config = std::fs::read(root.join(".ace.json"))
         .ok()
         .and_then(|bytes| serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok());
@@ -218,27 +257,189 @@ pub fn locate_index(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation,
     let repo_local = env.ace_index_dir.is_none() && index_dir.is_some();
     if repo_local {
         return Ok(IndexLocation {
-            db_path: root.join(".ace.db"),
+            db_path: root.join(REPO_LOCAL_FILE_NAME),
             root,
             repo_local,
         });
     }
-    let directory = cache_directory(cwd, env).join(root_key(&root));
-    let location = IndexLocation {
-        db_path: directory.join("ace.db"),
+    let directory = index_directory(&root, cwd, env);
+    Ok(IndexLocation {
+        db_path: directory.join(INDEX_FILE_NAME),
         root,
         repo_local,
+    })
+}
+
+/// Outside repo-local mode: creates the index directory (recursively, mode 0700) and keeps
+/// `root.json` (`prepareIndexLocation` without the legacy move, which is not ported).
+pub fn prepare_index_location(location: &IndexLocation, now_ms: i64) -> std::io::Result<()> {
+    if location.repo_local {
+        return Ok(());
+    }
+    let Some(directory) = location.db_path.parent() else {
+        return Ok(());
     };
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&directory)
-        .map_err(|e| internal(&e))?;
-    touch_root_metadata(&location, now_ms()).map_err(|e| internal(&e))?;
+        .create(directory)?;
+    touch_root_metadata(location, now_ms)
+}
+
+/// [`index_location`] then [`prepare_index_location`]: what every command but `cache` does.
+pub fn locate_index(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation, CliError> {
+    let location = index_location(root, cwd, env)?;
+    prepare_index_location(&location, now_ms()).map_err(|e| internal(&e))?;
     Ok(location)
 }
 
-fn now_ms() -> i64 {
+/// One per-root cache directory `cache list` shows (`CacheEntry`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CacheEntry {
+    /// `<base>/<16 hex>`.
+    pub directory: PathBuf,
+    /// `root.json` as parsed, keys in file order.
+    pub metadata: Map<String, Value>,
+    pub root: String,
+    pub created_at: String,
+    pub last_used_at: String,
+    /// `<directory>/ace.db` (the oracle reports `<directory>/index.db`).
+    pub index_path: PathBuf,
+    /// Bytes of both builds' index files and their `-wal`, `-shm` and `-lock` siblings.
+    pub size_bytes: u64,
+    /// The `root` path exists (any file type, symlinks followed).
+    pub root_exists: bool,
+}
+
+impl CacheEntry {
+    /// `{...metadata, indexPath, sizeBytes, rootExists}`: every `root.json` key in file order,
+    /// then the three computed fields (a `root.json` key with one of those names keeps its place
+    /// and takes the computed value).
+    pub fn to_json(&self) -> Value {
+        let mut map = self.metadata.clone();
+        map.insert(
+            "indexPath".to_string(),
+            Value::String(self.index_path.to_string_lossy().into_owned()),
+        );
+        map.insert("sizeBytes".to_string(), Value::from(self.size_bytes));
+        map.insert("rootExists".to_string(), Value::Bool(self.root_exists));
+        Value::Object(map)
+    }
+}
+
+/// A base-directory entry ACE may own: itself (not following symlinks) a directory named by 16
+/// lower-case hex digits.
+fn is_cache_directory_entry(entry: &std::fs::DirEntry) -> bool {
+    let name = entry.file_name();
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    name.len() == 16
+        && name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && entry.file_type().is_ok_and(|kind| kind.is_dir())
+}
+
+/// The base directory's entries, or none when it does not exist (`existsSync(base)` false).
+fn read_base(base: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(base) {
+        Ok(entries) => entries.collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// `existsSync(path)`: follows symlinks; a relative path is taken from `cwd`; `""` is false.
+fn path_exists(cwd: &Path, path: &str) -> bool {
+    !path.is_empty() && cwd.join(path).exists()
+}
+
+/// One cache directory's listing entry, or `None` when it is not a complete ACE cache directory
+/// (no `root.json` with string `root`, `createdAt`, `lastUsedAt`, or neither index file).
+fn cache_entry(directory: PathBuf, cwd: &Path) -> Option<CacheEntry> {
+    let bytes = std::fs::read(directory.join("root.json")).ok()?;
+    let Value::Object(metadata) =
+        serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok()?
+    else {
+        return None;
+    };
+    let text = |key: &str| metadata.get(key).and_then(Value::as_str).map(str::to_string);
+    let (root, created_at, last_used_at) = (text("root")?, text("createdAt")?, text("lastUsedAt")?);
+    let size = |name: String| std::fs::metadata(directory.join(name)).ok().map(|m| m.len());
+    let mut listed = false;
+    let mut size_bytes = 0u64;
+    for file in [NODE_INDEX_FILE_NAME, INDEX_FILE_NAME] {
+        for suffix in INDEX_FILE_SUFFIXES {
+            if let Some(bytes) = size(format!("{file}{suffix}")) {
+                listed |= suffix.is_empty();
+                size_bytes = size_bytes.saturating_add(bytes);
+            }
+        }
+    }
+    if !listed {
+        return None;
+    }
+    Some(CacheEntry {
+        index_path: directory.join(INDEX_FILE_NAME),
+        root_exists: path_exists(cwd, &root),
+        directory,
+        metadata,
+        root,
+        created_at,
+        last_used_at,
+        size_bytes,
+    })
+}
+
+/// `listCachedIndexes`: every complete ACE cache directory in `base`, sorted by `root` in
+/// code-point order, ties by directory name. A missing base gives no entries; a base that cannot be
+/// read as a directory is an error. `cwd` resolves relative `root` values for `rootExists`.
+pub fn list_cached_indexes(base: &Path, cwd: &Path) -> std::io::Result<Vec<CacheEntry>> {
+    let mut entries: Vec<CacheEntry> = read_base(base)?
+        .iter()
+        .filter(|entry| is_cache_directory_entry(entry))
+        .filter_map(|entry| cache_entry(base.join(entry.file_name()), cwd))
+        .collect();
+    entries.sort_by(|a, b| {
+        compare_code_points(&a.root, &b.root).then_with(|| a.directory.cmp(&b.directory))
+    });
+    Ok(entries)
+}
+
+/// `rmSync(dir, {recursive: true, force: true})`: a missing directory is not an error.
+fn remove_directory(directory: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(directory) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// `removeCachedIndexes`: removes each entry's directory with everything in it. Stops at the first
+/// failure; directories already removed stay removed.
+pub fn remove_cached_indexes(entries: &[CacheEntry]) -> std::io::Result<()> {
+    for entry in entries {
+        remove_directory(&entry.directory)?;
+    }
+    Ok(())
+}
+
+/// `clearAllCachedIndexes`: removes every 16-lower-hex directory in `base` (complete or not) and
+/// returns `<dir>/ace.db` for each, in code-point order. Symlinks and other names are left alone.
+pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut removed = Vec::new();
+    for entry in read_base(base)? {
+        if !is_cache_directory_entry(&entry) {
+            continue;
+        }
+        let directory = base.join(entry.file_name());
+        remove_directory(&directory)?;
+        removed.push(directory.join(INDEX_FILE_NAME));
+    }
+    removed.sort();
+    Ok(removed)
+}
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
@@ -348,7 +549,7 @@ fn iso_timestamp(ms: i64) -> String {
 /// `Date.parse` for the ISO forms this module writes (`YYYY-MM-DD`, optional time with `Z` or a
 /// numeric offset). Anything else is `None` (JavaScript would give NaN or a local-time guess), which
 /// makes the caller rewrite the file.
-fn parse_date_ms(text: &str) -> Option<i64> {
+pub(crate) fn parse_date_ms(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     let number = |from: usize, to: usize| -> Option<i64> {
         let part = text.get(from..to)?;

@@ -35,6 +35,27 @@ pub struct QueryRequest {
     pub max: Option<String>,
 }
 
+/// `query <text>` (contract `query.md` section 1). Values stay raw; the command validates them in
+/// the oracle's order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueryTextRequest {
+    /// First positional; `""` counts as absent.
+    pub query: Option<String>,
+    pub exact: bool,
+    pub symbols_only: bool,
+    pub files_only: bool,
+    pub no_embed: bool,
+    pub embed_only: bool,
+    pub explain: bool,
+    /// `--from`, last value; `""` counts as absent.
+    pub from: Option<String>,
+    /// Kind names from `--kinds` (split on `,`) then `--kind`, trimmed and lower-cased.
+    pub kinds: Vec<String>,
+    /// The last raw `--max` value, with `Some("")` kept: `--max=` is explicit (it turns the score
+    /// cutoff off) while the value itself falls back to 5.
+    pub max: Option<String>,
+}
+
 /// `refs <symbol>`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RefsRequest {
@@ -61,6 +82,7 @@ pub enum Command {
     Locate(QueryRequest),
     Search(QueryRequest),
     Refs(RefsRequest),
+    Query(QueryTextRequest),
     Ls(LsRequest),
     Stats,
     /// Hidden: `ace debug dump-index`, prints the `ace-index-dump/1` shape.

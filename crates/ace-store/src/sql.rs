@@ -95,6 +95,12 @@ pub(crate) const FILE_IDS_BY_SYMBOL_NAME_LIKE: &str = "SELECT DISTINCT fileId FR
 pub(crate) const FILE_IDS_BY_RELATIVE_PATH_LIKE: &str =
     "SELECT id FROM files WHERE relativePath LIKE ?1 COLLATE NOCASE ORDER BY id";
 
+// ── query seeds (`index-store.ts:1629-1726`) ──
+pub(crate) const SYMBOL_SEED_BY_ID: &str =
+    "SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?1";
+pub(crate) const FILE_IDS_BY_IMPORT_LIKE: &str = "SELECT DISTINCT fileId FROM imports WHERE source LIKE ?1 COLLATE NOCASE OR names LIKE ?1 COLLATE NOCASE ORDER BY fileId";
+pub(crate) const SYMBOL_COUNT: &str = "SELECT COUNT(*) FROM symbols";
+
 // ── locate prefilter (`index-store.ts:1735-1758`): no ESCAPE, `_` and `%` are wildcards ──
 pub(crate) const LOCATE_PATH_LIKE: &str =
     "SELECT id, relativePath FROM files WHERE relativePath LIKE ?1 ORDER BY id";

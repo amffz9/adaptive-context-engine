@@ -56,6 +56,7 @@ pub fn render_text(envelope: &Envelope) -> String {
         "locate" => render_locate(data),
         "search" => render_search(data),
         "refs" => render_refs(data),
+        "query" => render_query(data),
         "ls" => render_ls(data, &envelope.root),
         "stats" => render_stats(data),
         _ => String::new(),
@@ -187,6 +188,82 @@ fn render_refs(data: &Value) -> String {
                 field(entry, "name"),
                 suffix
             ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// `renderQuery`: an optional `query "<q>" (<mode>)` header, then per result a head line with the
+/// primary-reason label and coverage, and under `--explain` a line of matched tokens and reasons.
+fn render_query(data: &Value) -> String {
+    let explain = data.get("explain").and_then(Value::as_bool) == Some(true);
+    let mut lines: Vec<String> = Vec::new();
+    if explain && truthy_str(data, "mode").is_some() {
+        lines.push(format!(
+            "query \"{}\" ({})",
+            field(data, "query"),
+            field(data, "mode")
+        ));
+    }
+    let strings = |value: &Value, key: &str| -> Vec<String> {
+        array(value, key).iter().map(js_str).collect()
+    };
+    for result in array(data, "results") {
+        let head = if truthy_str(result, "symbol").is_some() {
+            format!(
+                "{}:{}  {} {}",
+                field(result, "file"),
+                field(result, "line"),
+                field(result, "kind"),
+                field(result, "symbol")
+            )
+        } else {
+            field(result, "file")
+        };
+        let reason = match truthy_str(result, "primaryReason") {
+            Some("signature") => "sig",
+            Some("reference") => "ref",
+            Some(other) => other,
+            None => "",
+        };
+        let total = result
+            .get("totalSemanticTokens")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let coverage = match result.get("matchedSemanticTokens") {
+            Some(matched) if total != 0.0 => {
+                format!(" {}/{}", js_str(matched), field(result, "totalSemanticTokens"))
+            }
+            _ => String::new(),
+        };
+        if reason.is_empty() {
+            lines.push(head);
+        } else {
+            lines.push(format!("{head}  [{reason}{coverage}]"));
+        }
+        if explain {
+            let mut parts: Vec<String> = Vec::new();
+            let matched = strings(result, "matchedTokens");
+            if !matched.is_empty() {
+                parts.push(format!("matched: {}", matched.join(", ")));
+            }
+            let reasons = strings(result, "reasons");
+            if !reasons.is_empty() {
+                parts.push(format!("reasons: {}", reasons.join(", ")));
+            }
+            if let Some(rank) = result.get("lexicalRank") {
+                parts.push(format!("lexical rank: {}", js_str(rank)));
+            }
+            if let Some(rank) = result.get("denseRank") {
+                parts.push(format!("dense rank: {}", js_str(rank)));
+            }
+            // milestone 3: `dense sim` uses `toFixed(2)`.
+            if let Some(similarity) = result.get("denseSimilarity").and_then(Value::as_f64) {
+                parts.push(format!("dense sim: {similarity:.2}"));
+            }
+            if !parts.is_empty() {
+                lines.push(format!("  {}", parts.join("; ")));
+            }
         }
     }
     lines.join("\n")
@@ -554,6 +631,38 @@ Member references:\n\
         let text = render_text(&envelope("stats", "/r", data));
         assert!(text.contains("Vectors: 3/4 symbols (m, dim 16)\n"));
         assert!(text.ends_with("Languages:\n"));
+    }
+
+    #[test]
+    fn query_text_heads_labels_coverage_and_explain_lines() {
+        let results = json!([
+            {"file": "src/util/paths.ts", "score": 1136, "matchType": "file", "primaryReason": "path",
+             "reasons": ["seed-path", "full-coverage", "path-token"], "matchedTokens": ["util", "paths"],
+             "matchedSemanticTokens": 2, "totalSemanticTokens": 2},
+            {"file": "lib/tuner.ts", "line": 3, "kind": "function", "symbol": "go", "matchType": "symbol",
+             "primaryReason": "signature", "reasons": ["signature-token"], "matchedTokens": ["bitrate"],
+             "matchedSemanticTokens": 1, "totalSemanticTokens": 1},
+            {"file": "lib/x.ts", "matchType": "file", "primaryReason": "candidate", "reasons": ["seed-fts"],
+             "matchedTokens": [], "matchedSemanticTokens": 1, "totalSemanticTokens": 0}
+        ]);
+        let plain = envelope(
+            "query",
+            "/r",
+            json!({"query": "q", "explain": false, "mode": "lexical", "results": results}),
+        );
+        assert_eq!(
+            render_text(&plain),
+            "src/util/paths.ts  [path 2/2]\nlib/tuner.ts:3  function go  [sig 1/1]\nlib/x.ts  [candidate]\n"
+        );
+        let explained = envelope(
+            "query",
+            "/r",
+            json!({"query": "q", "explain": true, "mode": "lexical", "results": results}),
+        );
+        assert_eq!(
+            render_text(&explained),
+            "query \"q\" (lexical)\nsrc/util/paths.ts  [path 2/2]\n  matched: util, paths; reasons: seed-path, full-coverage, path-token\nlib/tuner.ts:3  function go  [sig 1/1]\n  matched: bitrate; reasons: signature-token\nlib/x.ts  [candidate]\n  reasons: seed-fts\n"
+        );
     }
 
     #[test]

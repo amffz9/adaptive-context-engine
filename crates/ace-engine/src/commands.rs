@@ -8,11 +8,16 @@ use crate::indexer::{
     self, IndexHooks, IndexOptions, IndexSummary, node_relative, resolve_against,
 };
 use crate::location::{self, Env};
+use crate::query;
 use crate::ranking::{self, RankOptions};
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
 use ace_core::extensions::extension_of;
 use ace_core::relevance::tokenize_text;
-use ace_core::request::{Command, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request};
+use ace_core::envelope::QueryMode;
+use ace_core::relevance::build_query_terms;
+use ace_core::request::{
+    Command, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
+};
 use ace_core::text::{compare_code_points, js_round, js_trim};
 use ace_core::{RetrievalLevel, SymbolKind};
 use ace_store::{Store, StoreError};
@@ -127,6 +132,7 @@ pub fn run_with(
                 Command::Locate(query) => cmd_locate(&context, query),
                 Command::Search(query) => cmd_search(&context, query),
                 Command::Refs(refs) => cmd_refs(&context, refs),
+                Command::Query(query) => cmd_query(&context, query, request.global.quiet, hooks),
                 Command::Ls(ls) => cmd_ls(&context, ls),
                 Command::Stats => cmd_stats(&context),
                 Command::Help { .. } | Command::DumpIndex => Err(internal("unreachable command")),
@@ -193,10 +199,11 @@ fn parse_int(raw: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-/// `parseMax`: absent or empty is 20; otherwise a positive integer.
-fn parse_max(raw: Option<&str>) -> Result<usize, CliError> {
+/// `parseMax`: absent or empty is `fallback` (20 for search and locate, 5 for query); otherwise
+/// a positive integer.
+fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
     let Some(raw) = raw.filter(|text| !text.is_empty()) else {
-        return Ok(20);
+        return Ok(fallback);
     };
     match parse_int(raw) {
         Some(value) if value > 0 => Ok(usize::try_from(value).unwrap_or(usize::MAX)),
@@ -242,7 +249,7 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     let mut load = |text: &str| store.search_candidates(text, &tokenize_text(text));
     let mut results =
         ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
-    results.truncate(parse_max(request.max.as_deref())?);
+    results.truncate(parse_max(request.max.as_deref(), 20)?);
     if results.is_empty() {
         return Err(not_found_or_no_match(
             exact,
@@ -327,7 +334,7 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     if let Some(error) = all_error {
         return Err(store_error(error));
     }
-    results.truncate(parse_max(request.max.as_deref())?);
+    results.truncate(parse_max(request.max.as_deref(), 20)?);
     if results.is_empty() {
         return Err(not_found_or_no_match(
             exact,
@@ -487,6 +494,121 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         Value::Object(data),
         suggestions,
         json!({"resultCount": total}),
+    ))
+}
+
+// ── query ────────────────────────────────────────────────────────
+
+const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain] [--json] [--quiet]";
+
+/// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
+const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
+
+/// `cmdQuery` (`engine.ts:738-855`, contract `query.md`). Validation order is the oracle's.
+fn cmd_query(
+    context: &Context,
+    request: &QueryTextRequest,
+    quiet: bool,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    let query = required(&request.query, QUERY_USAGE)?;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let kinds = parse_kinds(&request.kinds)?;
+    if request.symbols_only && request.files_only {
+        return Err(usage(
+            "Use either --symbols-only or --files-only, not both.",
+        ));
+    }
+    if request.no_embed && request.embed_only {
+        return Err(usage("Use either --no-embed or --embed-only, not both."));
+    }
+    if request.embed_only && request.exact {
+        return Err(usage(
+            "--exact is a lexical match; it cannot be combined with --embed-only.",
+        ));
+    }
+    // `--max=` is explicit (no score cutoff) although its value falls back to 5.
+    let max_explicit = request.max.is_some();
+    let max = parse_max(request.max.as_deref(), 5)?;
+    let store = &context.store;
+
+    let mode = QueryMode::Lexical;
+    if !request.no_embed && !request.exact {
+        let status = store.embedding_status().map_err(store_error)?;
+        let has_vectors = status.model.is_some()
+            && status.total > 0
+            && status.embedded as f64 / status.total as f64 >= 0.5;
+        // milestone 3: with `has_vectors`, load the embedder (no download), embed the query, take
+        // `dense_candidates(vec, max(4 * max, 200))` and set the mode to `Dense` under
+        // `--embed-only`, else `Hybrid`; a missing model is `embed_unavailable` under
+        // `--embed-only`, otherwise the "embedding model unavailable" notice and lexical mode.
+        // The milestone 2 store has no vectors, so only this branch runs.
+        if !has_vectors {
+            if request.embed_only {
+                return Err(CliError::new(
+                    ErrorCode::EmbedUnavailable,
+                    match status.model {
+                        None => "No embeddings in the index. Run \"ace embed\" first.".to_string(),
+                        Some(_) => format!(
+                            "Only {}/{} symbols are embedded. Run \"ace embed\" to finish.",
+                            status.embedded, status.total
+                        ),
+                    },
+                ));
+            }
+            if !quiet {
+                hooks.trace(EMBED_NOTICE);
+            }
+        }
+    }
+
+    let terms = build_query_terms(query);
+    let candidates = query::seed_candidates(store, &terms, max).map_err(store_error)?;
+    let results = query::run_query(
+        &candidates,
+        &query::QueryOptions {
+            query,
+            from: from.as_deref(),
+            max,
+            exact: request.exact,
+            kinds: &kinds,
+            symbols_only: request.symbols_only,
+            files_only: request.files_only,
+            apply_score_cutoff: !max_explicit,
+            mode,
+        },
+    );
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            request.exact,
+            format!("No query results for \"{query}\"."),
+        ));
+    }
+
+    let suggestions = results
+        .iter()
+        .take(3)
+        .map(|result| Suggestion {
+            label: "follow-up".to_string(),
+            command: result.suggested_command.clone(),
+        })
+        .collect();
+    let count = results.len();
+    let mut data = Map::new();
+    data.insert("query".into(), Value::String(query.to_string()));
+    insert_from(&mut data, &from);
+    data.insert("explain".into(), Value::Bool(request.explain));
+    data.insert("mode".into(), Value::String(mode.as_str().to_string()));
+    data.insert(
+        "results".into(),
+        serde_json::to_value(&results).map_err(|error| internal(error.to_string()))?,
+    );
+    Ok(envelope(
+        context,
+        "query",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": count}),
     ))
 }
 
@@ -802,14 +924,15 @@ mod tests {
 
     #[test]
     fn max_follows_parse_int() {
-        assert_eq!(parse_max(None).ok(), Some(20));
-        assert_eq!(parse_max(Some("")).ok(), Some(20));
-        assert_eq!(parse_max(Some("5")).ok(), Some(5));
-        assert_eq!(parse_max(Some(" 7x")).ok(), Some(7));
-        assert!(parse_max(Some("0")).is_err());
-        assert!(parse_max(Some("-3")).is_err());
+        assert_eq!(parse_max(None, 20).ok(), Some(20));
+        assert_eq!(parse_max(Some(""), 20).ok(), Some(20));
+        assert_eq!(parse_max(Some(""), 5).ok(), Some(5));
+        assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
+        assert_eq!(parse_max(Some(" 7x"), 20).ok(), Some(7));
+        assert!(parse_max(Some("0"), 5).is_err());
+        assert!(parse_max(Some("-3"), 20).is_err());
         assert_eq!(
-            parse_max(Some("abc")).err().map(|e| e.message),
+            parse_max(Some("abc"), 20).err().map(|e| e.message),
             Some("Invalid --max value: abc".to_string())
         );
     }

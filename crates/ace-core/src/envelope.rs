@@ -110,10 +110,114 @@ pub struct Envelope {
     pub schema_version: u32,
 }
 
+/// How `ace query` ranked its results (`data.mode`). Milestone 2 only produces `Lexical`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryMode {
+    Lexical,
+    Hybrid,
+    Dense,
+}
+
+impl QueryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QueryMode::Lexical => "lexical",
+            QueryMode::Hybrid => "hybrid",
+            QueryMode::Dense => "dense",
+        }
+    }
+}
+
+/// Whether a query result names a symbol or a whole file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchType {
+    Symbol,
+    File,
+}
+
+/// One `ace query` result (`QueryMatch` in `src/contracts.ts`), serialised in the oracle's key
+/// order with every absent field omitted. Lexical scores are whole numbers held as `f64` (the
+/// JSON renderer prints them without a decimal point); hybrid scores (milestone 3) are fractional.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryMatch {
+    pub file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::SymbolKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    pub score: f64,
+    pub matched_on: Vec<String>,
+    pub suggested_command: String,
+    pub match_type: MatchType,
+    pub primary_reason: &'static str,
+    pub reasons: Vec<&'static str>,
+    pub matched_tokens: Vec<String>,
+    pub matched_semantic_tokens: usize,
+    pub total_semantic_tokens: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lexical_score: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lexical_rank: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dense_rank: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dense_similarity: Option<f64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn query_match_key_order_and_absent_fields() {
+        let symbol = QueryMatch {
+            file: "a.ts".into(),
+            line: Some(3),
+            kind: Some(crate::SymbolKind::Function),
+            symbol: Some("go".into()),
+            signature: Some("function go()".into()),
+            score: 1435.0,
+            matched_on: vec!["name:go".into()],
+            suggested_command: "ace inspect a.ts --symbol go".into(),
+            match_type: MatchType::Symbol,
+            primary_reason: "prefix",
+            reasons: vec!["prefix-name"],
+            matched_tokens: vec!["go".into()],
+            matched_semantic_tokens: 1,
+            total_semantic_tokens: 1,
+            lexical_score: Some(1435.0),
+            lexical_rank: None,
+            dense_rank: None,
+            dense_similarity: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&symbol).unwrap(),
+            r#"{"file":"a.ts","line":3,"kind":"function","symbol":"go","signature":"function go()","score":1435.0,"matchedOn":["name:go"],"suggestedCommand":"ace inspect a.ts --symbol go","matchType":"symbol","primaryReason":"prefix","reasons":["prefix-name"],"matchedTokens":["go"],"matchedSemanticTokens":1,"totalSemanticTokens":1,"lexicalScore":1435.0}"#
+        );
+        let file = QueryMatch {
+            line: None,
+            kind: None,
+            symbol: None,
+            signature: None,
+            lexical_score: None,
+            match_type: MatchType::File,
+            ..symbol
+        };
+        let text = serde_json::to_string(&file).unwrap();
+        assert!(text.starts_with(r#"{"file":"a.ts","score":1435.0,"matchedOn""#));
+        assert!(text.contains(r#""matchType":"file""#));
+        assert!(!text.contains("lexical"));
+        assert_eq!(QueryMode::Lexical.as_str(), "lexical");
+        assert_eq!(serde_json::to_string(&QueryMode::Hybrid).unwrap(), "\"hybrid\"");
+    }
 
     #[test]
     fn exit_codes_follow_the_contract() {

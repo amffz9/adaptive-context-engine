@@ -132,26 +132,50 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        let len = units.len();
-        parser.parse_utf16_le_with_options(
-            &mut |i, _| {
-                if i < len {
-                    &units[i..len.min(i + ORACLE_CHUNK_UNITS)]
-                } else {
-                    &[]
-                }
-            },
-            None,
-            None,
-        )
+        parser.parse_utf16_le_with_options(&mut |i, _| oracle_chunk(units, i), None, None)
     })
 }
 
 /// The oracle's Node binding hands tree-sitter the text in chunks of at most 32,767 UTF-16 units
-/// (a 32 KiB-unit buffer filled by `napi_get_value_string_utf16`, which keeps one unit for the
-/// terminating NUL), each starting where tree-sitter asks. A surrogate pair split by a chunk end
-/// lexes differently, so the same chunking is reproduced here.
+/// (a 32,768-unit buffer filled by `napi_get_value_string_utf16`, which writes a NUL after the
+/// copied units), each starting where tree-sitter asks.
 const ORACLE_CHUNK_UNITS: usize = 32 * 1024 - 1;
+
+/// One input chunk as the oracle's binding produces it. tree-sitter's UTF-16 decoder compares a
+/// unit index with a byte length, so for a chunk that ends in a lead surrogate it reads one unit
+/// past the chunk: the binding's NUL there, not the trail surrogate. Such a chunk is copied with a
+/// trailing NUL so the pair splits the same way (oracle defect, reproduced; found on
+/// `regex-syntax`'s `sentence_break.rs`, a pair at code unit 32,766).
+enum Chunk<'a> {
+    Borrowed(&'a [u16]),
+    /// The chunk followed by one NUL unit that is not part of it.
+    Terminated(Vec<u16>),
+}
+
+impl AsRef<[u16]> for Chunk<'_> {
+    fn as_ref(&self) -> &[u16] {
+        match self {
+            Chunk::Borrowed(units) => units,
+            Chunk::Terminated(units) => &units[..units.len().saturating_sub(1)],
+        }
+    }
+}
+
+fn oracle_chunk(units: &[u16], start: usize) -> Chunk<'_> {
+    let Some(rest) = units.get(start..) else {
+        return Chunk::Borrowed(&[]);
+    };
+    let chunk = &rest[..rest.len().min(ORACLE_CHUNK_UNITS)];
+    match chunk.last() {
+        Some(&last) if chunk.len() < rest.len() && (0xD800..0xDC00).contains(&last) => {
+            let mut copy = Vec::with_capacity(chunk.len() + 1);
+            copy.extend_from_slice(chunk);
+            copy.push(0);
+            Chunk::Terminated(copy)
+        }
+        _ => Chunk::Borrowed(chunk),
+    }
+}
 
 /// Extracts one file. `None` for an extension with no language. `macro_rules` apply only to C-family
 /// extensions and only when non-empty.

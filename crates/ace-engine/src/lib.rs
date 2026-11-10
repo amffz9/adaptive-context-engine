@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod indexer;
 pub mod inspect_render;
 pub mod location;
+pub mod query;
 pub mod ranking;
 
 /// Exit codes shared with the Node build (`0` ok through `5`); the front end maps envelopes to these.

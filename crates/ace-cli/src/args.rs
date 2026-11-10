@@ -7,7 +7,8 @@
 //! positional counts.
 
 use ace_core::request::{
-    Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request,
+    Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest,
+    Request,
 };
 use ace_core::text::{js_lower, js_trim};
 
@@ -157,6 +158,18 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         "locate" => &["max", "exact", "from"],
         "search" => &["max", "kinds", "kind", "exact", "from"],
         "refs" => &["exact", "from"],
+        "query" => &[
+            "max",
+            "kinds",
+            "kind",
+            "exact",
+            "from",
+            "symbols-only",
+            "files-only",
+            "no-embed",
+            "embed-only",
+            "explain",
+        ],
         "ls" => &["tree"],
         _ => &[],
     }
@@ -174,6 +187,7 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "locate" | "f" => Some("locate"),
         "search" | "s" => Some("search"),
         "refs" | "r" => Some("refs"),
+        "query" | "q" => Some("query"),
         "ls" | "l" => Some("ls"),
         "stats" => Some("stats"),
         _ => None,
@@ -252,6 +266,19 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             symbol: first_positional(&scanned),
             exact: scanned.has("exact"),
             from: scanned.last_non_empty("from"),
+        }),
+        "query" => Command::Query(QueryTextRequest {
+            query: first_positional(&scanned),
+            exact: scanned.has("exact"),
+            symbols_only: scanned.has("symbols-only"),
+            files_only: scanned.has("files-only"),
+            no_embed: scanned.has("no-embed"),
+            embed_only: scanned.has("embed-only"),
+            explain: scanned.has("explain"),
+            from: scanned.last_non_empty("from"),
+            kinds: collect_kinds(&scanned),
+            // `--max=` stays `Some("")`: the oracle treats it as explicit (no score cutoff).
+            max: scanned.last("max").map(str::to_string),
         }),
         "ls" => Command::Ls(LsRequest {
             dir: first_positional(&scanned),
@@ -360,6 +387,7 @@ mod tests {
             ("s", "search"),
             ("r", "refs"),
             ("l", "ls"),
+            ("q", "query"),
         ] {
             let parsed = command(&[alias, "x"]);
             let name = match parsed {
@@ -368,6 +396,7 @@ mod tests {
                 Command::Search(_) => "search",
                 Command::Refs(_) => "refs",
                 Command::Ls(_) => "ls",
+                Command::Query(_) => "query",
                 other => panic!("{other:?}"),
             };
             assert_eq!(name, expect);
@@ -560,7 +589,7 @@ mod tests {
         let message = error(&["bogus"]);
         assert!(message.starts_with("Unknown command: bogus\n\nace — Adaptive Context Engine\n"));
         assert!(message.ends_with("Only changed files are re-parsed."));
-        assert!(error(&["query", "x"]).starts_with("Unknown command: query\n\n"));
+        assert!(error(&["embed"]).starts_with("Unknown command: embed\n\n"));
         assert!(error(&["bogus", "--help"]).starts_with("Unknown command: bogus\n\n"));
     }
 
@@ -591,7 +620,7 @@ mod tests {
 
     #[test]
     fn global_and_ignored_flags_are_accepted_everywhere() {
-        for name in ["stats", "ls", "refs", "inspect", "search", "locate"] {
+        for name in ["stats", "ls", "refs", "inspect", "search", "locate", "query"] {
             assert!(
                 parse(&[
                     name,
@@ -636,6 +665,68 @@ mod tests {
                 max: Some("abc".into()),
                 ..QueryRequest::default()
             })
+        );
+    }
+
+    #[test]
+    fn query_parses_every_flag() {
+        assert_eq!(
+            command(&[
+                "q",
+                "refresh token",
+                "--max",
+                "3",
+                "--max=",
+                "--kinds",
+                "Class, method",
+                "--kind",
+                "enum",
+                "--exact",
+                "--from",
+                "src",
+                "--symbols-only",
+                "--files-only=false",
+                "--no-embed",
+                "--embed-only=0",
+                "--explain"
+            ]),
+            Command::Query(QueryTextRequest {
+                query: Some("refresh token".into()),
+                exact: true,
+                symbols_only: true,
+                files_only: false,
+                no_embed: true,
+                embed_only: true,
+                explain: true,
+                from: Some("src".into()),
+                kinds: vec!["class".into(), "method".into(), "enum".into()],
+                max: Some(String::new()),
+            })
+        );
+        assert_eq!(
+            command(&["query", "", "--from="]),
+            Command::Query(QueryTextRequest::default())
+        );
+        assert_eq!(
+            command(&["query", "-x"]),
+            Command::Query(QueryTextRequest {
+                query: Some("-x".into()),
+                ..QueryTextRequest::default()
+            })
+        );
+        assert_eq!(
+            error(&["query", "a", "b"]),
+            "Unexpected argument for \"ace query\": b"
+        );
+        assert_eq!(
+            error(&["query", "a", "--tree"]),
+            "Flag --tree is not valid for \"ace query\""
+        );
+        assert_eq!(
+            command(&["query", "--help"]),
+            Command::Help {
+                command: Some("query".into())
+            }
         );
     }
 

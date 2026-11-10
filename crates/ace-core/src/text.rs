@@ -62,6 +62,115 @@ pub fn js_lower(text: &str) -> String {
     text.to_lowercase()
 }
 
+/// JavaScript `Number(string)` (ECMAScript `StringToNumber`): the JavaScript whitespace set is
+/// trimmed; the empty string is `0`; `0x`/`0o`/`0b` (either case) integer literals without a sign;
+/// a decimal literal with an optional sign, digits, `.`, exponent, or `Infinity`; anything else
+/// (numeric separators, `inf`, `nan`, a signed hex literal, ...) is NaN. Correctly rounded.
+pub fn js_number(text: &str) -> f64 {
+    let text = js_trim(text);
+    if text.is_empty() {
+        return 0.0;
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() > 2 && bytes[0] == b'0' {
+        let bits = match bytes[1] {
+            b'x' | b'X' => Some(4),
+            b'o' | b'O' => Some(3),
+            b'b' | b'B' => Some(1),
+            _ => None,
+        };
+        if let Some(bits) = bits {
+            return power_of_two_radix(&text[2..], bits).unwrap_or(f64::NAN);
+        }
+    }
+    let (sign, unsigned) = match bytes[0] {
+        b'+' => (1.0, &text[1..]),
+        b'-' => (-1.0, &text[1..]),
+        _ => (1.0, text),
+    };
+    if unsigned == "Infinity" {
+        return sign * f64::INFINITY;
+    }
+    if !is_unsigned_decimal_literal(unsigned) {
+        return f64::NAN;
+    }
+    // The grammar is checked above, so Rust's (correctly rounded) parser sees only forms it shares
+    // with JavaScript.
+    unsigned
+        .parse::<f64>()
+        .map_or(f64::NAN, |value| sign * value)
+}
+
+/// `StrUnsignedDecimalLiteral` without `Infinity`: `digits [. digits?] [exp]` or `. digits [exp]`.
+fn is_unsigned_decimal_literal(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        bytes[from..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    };
+    let integer = digits(0);
+    let mut index = integer;
+    let mut fraction = 0;
+    if bytes.get(index) == Some(&b'.') {
+        fraction = digits(index + 1);
+        index += 1 + fraction;
+    }
+    if integer == 0 && fraction == 0 {
+        return false;
+    }
+    if matches!(bytes.get(index), Some(b'e' | b'E')) {
+        index += 1;
+        if matches!(bytes.get(index), Some(b'+' | b'-')) {
+            index += 1;
+        }
+        let exponent = digits(index);
+        if exponent == 0 {
+            return false;
+        }
+        index += exponent;
+    }
+    index == bytes.len()
+}
+
+/// The value of hex, octal or binary digits (`bits` per digit), correctly rounded to a double.
+fn power_of_two_radix(digits: &str, bits: u32) -> Option<f64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let radix = 1u32 << bits;
+    // Keep the leading 124 significant bits exactly; any non-zero digit past them only matters as
+    // a sticky bit, far below the 53-bit significand, so one rounding of the u128 is exact.
+    let mut mantissa: u128 = 0;
+    let mut used = 0u32;
+    let mut dropped = 0i32;
+    let mut sticky = false;
+    for c in digits.chars() {
+        let digit = c.to_digit(radix)?;
+        if used == 0 && digit == 0 {
+            continue;
+        }
+        if used + bits <= 124 {
+            mantissa = (mantissa << bits) | u128::from(digit);
+            used = if used == 0 {
+                32 - digit.leading_zeros()
+            } else {
+                used + bits
+            };
+        } else {
+            dropped = dropped.saturating_add(i32::try_from(bits).unwrap_or(4));
+            sticky |= digit != 0;
+        }
+    }
+    if sticky {
+        mantissa |= 1;
+    }
+    // `u128 as f64` rounds to nearest, ties to even; scaling by a power of two is exact (or
+    // overflows to Infinity, as JavaScript does).
+    Some(mantissa as f64 * 2f64.powi(dropped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +270,112 @@ mod tests {
         assert_eq!(js_round(0.5), 1.0);
         assert_eq!(js_round(1.5), 2.0);
         assert_eq!(js_round(-1.5), -1.0);
+    }
+
+    fn same(actual: f64, expected: f64) -> bool {
+        (actual.is_nan() && expected.is_nan())
+            || (actual == expected && actual.is_sign_negative() == expected.is_sign_negative())
+    }
+
+    #[test]
+    fn js_number_follows_string_to_number() {
+        let cases: &[(&str, f64)] = &[
+            ("", 0.0),
+            ("   ", 0.0),
+            ("\u{FEFF}\u{3000}\n", 0.0),
+            ("0", 0.0),
+            ("-0", -0.0),
+            ("+0", 0.0),
+            ("100", 100.0),
+            (" 100 ", 100.0),
+            ("\u{A0}42\u{2029}", 42.0),
+            ("007", 7.0),
+            ("08", 8.0),
+            ("1.5", 1.5),
+            ("1.", 1.0),
+            (".5", 0.5),
+            ("+.5", 0.5),
+            ("-.5e1", -5.0),
+            ("1e3", 1000.0),
+            ("1E+3", 1000.0),
+            ("1e-3", 0.001),
+            ("1e999", f64::INFINITY),
+            ("-1e999", f64::NEG_INFINITY),
+            ("1e-999", 0.0),
+            ("Infinity", f64::INFINITY),
+            ("+Infinity", f64::INFINITY),
+            ("-Infinity", f64::NEG_INFINITY),
+            ("0x0", 0.0),
+            ("0x10", 16.0),
+            ("0XfF", 255.0),
+            ("0o17", 15.0),
+            ("0O7", 7.0),
+            ("0b101", 5.0),
+            ("0B1", 1.0),
+            ("0x00000000000000000000000000000000000001", 1.0),
+            ("0x1fffffffffffff", 9_007_199_254_740_991.0),
+            // 2^53 + 1 rounds to even (2^53); 2^53 + 3 rounds up to 2^53 + 4.
+            ("0x20000000000001", 9_007_199_254_740_992.0),
+            ("0x20000000000003", 9_007_199_254_740_996.0),
+            ("0.1", 0.1),
+            ("9007199254740993", 9_007_199_254_740_992.0),
+            ("1.7976931348623157e308", f64::MAX),
+        ];
+        for (input, expected) in cases {
+            let actual = js_number(input);
+            assert!(same(actual, *expected), "{input:?}: {actual} != {expected}");
+        }
+        let nan = [
+            "abc",
+            "1_000",
+            "0x",
+            "0b",
+            "0o",
+            "0x1g",
+            "0b2",
+            "0o8",
+            "-0x10",
+            "+0x10",
+            "0x1.5",
+            ".",
+            "+",
+            "-",
+            "e5",
+            "1e",
+            "1e+",
+            "1.5.5",
+            "inf",
+            "infinity",
+            "INFINITY",
+            "NaN",
+            "nan",
+            "--1",
+            "1 2",
+            "١",
+            "\u{85}1",
+            "0x\u{FF10}",
+            "12px",
+        ];
+        for input in nan {
+            assert!(js_number(input).is_nan(), "{input:?} should be NaN");
+        }
+    }
+
+    #[test]
+    fn js_number_rounds_long_power_of_two_literals_once() {
+        // 2^64 + 1 + a sticky tail past 124 bits: still rounds to 2^64.
+        let long = format!("0x1{}1", "0".repeat(40));
+        assert_eq!(js_number(&long), 2f64.powi(164));
+        // Exactly halfway between two doubles is ties-to-even; any later non-zero digit rounds up.
+        let half = format!("0x2{}{}", "0".repeat(12), "1");
+        assert_eq!(js_number(&half), 2f64.powi(53));
+        let above_half = format!("0x20000000000001{}1", "0".repeat(40));
+        assert_eq!(
+            js_number(&above_half),
+            (9_007_199_254_740_994.0f64) * 2f64.powi(164)
+        );
+        assert_eq!(js_number(&format!("0x{}", "f".repeat(300))), f64::INFINITY);
+        assert_eq!(js_number(&format!("0b{}", "1".repeat(53))), 9_007_199_254_740_991.0);
     }
 
     #[test]

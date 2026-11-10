@@ -29,6 +29,12 @@ const INLINE_GOLDENS: &[&str] = &[
     r###"{"path":"input.h","source":"#ifndef GUARD_H\n#define GUARD_H\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nunion Bits { unsigned u; };\n#ifdef __cplusplus\n}\n#endif\n#endif\n","macroRules":[],"expected":{"symbols":[{"name":"GUARD_H","kind":"macro","lineStart":2,"lineEnd":3,"signature":"#define GUARD_H","tokens":5,"signatureTokens":5,"children":[],"exported":false}],"imports":[],"references":[{"kind":"usage","name":"GUARD_H","line":1,"column":9},{"kind":"usage","name":"__cplusplus","line":3,"column":8,"contextSymbol":"GUARD_H"},{"kind":"usage","name":"u","line":6,"column":23},{"kind":"usage","name":"__cplusplus","line":7,"column":8}]}}"###,
 ];
 
+/// Inline goldens added by milestone 2 (packet E2), one JSON object per line, same shape and
+/// origin as `INLINE_GOLDENS`: sources that cover the remaining (grammar, kind) pairs of the ten
+/// milestone-2 grammars, then real-world constructs per language (PHP, Python, Go, Java, C#, Rust,
+/// Bash, CSS, SCSS, HTML) used to hunt divergences from the oracle.
+const E2_INLINE_GOLDENS: &str = include_str!("inline_goldens.jsonl");
+
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/parse")
 }
@@ -128,6 +134,12 @@ fn run_extensions(extensions: &[&str]) {
         let golden: Value = serde_json::from_str(text).unwrap();
         if matches_ext(golden["path"].as_str().unwrap()) {
             goldens.push((format!("inline #{index}"), golden));
+        }
+    }
+    for (index, text) in E2_INLINE_GOLDENS.lines().enumerate() {
+        let golden: Value = serde_json::from_str(text).unwrap();
+        if matches_ext(golden["path"].as_str().unwrap()) {
+            goldens.push((format!("inline_goldens.jsonl line {}", index + 1), golden));
         }
     }
     assert!(!goldens.is_empty(), "no goldens for {extensions:?}");
@@ -249,3 +261,26 @@ fn unknown_extensions() {
     assert!(extract("c", "int x;", &[]).is_none());
     assert!(extract("", "", &[]).is_none());
 }
+
+/// The oracle's Node binding feeds tree-sitter 32,767-unit chunks, and tree-sitter's UTF-16
+/// decoder reads one unit past a chunk that ends in a lead surrogate (the binding's NUL). A pair
+/// at code unit 32,766 therefore lexes as a lone surrogate and the char literal breaks; the
+/// expected value is the oracle's output for this source (`dist/parser.js`, generated).
+#[test]
+fn surrogate_pair_split_by_the_oracle_chunk() {
+    let source = format!(
+        "const A: &str = \"{}\";\nconst X: char = '\u{1EE80}';\nfn f() {{}}\n",
+        "a".repeat(32729)
+    );
+    assert_eq!(source.encode_utf16().position(|u| u == 0xD83B), Some(32766));
+    let expected: Value = serde_json::from_str(SPLIT_EXPECTED).unwrap();
+    let actual = extract("rs", &source, &[]).unwrap();
+    let actual = json!({
+        "symbols": actual.symbols,
+        "imports": actual.imports,
+        "references": actual.references,
+    });
+    assert_eq!(actual, expected);
+}
+
+const SPLIT_EXPECTED: &str = r###"{"symbols":[{"name":"A","kind":"constant","lineStart":1,"lineEnd":1,"signature":"const A: &str = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa …","tokens":9357,"signatureTokens":58,"children":[],"exported":false},{"name":"X","kind":"constant","lineStart":2,"lineEnd":2,"signature":"const X: char = '𞺀'","tokens":6,"signatureTokens":6,"children":[],"exported":false},{"name":"f","kind":"function","lineStart":3,"lineEnd":3,"signature":"fn f()","tokens":3,"signatureTokens":2,"children":[],"exported":false}],"imports":[],"references":[{"kind":"usage","name":"𞺀","line":2,"column":18,"contextSymbol":"X"}]}"###;

@@ -22,7 +22,7 @@ use ace_store::{FileRecord, FileStamp, Store, StoreError};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
@@ -49,6 +49,11 @@ pub struct IndexSummary {
     pub indexed: usize,
     /// File rows before the run (the oracle's `cachedCount`, printed as `(C cached)`).
     pub cached: usize,
+    /// Files a normal run would have (re-)extracted: equal to `indexed` for [`IndexMode::Normal`];
+    /// for [`IndexMode::Rebuild`] the files that were new or changed against the previous index
+    /// (all of them when the previous index was invalidated), so `reindex` can report the
+    /// oracle's first-pass `[ace] indexed N files` line without indexing twice.
+    pub changed: usize,
     pub skipped: usize,
     pub removed: usize,
     pub elapsed_ms: u64,
@@ -70,6 +75,112 @@ pub trait IndexHooks {
     fn trace(&mut self, line: &str) {
         eprintln!("{line}");
     }
+}
+
+/// The stderr lines of a command (`indexProgress` and `getStore` in `src/engine.ts`): throttled
+/// progress, the `indexed` summary, the writer-wait notice and trace lines. `--quiet` suppresses
+/// all but the `ACE_TRACE_STAGES` line. One value per process: both passes share the throttle.
+#[derive(Debug)]
+pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
+    quiet: bool,
+    /// The resolved project root once the command has found it (progress label, error envelopes).
+    pub label: Option<String>,
+    interval: std::time::Duration,
+    last: Instant,
+    out: W,
+}
+
+impl StderrHooks<std::io::Stderr> {
+    /// Hooks writing to the process's stderr.
+    pub fn stderr(quiet: bool, interval: std::time::Duration) -> Self {
+        StderrHooks::new(quiet, interval, std::io::stderr())
+    }
+}
+
+impl<W: std::io::Write> StderrHooks<W> {
+    /// The throttle clock starts now (the oracle starts it when the hooks are made).
+    pub fn new(quiet: bool, interval: std::time::Duration, out: W) -> Self {
+        StderrHooks {
+            quiet,
+            label: None,
+            interval,
+            last: Instant::now(),
+            out,
+        }
+    }
+
+    /// The writer (tests read what was written).
+    pub fn into_inner(self) -> W {
+        self.out
+    }
+
+    fn note(&mut self, text: &str) {
+        // A closed stderr must not fail the command.
+        let _ = writeln!(self.out, "{text}");
+    }
+}
+
+impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
+    fn progress(&mut self, done: usize, total: usize) {
+        if self.quiet {
+            return;
+        }
+        let now = Instant::now();
+        if now.duration_since(self.last) < self.interval {
+            return;
+        }
+        self.last = now;
+        let line = format!(
+            "[ace] indexing {}: {done}/{total} files\u{2026}",
+            self.label.as_deref().unwrap_or("")
+        );
+        self.note(&line);
+    }
+
+    fn writer_wait(&mut self) {
+        if !self.quiet {
+            self.note("[ace] another ace process is updating this index; waiting for it to finish");
+        }
+    }
+
+    fn root(&mut self, root: &Path) {
+        self.label = Some(root.to_string_lossy().into_owned());
+    }
+
+    fn indexed(&mut self, summary: &IndexSummary) {
+        if !self.quiet && summary.indexed > 0 {
+            let line = format!(
+                "[ace] indexed {} files ({} cached) in {}ms",
+                summary.indexed, summary.cached, summary.elapsed_ms
+            );
+            self.note(&line);
+        }
+    }
+
+    fn trace(&mut self, line: &str) {
+        self.note(line);
+    }
+}
+
+/// `progressInterval`: `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when
+/// set, finite and at least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
+pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> std::time::Duration {
+    let ms = value
+        .map(ace_core::text::js_number)
+        .filter(|ms| ms.is_finite() && *ms >= 0.0)
+        .unwrap_or(fallback_ms);
+    std::time::Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(std::time::Duration::MAX)
+}
+
+/// Whether a run brings the index up to date or rebuilds it from nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IndexMode {
+    /// Write only what changed (bulk when the index is empty or invalidated).
+    #[default]
+    Normal,
+    /// `reindex`: take the writer lock, then re-read, re-hash and re-extract every candidate in
+    /// one bulk transaction (old rows stay visible to readers until the commit).
+    Rebuild,
 }
 
 /// Hooks that do nothing (tests, internal callers).
@@ -571,6 +682,20 @@ pub fn index_project_with(
     hooks: &mut dyn IndexHooks,
     options: &IndexOptions,
 ) -> Result<IndexSummary, CliError> {
+    index_project_mode(root, store, hooks, options, IndexMode::Normal)
+}
+
+/// [`index_project_with`] in the given mode. `Rebuild` has the same discovery, stat sweep,
+/// macro-rule pass, per-file filters, progress calls and meta rows as `Normal`, but always takes
+/// the writer lock and writes every candidate again; per-file errors never fail it.
+pub fn index_project_mode(
+    root: &Path,
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    mode: IndexMode,
+) -> Result<IndexSummary, CliError> {
+    let rebuild = mode == IndexMode::Rebuild;
     let started = Instant::now();
     let mut trace = Trace::default();
     let pool = build_pool(options.threads)?;
@@ -619,13 +744,22 @@ pub fn index_project_with(
         ..IndexSummary::default()
     };
 
+    let mut lock = None;
+    if rebuild {
+        lock = Some(
+            store
+                .lock_writer(&mut || hooks.writer_wait())
+                .map_err(store_error)?,
+        );
+        // Rows committed by a writer this one waited for count as the rows before the run.
+        summary.cached = store.all_files().map_err(store_error)?.len();
+    }
     let t = Instant::now();
     let mut plan = make_plan(root, store, &candidates, &live, &pool)?;
     trace.macro_rules = millis(t);
 
-    let mut mode = "none";
-    let mut lock = None;
-    if plan.needs_write() {
+    let mut trace_mode = "none";
+    if !rebuild && plan.needs_write() {
         lock = Some(
             store
                 .lock_writer(&mut || hooks.writer_wait())
@@ -639,14 +773,15 @@ pub fn index_project_with(
     summary.removed = plan.removed.len();
     summary.macro_rules = plan.macros.rules.clone();
 
-    if !plan.needs_write() {
+    let writes = rebuild || plan.needs_write();
+    if !writes {
         for done in 0..total {
             hooks.progress(done, total);
         }
         summary.skipped += total;
-    } else if plan.bulk {
-        mode = "bulk";
-        let refresh = !plan.versions_ok && !plan.stamps.is_empty();
+    } else if rebuild || plan.bulk {
+        trace_mode = if rebuild { "rebuild" } else { "bulk" };
+        let refresh = !rebuild && !plan.versions_ok && !plan.stamps.is_empty();
         run_bulk(
             store,
             &candidates,
@@ -660,7 +795,7 @@ pub fn index_project_with(
             refresh,
         )?;
     } else {
-        mode = "incremental";
+        trace_mode = "incremental";
         run_incremental(
             store,
             &candidates,
@@ -674,7 +809,7 @@ pub fn index_project_with(
         )?;
     }
 
-    if plan.needs_write() {
+    if writes {
         let t = Instant::now();
         if plan.snapshot_changed {
             store
@@ -700,7 +835,7 @@ pub fn index_project_with(
 
     summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if options.trace {
-        hooks.trace(&trace.line(mode, options.threads, total, summary.indexed));
+        hooks.trace(&trace.line(trace_mode, options.threads, total, summary.indexed));
     }
     Ok(summary)
 }
@@ -760,6 +895,9 @@ fn run_bulk(
             trace.parse_extract += times.parse_extract;
             match outcome {
                 Outcome::Insert(extracted) => {
+                    if would_normally_write(plan, &extracted.record) {
+                        summary.changed += 1;
+                    }
                     writer
                         .add_file(
                             &extracted.record,
@@ -790,6 +928,21 @@ fn run_bulk(
     writer.finish().map_err(store_error)?;
     trace.build_indexes = millis(t);
     Ok(())
+}
+
+/// Whether a normal run would have written this freshly extracted file: always for a bulk build
+/// (no surviving rows, a macro-rule key change or an extractor-version change), else when it has
+/// no row, or its mtime or size changed and so did its content.
+fn would_normally_write(plan: &Plan, record: &FileRecord) -> bool {
+    if plan.bulk {
+        return true;
+    }
+    plan.stamps
+        .get(&record.relative_path)
+        .is_none_or(|stamp| {
+            (stamp.mtime_ms != record.mtime_ms || stamp.size != record.size)
+                && stamp.file_hash != record.file_hash
+        })
 }
 
 fn refresh_failure(failures: &[String]) -> CliError {
@@ -859,6 +1012,7 @@ fn run_incremental(
                 }
                 Outcome::Insert(extracted) => {
                     summary.indexed += 1;
+                    summary.changed += 1;
                     writes.push((index, Outcome::Insert(extracted)));
                 }
             }
