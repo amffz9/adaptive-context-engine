@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use ace_core::extensions::{extension_of, C_FAMILY_EXTENSIONS};
+use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::relevance::last_qualified_segment;
 use ace_core::text::{js_lower, js_trim_end};
-use ace_core::{estimate_tokens, FileIndex, RetrievalLevel, SymbolInfo, SymbolKind};
+use ace_core::{FileIndex, RetrievalLevel, SymbolInfo, SymbolKind, estimate_tokens};
 
 /// Renders `file` (symbols and imports loaded) with its `source` text.
 pub fn render(
@@ -148,11 +148,7 @@ fn children_suffix(symbol: &SymbolInfo) -> String {
 }
 
 fn exported_suffix(symbol: &SymbolInfo) -> &'static str {
-    if symbol.exported {
-        " [exported]"
-    } else {
-        ""
-    }
+    if symbol.exported { " [exported]" } else { "" }
 }
 
 fn format_l0(file: &FileIndex, kinds: &[SymbolKind]) -> String {

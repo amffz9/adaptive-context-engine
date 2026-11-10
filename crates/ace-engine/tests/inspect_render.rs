@@ -1,9 +1,9 @@
 //! Tests for `ace_engine::inspect_render`. Expected strings come from the Node build
 //! (`node dist/cli.js inspect <file> --level Lx --root <dir>`) on the fixtures reproduced below.
 
+use RetrievalLevel::{L0, L1, L2, L3};
 use ace_core::{FileIndex, ImportInfo, RetrievalLevel, SymbolInfo, SymbolKind};
 use ace_engine::inspect_render::{estimated_tokens, render};
-use RetrievalLevel::{L0, L1, L2, L3};
 
 #[allow(clippy::too_many_arguments)]
 fn sym(
@@ -229,7 +229,13 @@ fn l0_ts_default() {
 #[test]
 fn l0_kinds_filter_shows_children_only_for_parentless() {
     assert_eq!(
-        render(L0, &app_ts(), APP_TS, &[], &[SymbolKind::Method, SymbolKind::Class]),
+        render(
+            L0,
+            &app_ts(),
+            APP_TS,
+            &[],
+            &[SymbolKind::Method, SymbolKind::Class]
+        ),
         "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  class Greeter [exported] -> { name, greet }\n  method Greeter.greet [exported]\n\nImports: ./a, b"
     );
     assert_eq!(
@@ -261,7 +267,13 @@ fn l0_cpp_uses_double_colon_and_nested_containers() {
         "w.cpp  (~34 tokens, 5 symbols)\n\nSymbols:\n  namespace ui -> { Widget }\n  class ui::Widget -> { draw }\n  function Widget::draw\n  function Other::go"
     );
     assert_eq!(
-        render(L0, &w_cpp(), W_CPP, &[], &[SymbolKind::Class, SymbolKind::Function]),
+        render(
+            L0,
+            &w_cpp(),
+            W_CPP,
+            &[],
+            &[SymbolKind::Class, SymbolKind::Function]
+        ),
         "w.cpp  (~34 tokens, 5 symbols)\n\nSymbols:\n  class ui::Widget\n  function Widget::draw\n  function Other::go"
     );
 }
@@ -536,7 +548,13 @@ fn l2_no_match_lists_available_symbols() {
         "app.ts  (targeted read: nope)\n\nNo symbols matched [nope]. Available symbols:\n  class Greeter (L5-10)\n  function helper (L12-14)"
     );
     assert_eq!(
-        render(L2, &app_ts(), APP_TS, &names(&["nope"]), &[SymbolKind::Method]),
+        render(
+            L2,
+            &app_ts(),
+            APP_TS,
+            &names(&["nope"]),
+            &[SymbolKind::Method]
+        ),
         "app.ts  (targeted read: nope)\n\nNo symbols matched [nope]. Available symbols:\n  method Greeter.greet (L7-9)"
     );
     assert_eq!(

@@ -56,11 +56,7 @@ pub fn last_qualified_segment(text: &str) -> &str {
     if start < bytes.len() {
         last = &text[start..];
     }
-    if last.is_empty() {
-        text
-    } else {
-        last
-    }
+    if last.is_empty() { text } else { last }
 }
 
 /// Last non-empty `/` component of the normalized path; the normalized path if there is none.
@@ -354,7 +350,9 @@ mod tests {
     #[test]
     fn stopword_list_is_the_oracle_list() {
         assert_eq!(QUERY_STOPWORDS.len(), 25);
-        let terms = build_query_terms("a an and are does do by for from how in is of on or the to was were what when where which why with");
+        let terms = build_query_terms(
+            "a an and are does do by for from how in is of on or the to was were what when where which why with",
+        );
         assert!(terms.semantic_tokens.is_empty());
         assert_eq!(terms.raw_tokens.len(), 25);
     }
