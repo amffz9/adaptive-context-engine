@@ -125,6 +125,17 @@ pub fn run_with(
     match &request.command {
         Command::Help { .. } => Err(internal("help is handled by the front end")),
         Command::DumpIndex => Err(internal("debug dump-index is handled by dump_index")),
+        Command::Reindex => crate::maintenance::cmd_reindex(
+            &crate::maintenance::ReindexRequest {
+                root: request.global.root.clone(),
+            },
+            cwd,
+            env,
+            hooks,
+        ),
+        Command::Cache(cache) => {
+            crate::maintenance::run_cache(cache, cwd, &env.env, location::now_ms(), hooks)
+        }
         command => {
             let mut context = open_context(request, cwd, env, hooks, initialize)?;
             match command {
@@ -132,10 +143,13 @@ pub fn run_with(
                 Command::Locate(query) => cmd_locate(&context, query),
                 Command::Search(query) => cmd_search(&context, query),
                 Command::Refs(refs) => cmd_refs(&context, refs),
-                Command::Query(query) => cmd_query(&context, query, request.global.quiet, hooks),
+                Command::Query(query) => cmd_query(&context, query, hooks),
                 Command::Ls(ls) => cmd_ls(&context, ls),
                 Command::Stats => cmd_stats(&context),
-                Command::Help { .. } | Command::DumpIndex => Err(internal("unreachable command")),
+                Command::Help { .. }
+                | Command::DumpIndex
+                | Command::Reindex
+                | Command::Cache(_) => Err(internal("unreachable command")),
             }
         }
     }
@@ -508,7 +522,6 @@ const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
 fn cmd_query(
     context: &Context,
     request: &QueryTextRequest,
-    quiet: bool,
     hooks: &mut dyn IndexHooks,
 ) -> Result<Envelope, CliError> {
     let query = required(&request.query, QUERY_USAGE)?;
@@ -556,9 +569,7 @@ fn cmd_query(
                     },
                 ));
             }
-            if !quiet {
-                hooks.trace(EMBED_NOTICE);
-            }
+            hooks.notice(EMBED_NOTICE);
         }
     }
 

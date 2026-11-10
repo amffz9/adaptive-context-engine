@@ -59,6 +59,8 @@ pub fn render_text(envelope: &Envelope) -> String {
         "query" => render_query(data),
         "ls" => render_ls(data, &envelope.root),
         "stats" => render_stats(data),
+        "reindex" => ace_engine::maintenance::render_reindex_text(data),
+        "cache" => ace_engine::maintenance::render_cache_text(data),
         _ => String::new(),
     };
     format!("{}\n", js_trim_end(&body))
@@ -666,6 +668,34 @@ Member references:\n\
         assert_eq!(
             render_text(&explained),
             "query \"q\" (lexical)\nsrc/util/paths.ts  [path 2/2]\n  matched: util, paths; reasons: seed-path, full-coverage, path-token\nlib/tuner.ts:3  function go  [sig 1/1]\n  matched: bitrate; reasons: signature-token\nlib/x.ts  [candidate]\n  reasons: seed-fts\n"
+        );
+    }
+
+    #[test]
+    fn reindex_and_cache_text() {
+        assert_eq!(
+            render_text(&envelope(
+                "reindex",
+                "/r",
+                json!({"indexed": 2, "elapsedMs": 4})
+            )),
+            "Reindexed 2 files in 4ms. Cache saved.\n"
+        );
+        assert_eq!(
+            render_text(&envelope(
+                "cache",
+                "/r",
+                json!({"action": "list", "indexes": [], "removed": []})
+            )),
+            "\n"
+        );
+        assert_eq!(
+            render_text(&envelope(
+                "cache",
+                "/r",
+                json!({"action": "clear", "indexes": [], "removed": ["/i/a/ace.db"]})
+            )),
+            "Removed 1 cached index(es).\n"
         );
     }
 

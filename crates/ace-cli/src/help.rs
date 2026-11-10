@@ -1,4 +1,6 @@
-//! Help text, verbatim from the oracle's `cmdHelp`. Packet P8.
+//! Help text, verbatim from the oracle's `cmdHelp` except the last paragraph (registered
+//! deviation, `plans/rust-port/defects.md` "Maintenance": Rust indexes are `ace.db`/`.ace.db` and
+//! there is no migration). Packet P8.
 
 /// The full help text, without a trailing newline.
 const HELP: &str = r#"ace — Adaptive Context Engine
@@ -67,10 +69,10 @@ Environment:
 
 Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 
-Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/index.db (default
-~/.cache/ace/indexes) on macOS/Linux, or %LOCALAPPDATA%\ace\indexes on Windows.
+Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default
+~/.cache/ace/indexes).
 ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
-.ace.json keeps .ace-index.db at the root. Existing root indexes migrate automatically.
+.ace.json keeps .ace.db at the root.
 Relative paths are resolved from the project root. Only changed files are re-parsed."#;
 
 /// The help text, optionally for one command.
@@ -153,7 +155,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn full_text_matches_the_oracle_capture() {
+    fn full_text_matches_the_capture_with_the_registered_correction() {
         let captured = include_str!("../tests/fixtures/help.txt");
         assert_eq!(format!("{}\n", help_text(None)), captured);
     }

@@ -10,12 +10,14 @@ mod render;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
-use ace_engine::indexer::{IndexHooks, IndexSummary};
+use ace_engine::indexer::{StderrHooks, progress_interval};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+
+/// `ACE_PROGRESS_INTERVAL_MS` fallback for indexing progress.
+const PROGRESS_FALLBACK_MS: f64 = 5000.0;
 
 /// What one invocation prints and returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,94 +106,10 @@ fn command_name(command: &Command) -> &'static str {
         Command::Query(_) => "query",
         Command::Ls(_) => "ls",
         Command::Stats => "stats",
+        Command::Reindex => "reindex",
+        Command::Cache(_) => "cache",
         Command::DumpIndex => "debug",
     }
-}
-
-/// Indexing notices on stderr, silent under `--quiet`, throttled like the oracle's progress line.
-#[derive(Debug)]
-struct StderrHooks {
-    quiet: bool,
-    /// The resolved project root once the command has found it (progress label, error envelopes).
-    label: Option<String>,
-    interval: Duration,
-    last: Instant,
-}
-
-impl StderrHooks {
-    fn new(quiet: bool, interval: Duration) -> Self {
-        StderrHooks {
-            quiet,
-            label: None,
-            interval,
-            last: Instant::now(),
-        }
-    }
-
-    fn note(&self, text: &str) {
-        // A closed stderr must not fail the command.
-        let _ = writeln!(std::io::stderr(), "{text}");
-    }
-}
-
-impl IndexHooks for StderrHooks {
-    fn progress(&mut self, done: usize, total: usize) {
-        if self.quiet {
-            return;
-        }
-        let now = Instant::now();
-        if now.duration_since(self.last) < self.interval {
-            return;
-        }
-        self.last = now;
-        self.note(&format!(
-            "[ace] indexing {}: {done}/{total} files\u{2026}",
-            self.label.as_deref().unwrap_or("")
-        ));
-    }
-
-    fn root(&mut self, root: &Path) {
-        self.label = Some(root.to_string_lossy().into_owned());
-    }
-
-    fn indexed(&mut self, summary: &IndexSummary) {
-        if !self.quiet && summary.indexed > 0 {
-            self.note(&format!(
-                "[ace] indexed {} files ({} cached) in {}ms",
-                summary.indexed, summary.cached, summary.elapsed_ms
-            ));
-        }
-    }
-
-    fn trace(&mut self, line: &str) {
-        self.note(line);
-    }
-
-    fn writer_wait(&mut self) {
-        if !self.quiet {
-            self.note("[ace] another ace process is updating this index; waiting for it to finish");
-        }
-    }
-}
-
-/// `ACE_PROGRESS_INTERVAL_MS` as the oracle reads it: a finite number of at least 0, else 5000.
-fn progress_interval(value: Option<&str>) -> Duration {
-    const DEFAULT_MS: f64 = 5000.0;
-    let ms = match value {
-        None => DEFAULT_MS,
-        Some(text) => {
-            let trimmed = ace_core::text::js_trim(text);
-            if trimmed.is_empty() {
-                0.0
-            } else {
-                match trimmed.parse::<f64>() {
-                    Ok(number) if number.is_finite() && number >= 0.0 => number,
-                    _ => DEFAULT_MS,
-                }
-            }
-        }
-    };
-    Duration::from_secs_f64(ms / 1000.0)
 }
 
 fn execute(argv: &[String], cwd: &Path) -> Outcome {
@@ -203,8 +121,12 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
     if let Command::Help { command } = &request.command {
         return Outcome::stdout(format!("{}\n", help::help_text(command.as_deref())), 0);
     }
-    let interval = progress_interval(std::env::var("ACE_PROGRESS_INTERVAL_MS").ok().as_deref());
-    let mut hooks = StderrHooks::new(request.global.quiet, interval);
+    // Read once per process; both passes of a command share the throttle.
+    let interval = progress_interval(
+        std::env::var("ACE_PROGRESS_INTERVAL_MS").ok().as_deref(),
+        PROGRESS_FALLBACK_MS,
+    );
+    let mut hooks = StderrHooks::stderr(request.global.quiet, interval);
     let env = ace_engine::commands::RunEnv::from_process();
     if let Command::DumpIndex = request.command {
         // Hidden: newline-delimited JSON on stdout, errors as for any command.
@@ -393,11 +315,17 @@ mod tests {
 
     #[test]
     fn progress_interval_reads_like_the_oracle() {
-        assert_eq!(progress_interval(None), Duration::from_millis(5000));
-        assert_eq!(progress_interval(Some("250")), Duration::from_millis(250));
-        assert_eq!(progress_interval(Some("0")), Duration::ZERO);
-        assert_eq!(progress_interval(Some("")), Duration::ZERO);
-        assert_eq!(progress_interval(Some("-1")), Duration::from_millis(5000));
-        assert_eq!(progress_interval(Some("abc")), Duration::from_millis(5000));
+        use std::time::Duration;
+        let read = |value| progress_interval(value, PROGRESS_FALLBACK_MS);
+        assert_eq!(read(None), Duration::from_millis(5000));
+        assert_eq!(read(Some("250")), Duration::from_millis(250));
+        assert_eq!(read(Some("0")), Duration::ZERO);
+        assert_eq!(read(Some("")), Duration::ZERO);
+        assert_eq!(read(Some("0x0")), Duration::ZERO);
+        assert_eq!(read(Some("0x10")), Duration::from_millis(16));
+        assert_eq!(read(Some(" 1e2 ")), Duration::from_millis(100));
+        assert_eq!(read(Some("-1")), Duration::from_millis(5000));
+        assert_eq!(read(Some("Infinity")), Duration::from_millis(5000));
+        assert_eq!(read(Some("abc")), Duration::from_millis(5000));
     }
 }

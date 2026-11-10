@@ -75,6 +75,9 @@ pub trait IndexHooks {
     fn trace(&mut self, line: &str) {
         eprintln!("{line}");
     }
+    /// A command's informational stderr line (e.g. `query`'s "run ace embed" notice); suppressed
+    /// under `--quiet` by the implementation. Default: dropped.
+    fn notice(&mut self, _line: &str) {}
 }
 
 /// The stderr lines of a command (`indexProgress` and `getStore` in `src/engine.ts`): throttled
@@ -159,6 +162,12 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
 
     fn trace(&mut self, line: &str) {
         self.note(line);
+    }
+
+    fn notice(&mut self, line: &str) {
+        if !self.quiet {
+            self.note(line);
+        }
     }
 }
 

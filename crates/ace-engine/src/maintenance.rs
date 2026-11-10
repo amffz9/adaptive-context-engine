@@ -26,19 +26,9 @@ pub struct ReindexRequest {
     pub root: Option<String>,
 }
 
-/// `ace cache <action> [--all] [--older-than <N>d] [--root <path>]`. Values stay raw: the command
-/// validates them in the oracle's order with the oracle's messages.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CacheRequest {
-    /// Every positional after `cache` (exactly one is valid).
-    pub positionals: Vec<String>,
-    /// `--all` (`hasFlag`: present and the last value is not `"false"`).
-    pub all: bool,
-    /// The last `--older-than` value, `Some("")` kept.
-    pub older_than: Option<String>,
-    /// The last `--root` value; `""` counts as absent.
-    pub root: Option<String>,
-}
+/// `ace cache <action> [--all] [--older-than <N>d] [--root <path>]` (defined in `ace-core` so the
+/// front end can build it).
+pub use ace_core::request::CacheRequest;
 
 /// The usage line for a missing, unknown or repeated `cache` action.
 pub const CACHE_USAGE: &str =

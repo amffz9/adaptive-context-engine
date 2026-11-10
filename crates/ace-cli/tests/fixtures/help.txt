@@ -64,8 +64,8 @@ Environment:
 
 Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 
-Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/index.db (default
-~/.cache/ace/indexes) on macOS/Linux, or %LOCALAPPDATA%\ace\indexes on Windows.
+Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default
+~/.cache/ace/indexes).
 ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
-.ace.json keeps .ace-index.db at the root. Existing root indexes migrate automatically.
+.ace.json keeps .ace.db at the root.
 Relative paths are resolved from the project root. Only changed files are re-parsed.

@@ -71,6 +71,21 @@ pub struct LsRequest {
     pub tree: bool,
 }
 
+/// `cache <action> [--all] [--older-than <N>d] [--root <path>]` (contract `maintenance.md`
+/// section 3). Values stay raw: the command validates them in the oracle's order with the
+/// oracle's messages.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheRequest {
+    /// Every positional after `cache` (exactly one is valid).
+    pub positionals: Vec<String>,
+    /// `--all` (`hasFlag`: present and the last value is not `"false"`).
+    pub all: bool,
+    /// The last `--older-than` value, `Some("")` kept.
+    pub older_than: Option<String>,
+    /// The last `--root` value; `""` counts as absent.
+    pub root: Option<String>,
+}
+
 /// One parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -85,6 +100,9 @@ pub enum Command {
     Query(QueryTextRequest),
     Ls(LsRequest),
     Stats,
+    /// `reindex` (no positionals, no command flags; `--root` is global).
+    Reindex,
+    Cache(CacheRequest),
     /// Hidden: `ace debug dump-index`, prints the `ace-index-dump/1` shape.
     DumpIndex,
 }

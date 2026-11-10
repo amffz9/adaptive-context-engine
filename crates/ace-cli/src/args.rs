@@ -7,8 +7,8 @@
 //! positional counts.
 
 use ace_core::request::{
-    Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest,
-    Request,
+    CacheRequest, Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest,
+    QueryTextRequest, RefsRequest, Request,
 };
 use ace_core::text::{js_lower, js_trim};
 
@@ -171,13 +171,19 @@ fn command_flags(command: &str) -> &'static [&'static str] {
             "explain",
         ],
         "ls" => &["tree"],
+        "cache" => &["all", "older-than"],
         _ => &[],
     }
 }
 
-/// How many positionals a command takes.
+/// How many positionals a command takes. `cache` takes any number: the command itself reports a
+/// wrong count with the oracle's usage text (envelope command `cache`).
 fn max_positionals(command: &str) -> usize {
-    usize::from(command != "stats")
+    match command {
+        "stats" | "reindex" => 0,
+        "cache" => usize::MAX,
+        _ => 1,
+    }
 }
 
 /// The canonical command for a name or alias, if this build has it.
@@ -190,6 +196,8 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "query" | "q" => Some("query"),
         "ls" | "l" => Some("ls"),
         "stats" => Some("stats"),
+        "reindex" => Some("reindex"),
+        "cache" => Some("cache"),
         _ => None,
     }
 }
@@ -285,6 +293,14 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             tree: scanned.has("tree"),
         }),
         "stats" => Command::Stats,
+        "reindex" => Command::Reindex,
+        "cache" => Command::Cache(CacheRequest {
+            positionals: scanned.positional.clone(),
+            all: scanned.has("all"),
+            // `--older-than=` stays `Some("")`: the command rejects it.
+            older_than: scanned.last("older-than").map(str::to_string),
+            root: global.root.clone(),
+        }),
         _ => Command::DumpIndex,
     };
     Ok(Request { global, command })
@@ -730,6 +746,83 @@ mod tests {
                 command: Some("query".into())
             }
         );
+    }
+
+    #[test]
+    fn reindex_takes_no_positionals_or_command_flags() {
+        assert_eq!(command(&["reindex"]), Command::Reindex);
+        let parsed =
+            parse(&["reindex", "--json", "--quiet", "--root=/r", "--no-daemon"]).expect("parses");
+        assert_eq!(parsed.command, Command::Reindex);
+        assert_eq!(parsed.global.root.as_deref(), Some("/r"));
+        assert_eq!(
+            error(&["reindex", "extra"]),
+            "Unexpected argument for \"ace reindex\": extra"
+        );
+        assert_eq!(
+            error(&["reindex", "--all"]),
+            "Flag --all is not valid for \"ace reindex\""
+        );
+        assert_eq!(
+            command(&["reindex", "--help"]),
+            Command::Help {
+                command: Some("reindex".into())
+            }
+        );
+    }
+
+    #[test]
+    fn cache_keeps_every_positional_and_raw_values() {
+        assert_eq!(command(&["cache"]), Command::Cache(CacheRequest::default()));
+        assert_eq!(
+            command(&[
+                "cache",
+                "clear",
+                "extra",
+                "",
+                "--all",
+                "--older-than=",
+                "--root",
+                "/r"
+            ]),
+            Command::Cache(CacheRequest {
+                positionals: vec!["clear".into(), "extra".into(), String::new()],
+                all: true,
+                older_than: Some(String::new()),
+                root: Some("/r".into()),
+            })
+        );
+        assert_eq!(
+            command(&[
+                "cache",
+                "prune",
+                "--older-than",
+                "7d",
+                "--all=false",
+                "--root="
+            ]),
+            Command::Cache(CacheRequest {
+                positionals: vec!["prune".into()],
+                all: false,
+                older_than: Some("7d".into()),
+                root: None,
+            })
+        );
+        assert_eq!(
+            error(&["cache", "list", "--exact"]),
+            "Flag --exact is not valid for \"ace cache\""
+        );
+        assert_eq!(
+            error(&["cache", "prune", "--older-than"]),
+            "Missing value for --older-than"
+        );
+        assert_eq!(
+            command(&["cache", "list", "--help"]),
+            Command::Help {
+                command: Some("cache".into())
+            }
+        );
+        assert!(error(&["c"]).starts_with("Unknown command: c\n\n"));
     }
 
     #[test]
