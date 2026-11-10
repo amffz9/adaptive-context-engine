@@ -23,3 +23,24 @@ export function getExtension(filePath: string): string {
   if (dot === -1) return "";
   return filePath.slice(dot + 1).toLowerCase();
 }
+
+/**
+ * Orders two strings by Unicode code point, independent of locale or ICU data.
+ * Plain `<` on JavaScript strings compares UTF-16 code units, which puts
+ * astral characters (surrogate pairs) before U+E000..U+FFFF; this does not.
+ * Used wherever output order must be reproducible by another implementation.
+ */
+export function compareCodePoints(a: string, b: string): number {
+  if (a === b) return 0;
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    const unitA = a.charCodeAt(i);
+    const unitB = b.charCodeAt(i);
+    if (unitA === unitB) continue;
+    const surrogateA = unitA >= 0xd800 && unitA <= 0xdfff;
+    const surrogateB = unitB >= 0xd800 && unitB <= 0xdfff;
+    if (surrogateA !== surrogateB) return surrogateA ? 1 : -1;
+    return unitA < unitB ? -1 : 1;
+  }
+  return a.length < b.length ? -1 : 1;
+}

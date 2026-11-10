@@ -6,7 +6,7 @@ import { resolve, relative, isAbsolute, dirname, basename, sep } from "path";
 import { discoverSourceFiles, fileLooksBinary, isDiscoverablePath, isGeneratedFileName, looksBinary, looksMinified } from "./file-discovery.js";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
 import type { FileCandidate, FileIdentity, QueryCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
-import { hashContent, estimateTokens, getExtension } from "./util.js";
+import { compareCodePoints, hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
 import {
   bitsToBuffer,
@@ -1023,7 +1023,7 @@ export class IndexStore {
     const headerPaths = (
       knownPaths?.filter((filePath) => headerExtensions.has(getExtension(filePath))) ??
       await discoverSourceFiles(this.projectRoot, IndexStore.cFamilyExtensions)
-    ).map((filePath) => resolve(filePath)).sort((a, b) => a.localeCompare(b));
+    ).map((filePath) => resolve(filePath)).sort((a, b) => compareCodePoints(a, b));
 
     const storedSnapshotText = this.db
       .prepare("SELECT value FROM meta WHERE key = 'macroSourceSnapshot'")
@@ -1569,7 +1569,7 @@ export class IndexStore {
       if (a.symbol.name.length !== b.symbol.name.length) {
         return a.symbol.name.length - b.symbol.name.length;
       }
-      const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
+      const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       return a.symbol.lineStart - b.symbol.lineStart;
     });
@@ -1726,7 +1726,7 @@ export class IndexStore {
 
     results.sort((a, b) => {
       if (b.seedScore !== a.seedScore) return b.seedScore - a.seedScore;
-      return a.file.relativePath.localeCompare(b.file.relativePath);
+      return compareCodePoints(a.file.relativePath, b.file.relativePath);
     });
 
     return results;
@@ -1781,7 +1781,7 @@ export class IndexStore {
       if (a.file.relativePath.length !== b.file.relativePath.length) {
         return a.file.relativePath.length - b.file.relativePath.length;
       }
-      return a.file.relativePath.localeCompare(b.file.relativePath);
+      return compareCodePoints(a.file.relativePath, b.file.relativePath);
     });
 
     return results;
@@ -1873,14 +1873,14 @@ export class IndexStore {
     }
 
     const sortReferences = (a: ReferenceCandidate, b: ReferenceCandidate): number => {
-      const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
+      const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       if (a.line !== b.line) return a.line - b.line;
       return a.column - b.column;
     };
 
     definitions.sort((a, b) => {
-      const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
+      const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       return a.symbol.lineStart - b.symbol.lineStart;
     });
@@ -1945,7 +1945,7 @@ export class IndexStore {
       });
     }
 
-    results.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+    results.sort((a, b) => compareCodePoints(a.relativePath, b.relativePath));
     return results;
   }
 
@@ -1992,7 +1992,7 @@ export class IndexStore {
     return {
       ...totals,
       languages: [...counts.entries()]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .sort((a, b) => b[1] - a[1] || compareCodePoints(a[0], b[0]))
         .map(([extension, files]) => ({ extension, files })),
     };
   }

@@ -2,6 +2,7 @@ import type { QueryCandidate, QueryMatch, QueryMode } from "./contracts.js";
 import type { DenseCandidate } from "./index-store.js";
 import type { SymbolInfo, SymbolKind } from "./types.js";
 import type { QueryTerms } from "./relevance.js";
+import { compareCodePoints } from "./util.js";
 import {
   buildQueryTerms,
   lastPathSegment,
@@ -398,7 +399,7 @@ function scoreFile(
 function sortQueryMatches(a: QueryMatch, b: QueryMatch): number {
   if (b.score !== a.score) return b.score - a.score;
   if (a.matchType !== b.matchType) return a.matchType === "symbol" ? -1 : 1;
-  const pathCmp = a.file.localeCompare(b.file);
+  const pathCmp = compareCodePoints(a.file, b.file);
   if (pathCmp !== 0) return pathCmp;
   return (a.line ?? 0) - (b.line ?? 0);
 }
@@ -467,7 +468,7 @@ function sortByKeyDesc(key: (m: QueryMatch) => number) {
   return (a: QueryMatch, b: QueryMatch): number => {
     const diff = key(b) - key(a);
     if (diff !== 0) return diff;
-    const pathCmp = a.file.localeCompare(b.file);
+    const pathCmp = compareCodePoints(a.file, b.file);
     if (pathCmp !== 0) return pathCmp;
     return (a.line ?? 0) - (b.line ?? 0);
   };
