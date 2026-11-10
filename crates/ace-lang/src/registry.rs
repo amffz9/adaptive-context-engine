@@ -80,6 +80,12 @@ thread_local! {
     static PARSERS: RefCell<[Option<Parser>; 6]> = const { RefCell::new([None, None, None, None, None, None]) };
 }
 
+/// node-tree-sitter hands the parser at most 32,767 UTF-16 units per read (a 32 KiB buffer, one
+/// unit reserved by N-API for a terminator). The chunking is observable: a surrogate pair split
+/// across a chunk boundary is decoded as two lone surrogates, which changes the tree. Reads
+/// therefore use the same chunk size.
+const ORACLE_CHUNK_UNITS: usize = 32 * 1024 - 1;
+
 fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
     let grammar = language.grammar()?;
     PARSERS.with(|cell| {
@@ -92,7 +98,15 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        parser.parse_utf16_le(units, None)
+        let len = units.len();
+        parser.parse_utf16_le_with_options(
+            &mut |offset, _| {
+                let end = len.min(offset.saturating_add(ORACLE_CHUNK_UNITS));
+                units.get(offset..end).unwrap_or_default()
+            },
+            None,
+            None,
+        )
     })
 }
 
