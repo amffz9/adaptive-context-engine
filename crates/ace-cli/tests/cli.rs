@@ -9,6 +9,7 @@ fn ace(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ace"))
         .args(args)
         .env_remove("ACE_ROOT")
+        .env("ACE_COMPAT", "all")
         .output()
         .expect("runs ace")
 }
@@ -148,4 +149,26 @@ fn flags_and_arguments_a_command_does_not_use_are_usage_errors() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert_eq!(stderr(&output), "", "{args:?}");
     }
+}
+
+/// `ACE_DEVIATION_TRACE` names a file the process appends its fired deviations to at exit (none
+/// for help); an `ACE_COMPAT` entry that names no deviation is reported on stderr and ignored.
+#[test]
+fn deviation_trace_is_written_at_exit_and_unknown_compat_entries_warn() {
+    let trace = std::env::temp_dir().join(format!("ace-cli-trace-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&trace);
+    let output = Command::new(env!("CARGO_BIN_EXE_ace"))
+        .arg("--help")
+        .env("ACE_DEVIATION_TRACE", &trace)
+        .env("ACE_COMPAT", "Q1,bogus")
+        .output()
+        .expect("runs ace");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), ORACLE_HELP);
+    assert_eq!(
+        stderr(&output),
+        "[ace] ACE_COMPAT: unknown deviation \"bogus\" ignored\n"
+    );
+    assert_eq!(std::fs::read_to_string(&trace).expect("trace written"), "");
+    let _ = std::fs::remove_file(&trace);
 }

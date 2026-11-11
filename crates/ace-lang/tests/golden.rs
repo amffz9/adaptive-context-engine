@@ -1,10 +1,18 @@
 //! Golden runner: every `tests/golden/parse/*.json` in the slice, grouped by extension so one
 //! language runs alone (`cargo test -p ace-lang --test golden -- --exact golden_ts`).
-//! Each golden is `{path, source, macroRules, expected}`; `expected` is compared as parsed JSON.
+//! Each golden is `{path, source, macroRules, expected}`; `expected` is the oracle's output,
+//! compared as parsed JSON with every registered deviation off (`ACE_COMPAT=all`).
+//!
+//! Registered deviations (`docs/rust-port/deviations.md`) add two kinds of file, each run with
+//! only its listed deviations active: overlays `tests/golden/overlay/<golden-stem>.<id>.json`
+//! (`{deviations, expected}`, an existing golden re-run) and fixed goldens
+//! `tests/golden/fixed/<id>-<name>.json` (`{path, source, macroRules, deviations, expected}`).
+//! Output that differs from the oracle's must fire one of the listed deviations.
 
 use std::fs;
 use std::path::PathBuf;
 
+use ace_core::deviation::{self, Deviation};
 use ace_lang::extract;
 use ace_lang::macros::{MacroMode, MacroRule};
 use serde_json::{Value, json};
@@ -63,23 +71,32 @@ fn macro_rules(value: &Value) -> Vec<MacroRule> {
         .collect()
 }
 
-/// Runs one golden; `Err` carries a readable difference.
-fn run_one(golden: &Value) -> Result<(), String> {
+/// Extracts one golden's source with compatibility mask `mask` (`deviation::ALL`: oracle
+/// behaviour), returning the output and the deviations that fired.
+fn extract_golden(golden: &Value, mask: u64) -> Result<(Value, Vec<Deviation>), String> {
     let path = golden["path"].as_str().unwrap();
     let source = golden["source"].as_str().unwrap();
     let rules = macro_rules(&golden["macroRules"]);
     let ext = extension_of(path);
-    let actual = match std::panic::catch_unwind(|| extract(&ext, source, &rules)) {
-        Ok(Some(extraction)) => json!({
+    let run = || deviation::capture(|| deviation::scoped(mask, || extract(&ext, source, &rules)));
+    let (extraction, fires) = match std::panic::catch_unwind(run) {
+        Ok(result) => result,
+        Err(_) => return Err("panicked".into()),
+    };
+    let actual = match extraction {
+        Some(extraction) => json!({
             "symbols": extraction.symbols,
             "imports": extraction.imports,
             "references": extraction.references,
         }),
-        Ok(None) => Value::Null,
-        Err(_) => return Err("panicked".into()),
+        None => Value::Null,
     };
-    let expected = &golden["expected"];
-    if &actual == expected {
+    Ok((actual, fires.into_iter().map(|(d, _)| d).collect()))
+}
+
+/// `Err` carries a readable difference.
+fn compare(actual: &Value, expected: &Value) -> Result<(), String> {
+    if actual == expected {
         return Ok(());
     }
     let mut report = String::new();
@@ -106,47 +123,72 @@ fn run_one(golden: &Value) -> Result<(), String> {
             }
         }
     }
+    if report.is_empty() {
+        report = format!("  expected {expected}\n  got      {actual}\n");
+    }
     Err(report)
 }
 
-fn run_extensions(extensions: &[&str]) {
-    let matches_ext = |path: &str| extensions.contains(&extension_of(path).as_str());
+/// Runs one oracle golden under `ACE_COMPAT=all`; `Err` carries a readable difference.
+fn run_one(golden: &Value) -> Result<(), String> {
+    let (actual, _) = extract_golden(golden, deviation::ALL)?;
+    compare(&actual, &golden["expected"])
+}
+
+/// One golden with its stem: the file stem for `tests/golden/parse/*.json`, `inline-<n>` for
+/// `INLINE_GOLDENS[n]`, `inline_goldens-<line>` for a line of `inline_goldens.jsonl`. Overlays
+/// name their golden by this stem.
+struct Golden {
+    stem: String,
+    label: String,
+    value: Value,
+}
+
+fn all_goldens() -> Vec<Golden> {
     let mut files: Vec<PathBuf> = fs::read_dir(golden_dir())
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            extensions
-                .iter()
-                .any(|ext| name.starts_with(&format!("{ext}-")) && name.ends_with(".json"))
-        })
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
         .collect();
     files.sort();
-    let mut goldens: Vec<(String, Value)> = files
+    let mut goldens: Vec<Golden> = files
         .iter()
         .map(|file| {
             let name = file.file_name().unwrap().to_string_lossy().to_string();
-            let golden = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
-            (name, golden)
+            Golden {
+                stem: file.file_stem().unwrap().to_string_lossy().to_string(),
+                value: serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap(),
+                label: name,
+            }
         })
         .collect();
     for (index, text) in INLINE_GOLDENS.iter().enumerate() {
-        let golden: Value = serde_json::from_str(text).unwrap();
-        if matches_ext(golden["path"].as_str().unwrap()) {
-            goldens.push((format!("inline #{index}"), golden));
-        }
+        goldens.push(Golden {
+            stem: format!("inline-{index}"),
+            label: format!("inline #{index}"),
+            value: serde_json::from_str(text).unwrap(),
+        });
     }
     for (index, text) in E2_INLINE_GOLDENS.lines().enumerate() {
-        let golden: Value = serde_json::from_str(text).unwrap();
-        if matches_ext(golden["path"].as_str().unwrap()) {
-            goldens.push((format!("inline_goldens.jsonl line {}", index + 1), golden));
-        }
+        goldens.push(Golden {
+            stem: format!("inline_goldens-{}", index + 1),
+            label: format!("inline_goldens.jsonl line {}", index + 1),
+            value: serde_json::from_str(text).unwrap(),
+        });
     }
+    goldens
+}
+
+fn run_extensions(extensions: &[&str]) {
+    let goldens: Vec<Golden> = all_goldens()
+        .into_iter()
+        .filter(|g| extensions.contains(&extension_of(g.value["path"].as_str().unwrap()).as_str()))
+        .collect();
     assert!(!goldens.is_empty(), "no goldens for {extensions:?}");
     let mut failures = Vec::new();
-    for (name, golden) in &goldens {
-        if let Err(report) = run_one(golden) {
-            failures.push(format!("{name}\n{report}"));
+    for golden in &goldens {
+        if let Err(report) = run_one(&golden.value) {
+            failures.push(format!("{}\n{report}", golden.label));
         }
     }
     eprintln!(
@@ -160,6 +202,158 @@ fn run_extensions(extensions: &[&str]) {
         failures.len(),
         goldens.len(),
         failures.join("\n")
+    );
+}
+
+// ── Registered deviations: overlays and fixed goldens ─────────────────────────────────────────
+
+fn deviation_dir(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden")
+        .join(name)
+}
+
+/// The `*.json` files of `tests/golden/<name>/`, sorted; none when the directory does not exist.
+fn deviation_files(name: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(deviation_dir(name)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    files
+}
+
+/// The `deviations` list of an overlay or fixed golden: exact ids, at least one.
+fn listed_deviations(value: &Value) -> Result<Vec<Deviation>, String> {
+    let list = value["deviations"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .ok_or("`deviations` must be a non-empty list of ids")?;
+    list.iter()
+        .map(|id| {
+            let id = id.as_str().ok_or("deviation ids are strings")?;
+            Deviation::from_id(id).ok_or_else(|| format!("unknown deviation id {id:?}"))
+        })
+        .collect()
+}
+
+/// Runs `golden` with only `listed` active and compares with `expected`. Output that differs from
+/// the oracle's must come with a fire of a listed deviation (fire points never under-approximate).
+fn check_with_deviations(
+    golden: &Value,
+    listed: &[Deviation],
+    expected: &Value,
+) -> Result<(), String> {
+    let mask = listed
+        .iter()
+        .fold(deviation::ALL, |mask, d| mask & !d.bit());
+    let (actual, fires) = extract_golden(golden, mask)?;
+    compare(&actual, expected)?;
+    let (oracle, _) = extract_golden(golden, deviation::ALL)?;
+    if actual != oracle && !fires.iter().any(|d| listed.contains(d)) {
+        return Err(format!(
+            "  output differs from the oracle's but no listed deviation fired (fired: {fires:?})\n"
+        ));
+    }
+    Ok(())
+}
+
+/// `tests/golden/overlay/<golden-stem>.<deviation-id>.json` = `{deviations, expected}`: the golden
+/// re-run with only those deviations active. `expected` is reviewed by hand.
+fn check_overlay(file: &std::path::Path, goldens: &[Golden]) -> Result<(), String> {
+    let name = file.file_stem().unwrap().to_string_lossy().to_string();
+    let (stem, id) = name
+        .split_once('.')
+        .ok_or("overlay name must be <golden-stem>.<deviation-id>.json")?;
+    let overlay: Value = serde_json::from_str(&fs::read_to_string(file).unwrap())
+        .map_err(|e| format!("not JSON: {e}"))?;
+    let listed = listed_deviations(&overlay)?;
+    if !listed.iter().any(|d| d.id() == id) {
+        return Err(format!("the name's id {id:?} is not in `deviations`"));
+    }
+    let golden = goldens
+        .iter()
+        .find(|g| g.stem == stem)
+        .ok_or_else(|| format!("no golden with stem {stem:?}"))?;
+    if overlay["expected"] == golden.value["expected"] {
+        return Err("`expected` equals the oracle golden; an overlay must record a change".into());
+    }
+    check_with_deviations(&golden.value, &listed, &overlay["expected"])
+}
+
+/// `tests/golden/fixed/<deviation-id>-<name>.json` = `{path, source, macroRules, deviations,
+/// expected}`: a new hand-written golden run with only those deviations active.
+fn check_fixed(file: &std::path::Path) -> Result<(), String> {
+    let name = file.file_stem().unwrap().to_string_lossy().to_string();
+    let golden: Value = serde_json::from_str(&fs::read_to_string(file).unwrap())
+        .map_err(|e| format!("not JSON: {e}"))?;
+    let listed = listed_deviations(&golden)?;
+    if !listed
+        .iter()
+        .any(|d| name.starts_with(&format!("{}-", d.id())))
+    {
+        return Err("name must start with one of its deviation ids and `-`".into());
+    }
+    check_with_deviations(&golden, &listed, &golden["expected"])
+}
+
+#[test]
+fn golden_overlays() {
+    let goldens = all_goldens();
+    let files = deviation_files("overlay");
+    let failures: Vec<String> = files
+        .iter()
+        .filter_map(|file| {
+            check_overlay(file, &goldens)
+                .err()
+                .map(|report| format!("{}\n{report}", file.display()))
+        })
+        .collect();
+    eprintln!(
+        "overlays: {} of {} pass",
+        files.len() - failures.len(),
+        files.len()
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn golden_fixed() {
+    let files = deviation_files("fixed");
+    let failures: Vec<String> = files
+        .iter()
+        .filter_map(|file| {
+            check_fixed(file)
+                .err()
+                .map(|report| format!("{}\n{report}", file.display()))
+        })
+        .collect();
+    eprintln!(
+        "fixed goldens: {} of {} pass",
+        files.len() - failures.len(),
+        files.len()
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The overlay and fixed checks themselves, on a synthetic golden (no deviation has a branch
+/// point in extraction yet, so every deviation leaves this source unchanged).
+#[test]
+fn deviation_golden_checks_reject_bad_files() {
+    let golden: Value = serde_json::from_str(INLINE_GOLDENS[0]).unwrap();
+    // A deviation that changes nothing here: the oracle output passes, a changed one fails.
+    assert!(check_with_deviations(&golden, &[Deviation::X3Doc], &golden["expected"]).is_ok());
+    let mut changed = golden["expected"].clone();
+    changed["symbols"][0]["name"] = json!("Other");
+    assert!(check_with_deviations(&golden, &[Deviation::X3Doc], &changed).is_err());
+    assert!(listed_deviations(&json!({"deviations": []})).is_err());
+    assert!(listed_deviations(&json!({"deviations": ["X3"]})).is_err());
+    assert_eq!(
+        listed_deviations(&json!({"deviations": ["X1-java", "X2-decl"]})).unwrap(),
+        [Deviation::X1Java, Deviation::X2Decl]
     );
 }
 
@@ -247,13 +441,15 @@ fn golden_scss() {
 /// and no usage reference for the definition's own qualified name.
 #[test]
 fn qualified_definition_is_deterministic() {
-    let source = "void Widget::Inner::tick() {}\n";
-    let first = extract("cpp", source, &[]).unwrap();
-    for _ in 0..300 {
-        assert_eq!(extract("cpp", source, &[]).unwrap(), first);
-    }
-    assert_eq!(first.symbols.len(), 1);
-    assert!(first.references.is_empty(), "{:?}", first.references);
+    deviation::scoped(deviation::ALL, || {
+        let source = "void Widget::Inner::tick() {}\n";
+        let first = extract("cpp", source, &[]).unwrap();
+        for _ in 0..300 {
+            assert_eq!(extract("cpp", source, &[]).unwrap(), first);
+        }
+        assert_eq!(first.symbols.len(), 1);
+        assert!(first.references.is_empty(), "{:?}", first.references);
+    });
 }
 
 #[test]
@@ -274,7 +470,8 @@ fn surrogate_pair_split_by_the_oracle_chunk() {
     );
     assert_eq!(source.encode_utf16().position(|u| u == 0xD83B), Some(32766));
     let expected: Value = serde_json::from_str(SPLIT_EXPECTED).unwrap();
-    let actual = extract("rs", &source, &[]).unwrap();
+    // Oracle behaviour (deviation `X3-chunk` off).
+    let actual = deviation::scoped(deviation::ALL, || extract("rs", &source, &[])).unwrap();
     let actual = json!({
         "symbols": actual.symbols,
         "imports": actual.imports,

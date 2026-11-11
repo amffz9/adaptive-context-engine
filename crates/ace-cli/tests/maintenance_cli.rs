@@ -66,6 +66,7 @@ impl Scratch {
             .env("ACE_INDEX_DIR", &self.index)
             .env("ACE_NO_DAEMON", "1")
             .env_remove("ACE_ROOT")
+            .env("ACE_COMPAT", "all")
             .env_remove("ACE_PROGRESS_INTERVAL_MS")
             .env_remove("ACE_TRACE_STAGES");
         for (key, value) in vars {
@@ -609,6 +610,7 @@ fn cache_clear_leaves_repo_local_indexes_alone() {
     let status = command
         .args(["stats", "--quiet"])
         .current_dir(&scratch.root)
+        .env("ACE_COMPAT", "all")
         .env_remove("ACE_INDEX_DIR")
         .env("HOME", &scratch.base)
         .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
@@ -621,6 +623,7 @@ fn cache_clear_leaves_repo_local_indexes_alone() {
     let output = Command::new(env!("CARGO_BIN_EXE_ace"))
         .args(["cache", "clear", "--json"])
         .current_dir(&scratch.root)
+        .env("ACE_COMPAT", "all")
         .env_remove("ACE_INDEX_DIR")
         .env("HOME", &scratch.base)
         .env("XDG_CACHE_HOME", scratch.base.join("xdg"))

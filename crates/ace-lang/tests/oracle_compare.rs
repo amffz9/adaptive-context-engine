@@ -1,13 +1,15 @@
 //! Oracle comparison on arbitrary sources (temporary, Rust port). Each `*.json` file in the
 //! directory named by `ACE_ORACLE_CASES` is `{path, source, macroRules, expected}` with `expected`
 //! produced by the oracle's `dist/parser.js` `parseFile`. The test extracts every case and
-//! compares the whole result as parsed JSON. Without the variable it does nothing.
+//! compares the whole result as parsed JSON, with every registered deviation off (`ACE_COMPAT=all`).
+//! Without the variable it does nothing.
 //!
 //! `ACE_ORACLE_CASES=/tmp/cases cargo test -p ace-lang --test oracle_compare -- --nocapture`
 
 use std::collections::BTreeMap;
 use std::fs;
 
+use ace_core::deviation;
 use ace_lang::extract;
 use serde_json::{Value, json};
 
@@ -59,7 +61,9 @@ fn oracle_cases() {
         let path = case["path"].as_str().unwrap();
         let source = case["source"].as_str().unwrap();
         let ext = extension_of(path);
-        let actual = match std::panic::catch_unwind(|| extract(&ext, source, &[])) {
+        // The oracle's behaviour: every registered deviation off (`ACE_COMPAT=all`).
+        let run = || deviation::scoped(deviation::ALL, || extract(&ext, source, &[]));
+        let actual = match std::panic::catch_unwind(run) {
             Ok(Some(x)) => {
                 json!({"symbols": x.symbols, "imports": x.imports, "references": x.references})
             }

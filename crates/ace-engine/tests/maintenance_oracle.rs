@@ -9,11 +9,13 @@
 //! the same fixture roots. Masks: those side names, elapsed milliseconds, ISO timestamps,
 //! `schemaVersion` (registered), `index.db` -> `ace.db` in oracle output (decision (c)), and
 //! `sizeBytes` where both sides built real (different-format) databases. Every remaining
-//! difference must be listed as explained in its scenario.
+//! difference must be listed as explained in its scenario. The Rust side runs with every
+//! registered deviation off (`ACE_COMPAT=all`).
 
 #[path = "support/maint_cli.rs"]
 mod maint_cli;
 
+use ace_core::deviation;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -480,7 +482,8 @@ fn maintenance_commands_match_the_oracle() {
                 Side::Node => run_node(&argv, &cwd, &vars),
                 Side::Rust => {
                     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-                    maint_cli::run(&argv, &cwd, &vars)
+                    // The oracle's behaviour: every registered deviation off.
+                    deviation::scoped(deviation::ALL, || maint_cli::run(&argv, &cwd, &vars))
                 }
             };
             outputs.push(maint_cli::Output {

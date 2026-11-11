@@ -50,6 +50,7 @@ fn run(fixture: &Fixture, args: &[&str]) -> (Option<i32>, String, String) {
         .env("ACE_INDEX_DIR", &fixture.index)
         .env("ACE_NO_DAEMON", "1")
         .env_remove("ACE_ROOT")
+        .env("ACE_COMPAT", "all")
         .output()
         .expect("runs ace");
     (

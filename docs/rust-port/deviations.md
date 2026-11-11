@@ -1,0 +1,128 @@
+# Deviations register (Rust port)
+
+A deviation is a deliberate, recorded difference between the Rust build and the oracle (the Node
+build pinned in `plans/rust-port/oracle.txt`). Policy: `plans/rust-port/00-overview.md`, "Policy:
+correct behaviour over faithful copies". Design of the defect-fix pass:
+`plans/rust-port/defect-fixes-design.md` (item numbers below are its section 1 numbers).
+
+This file is temporary in its present form: at cutover (milestone 5) the compatibility switch,
+Stage A of the parity harness and the oracle `expected` fields of the goldens are deleted, and the
+register keeps only the behaviour, reason and test columns.
+
+## How a deviation stays provable
+
+- Every defect-fix deviation is one variant of `ace_core::deviation::Deviation`
+  (`crates/ace-core/src/deviation.rs`). The list is closed; packets add branch and fire points,
+  never variants. `cargo test -p ace-core` fails if a variant has no row in the second table.
+- `ACE_COMPAT` (hidden, removed at cutover): unset = every deviation active (shipped behaviour);
+  `all` = oracle behaviour; a comma list turns just those off. Entries: an id (`Q1`, `X3-doc`), an
+  id group (`X1` = every `X1-*`), `extraction` (every `X*`) or `commands` (every other id). Case is
+  ignored; an unknown entry is ignored with a warning on stderr.
+- `ACE_DEVIATION_TRACE=<file>`: at exit the CLI appends one JSON line per fired deviation and
+  path, `{"deviation":"X3-doc","path":"src/a.ts"}`; `path` is the file being extracted, or `-` for
+  a command-time fire.
+- Extractor versions in the index `meta` are `<base>` when every extraction deviation is active
+  and `<base>+compat:<hex mask of the inactive extraction bits>` otherwise, so an index built in
+  one mode is re-extracted in the other.
+- Parity (`cargo xtask parity`): Stage A runs the Rust build with `ACE_COMPAT=all` and must show
+  zero differences from the oracle; Stage B1 (extraction, every deviation active) and B2 (commands,
+  `ACE_COMPAT=extraction`) must show zero differences that no trace fire explains; Stage C reports
+  the combined effect per row and per deviation.
+- Goldens: `tests/golden/parse/*.json` and the inline goldens keep the oracle's output and run
+  under `ACE_COMPAT=all`. `tests/golden/overlay/<golden-stem>.<id>.json` (`{deviations, expected}`)
+  re-runs one golden with only the listed deviations active; `tests/golden/fixed/<id>-<name>.json`
+  (`{path, source, macroRules, deviations, expected}`) is a new hand-written golden run the same
+  way. Overlay and fixed `expected` values are reviewed by hand, never generated unreviewed.
+- Engine and CLI tests that replay recorded oracle runs run under compat (`deviation::scoped(ALL)`
+  in process, `ACE_COMPAT=all` for the binary); fixed-mode tests sit next to them.
+
+## Register format
+
+Each row: id (the `Deviation::id()` text, in backticks), design items, packet, behaviour (oracle
+-> Rust), reason, test (file and test name, or golden path), harness handling, status.
+
+Status values, updated by the packet that changes them (one column, no other edits):
+
+- `planned`: registered, no branch point yet (the build behaves as the oracle).
+- `landed <packet>`: branch and fire points in place, tests added; Stage A still zero.
+- `verified`: PZ gate passed (Stage A zero, B1/B2 zero unattributed, C reviewed).
+- `shipped`: in place before the defect-fix pass (no switch; handled as described).
+
+## 1. Shipped deviations (no compatibility switch)
+
+| Deviation | Why | Test | Harness handling | Status |
+|---|---|---|---|---|
+| Nearest-vector search is an exact scan, not a sign-bit shortlist followed by a rerank; results differ above 800 embedded symbols | Simpler, and returns the true nearest vectors | milestone 3 (`contracts/embeddings.md`) | embed/hybrid parity only on roots within the shortlist size | planned (milestone 3) |
+| Paths sort in code-point order everywhere, not ICU locale order (made in the oracle first, commit `840a4cb`) | `refs` and `ls` order by path alone and `search` truncates after sorting | parity on every corpus | none needed (oracle changed) | shipped |
+| Index file is `ace.db` with its own layout (`ace-rs-2`); the first Rust run reindexes and re-embeds | Coexistence, faster writes | `crates/ace-store/tests/store.rs` | dumps compared, not files | shipped |
+| Either build's `cache clear` or `prune` removes both builds' indexes for a root | Shared directory | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | shipped |
+| Legacy `.ace-index.db` move is not ported; `ACE_INDEX_DIR` does not move a repo-local index (item 24) | Node-era format | `crates/ace-engine/tests/maintenance.rs` (`ace_index_dir_in_a_repo_local_root_leaves_the_local_index_untouched`) | maintenance differential run, explained | shipped |
+| `ace <command> --help` works; a flag a command does not use, or an extra positional, is a usage error | Clearer errors | `crates/ace-cli/tests/cli.rs` | parse-error rows not in workloads | shipped |
+| A non-numeric `--max` is a usage error | Clearer errors | see `A50` below | see `A50` | planned (`A50`) |
+| Envelope gains `schemaVersion` | Lets consumers detect future changes | `crates/ace-cli/tests/cli.rs` | masked key | shipped |
+| Content hash algorithm changes | Internal only | `crates/ace-engine/tests/indexer.rs` | `fileHash` masked | shipped |
+| `ace daemon` and `ace serve` are absent until milestone 4 decides; `--no-daemon` and `ACE_NO_DAEMON` are accepted and ignored | Owner's decision | `crates/ace-cli/tests/cli.rs` | not compared | shipped |
+| `cache clear --all` / `prune` / `clear` refuse with a usage error when the index directory is the cwd and `ACE_INDEX_DIR` does not name it (first half of item 17) | Never delete a directory not identified as an ace cache | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run, explained | shipped |
+| `reindex` builds once, not twice (item 19); stderr shows one pass's progress lines | The second build did nothing | `crates/ace-engine/tests/maintenance.rs` | `index.*` rows excluded; differential run explained | shipped |
+| Delete and rebuild in `reindex` are one transaction (item 20) | A crash leaves the previous index | `crates/ace-engine/tests/indexer.rs` | not observable to the oracle | shipped |
+| One writer per root: a write lock, wait on stderr (item 21) | Two processes never index one root at once | `crates/ace-engine/tests/indexer.rs` | not observable to the oracle | shipped |
+| `cache list` orders equal entries by directory name, not `readdir` order (item 34) | Stable output | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | shipped |
+| Help names `ace.db`, without the migration sentence (item 35) | Matches the Rust index | `crates/ace-cli/src/help.rs` tests | help not compared | shipped |
+| `cache` `indexPath` is the Rust file `ace.db` | Matches the Rust index | `crates/ace-engine/tests/maintenance.rs` | `index.db` -> `ace.db` mask in the differential run | shipped |
+| HOME-unset fallback reads `/etc/passwd` only | No libc account lookup | `crates/ace-engine/tests/discovery_location.rs` | not compared | shipped |
+| Queued for after parity, each its own deviation when built (item 54): `.gitignore`, `.c` files, upper-case extensions on Linux, HTML script and style blocks, import records for Rust, C#, Bash and SCSS, C# and TypeScript interface members, re-extracting only C-family files when macro rules change | Features, approved in principle | - | each takes the Stage A/B handling | planned (own packets) |
+
+## 2. Defect-fix pass deviations (compatibility switch)
+
+Harness handling for every row: Stage A runs with the deviation off (zero differences required);
+"B1" = differences in the index dump must be explained by an index-time fire for that file;
+"B2" = differences in a command row must be explained by a fire during that row; C reports.
+
+| Id | Items | Packet | Behaviour (oracle -> Rust) | Reason | Test | Harness | Status |
+|---|---|---|---|---|---|---|---|
+| `Q1` | 1 | PQ | `query getUsers` misses `getUsers` when other seeds exist -> files whose symbol names contain the query are added as seeds | Seeds replaced instead of added | `plans/rust-port/contracts/examples/query/fixed-q1.json` | B2 | planned |
+| `Q2` | 2, 3 | PQ | stopword-only queries return arbitrary results, `!!!` returns results, matched > total -> raw tokens score, token-less query is `not_found` | Arbitrary output | `crates/ace-cli/tests/query.rs` | B2 | planned |
+| `Q5` | 5 | PQ | `--kinds` does not filter file results -> it does | Flag ignored for files | `crates/ace-engine/tests/query.rs` | B2 | planned |
+| `Q7` | 7 | PQ | score cutoff splits tied scores -> ties are kept together | Order-dependent truncation | `crates/ace-engine/tests/query.rs` | B2 | planned |
+| `Q14` | 14 | PQ | non-ASCII letters split tokens (`café` -> `caf`) -> Unicode letters are token characters | Wrong matches for non-ASCII names | `crates/ace-engine/tests/query.rs` | B2 | planned |
+| `A16` | 16 | PA | `--kind a,b` is one invalid kind -> split like `--kinds` | Inconsistent flags | `crates/ace-cli/tests/cli.rs` | B2 | planned |
+| `A50` | 8, 9, 50 | PA | `--max 3x` is 3, `--max=` disables the cutoff -> both are usage errors (`Invalid --max value: <raw>`, exit 2) | Registered deviation never implemented; silent misparse | `crates/ace-cli/tests/cli.rs` | B2 | planned |
+| `M17` | 17 | PM | `clear --all` removes any 16-hex directory -> only directories holding `root.json`, `ace.db` or `index.db` | Never delete an unidentified directory | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | planned |
+| `M23` | 23 | PM | repo-local `cache clear` silently removes nothing -> warning `Repo-local index <root>/.ace.db is not managed by ace cache; delete it to rebuild.`, nothing deleted (owner A2) | Silent no-op | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | planned |
+| `M25` | 25 | PM | relative `XDG_CACHE_HOME` used -> ignored (`$HOME/.cache`) | XDG Base Directory spec | `crates/ace-engine/tests/discovery_location.rs` | maintenance differential run | planned |
+| `M28` | 28 | PM | unparseable `lastUsedAt` never pruned -> counts as older than any cutoff | Garbage kept forever | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | planned |
+| `M29` | 29 | PM | `root.json` rewritten for another root keeps its `createdAt` -> `createdAt = now` | Wrong age | `crates/ace-engine/tests/discovery_location.rs` | maintenance differential run | planned |
+| `M32` | 32 | PM | `(C cached)` is the row count before the run -> files reused unchanged | Misleading stderr | `crates/ace-engine/tests/indexer.rs` | stderr not compared | planned |
+| `X1-java` | 38 | PX1 | records, `@interface`, enum constants and bodies, interface members dropped -> symbols | Lost declarations | `tests/golden/fixed/X1-java-members.json` | B1 | planned |
+| `X1-cs` | 39 | PX1 | fields and events `<anonymous>`; records, indexers, operators, destructors dropped -> named symbols | Lost declarations | `tests/golden/fixed/X1-cs-members.json` | B1 | planned |
+| `X1-rs` | 40 | PX1 | `impl Shape for Circle` named `Shape`, `impl<T>` anonymous, trait signatures and `macro_rules!` dropped -> `impl Circle` (signature `impl Shape for Circle`, owner A4), trait functions, macros | Wrong names, lost declarations | `tests/golden/fixed/X1-rs-impls.json` | B1 | planned |
+| `X1-go` | 41 | PX1 | `var (...)`, grouped `type (...)`, `X, Y int`, embedded fields lost or anonymous -> one symbol per name | Lost declarations | `tests/golden/fixed/X1-go-groups.json` | B1 | planned |
+| `X1-php` | 42 | PX1 | enum cases are not symbols -> constants under the enum | Lost declarations | `tests/golden/fixed/X1-php-*.json` | B1 | planned |
+| `X1-py` | 43 | PX1 | `elif` bodies, tuple and chained targets, `type` aliases dropped -> symbols | Lost declarations | `tests/golden/fixed/X1-py-*.json` | B1 | planned |
+| `X1-scss` | 44 | PX1 | `$variables` are not symbols -> variables | Lost declarations | `tests/golden/fixed/X1-scss-*.json` | B1 | planned |
+| `X1-css` | 45 | PX1 | rules inside `@layer`, `@container` dropped -> selectors | Lost declarations | `tests/golden/fixed/X1-css-*.json` | B1 | planned |
+| `X2-php` | 42 | PX2 | bogus `A\` import and empty-name reference from `use A\{B, C,}`; no references for class names in `extends`, `implements`, type hints, `X::y()` -> no bogus rows; usage references | Wrong and missing references | `tests/golden/fixed/X2-php-*.json` | B1 | planned |
+| `X2-scss` | 44 | PX2 | references named `-` -> references without a letter, digit, `_` or `$` are dropped (all languages) | Bogus references | `tests/golden/fixed/X2-scss-*.json` | B1 | planned |
+| `X2-decl` | 46 | PX2 | parameter names, keyword-argument names, Python/Go assignment targets and Java `var` are usage references -> dropped (owner A3) | Declarations are not usages | `tests/golden/fixed/X2-decl-*.json` | B1 | planned |
+| `X3-doc` | 6, 47 | PX3 | a doc comment is rejected unless the line above it is blank -> kept; plain `//` and `#` runs directly after code count too (owner A6) | Every documented member after the first loses its doc | `tests/golden/fixed/X3-doc-adjacent.json` | B1 | planned |
+| `X3-chunk` | 48 | PX3 | a surrogate pair at a 32,767-unit chunk boundary is mis-lexed -> whole text parsed at once | Bogus references, broken literals | `crates/ace-lang/src/registry.rs` unit test | B1 | planned |
+
+## 3. Item index (`defect-fixes-design.md` section 1)
+
+| Items | Outcome |
+|---|---|
+| 1, 2, 3, 5, 7, 14 | `Q1`, `Q2` (2 and 3), `Q5`, `Q7`, `Q14` |
+| 4 | LEAVE (owner A1): a file result keeps showing its symbols after it |
+| 6 | merged into 47 (`X3-doc`) |
+| 8, 9, 50 | `A50` (owner A5: `--max=` is a usage error) |
+| 16 | `A16` |
+| 17 | `M17` (remainder; the cwd refusal is shipped, table 1) |
+| 19, 20, 21, 24, 34, 35 | shipped, table 1 |
+| 23 | `M23` (owner A2: warn, delete nothing) |
+| 25, 28, 29, 32 | `M25`, `M28`, `M29`, `M32` |
+| 38 to 45 | `X1-java`, `X1-cs`, `X1-rs`, `X1-go`, `X1-php` and `X2-php`, `X1-py`, `X1-scss` and `X2-scss`, `X1-css` |
+| 46 | `X2-decl` (owner A3: drop) |
+| 47, 48 | `X3-doc` (owner A6: plain comments included), `X3-chunk` |
+| 49 | this file (packet P0) |
+| 54 | queued features, table 1 last row |
+| 10, 11, 12, 13, 15, 18, 22, 26, 27, 30, 31, 33, 36, 37, 51, 52, 53 | LEAVE (reasons in the design, section 4); not deviations |

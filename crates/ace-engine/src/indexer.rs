@@ -11,6 +11,7 @@
 //! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
 //! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
+use ace_core::deviation;
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
@@ -33,6 +34,17 @@ use crate::discovery::{self, FileStat};
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "4";
 /// Meta value for `symbolExtractorVersion`.
 pub const SYMBOL_EXTRACTOR_VERSION: &str = "4";
+
+/// The reference extractor version recorded and compared for the current compatibility mode
+/// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).
+fn reference_version() -> String {
+    deviation::extractor_version(REFERENCE_EXTRACTOR_VERSION)
+}
+
+/// The symbol extractor version for the current compatibility mode.
+fn symbol_version() -> String {
+    deviation::extractor_version(SYMBOL_EXTRACTOR_VERSION)
+}
 
 const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
@@ -517,6 +529,8 @@ struct Plan {
     dropped: Dropped,
     /// The stored text of that map.
     dropped_text: Option<String>,
+    /// The calling thread's deviation state, carried into each extraction work item.
+    deviations: deviation::Context,
 }
 
 impl Plan {
@@ -555,12 +569,12 @@ fn make_plan(
         .get_meta(META_REFERENCE_VERSION)
         .map_err(store_error)?
         .as_deref()
-        == Some(REFERENCE_EXTRACTOR_VERSION)
+        == Some(reference_version().as_str())
         && store
             .get_meta(META_SYMBOL_VERSION)
             .map_err(store_error)?
             .as_deref()
-            == Some(SYMBOL_EXTRACTOR_VERSION);
+            == Some(symbol_version().as_str());
     let macros = macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?;
     let snapshot_changed = stored_snapshot.as_deref() != Some(macros.snapshot_text.as_str());
     let key_changed = stored_key.as_deref() != Some(macros.key.as_str());
@@ -587,6 +601,7 @@ fn make_plan(
         files_dirty,
         dropped,
         dropped_text,
+        deviations: deviation::context(),
     })
 }
 
@@ -644,6 +659,7 @@ fn process_file(
     force: bool,
     macro_rules: &[MacroRule],
     known_dropped: bool,
+    deviations: &deviation::Context,
 ) -> (Outcome, WorkTimes) {
     let mut times = WorkTimes::default();
     if !force
@@ -688,7 +704,9 @@ fn process_file(
     } else {
         &[]
     };
-    let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+    let extraction = deviation::within(deviations, &candidate.relative, || {
+        ace_lang::extract(&candidate.extension, &content, rules)
+    });
     times.parse_extract = millis(started);
     let Some(extraction) = extraction else {
         return (Outcome::Drop, times);
@@ -931,10 +949,10 @@ pub fn index_project_mode(
         }
         if !plan.versions_ok {
             store
-                .set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)
+                .set_meta(META_REFERENCE_VERSION, &reference_version())
                 .map_err(store_error)?;
             store
-                .set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)
+                .set_meta(META_SYMBOL_VERSION, &symbol_version())
                 .map_err(store_error)?;
         }
         trace.commit += millis(t);
@@ -970,7 +988,14 @@ fn process_chunk(
                     plan.stamps.get(&candidate.relative)
                 };
                 let known = !force && is_known_dropped(&plan.dropped, candidate);
-                process_file(candidate, existing, force, &plan.macros.rules, known)
+                process_file(
+                    candidate,
+                    existing,
+                    force,
+                    &plan.macros.rules,
+                    known,
+                    &plan.deviations,
+                )
             })
             .collect()
     })
@@ -996,7 +1021,16 @@ fn run_bulk(
         pool,
         threads,
         candidates,
-        &|candidate| process_file(candidate, None, true, &plan.macros.rules, false),
+        &|candidate| {
+            process_file(
+                candidate,
+                None,
+                true,
+                &plan.macros.rules,
+                false,
+                &plan.deviations,
+            )
+        },
         &mut |index, (outcome, times): (Outcome, WorkTimes)| {
             hooks.progress(index, total);
             trace.read_hash += times.read_hash;
@@ -1275,12 +1309,12 @@ fn index_supplied(
         .get_meta(META_REFERENCE_VERSION)
         .map_err(store_error)?
         .as_deref()
-        == Some(REFERENCE_EXTRACTOR_VERSION)
+        == Some(reference_version().as_str())
         && store
             .get_meta(META_SYMBOL_VERSION)
             .map_err(store_error)?
             .as_deref()
-            == Some(SYMBOL_EXTRACTOR_VERSION);
+            == Some(symbol_version().as_str());
     let refresh = !versions_ok && had_rows;
 
     if discovery::looks_binary_text(source)
@@ -1317,7 +1351,10 @@ fn index_supplied(
     } else {
         &[]
     };
-    let Some(extraction) = ace_lang::extract(extension, source, rules) else {
+    let extraction = deviation::within(&deviation::context(), relative, || {
+        ace_lang::extract(extension, source, rules)
+    });
+    let Some(extraction) = extraction else {
         if existing.is_some() {
             let _lock = store
                 .lock_writer(&mut || hooks.writer_wait())
@@ -1348,8 +1385,8 @@ fn index_supplied(
             )?;
             if !had_rows {
                 // A first row in a fresh index: record the extractor versions it was made with.
-                store.set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)?;
-                store.set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)?;
+                store.set_meta(META_REFERENCE_VERSION, &reference_version())?;
+                store.set_meta(META_SYMBOL_VERSION, &symbol_version())?;
             }
             Ok(())
         })
@@ -1385,5 +1422,39 @@ mod tests {
         assert_eq!(entry.rules.len(), 3);
         assert!(parse_snapshot(Some("not json")).is_empty());
         assert!(parse_snapshot(None).is_empty());
+    }
+
+    /// An index built with extraction deviations off is re-extracted when they are on, and back.
+    #[test]
+    fn compatibility_mode_is_part_of_the_extractor_version() {
+        let base = std::env::temp_dir().join(format!("ace-indexer-compat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        std::fs::write(root.join("a.ts"), "export function a() {}\n").expect("write");
+        let root = root.canonicalize().expect("canonical");
+        let mut store = Store::open(&base.join("ace.db")).expect("open store");
+        let options = IndexOptions {
+            threads: 2,
+            trace: false,
+        };
+        let mut run = |mask: u64| {
+            deviation::scoped(mask, || {
+                index_project_with(&root, &mut store, &mut NoHooks, &options)
+                    .expect("index")
+                    .indexed
+            })
+        };
+        assert_eq!(run(deviation::NONE), 1);
+        assert_eq!(run(deviation::NONE), 0);
+        // Command deviations do not touch stored rows.
+        assert_eq!(run(deviation::ALL & !deviation::EXTRACTION), 0);
+        assert_eq!(run(deviation::ALL), 1);
+        assert_eq!(run(deviation::ALL), 0);
+        assert_eq!(run(deviation::NONE), 1);
+        let version = store.get_meta(META_SYMBOL_VERSION).expect("meta");
+        assert_eq!(version.as_deref(), Some(SYMBOL_EXTRACTOR_VERSION));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

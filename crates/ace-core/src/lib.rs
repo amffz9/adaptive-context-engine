@@ -1,8 +1,10 @@
 //! Domain: symbol, import, reference and file types, shared by every other crate.
 //!
-//! This crate does no I/O and depends on nothing but `serde`. Field names serialise exactly as
+//! This crate does no I/O (except `deviation`, the temporary compatibility switch and its trace)
+//! and depends on nothing but `serde`. Field names serialise exactly as
 //! the Node build's `src/types.ts` does, so envelopes and index dumps compare equal.
 
+pub mod deviation;
 pub mod envelope;
 pub mod extensions;
 pub mod relevance;

@@ -8,6 +8,7 @@ mod args;
 mod help;
 mod render;
 
+use ace_core::deviation;
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
 use ace_engine::indexer::{StderrHooks, progress_interval};
@@ -177,8 +178,23 @@ fn main() {
         .map(|arg: OsString| arg.to_string_lossy().into_owned())
         .collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    // Temporary (removed at cutover): `ACE_COMPAT` turns registered deviations off and
+    // `ACE_DEVIATION_TRACE` names a file that receives every deviation fired in this process.
+    for entry in deviation::unknown_compat_entries() {
+        eprintln!("[ace] ACE_COMPAT: unknown deviation {entry:?} ignored");
+    }
+    let trace = deviation::trace_target();
     let outcome = execute(&argv, &cwd);
-    std::process::exit(emit(&outcome));
+    let code = emit(&outcome);
+    if let Some(file) = trace
+        && let Err(error) = deviation::write_trace(&file)
+    {
+        eprintln!(
+            "[ace] could not write the deviation trace {}: {error}",
+            file.display()
+        );
+    }
+    std::process::exit(code);
 }
 
 #[cfg(test)]

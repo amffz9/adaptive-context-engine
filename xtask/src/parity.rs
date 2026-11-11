@@ -5,10 +5,22 @@
 //! 2. Command output: every read-only row of a workload file, run on both builds with `--json`,
 //!    compared as parsed JSON after masking the fields that legitimately differ.
 //!
-//! Exit code 0 means no differences, 1 means differences, 2 means the harness could not run.
+//! Registered deviations (`docs/rust-port/deviations.md`) are proven in profiles of the Rust
+//! build (`plans/rust-port/defect-fixes-design.md` section 2); the oracle side runs once:
+//!
+//! - Stage A, proof: `ACE_COMPAT=all`, every check above, zero differences required.
+//! - Stage B1, extraction: every deviation active, with `ACE_DEVIATION_TRACE`; each file whose
+//!   dump differs from the oracle's (cold and after each edit step) must have an index-time fire.
+//!   The thread-count check also runs in this mode.
+//! - Stage B2, commands: `ACE_COMPAT=extraction` (command deviations active), a trace per row;
+//!   each row that differs from the oracle's must have a fire during that row.
+//! - Stage C, report: every deviation active against B2's output, per row and per deviation. Not
+//!   pass or fail: the blast radius the owner reviews.
+//!
+//! Exit code 0 means no unexplained differences, 1 means some, 2 means the harness could not run.
 
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,6 +40,7 @@ struct Options {
     name: Option<String>,
     workloads: Option<PathBuf>,
     rust_cmd: Vec<String>,
+    rust_env: Vec<(String, String)>,
     oracle_cli: PathBuf,
     node: String,
     slice_ext: Option<Vec<String>>,
@@ -36,6 +49,89 @@ struct Options {
     threads_stage: bool,
     edit_sequence: bool,
     max_diffs: usize,
+    stages: Stages,
+}
+
+/// Which profiles run (`--stages`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stages {
+    a: bool,
+    b1: bool,
+    b2: bool,
+    c: bool,
+}
+
+impl Stages {
+    const ALL: Stages = Stages {
+        a: true,
+        b1: true,
+        b2: true,
+        c: true,
+    };
+
+    fn parse(text: &str) -> Result<Stages, String> {
+        let mut stages = Stages {
+            a: false,
+            b1: false,
+            b2: false,
+            c: false,
+        };
+        for entry in text.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+            match entry.to_ascii_lowercase().as_str() {
+                "a" => stages.a = true,
+                "b1" => stages.b1 = true,
+                "b2" => stages.b2 = true,
+                "b" => {
+                    stages.b1 = true;
+                    stages.b2 = true;
+                }
+                "c" => stages.c = true,
+                other => return Err(format!("unknown stage {other:?} (A, B1, B2, B, C)")),
+            }
+        }
+        if stages
+            == (Stages {
+                a: false,
+                b1: false,
+                b2: false,
+                c: false,
+            })
+        {
+            return Err("--stages names no stage".into());
+        }
+        Ok(stages)
+    }
+
+    /// The default-mode index of the corpus is needed by B1 and by C's command runs.
+    fn default_index(self) -> bool {
+        self.b1 || self.c
+    }
+
+    /// B2's command output is needed by B2 and as C's baseline.
+    fn compat_commands(self) -> bool {
+        self.b2 || self.c
+    }
+}
+
+/// How the Rust build is run: which deviations are off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    /// `ACE_COMPAT=all`: oracle behaviour (Stage A).
+    Compat,
+    /// `ACE_COMPAT` unset: every deviation active (Stages B1 and C).
+    Default,
+    /// `ACE_COMPAT=extraction`: only command deviations active (Stage B2).
+    Commands,
+}
+
+impl Profile {
+    fn compat(self) -> Option<&'static str> {
+        match self {
+            Profile::Compat => Some("all"),
+            Profile::Default => None,
+            Profile::Commands => Some("extraction"),
+        }
+    }
 }
 
 fn usage() -> &'static str {
@@ -44,6 +140,11 @@ fn usage() -> &'static str {
      --name <key>          corpus key in the workload file (e.g. WebCorpus, cpp, ace)\n\
      --workloads <file>    workload file whose read-only rows become the CLI comparison\n\
      --rust-cmd \"<exe> [args]\"  how to run the Rust build, one quoted value (default: target/release/ace)\n\
+     --rust-env K=V        extra environment for every Rust run, in every profile (repeatable;\n\
+     \x20                     ACE_COMPAT and ACE_DEVIATION_TRACE are set by the profile)\n\
+     --stages A,B1,B2,C    profiles to run (default all; B = B1,B2): A proof (ACE_COMPAT=all, zero\n\
+     \x20                     differences), B1 extraction and B2 commands (differences must be\n\
+     \x20                     explained by a deviation fire), C report (all active against B2)\n\
      --oracle-cli <file>   the oracle's entry point (default: dist/cli.js)\n\
      --node <exe>          Node binary for the oracle (default: node)\n\
      --slice-ext a,b,c     run both builds on a copy holding only these extensions (see `cargo xtask slice`)\n\
@@ -60,6 +161,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         name: None,
         workloads: None,
         rust_cmd: vec!["target/release/ace".into()],
+        rust_env: Vec::new(),
         oracle_cli: PathBuf::from("dist/cli.js"),
         node: "node".into(),
         slice_ext: None,
@@ -68,6 +170,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         threads_stage: true,
         edit_sequence: true,
         max_diffs: 10,
+        stages: Stages::ALL,
     };
     let mut positional = Vec::new();
     let mut i = 0;
@@ -127,6 +230,19 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 }
                 i += 2;
             }
+            "--rust-env" => {
+                let pair = value(i)?;
+                let (key, val) = pair
+                    .split_once('=')
+                    .filter(|(key, _)| !key.is_empty())
+                    .ok_or_else(|| format!("--rust-env needs K=V, got {pair:?}"))?;
+                o.rust_env.push((key.to_owned(), val.to_owned()));
+                i += 2;
+            }
+            "--stages" => {
+                o.stages = Stages::parse(&value(i)?)?;
+                i += 2;
+            }
             "-h" | "--help" => return Err(String::new()),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ => {
@@ -169,12 +285,36 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     match run_inner(&options) {
-        Ok(differences) => {
-            if differences == 0 {
-                println!("\nparity: no differences");
+        Ok(tally) => {
+            println!("\n== summary");
+            if options.stages.a {
+                println!("  stage A (ACE_COMPAT=all): {} difference(s)", tally.a);
+            }
+            if options.stages.b1 {
+                println!(
+                    "  stage B1 (extraction): {} unexplained difference(s), {} explained by a deviation",
+                    tally.b1_unexplained, tally.b1_explained
+                );
+            }
+            if options.stages.b2 {
+                println!(
+                    "  stage B2 (commands): {} unexplained difference(s), {} explained by a deviation",
+                    tally.b2_unexplained, tally.b2_explained
+                );
+            }
+            let failing = tally.failing();
+            if failing == 0 {
+                if tally.b1_explained + tally.b2_explained == 0 {
+                    println!("\nparity: no differences");
+                } else {
+                    println!(
+                        "\nparity: no unexplained differences ({} explained by registered deviations)",
+                        tally.b1_explained + tally.b2_explained
+                    );
+                }
                 0
             } else {
-                println!("\nparity: {differences} difference(s)");
+                println!("\nparity: {failing} difference(s)");
                 1
             }
         }
@@ -185,7 +325,23 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-fn run_inner(o: &Options) -> Result<usize, String> {
+/// Counts per stage. Only Stage A differences and unexplained B differences fail the run.
+#[derive(Default, Debug)]
+struct Tally {
+    a: usize,
+    b1_unexplained: usize,
+    b1_explained: usize,
+    b2_unexplained: usize,
+    b2_explained: usize,
+}
+
+impl Tally {
+    fn failing(&self) -> usize {
+        self.a + self.b1_unexplained + self.b2_unexplained
+    }
+}
+
+fn run_inner(o: &Options) -> Result<Tally, String> {
     let corpus = o
         .corpus
         .canonicalize()
@@ -209,48 +365,169 @@ fn run_inner(o: &Options) -> Result<usize, String> {
     result
 }
 
-fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<usize, String> {
-    let sides = Sides {
-        oracle_index: work.join("oracle-index"),
-        rust_index: work.join("rust-index"),
-    };
-    let mut total = 0;
+/// One index lineage on every side: the oracle's index, Stage A's and the default-mode one (with
+/// its trace file, which accumulates every fire of the lineage).
+struct Sides {
+    oracle_index: PathBuf,
+    rust_index: PathBuf,
+    default_index: PathBuf,
+    default_trace: PathBuf,
+}
 
-    println!("== index content, cold ({})", corpus.display());
-    total += compare_dumps(o, &sides, corpus)?;
+impl Sides {
+    fn new(work: &Path, suffix: &str) -> Sides {
+        Sides {
+            oracle_index: work.join(format!("oracle-index{suffix}")),
+            rust_index: work.join(format!("rust-index{suffix}")),
+            default_index: work.join(format!("rust-index-default{suffix}")),
+            default_trace: work.join(format!("trace-default{suffix}.jsonl")),
+        }
+    }
+}
+
+fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<Tally, String> {
+    let sides = Sides::new(work, "");
+    let mut tally = Tally::default();
+
+    let label = format!("index content, cold ({})", corpus.display());
+    dump_step(
+        o,
+        &sides,
+        corpus,
+        &label,
+        o.stages.default_index(),
+        &mut tally,
+    )?;
 
     if o.threads_stage {
-        println!("== thread count: ACE_THREADS=1 against ACE_THREADS=4");
-        total += compare_threads(o, work, corpus)?;
+        if o.stages.a {
+            println!("== thread count: ACE_THREADS=1 against ACE_THREADS=4");
+            tally.a += compare_threads(o, Profile::Compat, work, corpus)?;
+        }
+        if o.stages.b1 {
+            println!(
+                "== B1 thread count (all deviations active): ACE_THREADS=1 against ACE_THREADS=4"
+            );
+            tally.b1_unexplained += compare_threads(o, Profile::Default, work, corpus)?;
+        }
     }
 
     if let (Some(workloads), Some(name)) = (&o.workloads, &o.name) {
-        println!("== command output ({name})");
-        total += compare_commands(o, &sides, corpus, workloads, name)?;
+        compare_commands(o, &sides, corpus, workloads, name, work, &mut tally)?;
     }
 
     if o.edit_sequence {
         let copy = work.join("corpus-copy");
         copy_tree(corpus, &copy).map_err(|e| format!("copying the corpus: {e}"))?;
         // Fresh indexes so each side does a cold build of the copy, then updates incrementally.
-        let seq = Sides {
-            oracle_index: work.join("oracle-index-seq"),
-            rust_index: work.join("rust-index-seq"),
-        };
-        println!("== edit sequence: cold build of the copy");
-        total += compare_dumps(o, &seq, &copy)?;
+        let seq = Sides::new(work, "-seq");
+        let label = "edit sequence: cold build of the copy";
+        dump_step(o, &seq, &copy, label, o.stages.b1, &mut tally)?;
         for step in edit_steps(&copy)? {
             step.apply(&copy)?;
-            println!("== edit sequence: {}", step.label);
-            total += compare_dumps(o, &seq, &copy)?;
+            let label = format!("edit sequence: {}", step.label);
+            dump_step(o, &seq, &copy, &label, o.stages.b1, &mut tally)?;
         }
     }
-    Ok(total)
+    Ok(tally)
 }
 
-struct Sides {
-    oracle_index: PathBuf,
-    rust_index: PathBuf,
+/// One index-content comparison: the oracle's dump against Stage A's and Stage B1's. With
+/// `default_side` the default-mode index is brought up to date too (B1 compares it; C's command
+/// rows read it).
+fn dump_step(
+    o: &Options,
+    sides: &Sides,
+    root: &Path,
+    label: &str,
+    default_side: bool,
+    tally: &mut Tally,
+) -> Result<(), String> {
+    let oracle = if o.stages.a || o.stages.b1 {
+        let mut command = Command::new(&o.node);
+        command
+            .arg("scripts/dump-index.mjs")
+            .arg(root)
+            .arg("--index-dir")
+            .arg(&sides.oracle_index);
+        Some(dump(&mut command, "oracle")?)
+    } else {
+        None
+    };
+    if o.stages.a
+        && let Some(expected) = &oracle
+    {
+        println!("== {label}");
+        let mut rust = rust_command(o, Profile::Compat, None);
+        rust.args(["debug", "dump-index", "--root"])
+            .arg(root)
+            .env("ACE_INDEX_DIR", &sides.rust_index);
+        let actual = dump(&mut rust, "rust")?;
+        tally.a += report_dump_differences(o.max_diffs, expected, &actual);
+    }
+    if default_side {
+        let mut rust = rust_command(o, Profile::Default, Some(&sides.default_trace));
+        rust.args(["debug", "dump-index", "--root"])
+            .arg(root)
+            .env("ACE_INDEX_DIR", &sides.default_index);
+        let actual = dump(&mut rust, "rust (all deviations active)")?;
+        if o.stages.b1
+            && let Some(expected) = &oracle
+        {
+            println!("== B1 {label} (all deviations active)");
+            let fires = read_trace(&sides.default_trace)?;
+            let (unexplained, explained) =
+                attribute_dump_differences(o.max_diffs, expected, &actual, &fires);
+            tally.b1_unexplained += unexplained;
+            tally.b1_explained += explained;
+        }
+    }
+    Ok(())
+}
+
+/// The Rust build in `profile`, with `--rust-env` applied, and a trace file when given.
+fn rust_command(o: &Options, profile: Profile, trace: Option<&Path>) -> Command {
+    let mut command = Command::new(&o.rust_cmd[0]);
+    command.args(&o.rust_cmd[1..]).env("ACE_NO_DAEMON", "1");
+    for (key, value) in &o.rust_env {
+        command.env(key, value);
+    }
+    match profile.compat() {
+        Some(value) => command.env("ACE_COMPAT", value),
+        None => command.env_remove("ACE_COMPAT"),
+    };
+    match trace {
+        Some(file) => command.env("ACE_DEVIATION_TRACE", file),
+        None => command.env_remove("ACE_DEVIATION_TRACE"),
+    };
+    command
+}
+
+/// Fired deviation ids by path (`-` for command-time fires) from an `ACE_DEVIATION_TRACE` file;
+/// empty when the file does not exist (nothing fired).
+fn read_trace(file: &Path) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    parse_trace(&text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn parse_trace(text: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    let mut fires: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let value: Value =
+            serde_json::from_str(line).map_err(|e| format!("bad trace line: {e}"))?;
+        let (Some(id), Some(path)) = (value["deviation"].as_str(), value["path"].as_str()) else {
+            return Err(format!("bad trace line: {line}"));
+        };
+        fires
+            .entry(path.to_owned())
+            .or_default()
+            .insert(id.to_owned());
+    }
+    Ok(fires)
 }
 
 /// Runs one side's dump and returns its file lines keyed by path.
@@ -291,43 +568,24 @@ fn dump(command: &mut Command, side: &str) -> Result<BTreeMap<String, Value>, St
     Ok(files)
 }
 
-fn compare_dumps(o: &Options, sides: &Sides, root: &Path) -> Result<usize, String> {
-    let mut oracle = Command::new(&o.node);
-    oracle
-        .arg("scripts/dump-index.mjs")
-        .arg(root)
-        .arg("--index-dir")
-        .arg(&sides.oracle_index);
-    let mut rust = Command::new(&o.rust_cmd[0]);
-    rust.args(&o.rust_cmd[1..])
-        .args(["debug", "dump-index", "--root"])
-        .arg(root)
-        .env("ACE_INDEX_DIR", &sides.rust_index)
-        .env("ACE_NO_DAEMON", "1");
-    let expected = dump(&mut oracle, "oracle")?;
-    let actual = dump(&mut rust, "rust")?;
-    let mut differences = 0;
-    let mut printed = 0;
-    let mut note = |message: String| {
-        differences += 1;
-        if printed < o.max_diffs {
-            println!("  {message}");
-            printed += 1;
-        }
-    };
-    let (mut symbols, mut imports, mut refs) = (0, 0, 0);
-    for (path, want) in &expected {
-        symbols += want["symbols"].as_array().map_or(0, Vec::len);
-        imports += want["imports"].as_array().map_or(0, Vec::len);
-        refs += want["refs"].as_array().map_or(0, Vec::len);
+/// Every difference between two dumps, as (path, message), in path order.
+fn dump_differences(
+    expected: &BTreeMap<String, Value>,
+    actual: &BTreeMap<String, Value>,
+) -> Vec<(String, String)> {
+    let mut differences = Vec::new();
+    for (path, want) in expected {
         match actual.get(path) {
-            None => note(format!("missing in rust: {path}")),
+            None => differences.push((path.clone(), format!("missing in rust: {path}"))),
             Some(got) => {
                 for kind in ["tokens", "symbols", "imports", "refs"] {
                     if want[kind] != got[kind] {
-                        note(format!(
-                            "{path}: {kind} differ{}",
-                            first_difference(&want[kind], &got[kind])
+                        differences.push((
+                            path.clone(),
+                            format!(
+                                "{path}: {kind} differ{}",
+                                first_difference(&want[kind], &got[kind])
+                            ),
                         ));
                     }
                 }
@@ -335,32 +593,111 @@ fn compare_dumps(o: &Options, sides: &Sides, root: &Path) -> Result<usize, Strin
         }
     }
     for path in actual.keys().filter(|p| !expected.contains_key(*p)) {
-        note(format!("extra in rust: {path}"));
+        differences.push((path.clone(), format!("extra in rust: {path}")));
+    }
+    differences
+}
+
+/// Stage A: prints and counts every difference (the pre-deviation report, unchanged).
+fn report_dump_differences(
+    max_diffs: usize,
+    expected: &BTreeMap<String, Value>,
+    actual: &BTreeMap<String, Value>,
+) -> usize {
+    let (mut symbols, mut imports, mut refs) = (0, 0, 0);
+    for want in expected.values() {
+        symbols += want["symbols"].as_array().map_or(0, Vec::len);
+        imports += want["imports"].as_array().map_or(0, Vec::len);
+        refs += want["refs"].as_array().map_or(0, Vec::len);
+    }
+    let differences = dump_differences(expected, actual);
+    for (_, message) in differences.iter().take(max_diffs) {
+        println!("  {message}");
     }
     println!(
-        "  {} files, {symbols} symbols, {imports} imports, {refs} refs compared: {differences} difference(s)",
-        expected.len()
+        "  {} files, {symbols} symbols, {imports} imports, {refs} refs compared: {} difference(s)",
+        expected.len(),
+        differences.len()
     );
-    if differences > printed {
-        println!("  ({} more not shown)", differences - printed);
+    if differences.len() > max_diffs {
+        println!("  ({} more not shown)", differences.len() - max_diffs);
     }
-    Ok(differences)
+    differences.len()
+}
+
+/// Stage B1: a differing file is explained when the trace has an index-time fire for its path.
+/// Returns (unexplained, explained) counts of differing files.
+fn attribute_dump_differences(
+    max_diffs: usize,
+    expected: &BTreeMap<String, Value>,
+    actual: &BTreeMap<String, Value>,
+    fires: &BTreeMap<String, BTreeSet<String>>,
+) -> (usize, usize) {
+    let differences = dump_differences(expected, actual);
+    let mut by_path: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (path, message) in &differences {
+        by_path.entry(path).or_default().push(message);
+    }
+    let mut unexplained = 0;
+    let mut explained: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut printed = 0;
+    for (path, messages) in &by_path {
+        match fires.get(*path) {
+            Some(ids) => {
+                for id in ids {
+                    *explained.entry(id).or_default() += 1;
+                }
+            }
+            None => {
+                unexplained += 1;
+                if printed < max_diffs {
+                    println!(
+                        "  unexplained (no deviation fired for this file): {}",
+                        messages[0]
+                    );
+                    printed += 1;
+                }
+            }
+        }
+    }
+    let explained_files = by_path.len() - unexplained;
+    let fired_files = fires.keys().filter(|p| p.as_str() != "-").count();
+    println!(
+        "  {} files compared: {} differ, {explained_files} explained, {unexplained} unexplained difference(s); {fired_files} file(s) fired so far",
+        expected.len(),
+        by_path.len()
+    );
+    for (id, count) in &explained {
+        println!("  {id}: explains {count} differing file(s)");
+    }
+    (unexplained, explained_files)
 }
 
 /// The Rust build must produce the same index whatever its worker count.
-fn compare_threads(o: &Options, work: &Path, root: &Path) -> Result<usize, String> {
-    let run = |threads: &str, dir: &str| -> Result<BTreeMap<String, Value>, String> {
-        let mut rust = Command::new(&o.rust_cmd[0]);
-        rust.args(&o.rust_cmd[1..])
-            .args(["debug", "dump-index", "--root"])
+fn compare_threads(
+    o: &Options,
+    profile: Profile,
+    work: &Path,
+    root: &Path,
+) -> Result<usize, String> {
+    let tag = match profile {
+        Profile::Compat => "",
+        Profile::Default => "-default",
+        Profile::Commands => "-commands",
+    };
+    let run = |threads: &str| -> Result<BTreeMap<String, Value>, String> {
+        let mut rust = rust_command(o, profile, None);
+        rust.args(["debug", "dump-index", "--root"])
             .arg(root)
-            .env("ACE_INDEX_DIR", work.join(dir))
-            .env("ACE_NO_DAEMON", "1")
+            .env(
+                "ACE_INDEX_DIR",
+                work.join(format!("rust-index-t{threads}{tag}")),
+            )
             .env("ACE_THREADS", threads);
         dump(&mut rust, &format!("rust (ACE_THREADS={threads})"))
     };
-    let one = run("1", "rust-index-t1")?;
-    let four = run("4", "rust-index-t4")?;
+    let one = run("1")?;
+    let four = run("4")?;
     let differing: Vec<&String> = one
         .keys()
         .filter(|path| one.get(*path) != four.get(*path))
@@ -416,13 +753,73 @@ fn mask(value: &mut Value) {
     }
 }
 
+/// One command run, ready to compare: exit code and masked JSON (or why it is not JSON).
+struct RowOutput {
+    code: Option<i32>,
+    json: Result<Value, String>,
+}
+
+impl RowOutput {
+    fn from(out: &std::process::Output) -> RowOutput {
+        let json = serde_json::from_slice::<Value>(&out.stdout)
+            .map(|mut v| {
+                mask(&mut v);
+                v
+            })
+            .map_err(|e| {
+                format!(
+                    "{e}; stderr: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                )
+            });
+        RowOutput {
+            code: out.status.code(),
+            json,
+        }
+    }
+}
+
+/// What differs between two runs of one row (`want` is the reference side), empty when equal.
+fn row_problems(want: &RowOutput, got: &RowOutput, want_side: &str, got_side: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    if want.code != got.code {
+        problems.push(format!(
+            "exit code {want_side} {:?} / {got_side} {:?}",
+            want.code, got.code
+        ));
+    }
+    match (&want.json, &got.json) {
+        (Ok(w), Ok(g)) => {
+            if w != g {
+                problems.push(format!("JSON differs{}", locate_difference(w, g, "")));
+            }
+        }
+        (Err(e), _) => problems.push(format!("{want_side} output is not JSON: {e}")),
+        (_, Err(e)) => problems.push(format!("{got_side} output is not JSON: {e}")),
+    }
+    problems
+}
+
+/// Per-deviation tallies for the Stage C report.
+#[derive(Default)]
+struct DeviationRows {
+    fired: usize,
+    changed: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compare_commands(
     o: &Options,
     sides: &Sides,
     root: &Path,
     workloads: &Path,
     name: &str,
-) -> Result<usize, String> {
+    work: &Path,
+    tally: &mut Tally,
+) -> Result<(), String> {
     let spec: Value = serde_json::from_str(
         &fs::read_to_string(workloads).map_err(|e| format!("{}: {e}", workloads.display()))?,
     )
@@ -430,8 +827,17 @@ fn compare_commands(
     let rows = spec["workloads"]
         .as_array()
         .ok_or("workload file has no workloads")?;
-    let mut differences = 0;
+    let row_trace = work.join("trace-row.jsonl");
+    let mut a_differences = 0;
     let mut compared = 0;
+    let mut b2_lines = Vec::new();
+    let (mut b2_unexplained, mut b2_explained) = (0, 0);
+    let mut c_lines = Vec::new();
+    let mut c_changed = 0;
+    let mut c_deviations: BTreeMap<String, DeviationRows> = BTreeMap::new();
+    if o.stages.a {
+        println!("== command output ({name})");
+    }
     for row in rows {
         let id = row["id"].as_str().unwrap_or("?");
         let corpora = row["corpus"]
@@ -458,66 +864,140 @@ fn compare_commands(
             .map(str::to_owned)
             .collect();
         let tail = ["--json", "--quiet", "--root"];
+        let run_rust = |profile: Profile, index: &Path, trace: Option<&Path>| {
+            if let Some(trace) = trace {
+                let _ = fs::remove_file(trace);
+            }
+            rust_command(o, profile, trace)
+                .args(&args)
+                .args(tail)
+                .arg(root)
+                .current_dir(root)
+                .env("ACE_INDEX_DIR", index)
+                .output()
+                .map(|out| RowOutput::from(&out))
+                .map_err(|e| format!("rust {id}: {e}"))
+        };
 
-        let oracle = Command::new(&o.node)
-            .arg(&o.oracle_cli)
-            .args(&args)
-            .args(tail)
-            .arg(root)
-            .current_dir(root)
-            .env("ACE_INDEX_DIR", &sides.oracle_index)
-            .env("ACE_NO_DAEMON", "1")
-            .output()
-            .map_err(|e| format!("oracle {id}: {e}"))?;
-        let rust = Command::new(&o.rust_cmd[0])
-            .args(&o.rust_cmd[1..])
-            .args(&args)
-            .args(tail)
-            .arg(root)
-            .current_dir(root)
-            .env("ACE_INDEX_DIR", &sides.rust_index)
-            .env("ACE_NO_DAEMON", "1")
-            .output()
-            .map_err(|e| format!("rust {id}: {e}"))?;
+        let needs_oracle = o.stages.a || o.stages.b2;
+        let oracle = if needs_oracle {
+            let out = Command::new(&o.node)
+                .arg(&o.oracle_cli)
+                .args(&args)
+                .args(tail)
+                .arg(root)
+                .current_dir(root)
+                .env("ACE_INDEX_DIR", &sides.oracle_index)
+                .env("ACE_NO_DAEMON", "1")
+                .output()
+                .map_err(|e| format!("oracle {id}: {e}"))?;
+            Some(RowOutput::from(&out))
+        } else {
+            None
+        };
         compared += 1;
 
-        let parse = |out: &std::process::Output| -> Result<Value, String> {
-            let mut v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-            mask(&mut v);
-            Ok(v)
-        };
-        let mut problems = Vec::new();
-        if oracle.status.code() != rust.status.code() {
-            problems.push(format!(
-                "exit code oracle {:?} / rust {:?}",
-                oracle.status.code(),
-                rust.status.code()
-            ));
-        }
-        match (parse(&oracle), parse(&rust)) {
-            (Ok(w), Ok(g)) => {
-                if w != g {
-                    problems.push(format!("JSON differs{}", locate_difference(&w, &g, "")));
+        if o.stages.a
+            && let Some(oracle) = &oracle
+        {
+            let rust = run_rust(Profile::Compat, &sides.rust_index, None)?;
+            let problems = row_problems(oracle, &rust, "oracle", "rust");
+            if !problems.is_empty() {
+                a_differences += 1;
+                if a_differences <= o.max_diffs {
+                    println!("  {id}: {}", problems.join("; "));
                 }
             }
-            (Err(e), _) => problems.push(format!("oracle output is not JSON: {e}")),
-            (_, Err(e)) => problems.push(format!(
-                "rust output is not JSON: {e}; stderr: {}",
-                String::from_utf8_lossy(&rust.stderr)
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-            )),
         }
-        if !problems.is_empty() {
-            differences += 1;
-            if differences <= o.max_diffs {
-                println!("  {id}: {}", problems.join("; "));
+
+        if !o.stages.compat_commands() {
+            continue;
+        }
+        // B2: extraction deviations off (the index equals Stage A's), command deviations on.
+        let b2 = run_rust(Profile::Commands, &sides.rust_index, Some(&row_trace))?;
+        let b2_fires: BTreeSet<String> = read_trace(&row_trace)?.into_values().flatten().collect();
+        if o.stages.b2
+            && let Some(oracle) = &oracle
+        {
+            let problems = row_problems(oracle, &b2, "oracle", "rust");
+            if !problems.is_empty() {
+                if b2_fires.is_empty() {
+                    b2_unexplained += 1;
+                    b2_lines.push(format!("  unexplained {id}: {}", problems.join("; ")));
+                } else {
+                    b2_explained += 1;
+                    b2_lines.push(format!(
+                        "  explained {id} by {}: {}",
+                        join(&b2_fires),
+                        problems.join("; ")
+                    ));
+                }
+            }
+        }
+        if o.stages.c {
+            let all = run_rust(Profile::Default, &sides.default_index, Some(&row_trace))?;
+            let fires: BTreeSet<String> = read_trace(&row_trace)?.into_values().flatten().collect();
+            let problems = row_problems(&b2, &all, "B2", "all active");
+            for fired in &fires {
+                let entry = c_deviations.entry(fired.clone()).or_default();
+                entry.fired += 1;
+                entry.changed += usize::from(!problems.is_empty());
+            }
+            if !problems.is_empty() {
+                c_changed += 1;
+                let by = if fires.is_empty() {
+                    "no deviation fired".to_string()
+                } else {
+                    format!("fired {}", join(&fires))
+                };
+                c_lines.push(format!("  {id} ({by}): {}", problems.join("; ")));
             }
         }
     }
-    println!("  {compared} commands compared: {differences} difference(s)");
-    Ok(differences)
+    if o.stages.a {
+        println!("  {compared} commands compared: {a_differences} difference(s)");
+        tally.a += a_differences;
+    }
+    if o.stages.b2 {
+        println!("== B2 command output ({name}, ACE_COMPAT=extraction)");
+        let shown = b2_lines.len().min(o.max_diffs);
+        for line in &b2_lines[..shown] {
+            println!("{line}");
+        }
+        if b2_lines.len() > shown {
+            println!("  ({} more not shown)", b2_lines.len() - shown);
+        }
+        println!(
+            "  {compared} commands compared: {b2_explained} explained, {b2_unexplained} unexplained difference(s)"
+        );
+        tally.b2_unexplained += b2_unexplained;
+        tally.b2_explained += b2_explained;
+    }
+    if o.stages.c {
+        // A report, not a check: every changed row is listed.
+        println!("== C report ({name}): all deviations active against B2");
+        for line in &c_lines {
+            println!("{line}");
+        }
+        println!("  {compared} commands compared: {c_changed} changed (report only)");
+        if c_deviations.is_empty() {
+            println!("  no deviation fired");
+        }
+        for (id, rows) in &c_deviations {
+            println!(
+                "  {id}: fired in {} row(s), {} of them changed",
+                rows.fired, rows.changed
+            );
+        }
+    }
+    Ok(())
+}
+
+fn join(ids: &BTreeSet<String>) -> String {
+    ids.iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Path to the first differing leaf, for a readable report.
@@ -726,4 +1206,170 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn dump_of(rows: &[(&str, Value)]) -> BTreeMap<String, Value> {
+        rows.iter()
+            .map(|(path, symbols)| {
+                (
+                    path.to_string(),
+                    json!({"path": path, "tokens": 1, "symbols": symbols, "imports": [], "refs": []}),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stages_parse() {
+        assert_eq!(
+            Stages::parse("A").unwrap(),
+            Stages {
+                a: true,
+                b1: false,
+                b2: false,
+                c: false
+            }
+        );
+        assert_eq!(Stages::parse("a,b,c").unwrap(), Stages::ALL);
+        assert_eq!(
+            Stages::parse("B2,C").unwrap(),
+            Stages {
+                a: false,
+                b1: false,
+                b2: true,
+                c: true
+            }
+        );
+        assert!(Stages::parse("").is_err());
+        assert!(Stages::parse("D").is_err());
+    }
+
+    #[test]
+    fn traces_parse_by_path() {
+        let fires = parse_trace(
+            "{\"deviation\":\"X3-doc\",\"path\":\"a.ts\"}\n\n{\"deviation\":\"X1-go\",\"path\":\"a.ts\"}\n{\"deviation\":\"Q1\",\"path\":\"-\"}\n",
+        )
+        .unwrap();
+        assert_eq!(fires.len(), 2);
+        assert_eq!(join(&fires["a.ts"]), "X1-go, X3-doc");
+        assert_eq!(join(&fires["-"]), "Q1");
+        assert!(parse_trace("{\"path\":\"a\"}").is_err());
+        assert!(parse_trace("not json").is_err());
+        assert!(
+            read_trace(Path::new("/nonexistent/ace-trace.jsonl"))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn b1_explains_only_files_with_a_fire() {
+        let oracle = dump_of(&[
+            ("a.ts", json!([1])),
+            ("b.ts", json!([2])),
+            ("c.ts", json!([3])),
+        ]);
+        let rust = dump_of(&[
+            ("a.ts", json!([1, 9])),
+            ("b.ts", json!([2, 9])),
+            ("c.ts", json!([3])),
+        ]);
+        let mut fires: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        // A fire on an unchanged file explains nothing; a command-time fire explains no file.
+        fires
+            .entry("c.ts".into())
+            .or_default()
+            .insert("X3-doc".into());
+        fires.entry("-".into()).or_default().insert("Q1".into());
+        assert_eq!(
+            attribute_dump_differences(0, &oracle, &rust, &fires),
+            (2, 0)
+        );
+        fires
+            .entry("a.ts".into())
+            .or_default()
+            .insert("X3-doc".into());
+        assert_eq!(
+            attribute_dump_differences(0, &oracle, &rust, &fires),
+            (1, 1)
+        );
+        fires
+            .entry("b.ts".into())
+            .or_default()
+            .insert("X1-go".into());
+        assert_eq!(
+            attribute_dump_differences(0, &oracle, &rust, &fires),
+            (0, 2)
+        );
+        // Nothing differs: nothing to explain.
+        assert_eq!(
+            attribute_dump_differences(0, &oracle, &oracle, &BTreeMap::new()),
+            (0, 0)
+        );
+        assert_eq!(report_dump_differences(0, &oracle, &rust), 2);
+    }
+
+    #[test]
+    fn rows_compare_on_exit_code_and_masked_json() {
+        let row = |code, json: Value| RowOutput {
+            code: Some(code),
+            json: Ok(json),
+        };
+        let a = row(0, json!({"ok": true, "data": [1]}));
+        assert!(row_problems(&a, &row(0, json!({"ok": true, "data": [1]})), "x", "y").is_empty());
+        assert_eq!(
+            row_problems(&a, &row(2, json!({"ok": true, "data": [1]})), "x", "y").len(),
+            1
+        );
+        let problems = row_problems(&a, &row(0, json!({"ok": true, "data": [2]})), "x", "y");
+        assert_eq!(problems, ["JSON differs (at /data/0: oracle 1 / rust 2)"]);
+    }
+
+    #[test]
+    fn profiles_set_the_compatibility_switch() {
+        let o = Options {
+            corpus: PathBuf::new(),
+            name: None,
+            workloads: None,
+            rust_cmd: vec!["ace".into()],
+            rust_env: vec![
+                ("ACE_COMPAT".into(), "ignored".into()),
+                ("X".into(), "1".into()),
+            ],
+            oracle_cli: PathBuf::new(),
+            node: "node".into(),
+            slice_ext: None,
+            keep_slice: None,
+            skip: Vec::new(),
+            threads_stage: true,
+            edit_sequence: true,
+            max_diffs: 10,
+            stages: Stages::ALL,
+        };
+        let env_of = |command: &Command| -> BTreeMap<String, Option<String>> {
+            command
+                .get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|v| v.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect()
+        };
+        let compat = env_of(&rust_command(&o, Profile::Compat, None));
+        assert_eq!(compat["ACE_COMPAT"].as_deref(), Some("all"));
+        assert_eq!(compat["X"].as_deref(), Some("1"));
+        assert_eq!(compat["ACE_DEVIATION_TRACE"], None);
+        let default = env_of(&rust_command(&o, Profile::Default, Some(Path::new("/t"))));
+        assert_eq!(default["ACE_COMPAT"], None);
+        assert_eq!(default["ACE_DEVIATION_TRACE"].as_deref(), Some("/t"));
+        let commands = env_of(&rust_command(&o, Profile::Commands, None));
+        assert_eq!(commands["ACE_COMPAT"].as_deref(), Some("extraction"));
+    }
 }

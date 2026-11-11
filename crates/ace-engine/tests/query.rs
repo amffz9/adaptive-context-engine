@@ -1,10 +1,17 @@
 //! `run_query` over hand-built candidates (contract `query.md` sections 4-5). The end-to-end
-//! oracle examples run in `crates/ace-cli/tests/query.rs`.
+//! oracle examples run in `crates/ace-cli/tests/query.rs`. Both run with every registered deviation
+//! off (`ACE_COMPAT=all`).
 
 use ace_core::SymbolKind;
+use ace_core::deviation;
 use ace_core::envelope::{MatchType, QueryMatch, QueryMode};
 use ace_engine::query::{QueryCandidate, QueryOptions, run_query};
 use ace_store::{CandidateFile, CandidateImport, CandidateSymbol};
+
+/// `run_query` with every registered deviation off: these cases replay the oracle's behaviour.
+fn oracle_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> Vec<QueryMatch> {
+    deviation::scoped(deviation::ALL, || run_query(candidates, options))
+}
 
 fn sym(id: i64, name: &str, kind: SymbolKind, line: u32, exported: bool) -> CandidateSymbol {
     CandidateSymbol {
@@ -73,7 +80,7 @@ fn same_line_ties_keep_extraction_order_and_the_cap_drops_the_third() {
             sym(3, "quxMethod", SymbolKind::Method, 2, false),
         ],
     )];
-    let results = run_query(&candidates, &options("qux"));
+    let results = oracle_query(&candidates, &options("qux"));
     assert_eq!(
         brief(&results),
         [
@@ -97,7 +104,7 @@ fn files_only_collapses_the_best_symbol() {
     )];
     let mut opts = options("user");
     opts.files_only = true;
-    let results = run_query(&candidates, &opts);
+    let results = oracle_query(&candidates, &opts);
     assert_eq!(
         brief(&results),
         [("lib/data.ts".to_string(), 995.0, "candidate")]
@@ -129,7 +136,7 @@ fn seed_tokens_count_for_files_even_when_not_semantic() {
     seeded.seed_score = 70;
     seeded.reasons = vec!["seed-fts"];
     seeded.matched_tokens = vec!["the".into()];
-    let results = run_query(&[seeded], &options("the"));
+    let results = oracle_query(&[seeded], &options("the"));
     assert_eq!(
         brief(&results),
         [
@@ -169,22 +176,22 @@ fn score_cutoff_applies_only_without_an_explicit_max() {
         .collect();
     // Three prefix matches at 1290, then a name-token match at 1050 (>= 0.7 * 1290): kept; with
     // `--kinds` excluding everything there is nothing.
-    let results = run_query(&candidates, &options("root"));
+    let results = oracle_query(&candidates, &options("root"));
     assert_eq!(results.len(), 4);
     let mut kinds = options("root");
     let only_classes = [SymbolKind::Class];
     kinds.kinds = &only_classes;
     kinds.symbols_only = true;
-    assert!(run_query(&candidates, &kinds).is_empty());
+    assert!(oracle_query(&candidates, &kinds).is_empty());
     // Cutoff: a much lower fourth result is dropped unless `--max` was given.
     let mut low = candidates.clone();
     low[3].file.symbols[0].name = "other".into();
     low[3].file.symbols[0].signature = "root".into();
-    let results = run_query(&low, &options("root"));
+    let results = oracle_query(&low, &options("root"));
     assert_eq!(results.len(), 3);
     let mut explicit = options("root");
     explicit.apply_score_cutoff = false;
-    assert_eq!(run_query(&low, &explicit).len(), 4);
+    assert_eq!(oracle_query(&low, &explicit).len(), 4);
 }
 
 #[test]
@@ -199,7 +206,7 @@ fn exact_requires_an_exact_name_and_scores_coverage() {
     let mut opts = options("refreshTokenFlow");
     opts.exact = true;
     opts.symbols_only = true;
-    let results = run_query(&candidates, &opts);
+    let results = oracle_query(&candidates, &opts);
     assert_eq!(
         brief(&results),
         [("auth.ts:refreshTokenFlow".to_string(), 2575.0, "exact")]
@@ -223,7 +230,7 @@ fn file_match_prefix_path_outranks_prefix_basename_and_imports_count() {
         candidate("capture/x.ts", Vec::new()),
         candidate("lib/capture.ts", Vec::new()),
     ];
-    let results = run_query(&candidates, &options("capture"));
+    let results = oracle_query(&candidates, &options("capture"));
     assert_eq!(
         brief(&results),
         [
