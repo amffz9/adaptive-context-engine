@@ -1,0 +1,177 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Sum",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 8,
+    "signature": "func Sum[T int | float64](xs ...T) (total T)",
+    "tokens": 28,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Number",
+    "kind": "type",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "type Number interface{ int | float64 }",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Method",
+    "kind": "method",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "func (Point) Method()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Point"
+   },
+   {
+    "name": "Ptr",
+    "kind": "method",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "func (p *Point) Ptr() *Point",
+    "tokens": 15,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Point"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 3,
+    "column": 12,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "float64",
+    "line": 3,
+    "column": 18,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 3,
+    "column": 33,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 3,
+    "column": 43,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "_",
+    "line": 4,
+    "column": 6,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 4,
+    "column": 9,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "xs",
+    "line": 4,
+    "column": 20,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "total",
+    "line": 5,
+    "column": 3,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 5,
+    "column": 12,
+    "contextSymbol": "Sum"
+   },
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 10,
+    "column": 24,
+    "contextSymbol": "Number"
+   },
+   {
+    "kind": "usage",
+    "name": "float64",
+    "line": 10,
+    "column": 30,
+    "contextSymbol": "Number"
+   },
+   {
+    "kind": "usage",
+    "name": "Point",
+    "line": 12,
+    "column": 7,
+    "contextSymbol": "Method"
+   },
+   {
+    "kind": "usage",
+    "name": "Point",
+    "line": 13,
+    "column": 10,
+    "contextSymbol": "Ptr"
+   },
+   {
+    "kind": "usage",
+    "name": "Point",
+    "line": 13,
+    "column": 24,
+    "contextSymbol": "Ptr"
+   },
+   {
+    "kind": "usage",
+    "name": "p",
+    "line": 13,
+    "column": 39,
+    "contextSymbol": "Ptr"
+   },
+   {
+    "kind": "member",
+    "name": "next",
+    "line": 13,
+    "column": 41,
+    "contextSymbol": "Ptr"
+   },
+   {
+    "kind": "member",
+    "name": "inner",
+    "line": 13,
+    "column": 46,
+    "contextSymbol": "Ptr"
+   }
+  ]
+ }
+}

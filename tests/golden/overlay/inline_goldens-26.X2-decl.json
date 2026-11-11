@@ -1,0 +1,129 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Enum",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 6,
+    "signature": "class Enum(enum.Enum)",
+    "tokens": 35,
+    "signatureTokens": 6,
+    "children": [
+     "RED",
+     "GREEN",
+     "describe"
+    ],
+    "exported": false
+   },
+   {
+    "name": "RED",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "RED = 1",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Enum"
+   },
+   {
+    "name": "GREEN",
+    "kind": "constant",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "GREEN = \"g\"",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Enum"
+   },
+   {
+    "name": "describe",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 6,
+    "signature": "def describe(self)",
+    "tokens": 19,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Enum"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "enum",
+    "line": 1,
+    "column": 12,
+    "contextSymbol": "Enum"
+   },
+   {
+    "kind": "member",
+    "name": "Enum",
+    "line": 1,
+    "column": 17,
+    "contextSymbol": "Enum"
+   },
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 6,
+    "column": 19,
+    "contextSymbol": "describe"
+   },
+   {
+    "kind": "member",
+    "name": "name",
+    "line": 6,
+    "column": 24,
+    "contextSymbol": "describe"
+   },
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 6,
+    "column": 31,
+    "contextSymbol": "describe"
+   },
+   {
+    "kind": "member",
+    "name": "value",
+    "line": 6,
+    "column": 36,
+    "contextSymbol": "describe"
+   },
+   {
+    "kind": "usage",
+    "name": "__name__",
+    "line": 8,
+    "column": 4
+   },
+   {
+    "kind": "usage",
+    "name": "main",
+    "line": 9,
+    "column": 5
+   },
+   {
+    "kind": "usage",
+    "name": "sys",
+    "line": 10,
+    "column": 6
+   },
+   {
+    "kind": "member",
+    "name": "version_info",
+    "line": 10,
+    "column": 10
+   }
+  ]
+ }
+}

@@ -176,14 +176,23 @@ fn should_skip_usage_node(
 }
 
 /// Deviation `X2-php`: a PHP class name used in `extends`, `implements`, a type hint, or as the
-/// class of `X::f()` / `X::C` (a `name`, or the last segment of a qualified or relative name).
+/// class of `X::f()`, `X::$p` or `X::C` (a `name`, or the last segment of a qualified or relative
+/// name). `self`, `static` and `parent` name no class.
 fn is_php_class_name(ctx: &Ctx, node: Node, kind: &str, parent: Node, parent_kind: &str) -> bool {
     if kind != "name" || node.is_missing() {
         return false;
     }
+    if ["self", "static", "parent"]
+        .iter()
+        .any(|keyword| ctx.text(node).eq_ignore_ascii_case(keyword))
+    {
+        return false;
+    }
     let is_class_position = |subject: Node, holder: Node, holder_kind: &str| match holder_kind {
         "base_clause" | "class_interface_clause" | "named_type" => true,
-        "scoped_call_expression" => field(holder, "scope").map(|n| n.id()) == Some(subject.id()),
+        "scoped_call_expression" | "scoped_property_access_expression" => {
+            field(holder, "scope").map(|n| n.id()) == Some(subject.id())
+        }
         "class_constant_access_expression" => {
             holder.named_child(0).map(|n| n.id()) == Some(subject.id())
         }
@@ -228,7 +237,8 @@ impl AssignedSymbols<'_> {
 /// Deviation `X2-decl`: `node` (an identifier the oracle records as a usage) names a declaration,
 /// not a use: a Python parameter (plain, default, typed, `*args`/`**kw`, lambda), a Python keyword
 /// argument's name, a Python assignment target at module or class level that produced a symbol, a
-/// Go `var`/`const` spec name or variadic parameter, Java's `var` type, or a Java catch parameter.
+/// Go `var`/`const` spec name or variadic parameter, Java's `var` type, or a Java catch or lambda
+/// parameter.
 fn is_declaration_name(
     ctx: &Ctx,
     node: Node,
@@ -253,22 +263,27 @@ fn is_declaration_name(
             )
         }),
         "assignment" => {
-            is_field(parent, "left", node)
-                && assigned.contains(start_line(node), ctx.text(node))
+            is_field(parent, "left", node) && assigned.contains(start_line(node), ctx.text(node))
         }
         "pattern_list" | "tuple_pattern" => {
-            parent.parent().is_some_and(|g| {
-                ctx.kind(g) == "assignment" && is_field(g, "left", parent)
-            }) && assigned.contains(start_line(node), ctx.text(node))
+            parent
+                .parent()
+                .is_some_and(|g| ctx.kind(g) == "assignment" && is_field(g, "left", parent))
+                && assigned.contains(start_line(node), ctx.text(node))
         }
         // Go (`variadic_parameter_declaration` in C++ has no `name` field).
         "var_spec" | "const_spec" => fields(parent, "name").iter().any(|n| n.id() == node.id()),
         "variadic_parameter_declaration" => is_field(parent, "name", node),
-        // Java.
-        "local_variable_declaration" | "enhanced_for_statement" | "formal_parameter" => {
+        // Java (only Java's `lambda_expression` takes a bare identifier as its parameters).
+        "local_variable_declaration"
+        | "enhanced_for_statement"
+        | "formal_parameter"
+        | "resource" => {
             kind == "type_identifier" && ctx.text(node) == "var" && is_field(parent, "type", node)
         }
         "catch_formal_parameter" => is_field(parent, "name", node),
+        "inferred_parameters" => kind == "identifier",
+        "lambda_expression" => kind == "identifier" && is_field(parent, "parameters", node),
         _ => false,
     }
 }

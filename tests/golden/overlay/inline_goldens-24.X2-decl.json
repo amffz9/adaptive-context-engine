@@ -1,0 +1,139 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "a",
+    "kind": "variable",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "a = b = c = 3",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "CONSTANT",
+    "kind": "constant",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "CONSTANT: Final = 4",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 1,
+    "column": 4
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 2,
+    "column": 5,
+    "contextSymbol": "a"
+   },
+   {
+    "kind": "usage",
+    "name": "c",
+    "line": 2,
+    "column": 9,
+    "contextSymbol": "a"
+   },
+   {
+    "kind": "usage",
+    "name": "Final",
+    "line": 3,
+    "column": 11,
+    "contextSymbol": "CONSTANT"
+   },
+   {
+    "kind": "usage",
+    "name": "command",
+    "line": 4,
+    "column": 7
+   },
+   {
+    "kind": "usage",
+    "name": "action",
+    "line": 5,
+    "column": 21
+   },
+   {
+    "kind": "usage",
+    "name": "rest",
+    "line": 5,
+    "column": 31
+   },
+   {
+    "kind": "usage",
+    "name": "print",
+    "line": 6,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "action",
+    "line": 6,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "first",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "kind": "usage",
+    "name": "others",
+    "line": 7,
+    "column": 19
+   },
+   {
+    "kind": "usage",
+    "name": "Point",
+    "line": 9,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 9,
+    "column": 16
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 9,
+    "column": 21
+   },
+   {
+    "kind": "usage",
+    "name": "yy",
+    "line": 9,
+    "column": 23
+   },
+   {
+    "kind": "usage",
+    "name": "yy",
+    "line": 9,
+    "column": 30
+   }
+  ]
+ }
+}

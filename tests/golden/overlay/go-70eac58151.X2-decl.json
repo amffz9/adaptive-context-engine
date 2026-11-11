@@ -1,0 +1,86 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Pi",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "const Pi = 3.14",
+    "tokens": 3,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Count",
+    "kind": "variable",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "var Count = 1",
+    "tokens": 3,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Config",
+    "kind": "type",
+    "lineStart": 4,
+    "lineEnd": 7,
+    "signature": "type Config struct",
+    "tokens": 14,
+    "signatureTokens": 6,
+    "children": [
+     "Name",
+     "Age"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Name",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "Name string",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Config"
+   },
+   {
+    "name": "Age",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "Age int",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Config"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "string",
+    "line": 5,
+    "column": 8,
+    "contextSymbol": "Name"
+   },
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 6,
+    "column": 7,
+    "contextSymbol": "Age"
+   }
+  ]
+ }
+}

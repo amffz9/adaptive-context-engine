@@ -1,0 +1,361 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "T",
+    "kind": "constant",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "T = TypeVar(\"T\")",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Outer",
+    "kind": "class",
+    "lineStart": 10,
+    "lineEnd": 22,
+    "signature": "class Outer(Generic[T])",
+    "tokens": 88,
+    "signatureTokens": 7,
+    "children": [
+     "Inner",
+     "make",
+     "value"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Inner",
+    "kind": "class",
+    "lineStart": 12,
+    "lineEnd": 15,
+    "signature": "class Inner",
+    "tokens": 24,
+    "signatureTokens": 4,
+    "children": [
+     "attr",
+     "method"
+    ],
+    "exported": false,
+    "parent": "Outer"
+   },
+   {
+    "name": "attr",
+    "kind": "property",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "attr = 1",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "method",
+    "kind": "method",
+    "lineStart": 14,
+    "lineEnd": 15,
+    "signature": "def method(self)",
+    "tokens": 14,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "make",
+    "kind": "method",
+    "lineStart": 17,
+    "lineEnd": 18,
+    "signature": "def make() -> \"Outer[T]\"",
+    "tokens": 14,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   },
+   {
+    "name": "value",
+    "kind": "method",
+    "lineStart": 20,
+    "lineEnd": 20,
+    "signature": "def value(self) -> T",
+    "tokens": 8,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   },
+   {
+    "name": "value",
+    "kind": "method",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "def value(self, v: T) -> None",
+    "tokens": 10,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   }
+  ],
+  "imports": [
+   {
+    "source": "asyncio",
+    "names": [
+     "asyncio"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "asyncio",
+      "localName": "asyncio",
+      "line": 1,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "typing",
+    "names": [
+     "Generic",
+     "TypeVar"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "Generic",
+      "localName": "Generic",
+      "line": 2,
+      "column": 20,
+      "kind": "other"
+     },
+     {
+      "importedName": "TypeVar",
+      "localName": "TypeVar",
+      "line": 2,
+      "column": 29,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": ".",
+    "names": [
+     "sibling"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "sibling",
+      "localName": "sibling",
+      "line": 3,
+      "column": 15,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "..",
+    "names": [
+     "parent_mod"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "parent_mod",
+      "localName": "parent_mod",
+      "line": 4,
+      "column": 16,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "..pkg.sub",
+    "names": [
+     "thing",
+     "other"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "thing",
+      "localName": "other",
+      "line": 5,
+      "column": 23,
+      "localLine": 5,
+      "localColumn": 32,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "os.path",
+    "names": [
+     "*"
+    ],
+    "line": 6,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 6,
+      "column": 21,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "asyncio",
+    "line": 1,
+    "column": 8,
+    "source": "asyncio"
+   },
+   {
+    "kind": "import",
+    "name": "Generic",
+    "line": 2,
+    "column": 20,
+    "source": "typing"
+   },
+   {
+    "kind": "import",
+    "name": "TypeVar",
+    "line": 2,
+    "column": 29,
+    "source": "typing"
+   },
+   {
+    "kind": "import",
+    "name": "sibling",
+    "line": 3,
+    "column": 15,
+    "source": "."
+   },
+   {
+    "kind": "import",
+    "name": "parent_mod",
+    "line": 4,
+    "column": 16,
+    "source": ".."
+   },
+   {
+    "kind": "import",
+    "name": "thing",
+    "line": 5,
+    "column": 23,
+    "source": "..pkg.sub"
+   },
+   {
+    "kind": "import",
+    "name": "other",
+    "line": 5,
+    "column": 32,
+    "source": "..pkg.sub"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 6,
+    "column": 21,
+    "source": "os.path"
+   },
+   {
+    "kind": "usage",
+    "name": "TypeVar",
+    "line": 8,
+    "column": 5,
+    "contextSymbol": "T"
+   },
+   {
+    "kind": "usage",
+    "name": "Generic",
+    "line": 10,
+    "column": 13,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 10,
+    "column": 21,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 15,
+    "column": 20,
+    "contextSymbol": "method"
+   },
+   {
+    "kind": "member",
+    "name": "attr",
+    "line": 15,
+    "column": 25,
+    "contextSymbol": "method"
+   },
+   {
+    "kind": "usage",
+    "name": "staticmethod",
+    "line": 16,
+    "column": 6,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "usage",
+    "name": "Outer",
+    "line": 18,
+    "column": 16,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "property",
+    "line": 19,
+    "column": 6,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 20,
+    "column": 24,
+    "contextSymbol": "value"
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 21,
+    "column": 6,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "member",
+    "name": "setter",
+    "line": 21,
+    "column": 12,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 22,
+    "column": 24,
+    "contextSymbol": "value"
+   }
+  ]
+ }
+}

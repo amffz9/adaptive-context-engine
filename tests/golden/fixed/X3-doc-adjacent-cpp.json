@@ -1,0 +1,90 @@
+{
+ "path": "input.cpp",
+ "source": "int a;\n/// doc g\nint g();\nstruct S {\n  int n; /* count */\n  int m;\n};\n",
+ "macroRules": [],
+ "deviations": [
+  "X3-doc"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "a",
+    "kind": "variable",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "int a",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "g",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "docComment": "/// doc g",
+    "signature": "int g()",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "S",
+    "kind": "struct",
+    "lineStart": 4,
+    "lineEnd": 7,
+    "signature": "struct S",
+    "tokens": 12,
+    "signatureTokens": 3,
+    "children": [
+     "n",
+     "m"
+    ],
+    "exported": false
+   },
+   {
+    "name": "n",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "int n",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "S"
+   },
+   {
+    "name": "m",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "int m",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "S"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "n",
+    "line": 5,
+    "column": 7,
+    "contextSymbol": "n"
+   },
+   {
+    "kind": "usage",
+    "name": "m",
+    "line": 6,
+    "column": 7,
+    "contextSymbol": "m"
+   }
+  ]
+ }
+}

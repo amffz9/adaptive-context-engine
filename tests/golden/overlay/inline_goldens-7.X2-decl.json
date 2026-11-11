@@ -1,0 +1,203 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "COUNT",
+    "kind": "constant",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "COUNT: int = 0",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 6,
+    "lineEnd": 8,
+    "signature": "def helper(x: list[int]) -> str",
+    "tokens": 20,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 10,
+    "lineEnd": 11,
+    "signature": "def helper(x)",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Box",
+    "kind": "class",
+    "lineStart": 14,
+    "lineEnd": 17,
+    "signature": "class Box[T]",
+    "tokens": 28,
+    "signatureTokens": 4,
+    "children": [
+     "value",
+     "get"
+    ],
+    "exported": false
+   },
+   {
+    "name": "value",
+    "kind": "property",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "value: T",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Box"
+   },
+   {
+    "name": "get",
+    "kind": "method",
+    "lineStart": 16,
+    "lineEnd": 17,
+    "signature": "def get(self, default: T = None) -> T",
+    "tokens": 19,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Box"
+   }
+  ],
+  "imports": [
+   {
+    "source": "os.path",
+    "names": [
+     "os.path",
+     "osp"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "os.path",
+      "localName": "osp",
+      "line": 2,
+      "column": 8,
+      "localLine": 2,
+      "localColumn": 19,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "annotations",
+    "line": 1,
+    "column": 24
+   },
+   {
+    "kind": "import",
+    "name": "os.path",
+    "line": 2,
+    "column": 8,
+    "source": "os.path"
+   },
+   {
+    "kind": "import",
+    "name": "osp",
+    "line": 2,
+    "column": 19,
+    "source": "os.path"
+   },
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 4,
+    "column": 8,
+    "contextSymbol": "COUNT"
+   },
+   {
+    "kind": "usage",
+    "name": "os",
+    "line": 5,
+    "column": 4
+   },
+   {
+    "kind": "member",
+    "name": "environ",
+    "line": 5,
+    "column": 7
+   },
+   {
+    "kind": "member",
+    "name": "get",
+    "line": 5,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "list",
+    "line": 6,
+    "column": 19,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "str",
+    "line": 6,
+    "column": 33,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "dataclass",
+    "line": 13,
+    "column": 2
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 15,
+    "column": 12,
+    "contextSymbol": "value"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 16,
+    "column": 28,
+    "contextSymbol": "get"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 16,
+    "column": 41,
+    "contextSymbol": "get"
+   },
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 17,
+    "column": 16,
+    "contextSymbol": "get"
+   },
+   {
+    "kind": "member",
+    "name": "value",
+    "line": 17,
+    "column": 21,
+    "contextSymbol": "get"
+   }
+  ]
+ }
+}

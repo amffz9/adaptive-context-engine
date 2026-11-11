@@ -1,0 +1,104 @@
+{
+ "path": "input.go",
+ "source": "package p\nvar (\n  A = 1\n  B = 2\n)\nvar M, N int\nconst K = M\nfunc f(a int, c ...string) { x := a; _ = x }\n",
+ "macroRules": [],
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "M",
+    "kind": "variable",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "var M, N int",
+    "tokens": 3,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "K",
+    "kind": "constant",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "const K = M",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "func f(a int, c ...string)",
+    "tokens": 13,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 6,
+    "column": 10,
+    "contextSymbol": "M"
+   },
+   {
+    "kind": "usage",
+    "name": "M",
+    "line": 7,
+    "column": 11,
+    "contextSymbol": "K"
+   },
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 8,
+    "column": 10,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "string",
+    "line": 8,
+    "column": 20,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 8,
+    "column": 30,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 8,
+    "column": 35,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "_",
+    "line": 8,
+    "column": 38,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 8,
+    "column": 42,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

@@ -1,0 +1,23 @@
+{
+ "deviations": [
+  "X2-php"
+ ],
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Foo",
+    "line": 1,
+    "column": 7
+   },
+   {
+    "kind": "member",
+    "name": "bar",
+    "line": 1,
+    "column": 12
+   }
+  ]
+ }
+}

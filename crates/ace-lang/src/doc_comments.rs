@@ -83,11 +83,30 @@ pub(crate) fn extract_trailing_doc_comment(line: Option<&str>) -> Option<String>
     Some(js_trim(text).to_owned())
 }
 
-/// `#region`, `#endregion`, `#nullable` (C# directives `is_c_preprocessor_line` does not know).
-fn is_csharp_directive(text: &str) -> bool {
-    ["#region", "#endregion", "#nullable"]
+/// A `#` line that is code, not a comment: a C# directive `is_c_preprocessor_line` does not know
+/// (`#region`, `#endregion`, `#nullable`), `#name` followed by `=`, `;`, `(`, `{` or nothing (a
+/// JavaScript private member), or a line ending in `{`, `}` or `;` (a CSS id rule).
+fn is_hash_code_line(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix('#') else {
+        return false;
+    };
+    if text.ends_with(['{', '}', ';']) {
+        return true;
+    }
+    if ["region", "endregion", "nullable"]
         .iter()
-        .any(|directive| text.starts_with(directive))
+        .any(|directive| rest.starts_with(directive))
+    {
+        return true;
+    }
+    if !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$') {
+        return false;
+    }
+    let after = rest.trim_start_matches(|c: char| {
+        c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '-'
+    });
+    let after = js_trim(after);
+    after.is_empty() || after.starts_with(['=', ';', '(', '{'])
 }
 
 /// `text` (trimmed) is exactly one `/* ... */` or `<!-- ... -->` comment.
@@ -132,11 +151,12 @@ pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Op
         }
         // Deviation `X3-doc`: the oracle also requires a blank line (or the file start) above the
         // run, so a documented member directly after code lost its doc.
-        // A C# region or nullable directive is no comment, so it is no doc after code either.
+        // `isLineComment` also takes C# `#region` and JavaScript `#field;` lines, which are code;
+        // a run after code that holds one is no doc.
         let after_code = start > 0 && !js_trim(line_at(start - 1)).is_empty();
         if after_code
             && (!deviation::active(Deviation::X3Doc)
-                || (start..=end).any(|i| is_csharp_directive(js_trim(line_at(i)))))
+                || (start..=end).any(|i| is_hash_code_line(js_trim(line_at(i)))))
         {
             return None;
         }
@@ -232,15 +252,56 @@ mod tests {
     #[test]
     fn doc_directly_after_code() {
         let only_doc = deviation::ALL & !Deviation::X3Doc.bit();
-        let cases: [(&[&str], u32, Option<&str>); 8] = [
-            (&["x = 1", "# one", "# two", "def f(): pass"], 4, Some("# one\n# two")),
+        let cases: [(&[&str], u32, Option<&str>); 11] = [
+            (
+                &["x = 1", "# one", "# two", "def f(): pass"],
+                4,
+                Some("# one\n# two"),
+            ),
             (&["int a;", "/// doc g", "int g();"], 3, Some("/// doc g")),
-            (&["  x = 1;", "  /**", "   * Doc m.", "   */", "  m() {}"], 5, Some("  /**\n   * Doc m.\n   */")),
-            (&["int a;", "<!-- note -->", "<p>"], 3, Some("<!-- note -->")),
+            (
+                &["  x = 1;", "  /**", "   * Doc m.", "   */", "  m() {}"],
+                5,
+                Some("  /**\n   * Doc m.\n   */"),
+            ),
+            (
+                &["int a;", "<!-- note -->", "<p>"],
+                3,
+                Some("<!-- note -->"),
+            ),
             (&["struct S {", "  int a; /* count */", "  int b;"], 3, None),
             (&["x", "// ----------", "int a;"], 3, None),
             (&["}", "#region Types", "class A {}"], 3, None),
-            (&["x;", "/**", "* Constants", "*/", "const a = /[^.]*/;", "const b = /\\..*/;", "f();"], 7, None),
+            (&["}", "#app div.item { color: red; }", ".b {}"], 3, None),
+            (
+                &[
+                    "class A {",
+                    "  #o;",
+                    "  #raw = null;",
+                    "  // state",
+                    "  m() {}",
+                ],
+                5,
+                None,
+            ),
+            (
+                &["x = 1", "#Doc for f.", "def f(): pass"],
+                3,
+                Some("#Doc for f."),
+            ),
+            (
+                &[
+                    "x;",
+                    "/**",
+                    "* Constants",
+                    "*/",
+                    "const a = /[^.]*/;",
+                    "const b = /\\..*/;",
+                    "f();",
+                ],
+                7,
+                None,
+            ),
         ];
         for (lines, line_start, expected) in cases {
             let (fixed, fires) = deviation::capture(|| {
