@@ -171,9 +171,151 @@ fn power_of_two_radix(digits: &str, bits: u32) -> Option<f64> {
     Some(mantissa as f64 * 2f64.powi(dropped))
 }
 
+/// JavaScript `Number.prototype.toString()` (radix 10): shortest round-trip digits, decimal
+/// notation when `1e-7 <= |x| < 1e21`, else exponent form (`1e-7`, `1.5e+21`). `-0` prints `0`.
+/// Contract `embeddings.md` section 9.6.
+pub fn js_number_string(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_string();
+    }
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    // Rust's `{:e}` without precision prints the shortest digits that round-trip.
+    let exp_form = format!("{:e}", value.abs());
+    let (mantissa, exponent) = exp_form.split_once('e').unwrap_or((&exp_form, "0"));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let k = digits.len() as i64;
+    // value = 0.d1d2..dk × 10^n
+    let n = exponent.parse::<i64>().unwrap_or(0) + 1;
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    } else {
+        let e = n - 1;
+        let e_sign = if e >= 0 { "+" } else { "-" };
+        let head = if k == 1 {
+            digits.to_string()
+        } else {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        };
+        format!("{head}e{e_sign}{}", e.abs())
+    };
+    format!("{sign}{body}")
+}
+
+/// JavaScript `Number.prototype.toFixed(digits)` (contract `embeddings.md` section 9.5): the
+/// exact value of the double rounded half up (away from zero) at `digits` decimals; a negative
+/// value gets `-` (so `-0.001` gives `-0.00` while `-0` gives `0.00`); `|x| >= 1e21` prints as
+/// [`js_number_string`].
+pub fn js_to_fixed(value: f64, digits: u32) -> String {
+    if value.is_nan() {
+        return "NaN".to_string();
+    }
+    if value.abs() >= 1e21 || value.is_infinite() {
+        return js_number_string(value);
+    }
+    let (sign, magnitude) = if value < 0.0 {
+        ("-", -value)
+    } else {
+        ("", value.abs())
+    };
+    // 1100 decimals hold every double's exact expansion (at most 1074 fractional digits).
+    let exact = format!("{magnitude:.1100}");
+    let (integer, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
+    let digits = digits as usize;
+    let mut kept: Vec<u8> = integer
+        .bytes()
+        .chain(fraction.bytes().take(digits))
+        .collect();
+    if fraction
+        .as_bytes()
+        .get(digits)
+        .is_some_and(|next| *next >= b'5')
+    {
+        // Round half up: carry through the kept digits.
+        let mut index = kept.len();
+        loop {
+            if index == 0 {
+                kept.insert(0, b'1');
+                break;
+            }
+            index -= 1;
+            if kept[index] == b'9' {
+                kept[index] = b'0';
+            } else {
+                kept[index] += 1;
+                break;
+            }
+        }
+    }
+    let text = String::from_utf8(kept).unwrap_or_default();
+    let split = text.len() - digits;
+    if digits == 0 {
+        format!("{sign}{text}")
+    } else {
+        format!("{sign}{}.{}", &text[..split], &text[split..])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn to_fixed_rounds_the_exact_value_half_up() {
+        assert_eq!(js_to_fixed(0.125, 2), "0.13");
+        assert_eq!(js_to_fixed(0.25, 1), "0.3");
+        assert_eq!(js_to_fixed(-0.001, 2), "-0.00");
+        assert_eq!(js_to_fixed(-0.0, 2), "0.00");
+        assert_eq!(js_to_fixed(0.295, 2), "0.29");
+        assert_eq!(js_to_fixed(1e20, 2), "100000000000000000000.00");
+        assert_eq!(js_to_fixed(1e21, 2), "1e+21");
+        assert_eq!(js_to_fixed(0.29991122606338466, 2), "0.30");
+        assert_eq!(js_to_fixed(0.24131457989819, 2), "0.24");
+        assert_eq!(js_to_fixed(0.0, 1), "0.0");
+        assert_eq!(js_to_fixed(0.25 / 1.0, 1), "0.3");
+        assert_eq!(js_to_fixed(0.05, 1), "0.1");
+        assert_eq!(js_to_fixed(9.96, 1), "10.0");
+        assert_eq!(js_to_fixed(99.5, 0), "100");
+        assert_eq!(js_to_fixed(1.005, 2), "1.00");
+        assert_eq!(js_to_fixed(-1.5, 0), "-2");
+        assert_eq!(js_to_fixed(2.5, 0), "3");
+        assert_eq!(js_to_fixed(f64::NAN, 2), "NaN");
+        assert_eq!(js_to_fixed(1234.5678, 3), "1234.568");
+    }
+
+    #[test]
+    fn number_string_follows_javascript() {
+        assert_eq!(js_number_string(1e-5), "0.00001");
+        assert_eq!(js_number_string(1e-7), "1e-7");
+        assert_eq!(js_number_string(1.5e21), "1.5e+21");
+        assert_eq!(js_number_string(0.1 + 0.2), "0.30000000000000004");
+        assert_eq!(js_number_string(1e21), "1e+21");
+        assert_eq!(js_number_string(1e20), "100000000000000000000");
+        assert_eq!(js_number_string(123.456), "123.456");
+        assert_eq!(js_number_string(-0.000001), "-0.000001");
+        assert_eq!(js_number_string(1.25e-7), "1.25e-7");
+        assert_eq!(js_number_string(-0.0), "0");
+        assert_eq!(js_number_string(10.0), "10");
+        assert_eq!(js_number_string(27.348425709081447), "27.348425709081447");
+        assert_eq!(
+            js_number_string(-0.028037069212547117),
+            "-0.028037069212547117"
+        );
+        assert_eq!(js_number_string(5e-324), "5e-324");
+        assert_eq!(js_number_string(f64::MAX), "1.7976931348623157e+308");
+        assert_eq!(js_number_string(f64::INFINITY), "Infinity");
+    }
 
     #[test]
     fn trim_follows_javascript() {

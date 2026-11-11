@@ -140,17 +140,17 @@ pub enum MatchType {
 /// One `ace query` result (`QueryMatch` in `src/contracts.ts`), serialised in the oracle's key
 /// order with every absent field omitted. Lexical scores are whole numbers held as `f64` (the
 /// JSON renderer prints them without a decimal point); hybrid scores (milestone 3) are fractional.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+///
+/// The optional rank keys follow the oracle's two object insertion orders (contract
+/// `embeddings.md` section 9.7): symbol matches `lexicalScore, denseRank, denseSimilarity,
+/// lexicalRank`; file matches (scored and collapsed) `lexicalScore, lexicalRank, denseRank,
+/// denseSimilarity`.
+#[derive(Debug, Clone, PartialEq)]
 pub struct QueryMatch {
     pub file: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<crate::SymbolKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
     pub score: f64,
     pub matched_on: Vec<String>,
@@ -161,14 +161,55 @@ pub struct QueryMatch {
     pub matched_tokens: Vec<String>,
     pub matched_semantic_tokens: usize,
     pub total_semantic_tokens: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub lexical_score: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub lexical_rank: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub dense_rank: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub dense_similarity: Option<f64>,
+}
+
+impl Serialize for QueryMatch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        fn optional<M: SerializeMap, T: Serialize>(
+            map: &mut M,
+            key: &str,
+            value: &Option<T>,
+        ) -> Result<(), M::Error> {
+            match value {
+                Some(value) => map.serialize_entry(key, value),
+                None => Ok(()),
+            }
+        }
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("file", &self.file)?;
+        optional(&mut map, "line", &self.line)?;
+        optional(&mut map, "kind", &self.kind)?;
+        optional(&mut map, "symbol", &self.symbol)?;
+        optional(&mut map, "signature", &self.signature)?;
+        map.serialize_entry("score", &self.score)?;
+        map.serialize_entry("matchedOn", &self.matched_on)?;
+        map.serialize_entry("suggestedCommand", &self.suggested_command)?;
+        map.serialize_entry("matchType", &self.match_type)?;
+        map.serialize_entry("primaryReason", self.primary_reason)?;
+        map.serialize_entry("reasons", &self.reasons)?;
+        map.serialize_entry("matchedTokens", &self.matched_tokens)?;
+        map.serialize_entry("matchedSemanticTokens", &self.matched_semantic_tokens)?;
+        map.serialize_entry("totalSemanticTokens", &self.total_semantic_tokens)?;
+        optional(&mut map, "lexicalScore", &self.lexical_score)?;
+        match self.match_type {
+            MatchType::Symbol => {
+                optional(&mut map, "denseRank", &self.dense_rank)?;
+                optional(&mut map, "denseSimilarity", &self.dense_similarity)?;
+                optional(&mut map, "lexicalRank", &self.lexical_rank)?;
+            }
+            MatchType::File => {
+                optional(&mut map, "lexicalRank", &self.lexical_rank)?;
+                optional(&mut map, "denseRank", &self.dense_rank)?;
+                optional(&mut map, "denseSimilarity", &self.dense_similarity)?;
+            }
+        }
+        map.end()
+    }
 }
 
 // ── pretty JSON text ─────────────────────────────────────────────
@@ -216,10 +257,95 @@ struct EnvelopeView<'a> {
     schema_version: u32,
 }
 
+/// `serde_json`'s pretty formatter (2-space indent) with floats printed as JavaScript's
+/// `Number.prototype.toString` ([`crate::text::js_number_string`]): ryu prints `1e-5` where
+/// JavaScript prints `0.00001` (contract `embeddings.md` section 9.6).
+struct JsPrettyFormatter<'a>(serde_json::ser::PrettyFormatter<'a>);
+
+impl serde_json::ser::Formatter for JsPrettyFormatter<'_> {
+    fn write_f64<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        value: f64,
+    ) -> std::io::Result<()> {
+        writer.write_all(crate::text::js_number_string(value).as_bytes())
+    }
+    fn write_f32<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        value: f32,
+    ) -> std::io::Result<()> {
+        self.write_f64(writer, f64::from(value))
+    }
+    fn begin_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.0.begin_array(writer)
+    }
+    fn end_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.0.end_array(writer)
+    }
+    fn begin_array_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        self.0.begin_array_value(writer, first)
+    }
+    fn end_array_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.0.end_array_value(writer)
+    }
+    fn begin_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.0.begin_object(writer)
+    }
+    fn end_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.0.end_object(writer)
+    }
+    fn begin_object_key<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        self.0.begin_object_key(writer, first)
+    }
+    fn end_object_key<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.0.end_object_key(writer)
+    }
+    fn begin_object_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.0.begin_object_value(writer)
+    }
+    fn end_object_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.0.end_object_value(writer)
+    }
+}
+
+/// `value` as 2-space pretty JSON with floats printed as JavaScript prints them (whole floats
+/// still need [`whole_float`] normalisation to print without `.0`; see [`to_pretty_json`]).
+fn to_js_pretty_string<T: Serialize + ?Sized>(value: &T) -> String {
+    let mut buffer = Vec::with_capacity(4096);
+    let formatter = JsPrettyFormatter(serde_json::ser::PrettyFormatter::with_indent(b"  "));
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, formatter);
+    if value.serialize(&mut serializer).is_err() {
+        return String::new();
+    }
+    String::from_utf8(buffer).unwrap_or_default()
+}
+
 /// The 2-space pretty JSON text of an envelope plus a newline, with whole floats printed as
-/// integers as `JSON.stringify` does (a float `3.0` would otherwise print as `3.0`). Serialised
-/// once: `data` and `stats` (the large parts) are walked in place; the small `error` and
-/// `suggestions` parts are copied to values first.
+/// integers as `JSON.stringify` does (a float `3.0` would otherwise print as `3.0`) and other
+/// floats as JavaScript's `Number.prototype.toString`. Serialised once: `data` and `stats` (the
+/// large parts) are walked in place; the small `error` and `suggestions` parts are copied to
+/// values first.
 pub fn to_pretty_json(envelope: &Envelope) -> String {
     let error = envelope
         .error
@@ -237,7 +363,7 @@ pub fn to_pretty_json(envelope: &Envelope) -> String {
         stats: Normalised(&envelope.stats),
         schema_version: envelope.schema_version,
     };
-    let mut text = serde_json::to_string_pretty(&view).unwrap_or_default();
+    let mut text = to_js_pretty_string(&view);
     text.push('\n');
     text
 }

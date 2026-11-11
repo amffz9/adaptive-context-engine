@@ -163,10 +163,11 @@ pub fn model_cache_dir(
     if let Some(cache) = non_empty(ace_model_cache) {
         return resolve(cwd, Path::new(cache));
     }
-    let home = non_empty(home)
-        .or(non_empty(password_home))
-        .unwrap_or("/");
-    resolve(cwd, &Path::new(home).join(".cache").join("ace").join("models"))
+    let home = non_empty(home).or(non_empty(password_home)).unwrap_or("/");
+    resolve(
+        cwd,
+        &Path::new(home).join(".cache").join("ace").join("models"),
+    )
 }
 
 /// `path.resolve(cwd, path)`: joined, then `.` and `..` removed lexically.
@@ -259,13 +260,19 @@ mod tests {
         assert_eq!(bge.query_prefix, BGE_QUERY_PREFIX);
         assert!(bge.files.contains(&"onnx/model_quantized.onnx_data"));
         let nomic = embed_model("nomic-ai/nomic-embed-text-v1.5").unwrap();
-        assert_eq!((nomic.dim, nomic.store_dim, nomic.pooling), (768, 256, Pooling::Mean));
+        assert_eq!(
+            (nomic.dim, nomic.store_dim, nomic.pooling),
+            (768, 256, Pooling::Mean)
+        );
         assert_eq!(
             (nomic.doc_prefix, nomic.query_prefix),
             ("search_document: ", "search_query: ")
         );
         let jina = embed_model("jinaai/jina-embeddings-v2-base-code").unwrap();
-        assert_eq!((jina.dim, jina.store_dim, jina.pooling), (768, 768, Pooling::Mean));
+        assert_eq!(
+            (jina.dim, jina.store_dim, jina.pooling),
+            (768, 768, Pooling::Mean)
+        );
         assert_eq!((jina.doc_prefix, jina.query_prefix), ("", ""));
         for model in &EMBED_MODELS {
             assert_eq!(model.max_chars, 800);
@@ -293,7 +300,10 @@ mod tests {
             Ok("nomic-ai/nomic-embed-text-v1.5")
         );
         assert_eq!(
-            name(Some("BAAI/bge-small-en-v1.5"), Some("nomic-ai/nomic-embed-text-v1.5")),
+            name(
+                Some("BAAI/bge-small-en-v1.5"),
+                Some("nomic-ai/nomic-embed-text-v1.5")
+            ),
             Ok("BAAI/bge-small-en-v1.5")
         );
         assert_eq!(
@@ -303,7 +313,9 @@ mod tests {
         assert_eq!(name(Some(""), Some("")), Ok(DEFAULT_EMBED_MODEL));
         assert_eq!(
             name(Some(" bogus/model "), None),
-            Err(format!("Unknown embedding model \"bogus/model\". {SUPPORTED}"))
+            Err(format!(
+                "Unknown embedding model \"bogus/model\". {SUPPORTED}"
+            ))
         );
         assert_eq!(
             name(None, Some("nope")),
@@ -358,7 +370,10 @@ mod tests {
             "auth.ts",
             800,
         );
-        assert_eq!(text, "function refreshTokenFlow function refreshTokenFlow()\n\nauth.ts");
+        assert_eq!(
+            text,
+            "function refreshTokenFlow function refreshTokenFlow()\n\nauth.ts"
+        );
         assert_eq!(utf16_len(&text), 62);
         assert_eq!(
             build_embed_text(
@@ -386,7 +401,14 @@ mod tests {
         assert_eq!(utf16_len(&long), 800);
         assert!(long.starts_with("constant LONG xxx"));
         assert!(long.chars().skip(14).all(|c| c == 'x'));
-        let astral = build_embed_text("function", "astral", "const s = \"😀😀\"", None, "a.ts", 800);
+        let astral = build_embed_text(
+            "function",
+            "astral",
+            "const s = \"😀😀\"",
+            None,
+            "a.ts",
+            800,
+        );
         assert_eq!(utf16_len(&astral), 38);
     }
 

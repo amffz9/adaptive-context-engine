@@ -86,6 +86,18 @@ pub struct CacheRequest {
     pub root: Option<String>,
 }
 
+/// `embed [--model <name>] [--force]` (contract `embeddings.md` section 6.1). Positionals are
+/// kept so the command rejects them after indexing (oracle order, run E09).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmbedRequest {
+    /// Every positional after `embed` (none is valid).
+    pub positionals: Vec<String>,
+    /// The last `--model` value, `Some("")` kept (`--model=` skips `.ace.json`).
+    pub model: Option<String>,
+    /// `--force` (`hasFlag`: present and the last value is not `"false"`).
+    pub force: bool,
+}
+
 /// One parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -103,6 +115,8 @@ pub enum Command {
     /// `reindex` (no positionals, no command flags; `--root` is global).
     Reindex,
     Cache(CacheRequest),
+    /// `embed`: index, then embed every pending symbol.
+    Embed(EmbedRequest),
     /// Hidden: `ace debug dump-index`, prints the `ace-index-dump/1` shape.
     DumpIndex,
 }

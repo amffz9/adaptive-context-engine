@@ -154,8 +154,7 @@ pub struct CandidateFile {
     pub imports: Vec<CandidateImport>,
 }
 
-/// How much of the index has vectors (`getEmbeddingStatus`). Milestone 2 stores no vectors, so
-/// `model` and `dim` are `None` and `embedded` is 0.
+/// How much of the index has vectors (`getEmbeddingStatus`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbeddingStatus {
     pub model: Option<String>,
@@ -171,6 +170,9 @@ pub struct Store {
     path: PathBuf,
     /// Distinct statements this connection has prepared (the warm-command check).
     prepared: RefCell<BTreeSet<&'static str>>,
+    /// The relink configuration of the current write session (`vectorRelinkConfig`): `None`
+    /// until read; reset when a transaction starts and after every vector write.
+    relink: RefCell<Option<Option<vectors::RelinkConfig>>>,
 }
 
 fn now_ms() -> i64 {
@@ -308,6 +310,7 @@ impl Store {
             conn,
             path: path.to_path_buf(),
             prepared: RefCell::new(BTreeSet::new()),
+            relink: RefCell::new(None),
         };
         store.ensure_schema()?;
         Ok(store)
@@ -349,6 +352,7 @@ impl Store {
                 .execute(params!["version", SCHEMA_VERSION])?;
             Ok(())
         })();
+        self.invalidate_relink();
         self.finish_transaction(result)
     }
 
@@ -373,6 +377,7 @@ impl Store {
             return f(self);
         }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.invalidate_relink();
         let result = f(self);
         self.finish_transaction(result)
     }
@@ -387,6 +392,7 @@ impl Store {
             return f(self);
         }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.invalidate_relink();
         let result = f(self);
         self.finish_transaction(result)
     }
@@ -415,16 +421,28 @@ impl Store {
             ));
         }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.invalidate_relink();
+        let relinker = match self.bulk_relinker() {
+            Ok(relinker) => relinker,
+            Err(error) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                return Err(error);
+            }
+        };
         let writer = BulkWriter {
             store: self,
             finished: false,
             interner: refs_blob::Interner::fresh(),
+            relinker,
         };
         writer.store.conn.flush_prepared_statement_cache();
         writer.store.conn.execute_batch(schema::DROP_TRIGGERS)?;
         writer.store.conn.execute_batch(refs_blob::DELETE_ALL)?;
+        // `symbol_vectors` goes with the symbol rows; `vector_cache` and the embed meta keys stay,
+        // so unchanged texts relink as the rows are inserted again (oracle `rebuildProject`).
         writer.store.conn.execute_batch(
             "INSERT INTO symbols_fts(symbols_fts) VALUES('delete-all');
+             DELETE FROM symbol_vectors;
              DELETE FROM imports;
              DELETE FROM symbols;
              DELETE FROM files;",
@@ -440,6 +458,7 @@ impl Store {
         imports: &[ImportInfo],
         references: &[ReferenceInfo],
         interner: &mut refs_blob::Interner,
+        relinker: Option<&vectors::Relinker>,
     ) -> StoreResult<i64> {
         self.stmt(sql::INSERT_FILE)?.execute(params![
             record.file_path,
@@ -472,6 +491,11 @@ impl Store {
                     i64::from(symbol.exported),
                     symbol.parent,
                 ])?;
+                if let Some(relinker) = relinker {
+                    // Inside the FTS trigger the rowid changes, but it is restored afterwards.
+                    let symbol_id = self.conn.last_insert_rowid();
+                    self.relink_symbol(relinker, symbol_id, symbol, &record.relative_path)?;
+                }
             }
         }
 
@@ -512,12 +536,18 @@ impl Store {
             store
                 .stmt(sql::DELETE_FILE_BY_PATH)?
                 .execute([&record.file_path])?;
+            let relinker = if symbols.is_empty() {
+                None
+            } else {
+                store.incremental_relinker()?
+            };
             store.insert_file_rows(
                 record,
                 symbols,
                 imports,
                 references,
                 &mut refs_blob::Interner::default(),
+                relinker.as_ref(),
             )
         })
     }
@@ -578,6 +608,7 @@ impl Store {
 
     pub fn set_meta(&mut self, key: &str, value: &str) -> StoreResult<()> {
         self.stmt(sql::SET_META)?.execute([key, value])?;
+        self.invalidate_relink();
         Ok(())
     }
 
@@ -853,16 +884,27 @@ impl Store {
             .collect())
     }
 
-    /// `getEmbeddingStatus`. No vector rows exist before milestone 3: the model is absent and
-    /// `total` is the symbol count.
+    /// `getEmbeddingStatus`: `model` and `dim` from meta (`dim` parsed with `js_number`, `None`
+    /// unless finite and a `u32`); `total` is the symbol count; `embedded` the linked symbols, 0
+    /// when either is absent.
     pub fn embedding_status(&self) -> StoreResult<EmbeddingStatus> {
         let total = self
             .stmt(sql::SYMBOL_COUNT)?
             .query_row([], |row| rows::get_u64(row, 0))?;
+        let (model, dim) = self.current_embed_model()?;
+        let dim = dim
+            .filter(|dim| dim.fract() == 0.0 && *dim >= 0.0 && *dim <= f64::from(u32::MAX))
+            .map(|dim| dim as u32);
+        let embedded = if model.is_some() && dim.is_some() {
+            self.stmt(sql::EMBEDDED_COUNT)?
+                .query_row([], |row| rows::get_u64(row, 0))?
+        } else {
+            0
+        };
         Ok(EmbeddingStatus {
-            model: None,
-            dim: None,
-            embedded: 0,
+            model,
+            dim,
+            embedded,
             total,
         })
     }
@@ -1153,6 +1195,8 @@ pub struct BulkWriter<'a> {
     finished: bool,
     /// Reference names and sources interned so far.
     interner: refs_blob::Interner,
+    /// Relinks inserted symbols to cached vectors; `None` when the root has no embed model.
+    relinker: Option<vectors::Relinker>,
 }
 
 impl BulkWriter<'_> {
@@ -1165,8 +1209,14 @@ impl BulkWriter<'_> {
         imports: &[ImportInfo],
         references: &[ReferenceInfo],
     ) -> StoreResult<i64> {
-        self.store
-            .insert_file_rows(record, symbols, imports, references, &mut self.interner)
+        self.store.insert_file_rows(
+            record,
+            symbols,
+            imports,
+            references,
+            &mut self.interner,
+            self.relinker.as_ref(),
+        )
     }
 
     /// Creates the secondary and full-text indexes, commits, truncates the WAL.
