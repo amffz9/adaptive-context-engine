@@ -159,7 +159,9 @@ pub fn model_cache_dir(
     home: Option<&str>,
     password_home: Option<&str>,
 ) -> PathBuf {
-    let non_empty = |value: Option<&str>| value.filter(|value| !value.is_empty());
+    fn non_empty(value: Option<&str>) -> Option<&str> {
+        value.filter(|value| !value.is_empty())
+    }
     if let Some(cache) = non_empty(ace_model_cache) {
         return resolve(cwd, Path::new(cache));
     }

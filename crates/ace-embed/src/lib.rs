@@ -8,7 +8,7 @@
 pub mod fake;
 pub mod files;
 
-use ace_core::embedding::{embed_model, unknown_model_message, FAKE_DIM};
+use ace_core::embedding::{FAKE_DIM, embed_model, unknown_model_message};
 use std::path::Path;
 
 /// Turns text into vectors. One implementation per runtime, plus the fake. Native resources are

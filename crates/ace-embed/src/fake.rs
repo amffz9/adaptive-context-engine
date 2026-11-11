@@ -90,15 +90,42 @@ mod tests {
 
     /// The conformance table: `fake-vectors.json` `fakeVectors` (text, `f32LeHex`).
     const VECTORS: [(&str, &str); 9] = [
-        ("", "0000803f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"),
-        ("!!!", "0000803f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"),
-        ("Widget", "f1e33a3e94c235bdbc8df9be73f537bef506b5becfcda33ef79867bdb26cb93efede5b3d596eae3d7d5ea63e3610e93dec2e8e3d4f05403edcc8c4bed2a7043e"),
-        ("widget", "f1e33a3e94c235bdbc8df9be73f537bef506b5becfcda33ef79867bdb26cb93efede5b3d596eae3d7d5ea63e3610e93dec2e8e3d4f05403edcc8c4bed2a7043e"),
-        ("capture", "25317a3e01b8863e36fc69be401b253eae16f23e3ef0973dc7d58fbd01b8863e2306edbdd2d75ebd807ec33e3af6c03e553c2f3e63b1843e44713f3e72096e3e"),
-        ("refresh token flow", "055cd43dad8abe3ef15b643ec0ef11be4ed8b43e7eb9883dc62d9abdbaa16bbecb2d163f8c6bd23d2dc197bee1fedf3d8625fb3d7a067fbef5fe4fbe83f7103e"),
-        ("get_users v2", "492793bd331211bf9369bbbeac8a143ed8b131bd046508bf4e21453ebc96263d795a873e9f7b9bbdbd96a63d41124c3e9f7b1b3ec0933f3e6245853cc58df13d"),
-        ("Café naïve", "f0235b3c5f76013f5c520f3fb850f13d609365bc0d2f593e4924f9bd4e5b42be56b4413ec5e0393e267d693e9566cfbd94a9e1bd96664fbe1bd0bcbed17ccb3c"),
-        ("function refreshTokenFlow function refreshTokenFlow()\n\nauth.ts", "c473aebb5dd204bebdc8f9b1ca34ca3cbb4c873ed28526bd18ac95bd1488253ebfe3ed3e99b98f3d5066b4bd478833bfca2bcebb1abe8dbec619563ee9b549be"),
+        (
+            "",
+            "0000803f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        ),
+        (
+            "!!!",
+            "0000803f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        ),
+        (
+            "Widget",
+            "f1e33a3e94c235bdbc8df9be73f537bef506b5becfcda33ef79867bdb26cb93efede5b3d596eae3d7d5ea63e3610e93dec2e8e3d4f05403edcc8c4bed2a7043e",
+        ),
+        (
+            "widget",
+            "f1e33a3e94c235bdbc8df9be73f537bef506b5becfcda33ef79867bdb26cb93efede5b3d596eae3d7d5ea63e3610e93dec2e8e3d4f05403edcc8c4bed2a7043e",
+        ),
+        (
+            "capture",
+            "25317a3e01b8863e36fc69be401b253eae16f23e3ef0973dc7d58fbd01b8863e2306edbdd2d75ebd807ec33e3af6c03e553c2f3e63b1843e44713f3e72096e3e",
+        ),
+        (
+            "refresh token flow",
+            "055cd43dad8abe3ef15b643ec0ef11be4ed8b43e7eb9883dc62d9abdbaa16bbecb2d163f8c6bd23d2dc197bee1fedf3d8625fb3d7a067fbef5fe4fbe83f7103e",
+        ),
+        (
+            "get_users v2",
+            "492793bd331211bf9369bbbeac8a143ed8b131bd046508bf4e21453ebc96263d795a873e9f7b9bbdbd96a63d41124c3e9f7b1b3ec0933f3e6245853cc58df13d",
+        ),
+        (
+            "Café naïve",
+            "f0235b3c5f76013f5c520f3fb850f13d609365bc0d2f593e4924f9bd4e5b42be56b4413ec5e0393e267d693e9566cfbd94a9e1bd96664fbe1bd0bcbed17ccb3c",
+        ),
+        (
+            "function refreshTokenFlow function refreshTokenFlow()\n\nauth.ts",
+            "c473aebb5dd204bebdc8f9b1ca34ca3cbb4c873ed28526bd18ac95bd1488253ebfe3ed3e99b98f3d5066b4bd478833bfca2bcebb1abe8dbec619563ee9b549be",
+        ),
     ];
 
     const TABLE: &str =
