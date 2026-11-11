@@ -172,3 +172,179 @@ fn deviation_trace_is_written_at_exit_and_unknown_compat_entries_warn() {
     assert_eq!(std::fs::read_to_string(&trace).expect("trace written"), "");
     let _ = std::fs::remove_file(&trace);
 }
+
+/// A scratch project with an isolated cache directory, for the fixed-mode argument tests.
+struct Project {
+    dir: std::path::PathBuf,
+}
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ace-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("root/src")).expect("creates the project");
+        std::fs::write(
+            dir.join("root/src/capture.ts"),
+            "export function captureFrame() {}\nexport class CaptureQueue {}\nexport const captureLimit = 3;\n",
+        )
+        .expect("writes a source file");
+        Project { dir }
+    }
+
+    /// `ace --root <root> <args>` with `ACE_COMPAT` set to `compat` (`None`: unset, every
+    /// deviation active).
+    fn command(&self, compat: Option<&str>, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
+        command
+            .arg("--root")
+            .arg(self.dir.join("root"))
+            .args(args)
+            .env_remove("ACE_ROOT")
+            .env_remove("ACE_COMPAT")
+            .env_remove("ACE_DEVIATION_TRACE")
+            .env("ACE_INDEX_DIR", self.dir.join("cache"));
+        if let Some(compat) = compat {
+            command.env("ACE_COMPAT", compat);
+        }
+        command
+    }
+
+    fn run(&self, compat: Option<&str>, args: &[&str]) -> Output {
+        self.command(compat, args).output().expect("runs ace")
+    }
+
+    /// Runs `ace --quiet <args>` with `ACE_DEVIATION_TRACE` and returns the trace text.
+    fn trace(&self, compat: Option<&str>, args: &[&str]) -> (Output, String) {
+        let trace = self.dir.join("trace.jsonl");
+        let _ = std::fs::remove_file(&trace);
+        let mut full = vec!["--quiet"];
+        full.extend_from_slice(args);
+        let output = self
+            .command(compat, &full)
+            .env("ACE_DEVIATION_TRACE", &trace)
+            .output()
+            .expect("runs ace");
+        (output, std::fs::read_to_string(&trace).unwrap_or_default())
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Deviation `A50` (items 8, 9, 50): `--max` must be a positive integer for every command, and
+/// `--max=` is the same usage error. The oracle reads `3x` as 3 and `--max=` as absent (search,
+/// locate) or explicit (query).
+#[test]
+fn max_must_be_a_positive_integer_a50() {
+    let project = Project::new("a50");
+    for (args, message) in [
+        (&["search", "capture", "--max", "3x"][..], "3x"),
+        (&["locate", "cap", "--max", "3x"], "3x"),
+        (&["query", "capture", "--max", "3x"], "3x"),
+        (&["query", "capture", "--max="], ""),
+        (&["search", "capture", "--max="], ""),
+        (&["locate", "cap", "--max", "3", "--max="], ""),
+        (&["search", "capture", "--max", "+2"], "+2"),
+    ] {
+        let mut quiet = vec!["--quiet"];
+        quiet.extend_from_slice(args);
+        let fixed = project.run(None, &quiet);
+        assert_eq!(fixed.status.code(), Some(2), "{args:?}");
+        // A command's usage error is printed on stdout, like the oracle's.
+        assert_eq!(
+            stdout(&fixed),
+            format!("Invalid --max value: {message}\n"),
+            "{args:?}"
+        );
+        let mut json_args = quiet.clone();
+        json_args.push("--json");
+        let envelope = json(&project.run(None, &json_args));
+        assert_eq!(envelope["error"]["code"], "usage", "{args:?}");
+        assert_eq!(
+            envelope["error"]["message"],
+            format!("Invalid --max value: {message}"),
+            "{args:?}"
+        );
+        // The oracle accepts every one of them; `ACE_COMPAT=A50` restores it.
+        for compat in ["all", "A50"] {
+            let oracle = project.run(Some(compat), &quiet);
+            assert_eq!(oracle.status.code(), Some(0), "{compat} {args:?}");
+        }
+    }
+    // A valid `--max` is unchanged, and still disables the query cutoff.
+    for args in [
+        &["--quiet", "search", "capture", "--max", "2"][..],
+        &["--quiet", "query", "capture", "--max", "3"],
+        &["--quiet", "locate", "cap", "--max", " 1 "],
+    ] {
+        let fixed = project.run(None, args);
+        let oracle = project.run(Some("all"), args);
+        assert_eq!(fixed.status.code(), Some(0), "{args:?}");
+        assert_eq!(stdout(&fixed), stdout(&oracle), "{args:?}");
+    }
+    assert_eq!(
+        stdout(&project.run(None, &["--quiet", "search", "capture", "--max", "2"]))
+            .lines()
+            .filter(|line| !line.starts_with(' '))
+            .count(),
+        2
+    );
+    // Fire point: only where the oracle would have accepted the value.
+    let (output, trace) = project.trace(None, &["search", "capture", "--max", "3x"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(trace, "{\"deviation\":\"A50\",\"path\":\"-\"}\n");
+    let (output, trace) = project.trace(None, &["search", "capture", "--max", "abc"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(trace, "");
+    let (_, trace) = project.trace(Some("all"), &["search", "capture", "--max", "3x"]);
+    assert_eq!(trace, "");
+}
+
+/// Deviation `A16` (item 16): `--kind a,b` is split like `--kinds a,b`. The oracle reads it as
+/// one invalid kind.
+#[test]
+fn kind_is_split_on_commas_a16() {
+    let project = Project::new("a16");
+    let kinds = project.run(
+        None,
+        &["--quiet", "search", "capture", "--kinds", "function,class"],
+    );
+    assert_eq!(kinds.status.code(), Some(0));
+    let text = stdout(&kinds);
+    assert!(text.contains("captureFrame"), "{text}");
+    assert!(text.contains("CaptureQueue"), "{text}");
+    assert!(!text.contains("captureLimit"), "{text}");
+    for args in [
+        &["--quiet", "search", "capture", "--kind", "function,class"][..],
+        &[
+            "--quiet",
+            "search",
+            "capture",
+            "--kind",
+            " Function , class ",
+        ],
+    ] {
+        let fixed = project.run(None, args);
+        assert_eq!(fixed.status.code(), Some(0), "{args:?}");
+        assert_eq!(stdout(&fixed), text, "{args:?}");
+    }
+    for compat in ["all", "A16"] {
+        let oracle = project.run(
+            Some(compat),
+            &["--quiet", "search", "capture", "--kind", "function,class"],
+        );
+        assert_eq!(oracle.status.code(), Some(2), "{compat}");
+        assert!(
+            stdout(&oracle).starts_with("Invalid --kinds value: function,class. Valid kinds: "),
+            "{compat}: {}",
+            stdout(&oracle)
+        );
+    }
+    let (_, trace) = project.trace(None, &["search", "capture", "--kind", "function,class"]);
+    assert_eq!(trace, "{\"deviation\":\"A16\",\"path\":\"-\"}\n");
+    let (_, trace) = project.trace(None, &["search", "capture", "--kind", "function"]);
+    assert_eq!(trace, "");
+}

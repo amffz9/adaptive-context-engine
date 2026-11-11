@@ -2,6 +2,7 @@
 //! The candidate-extension set is passed explicitly (`discover_with`) so these do not depend on
 //! the language registry.
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::ErrorCode;
 use ace_engine::discovery::{
     FileStat, discover_with, is_discoverable_path, is_generated_name, looks_binary_bytes,
@@ -728,11 +729,11 @@ fn root_json_rewrite_rule() {
             .contains("12:34:56.789Z\"\n}")
     );
 
-    // Another root in the file: rewritten and createdAt kept from it.
+    // Another root in the file: rewritten and createdAt kept from it (oracle).
     let other =
         "{\"root\":\"/other\",\"createdAt\":\"2019\",\"lastUsedAt\":\"2026-11-10T12:30:00.000Z\"}";
     std::fs::write(&path, other).expect("write");
-    touch_root_metadata(&location, now).expect("touch");
+    deviation::scoped(deviation::ALL, || touch_root_metadata(&location, now)).expect("touch");
     let json = read_json(&path);
     assert_eq!(json["root"], root.display().to_string());
     assert_eq!(json["createdAt"], "2019");
@@ -755,6 +756,85 @@ fn root_json_rewrite_rule() {
     std::fs::remove_file(&path).expect("remove");
     touch_root_metadata(&location, now).expect("touch");
     assert!(path.exists());
+}
+
+/// Deviation `M29` (maint 13, recorded run M1): `root.json` rewritten for another root gets
+/// `createdAt = lastUsedAt = now`; a same-root rewrite still keeps `createdAt`.
+#[test]
+fn root_json_for_another_root_gets_a_new_created_at_m29() {
+    let temp = Temp::new("rootjson-m29");
+    temp.mkdir("proj");
+    let root = temp.path().join("proj");
+    let env = Env {
+        ace_index_dir: Some(temp.path().join("cache").to_string_lossy().into_owned()),
+        ..Env::default()
+    };
+    let location = locate_index(&root, temp.path(), &env).expect("locate");
+    let path = location.db_path.parent().expect("dir").join("root.json");
+    let now = 1_794_314_096_789;
+    let only = deviation::ALL & !Deviation::M29.bit();
+    let touch =
+        || deviation::capture(|| deviation::scoped(only, || touch_root_metadata(&location, now)));
+
+    let other = "{\"root\":\"/other\",\"createdAt\":\"2020-01-01T00:00:00.000Z\",\"lastUsedAt\":\"2026-11-10T12:30:00.000Z\"}";
+    std::fs::write(&path, other).expect("write");
+    let (result, fires) = touch();
+    result.expect("touch");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        format!(
+            "{{\n  \"root\": \"{}\",\n  \"createdAt\": \"2026-11-10T12:34:56.789Z\",\n  \"lastUsedAt\": \"2026-11-10T12:34:56.789Z\"\n}}\n",
+            root.display()
+        )
+    );
+    assert_eq!(fires, [(Deviation::M29, "-".to_string())]);
+
+    // No `root` at all is not this root either.
+    std::fs::write(&path, "{\"createdAt\":\"2019\"}").expect("write");
+    touch().0.expect("touch");
+    assert_eq!(read_json(&path)["createdAt"], "2026-11-10T12:34:56.789Z");
+
+    // Same root, stale `lastUsedAt`: `createdAt` kept, nothing fired.
+    let same = format!(
+        "{{\"root\":\"{}\",\"createdAt\":\"2020-01-01T00:00:00.000Z\",\"lastUsedAt\":\"2026-11-10T11:00:00.000Z\"}}",
+        root.display()
+    );
+    std::fs::write(&path, same).expect("write");
+    let (result, fires) = touch();
+    result.expect("touch");
+    assert_eq!(read_json(&path)["createdAt"], "2020-01-01T00:00:00.000Z");
+    assert!(fires.is_empty());
+}
+
+/// Deviation `M25` (maint 9, recorded run D2): a relative `XDG_CACHE_HOME` is ignored and the base
+/// falls back to `$HOME/.cache`; an absolute one is still used.
+#[test]
+fn relative_xdg_cache_home_is_ignored_m25() {
+    let temp = Temp::new("xdg-m25");
+    let only = deviation::ALL & !Deviation::M25.bit();
+    let relative = Env {
+        xdg_cache_home: Some("xdg".into()),
+        home: Some("/tmp/h".into()),
+        ..Env::default()
+    };
+    let (base, fires) =
+        deviation::capture(|| deviation::scoped(only, || cache_directory(temp.path(), &relative)));
+    assert_eq!(base, PathBuf::from("/tmp/h/.cache/ace/indexes"));
+    assert_eq!(fires, [(Deviation::M25, "-".to_string())]);
+    // The oracle resolves it from the cwd.
+    assert_eq!(
+        deviation::scoped(deviation::ALL, || cache_directory(temp.path(), &relative)),
+        temp.path().join("xdg/ace/indexes")
+    );
+    let absolute = Env {
+        xdg_cache_home: Some(temp.path().join("abs").to_string_lossy().into_owned()),
+        home: Some("/tmp/h".into()),
+        ..Env::default()
+    };
+    let (base, fires) =
+        deviation::capture(|| deviation::scoped(only, || cache_directory(temp.path(), &absolute)));
+    assert_eq!(base, temp.path().join("abs/ace/indexes"));
+    assert!(fires.is_empty());
 }
 
 #[test]

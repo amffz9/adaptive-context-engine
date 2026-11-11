@@ -4,6 +4,9 @@
 //! define simply never matches, so the tables are kept whole rather than split per language.
 
 use ace_core::SymbolKind;
+use ace_core::deviation::Deviation;
+
+use crate::tree::Grammar;
 
 /// `symbolKindMap` (`parser.ts:78`).
 pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
@@ -49,6 +52,41 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
         _ => return None,
     })
 }
+
+/// Node kinds `symbol_kind_for` misses that registered deviations map to a symbol kind, per
+/// grammar, with the deviation that gates them (`defect-fixes-design.md` items 38, 39, 40, 42,
+/// 43). The caller checks `deviation::active` and fires.
+pub(crate) fn fixed_symbol_kind_for(
+    grammar: Grammar,
+    node_type: &str,
+) -> Option<(SymbolKind, Deviation)> {
+    use SymbolKind::*;
+    Some(match (grammar, node_type) {
+        (Grammar::Java, "record_declaration") => (Class, Deviation::X1Java),
+        (Grammar::Java, "annotation_type_declaration") => (Interface, Deviation::X1Java),
+        (Grammar::Java, "annotation_type_element_declaration") => (Method, Deviation::X1Java),
+        (Grammar::Java, "enum_constant") => (Constant, Deviation::X1Java),
+        (Grammar::CSharp, "record_declaration") => (Class, Deviation::X1Cs),
+        (Grammar::CSharp, "indexer_declaration") => (Method, Deviation::X1Cs),
+        (Grammar::CSharp, "operator_declaration") => (Method, Deviation::X1Cs),
+        (Grammar::CSharp, "destructor_declaration") => (Method, Deviation::X1Cs),
+        (Grammar::Rust, "function_signature_item") => (Function, Deviation::X1Rs),
+        (Grammar::Rust, "macro_definition") => (Macro, Deviation::X1Rs),
+        (Grammar::Php, "enum_case") => (Constant, Deviation::X1Php),
+        (Grammar::Python, "type_alias_statement") => (Type, Deviation::X1Py),
+        _ => return None,
+    })
+}
+
+/// Java member bodies the oracle's `getMemberContainer` and recursion miss (item 38, `X1-java`):
+/// an interface's or annotation type's body is a member container, and an enum body's
+/// declarations section is recursed into.
+pub(crate) const JAVA_MEMBER_BODY_TYPES: &[&str] = &[
+    "interface_body",
+    "enum_body",
+    "enum_body_declarations",
+    "annotation_type_body",
+];
 
 /// `bodyFieldNames`.
 pub(crate) const BODY_FIELD_NAMES: &[&str] = &[

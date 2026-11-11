@@ -10,6 +10,7 @@ use crate::indexer::{
 use crate::location::{self, Env};
 use crate::query;
 use crate::ranking::{self, RankOptions};
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::QueryMode;
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
 use ace_core::extensions::extension_of;
@@ -215,7 +216,31 @@ fn parse_int(raw: &str) -> Option<i64> {
 
 /// `parseMax`: absent or empty is `fallback` (20 for search and locate, 5 for query); otherwise
 /// a positive integer.
+///
+/// Deviation `A50`: absent is `fallback`; otherwise the trimmed value must be all ASCII digits
+/// and positive (`--max=`, `3x`, `+3` are usage errors).
 fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
+    if !deviation::active(Deviation::A50) {
+        return oracle_parse_max(raw, fallback);
+    }
+    let Some(raw) = raw else {
+        return Ok(fallback);
+    };
+    let text = js_trim(raw);
+    if !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text.bytes().any(|byte| byte != b'0')
+    {
+        return Ok(text.parse().unwrap_or(usize::MAX));
+    }
+    if oracle_parse_max(Some(raw), fallback).is_ok() {
+        deviation::fired(Deviation::A50);
+    }
+    Err(usage(format!("Invalid --max value: {raw}")))
+}
+
+/// The oracle's `parseMax` (`Number.parseInt` prefix rules, empty is absent).
+fn oracle_parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
     let Some(raw) = raw.filter(|text| !text.is_empty()) else {
         return Ok(fallback);
     };
@@ -540,7 +565,8 @@ fn cmd_query(
             "--exact is a lexical match; it cannot be combined with --embed-only.",
         ));
     }
-    // `--max=` is explicit (no score cutoff) although its value falls back to 5.
+    // `--max=` is explicit (no score cutoff) although its value falls back to 5 (oracle); under
+    // `A50` it is a usage error, so explicit always means a valid `--max` was given.
     let max_explicit = request.max.is_some();
     let max = parse_max(request.max.as_deref(), 5)?;
     let store = &context.store;
@@ -935,6 +961,10 @@ mod tests {
 
     #[test]
     fn max_follows_parse_int() {
+        deviation::scoped(deviation::ALL, max_follows_parse_int_oracle);
+    }
+
+    fn max_follows_parse_int_oracle() {
         assert_eq!(parse_max(None, 20).ok(), Some(20));
         assert_eq!(parse_max(Some(""), 20).ok(), Some(20));
         assert_eq!(parse_max(Some(""), 5).ok(), Some(5));
@@ -946,6 +976,43 @@ mod tests {
             parse_max(Some("abc"), 20).err().map(|e| e.message),
             Some("Invalid --max value: abc".to_string())
         );
+    }
+
+    /// Deviation `A50`: only all-digit positive values; `--max=` is an error, absent falls back.
+    #[test]
+    fn max_must_be_a_positive_integer_under_a50() {
+        let only = deviation::ALL & !Deviation::A50.bit();
+        deviation::scoped(only, || {
+            let message = |raw: &str| parse_max(Some(raw), 20).err().map(|e| e.message);
+            assert_eq!(parse_max(None, 20).ok(), Some(20));
+            assert_eq!(parse_max(None, 5).ok(), Some(5));
+            assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
+            assert_eq!(parse_max(Some(" 7 "), 20).ok(), Some(7));
+            assert_eq!(parse_max(Some("007"), 20).ok(), Some(7));
+            assert_eq!(
+                parse_max(Some("99999999999999999999999"), 20).ok(),
+                Some(usize::MAX)
+            );
+            assert_eq!(message(""), Some("Invalid --max value: ".to_string()));
+            assert_eq!(message("3x"), Some("Invalid --max value: 3x".to_string()));
+            assert_eq!(message(" 7x"), Some("Invalid --max value:  7x".to_string()));
+            assert_eq!(message("+3"), Some("Invalid --max value: +3".to_string()));
+            assert_eq!(message("0"), Some("Invalid --max value: 0".to_string()));
+            assert_eq!(message("-3"), Some("Invalid --max value: -3".to_string()));
+            assert_eq!(message("abc"), Some("Invalid --max value: abc".to_string()));
+        });
+        // Fires only where the oracle would have accepted the value.
+        let fires = |raw: &str| {
+            deviation::capture(|| deviation::scoped(only, || parse_max(Some(raw), 20)))
+                .1
+                .len()
+        };
+        assert_eq!(fires("3x"), 1);
+        assert_eq!(fires(""), 1);
+        assert_eq!(fires("+3"), 1);
+        assert_eq!(fires("abc"), 0);
+        assert_eq!(fires("0"), 0);
+        assert_eq!(fires("3"), 0);
     }
 
     #[test]

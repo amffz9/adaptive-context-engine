@@ -11,7 +11,7 @@
 //! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
 //! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
-use ace_core::deviation;
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
@@ -104,7 +104,9 @@ const BINARY_SNIFF_BYTES: usize = 8000;
 pub struct IndexSummary {
     /// Files (re-)extracted and written.
     pub indexed: usize,
-    /// File rows before the run (the oracle's `cachedCount`, printed as `(C cached)`).
+    /// File rows before the run (the oracle's `cachedCount`, printed as `(C cached)`). Deviation
+    /// `M32`: the files whose stored row was reused without re-extraction (unchanged, or only
+    /// their mtime and size refreshed); for a rebuild, those a normal run would have reused.
     pub cached: usize,
     /// Files a normal run would have (re-)extracted: equal to `indexed` for [`IndexMode::Normal`];
     /// for [`IndexMode::Rebuild`] the files that were new or changed against the previous index
@@ -891,6 +893,9 @@ pub fn index_project_mode(
     }
     summary.removed = plan.removed.len();
     summary.macro_rules = plan.macros.rules.clone();
+    // `M32`: from here `cached` counts reused rows; the oracle's row count is restored below.
+    let oracle_cached = summary.cached;
+    summary.cached = 0;
 
     let mut new_dropped = Dropped::new();
     let writes = rebuild || plan.needs_write();
@@ -898,6 +903,10 @@ pub fn index_project_mode(
         for done in 0..total {
             hooks.progress(done, total);
         }
+        summary.cached = candidates
+            .iter()
+            .filter(|candidate| plan.stamps.contains_key(&candidate.relative))
+            .count();
         summary.skipped += total;
     } else if rebuild || plan.bulk {
         trace_mode = if rebuild { "rebuild" } else { "bulk" };
@@ -959,6 +968,11 @@ pub fn index_project_mode(
     }
     drop(lock);
 
+    if !deviation::active(Deviation::M32) {
+        summary.cached = oracle_cached;
+    } else if summary.cached != oracle_cached {
+        deviation::fired(Deviation::M32);
+    }
     summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if options.trace {
         hooks.trace(&trace.line(trace_mode, options.threads, total, summary.indexed));
@@ -1039,6 +1053,8 @@ fn run_bulk(
                 Outcome::Insert(extracted) => {
                     if would_normally_write(plan, &extracted.record) {
                         summary.changed += 1;
+                    } else if plan.stamps.contains_key(&extracted.record.relative_path) {
+                        summary.cached += 1;
                     }
                     let t = Instant::now();
                     writer
@@ -1061,6 +1077,7 @@ fn run_bulk(
                     summary.skipped += 1;
                 }
                 Outcome::Unchanged | Outcome::Touch { .. } => {
+                    summary.cached += 1;
                     summary.skipped += 1;
                 }
             }
@@ -1151,7 +1168,10 @@ fn run_incremental(
             trace.read_hash += times.read_hash;
             trace.parse_extract += times.parse_extract;
             match outcome {
-                Outcome::Unchanged => summary.skipped += 1,
+                Outcome::Unchanged => {
+                    summary.cached += 1;
+                    summary.skipped += 1;
+                }
                 Outcome::Failed(message) => {
                     failures.push(message);
                     summary.skipped += 1;
@@ -1168,6 +1188,7 @@ fn run_incremental(
                     }
                 }
                 Outcome::Touch { id } => {
+                    summary.cached += 1;
                     summary.skipped += 1;
                     writes.push((index, Outcome::Touch { id }));
                 }

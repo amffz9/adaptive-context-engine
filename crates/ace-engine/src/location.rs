@@ -3,6 +3,7 @@
 //! Oracle: `src/engine.ts:181-267` (root and Git work tree), `src/index-location.ts`.
 
 use crate::discovery::resolve_path;
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::{compare_code_points, js_trim};
 use serde_json::{Map, Value};
@@ -173,6 +174,9 @@ pub const NODE_INDEX_FILE_NAME: &str = "index.db";
 const INDEX_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-lock"];
 
 /// The directory that holds every per-root index directory (`cacheDirectory`).
+///
+/// Deviation `M25`: a relative `XDG_CACHE_HOME` is ignored (XDG Base Directory spec); the oracle
+/// resolves it from `cwd`.
 pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     if let Some(dir) = &env.ace_index_dir {
         return resolve_against(cwd, dir);
@@ -181,7 +185,13 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
         .xdg_cache_home
         .as_deref()
         .filter(|value| !value.is_empty())
-    {
+        .filter(|value| {
+            if !deviation::active(Deviation::M25) || Path::new(value).is_absolute() {
+                return true;
+            }
+            deviation::fired(Deviation::M25);
+            false
+        }) {
         Some(xdg) => PathBuf::from(xdg),
         None => {
             // `options.home ?? os.homedir()`: the request's HOME, else the process's HOME, else
@@ -435,6 +445,9 @@ pub fn remove_cached_indexes(entries: &[CacheEntry]) -> std::io::Result<()> {
 
 /// `clearAllCachedIndexes`: removes every 16-lower-hex directory in `base` (complete or not) and
 /// returns `<dir>/ace.db` for each, in code-point order. Symlinks and other names are left alone.
+///
+/// Deviation `M17`: a hex directory holding none of `root.json`, `ace.db` and `index.db` (any file
+/// type, not following symlinks) is not identifiable as a cache directory and is left alone.
 pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for entry in read_base(base)? {
@@ -442,11 +455,22 @@ pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
             continue;
         }
         let directory = base.join(entry.file_name());
+        if deviation::active(Deviation::M17) && !holds_cache_marker(&directory) {
+            deviation::fired(Deviation::M17);
+            continue;
+        }
         remove_directory(&directory)?;
         removed.push(directory.join(INDEX_FILE_NAME));
     }
     removed.sort();
     Ok(removed)
+}
+
+/// Whether `directory` holds (lstat) `root.json`, `ace.db` or `index.db`.
+fn holds_cache_marker(directory: &Path) -> bool {
+    ["root.json", INDEX_FILE_NAME, NODE_INDEX_FILE_NAME]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(directory.join(name)).is_ok())
 }
 
 /// Milliseconds since the Unix epoch.
@@ -459,6 +483,9 @@ pub fn now_ms() -> i64 {
 
 /// Keeps `root.json` (`touchRootMetadata`): written only when missing or unreadable, for another
 /// root, or when `lastUsedAt` is an hour old or unparseable. Repo-local mode writes nothing.
+///
+/// Deviation `M29`: rewritten for another root (stored `root` absent or different), `createdAt`
+/// is `now` too; the oracle keeps the previous `createdAt`.
 pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Result<()> {
     if location.repo_local {
         return Ok(());
@@ -486,9 +513,14 @@ pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Re
         return Ok(());
     }
     let timestamp = Value::String(iso_timestamp(now_ms));
-    let created_at = previous_object
+    let mut previous_created = previous_object
         .and_then(|map| map.get("createdAt"))
-        .filter(|value| !value.is_null())
+        .filter(|value| !value.is_null());
+    if !same_root && previous_created.is_some() && deviation::active(Deviation::M29) {
+        deviation::fired(Deviation::M29);
+        previous_created = None;
+    }
+    let created_at = previous_created
         .cloned()
         .unwrap_or_else(|| timestamp.clone());
     let mut body = Map::new();

@@ -120,8 +120,46 @@ pub(crate) fn get_node_name(ctx: &Ctx, node: Node) -> String {
     "<anonymous>".to_owned()
 }
 
+/// The name of a Rust `impl_item` under deviation `X1-rs` (item 40): the base name of its `type`
+/// field (`impl Shape for Circle` and `impl<T> Wrapper<T>` give `Circle` and `Wrapper`), never the
+/// `trait` field. `None` when the node has no `type` field.
+pub(crate) fn rust_impl_type_name(ctx: &Ctx, node: Node) -> Option<String> {
+    let mut current = field(node, "type")?;
+    loop {
+        let next = match current.kind() {
+            "generic_type" | "reference_type" | "pointer_type" => field(current, "type"),
+            "scoped_type_identifier" => field(current, "name"),
+            _ => None,
+        };
+        match next {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    Some(normalize_whitespace(ctx.text(current)))
+}
+
+/// The name of a Go embedded struct field (item 41, `X1-go`): the last identifier of its type
+/// (`sync.Mutex` and `*pkg.List[T]` give `Mutex` and `List`).
+pub(crate) fn go_embedded_field_name(ctx: &Ctx, node: Node) -> Option<String> {
+    let mut current = field(node, "type")?;
+    loop {
+        let next = match current.kind() {
+            "qualified_type" => field(current, "name"),
+            "generic_type" => field(current, "type"),
+            "pointer_type" => current.named_child(0),
+            _ => None,
+        };
+        match next {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    Some(normalize_whitespace(ctx.text(current)))
+}
+
 /// `declarationPrefix(node, new Set([elementType]))`.
-fn declaration_prefix(ctx: &Ctx, node: Node, element_type: &str) -> String {
+pub(crate) fn declaration_prefix(ctx: &Ctx, node: Node, element_type: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for child in children(node) {
         if child.kind() == element_type {

@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use crate::deviation::{self, Deviation};
 use crate::text::{js_lower, js_trim, utf16_len};
 
 /// Words dropped from a query's semantic tokens (`QUERY_STOPWORDS`).
@@ -80,36 +81,100 @@ pub fn escape_like_pattern(text: &str) -> String {
     out
 }
 
+/// How one character of a word scan is treated (`tokenize_text`, `scan_matching_words`).
+enum WordChar {
+    /// Not a token character: ends the current word.
+    Separator,
+    /// A token character: `upper` may start a camelCase word, `lower_or_digit` lets the next
+    /// upper-case letter do so. `ascii` characters are pushed already lower-cased.
+    Token {
+        upper: bool,
+        lower_or_digit: bool,
+        ascii: bool,
+    },
+}
+
+/// The oracle's token characters are `[A-Za-z0-9$]`; with deviation `Q14` any Unicode
+/// alphanumeric character is one too (camelCase by Unicode case). ASCII never reads the switch.
+#[inline]
+fn classify_word_char(c: char) -> WordChar {
+    if c.is_ascii() {
+        if c.is_ascii_alphanumeric() || c == '$' {
+            WordChar::Token {
+                upper: c.is_ascii_uppercase(),
+                lower_or_digit: c.is_ascii_lowercase() || c.is_ascii_digit(),
+                ascii: true,
+            }
+        } else {
+            WordChar::Separator
+        }
+    } else if c.is_alphanumeric() && deviation::active(Deviation::Q14) {
+        deviation::fired(Deviation::Q14);
+        WordChar::Token {
+            upper: c.is_uppercase(),
+            lower_or_digit: c.is_lowercase() || c.is_numeric(),
+            ascii: false,
+        }
+    } else {
+        WordChar::Separator
+    }
+}
+
+/// Lower-cases a word in place: ASCII characters were pushed lower-cased already, so only a word
+/// holding a non-ASCII character (deviation `Q14`) needs JavaScript `toLowerCase`.
+#[inline]
+fn finish_word(word: &mut String, non_ascii: bool) {
+    if non_ascii {
+        *word = js_lower(word);
+    }
+}
+
 /// Words of `text`: camelCase boundaries split, non-`[A-Za-z0-9$]` runs separate, lower-cased,
-/// de-duplicated keeping the first occurrence.
+/// de-duplicated keeping the first occurrence. With deviation `Q14`, Unicode letters and digits
+/// are token characters too.
 pub fn tokenize_text(text: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut current = String::new();
+    let mut non_ascii = false;
     // `replace(/([a-z0-9])([A-Z])/g, "$1 $2")`: the uppercase letter can never also be the
     // lowercase side of another match, so a plain look-behind is equivalent.
     let mut prev_lower_or_digit = false;
-    let mut flush = |current: &mut String, tokens: &mut Vec<String>| {
+    let mut flush = |current: &mut String, non_ascii: &mut bool, tokens: &mut Vec<String>| {
         if !current.is_empty() {
+            finish_word(current, *non_ascii);
             let word = std::mem::take(current);
             if seen.insert(word.clone()) {
                 tokens.push(word);
             }
         }
+        *non_ascii = false;
     };
     for c in text.chars() {
-        if c.is_ascii_alphanumeric() || c == '$' {
-            if c.is_ascii_uppercase() && prev_lower_or_digit {
-                flush(&mut current, &mut tokens);
+        match classify_word_char(c) {
+            WordChar::Token {
+                upper,
+                lower_or_digit,
+                ascii,
+            } => {
+                if upper && prev_lower_or_digit {
+                    flush(&mut current, &mut non_ascii, &mut tokens);
+                }
+                if ascii {
+                    current.push(c.to_ascii_lowercase());
+                } else {
+                    current.push(c);
+                    non_ascii = true;
+                }
+                prev_lower_or_digit = lower_or_digit;
             }
-            current.push(c.to_ascii_lowercase());
-            prev_lower_or_digit = c.is_ascii_lowercase() || c.is_ascii_digit();
-        } else {
-            flush(&mut current, &mut tokens);
-            prev_lower_or_digit = false;
+            WordChar::Separator => {
+                flush(&mut current, &mut non_ascii, &mut tokens);
+                prev_lower_or_digit = false;
+            }
         }
     }
-    flush(&mut current, &mut tokens);
+    flush(&mut current, &mut non_ascii, &mut tokens);
     tokens
 }
 
@@ -171,11 +236,17 @@ fn extension_tokens(query: &str) -> HashSet<String> {
 pub fn build_query_terms(query: &str) -> QueryTerms {
     let raw_tokens = tokenize_text(query);
     let ignored = extension_tokens(query);
-    let semantic_tokens = raw_tokens
+    let mut semantic_tokens: Vec<String> = raw_tokens
         .iter()
         .filter(|token| !QUERY_STOPWORDS.contains(&token.as_str()) && !ignored.contains(*token))
         .cloned()
         .collect();
+    // Deviation `Q2`: a query of stopwords (or extension-looking tokens) only scores its raw
+    // tokens instead of matching every candidate with nothing.
+    if semantic_tokens.is_empty() && !raw_tokens.is_empty() && deviation::active(Deviation::Q2) {
+        deviation::fired(Deviation::Q2);
+        semantic_tokens = raw_tokens.clone();
+    }
     QueryTerms {
         raw_query: query.to_string(),
         normalized_raw_query: normalize_text(js_trim(query)),
@@ -213,24 +284,42 @@ fn scan_matching_words(candidates: &[&String], text: &str) -> Vec<String> {
         }
     };
     let mut prev_lower_or_digit = false;
+    let mut non_ascii = false;
     for c in text.chars() {
         if missing == 0 {
             break;
         }
-        if c.is_ascii_alphanumeric() || c == '$' {
-            if c.is_ascii_uppercase() && prev_lower_or_digit {
+        match classify_word_char(c) {
+            WordChar::Token {
+                upper,
+                lower_or_digit,
+                ascii,
+            } => {
+                if upper && prev_lower_or_digit {
+                    finish_word(&mut word, non_ascii);
+                    check(&word, &mut hit, &mut missing);
+                    word.clear();
+                    non_ascii = false;
+                }
+                if ascii {
+                    word.push(c.to_ascii_lowercase());
+                } else {
+                    word.push(c);
+                    non_ascii = true;
+                }
+                prev_lower_or_digit = lower_or_digit;
+            }
+            WordChar::Separator => {
+                finish_word(&mut word, non_ascii);
                 check(&word, &mut hit, &mut missing);
                 word.clear();
+                non_ascii = false;
+                prev_lower_or_digit = false;
             }
-            word.push(c.to_ascii_lowercase());
-            prev_lower_or_digit = c.is_ascii_lowercase() || c.is_ascii_digit();
-        } else {
-            check(&word, &mut hit, &mut missing);
-            word.clear();
-            prev_lower_or_digit = false;
         }
     }
     if missing > 0 {
+        finish_word(&mut word, non_ascii);
         check(&word, &mut hit, &mut missing);
     }
     candidates
@@ -282,9 +371,58 @@ mod tests {
         assert_eq!(tokenize_text(""), Vec::<String>::new());
         assert_eq!(tokenize_text("  --  "), Vec::<String>::new());
         assert_eq!(tokenize_text("$"), strs(&["$"]));
-        // Non-ASCII characters are separators.
-        assert_eq!(tokenize_text("caf\u{E9}Bar"), strs(&["caf", "bar"]));
         assert_eq!(tokenize_text("a\u{1F600}b"), strs(&["a", "b"]));
+        // Oracle: non-ASCII characters are separators.
+        deviation::scoped(deviation::ALL, || {
+            assert_eq!(tokenize_text("caf\u{E9}Bar"), strs(&["caf", "bar"]));
+            assert_eq!(tokenize_text("na\u{EF}ve"), strs(&["na", "ve"]));
+        });
+    }
+
+    #[test]
+    fn q14_unicode_letters_are_token_characters() {
+        let (tokens, fires) = deviation::capture(|| {
+            deviation::scoped(deviation::ALL & !Deviation::Q14.bit(), || {
+                tokenize_text("caf\u{E9}Order na\u{EF}veSort")
+            })
+        });
+        assert_eq!(tokens, strs(&["caf\u{E9}", "order", "na\u{EF}ve", "sort"]));
+        assert_eq!(fires, [(Deviation::Q14, "-".to_string())]);
+        deviation::scoped(deviation::ALL & !Deviation::Q14.bit(), || {
+            // Unicode case: upper-case non-ASCII letters are lower-cased and start a camelCase
+            // word after a lower-case letter; `\u{E9}` (lower) before `B` splits as well.
+            assert_eq!(tokenize_text("CAF\u{C9}"), strs(&["caf\u{E9}"]));
+            assert_eq!(
+                tokenize_text("caf\u{E9}\u{C9}x"),
+                strs(&["caf\u{E9}", "\u{E9}x"])
+            );
+            assert_eq!(tokenize_text("\u{E9}B"), strs(&["\u{E9}", "b"]));
+            assert_eq!(
+                tokenize_text("\u{3B1}\u{3B2}\u{3B3}"),
+                strs(&["\u{3B1}\u{3B2}\u{3B3}"])
+            );
+            // Emoji and other symbols still separate.
+            assert_eq!(tokenize_text("a\u{1F600}b"), strs(&["a", "b"]));
+            // Word scans agree with the tokenizer.
+            assert_eq!(
+                matching_words(&strs(&["caf\u{E9}"]), "function caf\u{E9}Order()"),
+                strs(&["caf\u{E9}"])
+            );
+            assert_eq!(
+                matching_words(&strs(&["caf\u{E9}"]), "cafeteria"),
+                Vec::<String>::new()
+            );
+        });
+        // ASCII text never fires.
+        let (_, fires) = deviation::capture(|| tokenize_text("plain ascii"));
+        assert!(fires.is_empty());
+        // Oracle word scans split at the accent.
+        deviation::scoped(deviation::ALL, || {
+            assert_eq!(
+                matching_words(&strs(&["caf"]), "function caf\u{E9}Order()"),
+                strs(&["caf"])
+            );
+        });
     }
 
     #[test]
@@ -392,11 +530,34 @@ mod tests {
     #[test]
     fn stopword_list_is_the_oracle_list() {
         assert_eq!(QUERY_STOPWORDS.len(), 25);
-        let terms = build_query_terms(
-            "a an and are does do by for from how in is of on or the to was were what when where which why with",
-        );
+        let text = "a an and are does do by for from how in is of on or the to was were what when where which why with";
+        let terms = deviation::scoped(deviation::ALL, || build_query_terms(text));
         assert!(terms.semantic_tokens.is_empty());
         assert_eq!(terms.raw_tokens.len(), 25);
+    }
+
+    #[test]
+    fn q2_stopword_only_queries_score_their_raw_tokens() {
+        let only_q2 = deviation::ALL & !Deviation::Q2.bit();
+        let (terms, fires) =
+            deviation::capture(|| deviation::scoped(only_q2, || build_query_terms("the")));
+        assert_eq!(terms.semantic_tokens, strs(&["the"]));
+        assert_eq!(fires, [(Deviation::Q2, "-".to_string())]);
+        // Extension-only queries too; queries with a semantic token and token-less ones unchanged.
+        deviation::scoped(only_q2, || {
+            assert_eq!(build_query_terms(".ts").semantic_tokens, strs(&["ts"]));
+            assert_eq!(
+                build_query_terms("the user").semantic_tokens,
+                strs(&["user"])
+            );
+            assert!(build_query_terms("!!!").semantic_tokens.is_empty());
+        });
+        let (_, fires) =
+            deviation::capture(|| deviation::scoped(only_q2, || build_query_terms("the user")));
+        assert!(fires.is_empty());
+        deviation::scoped(deviation::ALL, || {
+            assert!(build_query_terms("the").semantic_tokens.is_empty());
+        });
     }
 
     #[test]

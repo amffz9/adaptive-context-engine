@@ -12,6 +12,7 @@
 use crate::commands::RunEnv;
 use crate::indexer::{self, IndexHooks, IndexMode, IndexSummary};
 use crate::location::{self, CacheEntry, Env};
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::text::js_number;
 use ace_store::Store;
@@ -211,6 +212,7 @@ pub fn run_cache(
         return Err(usage(CWD_BASE_REFUSAL));
     }
     let entries = location::list_cached_indexes(&base, cwd).map_err(|e| io_error(&e))?;
+    let mut warnings = Vec::new();
     let (indexes, removed) = match action {
         CacheAction::List => (
             entries.iter().map(CacheEntry::to_json).collect(),
@@ -222,8 +224,16 @@ pub fn run_cache(
                 .into_iter()
                 .filter(|entry| {
                     !entry.root_exists
-                        || location::parse_date_ms(&entry.last_used_at)
-                            .is_some_and(|used| (used as f64) < cutoff)
+                        || match location::parse_date_ms(&entry.last_used_at) {
+                            Some(used) => (used as f64) < cutoff,
+                            // `M28`: an unparseable `lastUsedAt` is older than any cutoff (the
+                            // next use of a live root rewrites it, so only unused roots keep it).
+                            None if deviation::active(Deviation::M28) => {
+                                deviation::fired(Deviation::M28);
+                                true
+                            }
+                            None => false,
+                        }
                 })
                 .collect();
             (Vec::new(), remove_selected(&selected)?)
@@ -235,6 +245,14 @@ pub fn run_cache(
         CacheAction::Clear => {
             let index = location::index_location(&root, cwd, env)?;
             let selected: Vec<CacheEntry> = if index.repo_local {
+                // `M23`: say why nothing is removed (owner decision A2: warn, delete nothing).
+                if deviation::active(Deviation::M23) {
+                    deviation::fired(Deviation::M23);
+                    warnings.push(format!(
+                        "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
+                        index.db_path.to_string_lossy()
+                    ));
+                }
                 Vec::new()
             } else {
                 let directory = index.db_path.parent().map(Path::to_path_buf);
@@ -253,7 +271,9 @@ pub fn run_cache(
     );
     data.insert("indexes".to_string(), Value::Array(indexes));
     data.insert("removed".to_string(), paths_json(&removed));
-    Ok(ok_envelope(&root, "cache", Value::Object(data)))
+    let mut envelope = ok_envelope(&root, "cache", Value::Object(data));
+    envelope.warnings = warnings;
+    Ok(envelope)
 }
 
 /// Removes the selected directories; returns their `indexPath`s in listing order.

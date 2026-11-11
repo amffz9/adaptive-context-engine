@@ -6,6 +6,7 @@
 
 use std::sync::LazyLock;
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::text::{JS_WHITESPACE_CLASS, js_trim, js_trim_end, utf16_len};
 use regex::Regex;
 
@@ -108,7 +109,10 @@ pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Op
         while start > 0 && is_line_comment(js_trim(line_at(start - 1))) {
             start -= 1;
         }
-        if start > 0 && !js_trim(line_at(start - 1)).is_empty() {
+        // Deviation `X3-doc`: the oracle also requires a blank line (or the file start) above the
+        // run, so a documented member directly after code lost its doc.
+        let after_code = start > 0 && !js_trim(line_at(start - 1)).is_empty();
+        if after_code && !deviation::active(Deviation::X3Doc) {
             return None;
         }
         let doc_lines: Vec<&str> = (start..=end)
@@ -117,6 +121,9 @@ pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Op
             .collect();
         if doc_lines.is_empty() {
             return None;
+        }
+        if after_code {
+            deviation::fired(Deviation::X3Doc);
         }
         return Some(js_trim_end(&doc_lines.join("\n")).to_owned());
     }
@@ -137,8 +144,16 @@ pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Op
             return None;
         }
         let start = start as usize;
+        // Deviation `X3-doc`, as above. A block comment directly after code must also start its
+        // line: in `int a; /* count */` the comment belongs to `a`, and the code is no doc.
         if start > 0 && !js_trim(line_at(start - 1)).is_empty() {
-            return None;
+            let opener = js_trim(line_at(start));
+            if !(opener.starts_with("/*") || opener.starts_with("<!--"))
+                || !deviation::active(Deviation::X3Doc)
+            {
+                return None;
+            }
+            deviation::fired(Deviation::X3Doc);
         }
         let joined = (start..=end).map(line_at).collect::<Vec<_>>().join("\n");
         return Some(js_trim_end(&joined).to_owned());
@@ -177,7 +192,8 @@ mod tests {
             Some("// one\n// two".into())
         );
         let lines = ["x", "// one", "int a;"];
-        assert_eq!(extract_leading_doc_comment(&lines, 3), None);
+        let oracle = deviation::scoped(deviation::ALL, || extract_leading_doc_comment(&lines, 3));
+        assert_eq!(oracle, None);
         let lines = ["/**", " * doc", " */", "int a;"];
         assert_eq!(
             extract_leading_doc_comment(&lines, 4),
@@ -185,5 +201,40 @@ mod tests {
         );
         let lines = ["#include <x>", "int a;"];
         assert_eq!(extract_leading_doc_comment(&lines, 2), None);
+    }
+
+    /// Deviation `X3-doc` (owner A6): a comment run or block directly after a line of code is the
+    /// next symbol's doc, and fires; the oracle path rejects it. A block comment that shares its
+    /// first line with code stays rejected.
+    #[test]
+    fn doc_directly_after_code() {
+        let only_doc = deviation::ALL & !Deviation::X3Doc.bit();
+        let cases: [(&[&str], u32, Option<&str>); 6] = [
+            (&["x = 1", "# one", "# two", "def f(): pass"], 4, Some("# one\n# two")),
+            (&["int a;", "/// doc g", "int g();"], 3, Some("/// doc g")),
+            (&["  x = 1;", "  /**", "   * Doc m.", "   */", "  m() {}"], 5, Some("  /**\n   * Doc m.\n   */")),
+            (&["int a;", "<!-- note -->", "<p>"], 3, Some("<!-- note -->")),
+            (&["struct S {", "  int a; /* count */", "  int b;"], 3, None),
+            (&["x", "// ----------", "int a;"], 3, None),
+        ];
+        for (lines, line_start, expected) in cases {
+            let (fixed, fires) = deviation::capture(|| {
+                deviation::scoped(only_doc, || extract_leading_doc_comment(lines, line_start))
+            });
+            assert_eq!(fixed.as_deref(), expected, "{lines:?}");
+            let fired = !fires.is_empty();
+            assert_eq!(fired, expected.is_some(), "{lines:?} {fires:?}");
+            let oracle = deviation::scoped(deviation::ALL, || {
+                extract_leading_doc_comment(lines, line_start)
+            });
+            assert_eq!(oracle, None, "{lines:?}");
+        }
+        // A blank line or the file start above: unchanged, no fire.
+        let lines = ["x", "", "// one", "int a;"];
+        let (fixed, fires) = deviation::capture(|| {
+            deviation::scoped(only_doc, || extract_leading_doc_comment(&lines, 4))
+        });
+        assert_eq!(fixed.as_deref(), Some("// one"));
+        assert!(fires.is_empty());
     }
 }

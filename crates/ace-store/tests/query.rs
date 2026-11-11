@@ -2,6 +2,7 @@
 
 mod common;
 
+use ace_core::relevance::escape_like_pattern;
 use ace_core::{ImportInfo, SymbolKind};
 use ace_store::{CandidateFile, Store};
 use common::{Scratch, import, record, symbol};
@@ -91,6 +92,28 @@ fn path_and_import_like_are_case_insensitive_substrings() {
     // `names` is matched as JSON text, brackets and quotes included.
     assert_eq!(ids_like(&store, "[\"w", true), vec![ids[1]]);
     assert!(ids_like(&store, "nothing", true).is_empty());
+}
+
+#[test]
+fn symbol_name_like_is_escaped_case_insensitive_and_distinct() {
+    // The read behind deviation `Q1`'s name seeds (the statement `search` uses).
+    let scratch = Scratch::new("names");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    let ids = sample(&mut store);
+    let like = |text: &str| {
+        store
+            .file_ids_by_symbol_name_like(&format!("%{}%", escape_like_pattern(text)))
+            .unwrap()
+    };
+    // Two matching symbols in one file give one id.
+    assert_eq!(like("e"), vec![ids[0]]);
+    assert_eq!(like("widget"), vec![ids[0]]);
+    assert_eq!(like("ROOT"), vec![ids[1]]);
+    assert_eq!(like("canonicalRoot"), vec![ids[1]]);
+    // Escaped: `_` and `%` are literal.
+    assert!(like("can_nical").is_empty());
+    assert!(like("%").is_empty());
+    assert!(like("nothing").is_empty());
 }
 
 #[test]

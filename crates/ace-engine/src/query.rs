@@ -9,10 +9,11 @@
 //! the serialisable [`QueryMatch`] only for the results that are returned.
 
 use ace_core::SymbolKind;
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{MatchType, QueryMatch, QueryMode};
 use ace_core::relevance::{
-    QueryTerms, build_query_terms, last_path_segment, last_qualified_segment, normalize_path,
-    path_prefix_similarity, required_semantic_hits,
+    QueryTerms, build_query_terms, escape_like_pattern, last_path_segment, last_qualified_segment,
+    normalize_path, path_prefix_similarity, required_semantic_hits,
 };
 use ace_core::text::{compare_code_points, js_lower, js_trim};
 use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult};
@@ -168,6 +169,17 @@ pub fn seed_candidates(
             seed.score += 20;
             seed.reason("seed-import");
             seed.token(token);
+        }
+    }
+
+    // Deviation `Q1`: files with a symbol whose name contains the whole query are added (as
+    // `search` does), so a file the other seeds missed is not lost just because something else
+    // seeded. Only when something seeded: the all-files fallback decision stays the oracle's. Such a
+    // file gets no seed score, reason or token, so every other candidate scores as before.
+    if !seeds.order.is_empty() && deviation::active(Deviation::Q1) {
+        let pattern = format!("%{}%", escape_like_pattern(&terms.normalized_raw_query));
+        for id in store.file_ids_by_symbol_name_like(&pattern)? {
+            seeds.get(id);
         }
     }
 
@@ -603,6 +615,14 @@ fn collapse(symbol: &Entry) -> Entry {
 /// `runQuery` (contract sections 4-5).
 pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> Vec<QueryMatch> {
     let terms = build_query_terms(options.query);
+    // Deviation `Q2`: a query with no token at all (`!!!`) matches nothing, instead of every
+    // candidate with nothing matched (`--exact` still compares the whole text).
+    if terms.raw_tokens.is_empty() && !options.exact && deviation::active(Deviation::Q2) {
+        if !candidates.is_empty() {
+            deviation::fired(Deviation::Q2);
+        }
+        return Vec::new();
+    }
     let query = PreparedQuery {
         terms: &terms,
         normalized_path_query: normalize_path(js_trim(options.query)),
@@ -677,15 +697,26 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     // File matches: collapsed ones (candidate order), then scored ones (candidate order).
     let mut files: Vec<Entry> = Vec::new();
     if !options.symbols_only {
+        // Deviation `Q5`: with `--kinds`, a file only appears as its best kind-matching symbol
+        // (collapsed), never as a scored file match.
+        let filter_files = !options.kinds.is_empty() && deviation::active(Deviation::Q5);
         let mut scored: Vec<Entry> = Vec::new();
         for (candidate_index, candidate) in candidates.iter().enumerate() {
-            match score_file(
+            let entry = score_file(
                 candidate_index,
                 candidate,
                 &prepared[candidate_index],
                 options,
                 &query,
-            ) {
+            );
+            let entry = match entry {
+                Some(_) if filter_files => {
+                    deviation::fired(Deviation::Q5);
+                    None
+                }
+                entry => entry,
+            };
+            match entry {
                 Some(entry) => scored.push(entry),
                 None => {
                     if let Some(index) = best[candidate_index] {
@@ -718,21 +749,36 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     all.extend(files);
     all.sort_by(|a, b| compare(a, b));
 
+    // Deviation `Q1` fires when a file seeded only by symbol name gives a result: in a seeded
+    // candidate list every other candidate has a seed reason.
+    let name_seeds =
+        deviation::active(Deviation::Q1) && candidates.iter().any(|c| !c.reasons.is_empty());
     let mut selected: Vec<&Entry> = Vec::new();
     let mut symbol_files: Vec<usize> = Vec::new();
     for entry in &all {
         if selected.len() >= options.max {
             break;
         }
+        let mut kept_tie = false;
         if options.apply_score_cutoff && selected.len() >= 3 {
             let top = selected[0].score;
             let previous = selected[selected.len() - 1].score;
             if entry.score < previous * 0.7 || entry.score < top * 0.5 {
-                break;
+                // Deviation `Q7`: an entry tied with the last selected one is never cut.
+                if entry.score < previous || !deviation::active(Deviation::Q7) {
+                    break;
+                }
+                kept_tie = true;
             }
         }
         if entry.match_type == MatchType::File && symbol_files.contains(&entry.candidate) {
             continue;
+        }
+        if kept_tie {
+            deviation::fired(Deviation::Q7);
+        }
+        if name_seeds && candidates[entry.candidate].reasons.is_empty() {
+            deviation::fired(Deviation::Q1);
         }
         selected.push(entry);
         if entry.match_type == MatchType::Symbol {

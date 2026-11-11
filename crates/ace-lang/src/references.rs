@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::{ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo};
 use tree_sitter::Node;
 
@@ -174,6 +175,104 @@ fn should_skip_usage_node(
     in_import || in_declaration_name
 }
 
+/// Deviation `X2-php`: a PHP class name used in `extends`, `implements`, a type hint, or as the
+/// class of `X::f()` / `X::C` (a `name`, or the last segment of a qualified or relative name).
+fn is_php_class_name(ctx: &Ctx, node: Node, kind: &str, parent: Node, parent_kind: &str) -> bool {
+    if kind != "name" || node.is_missing() {
+        return false;
+    }
+    let is_class_position = |subject: Node, holder: Node, holder_kind: &str| match holder_kind {
+        "base_clause" | "class_interface_clause" | "named_type" => true,
+        "scoped_call_expression" => field(holder, "scope").map(|n| n.id()) == Some(subject.id()),
+        "class_constant_access_expression" => {
+            holder.named_child(0).map(|n| n.id()) == Some(subject.id())
+        }
+        _ => false,
+    };
+    match parent_kind {
+        "qualified_name" | "relative_name" => parent
+            .parent()
+            .is_some_and(|holder| is_class_position(parent, holder, ctx.kind(holder))),
+        _ => is_class_position(node, parent, parent_kind),
+    }
+}
+
+/// Deviation `X2-scss`: a usage or member name with no letter, digit, `_` or `$` (SCSS's `-`).
+fn has_no_name_character(name: &str) -> bool {
+    !name
+        .chars()
+        .any(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+/// Python module- and class-level assignment targets that produced a symbol, as `(line, name)`;
+/// built on first use.
+struct AssignedSymbols<'a> {
+    symbols: &'a [SymbolInfo],
+    set: Option<HashSet<(u32, &'a str)>>,
+}
+
+impl AssignedSymbols<'_> {
+    fn contains(&mut self, line: u32, name: &str) -> bool {
+        let symbols = self.symbols;
+        self.set
+            .get_or_insert_with(|| {
+                symbols
+                    .iter()
+                    .map(|s| (s.line_start, s.name.as_str()))
+                    .collect()
+            })
+            .contains(&(line, name))
+    }
+}
+
+/// Deviation `X2-decl`: `node` (an identifier the oracle records as a usage) names a declaration,
+/// not a use: a Python parameter (plain, default, typed, `*args`/`**kw`, lambda), a Python keyword
+/// argument's name, a Python assignment target at module or class level that produced a symbol, a
+/// Go `var`/`const` spec name or variadic parameter, Java's `var` type, or a Java catch parameter.
+fn is_declaration_name(
+    ctx: &Ctx,
+    node: Node,
+    kind: &str,
+    parent: Node,
+    parent_kind: &str,
+    assigned: &mut AssignedSymbols,
+) -> bool {
+    let is_field = |holder: Node, name: &str, subject: Node| {
+        field(holder, name).map(|n| n.id()) == Some(subject.id())
+    };
+    match parent_kind {
+        // Python.
+        "parameters" | "lambda_parameters" | "typed_parameter" => kind == "identifier",
+        "default_parameter" | "typed_default_parameter" | "keyword_argument" => {
+            is_field(parent, "name", node)
+        }
+        "list_splat_pattern" | "dictionary_splat_pattern" => parent.parent().is_some_and(|g| {
+            matches!(
+                ctx.kind(g),
+                "parameters" | "lambda_parameters" | "typed_parameter"
+            )
+        }),
+        "assignment" => {
+            is_field(parent, "left", node)
+                && assigned.contains(start_line(node), ctx.text(node))
+        }
+        "pattern_list" | "tuple_pattern" => {
+            parent.parent().is_some_and(|g| {
+                ctx.kind(g) == "assignment" && is_field(g, "left", parent)
+            }) && assigned.contains(start_line(node), ctx.text(node))
+        }
+        // Go (`variadic_parameter_declaration` in C++ has no `name` field).
+        "var_spec" | "const_spec" => fields(parent, "name").iter().any(|n| n.id() == node.id()),
+        "variadic_parameter_declaration" => is_field(parent, "name", node),
+        // Java.
+        "local_variable_declaration" | "enhanced_for_statement" | "formal_parameter" => {
+            kind == "type_identifier" && ctx.text(node) == "var" && is_field(parent, "type", node)
+        }
+        "catch_formal_parameter" => is_field(parent, "name", node),
+        _ => false,
+    }
+}
+
 /// `extractImportsAndReferences`.
 pub(crate) fn extract_imports_and_references(
     ctx: &Ctx,
@@ -186,6 +285,7 @@ pub(crate) fn extract_imports_and_references(
         symbols,
         cache: HashMap::new(),
     };
+    let mut assigned = AssignedSymbols { symbols, set: None };
 
     // (node, parent, parent type, inImport, inDeclarationName)
     let mut stack: Vec<(Node, Option<Node>, &'static str, bool, bool)> =
@@ -239,7 +339,7 @@ pub(crate) fn extract_imports_and_references(
         let member = !child_in_import
             && !in_declaration_name
             && is_member_access(ctx, current, current_type, parent, parent_kind);
-        if php_call
+        let mut record = php_call
             || member
             || !should_skip_usage_node(
                 ctx,
@@ -248,8 +348,35 @@ pub(crate) fn extract_imports_and_references(
                 parent_kind,
                 child_in_import,
                 in_declaration_name,
-            )
+            );
+        if !record
+            && !child_in_import
+            && !in_declaration_name
+            && let Some(p) = parent
+            && is_php_class_name(ctx, current, current_type, p, parent_kind)
+            && deviation::active(Deviation::X2Php)
         {
+            deviation::fired(Deviation::X2Php);
+            record = true;
+        }
+        if record
+            && !php_call
+            && !member
+            && let Some(p) = parent
+            && is_declaration_name(ctx, current, current_type, p, parent_kind, &mut assigned)
+            && deviation::active(Deviation::X2Decl)
+        {
+            deviation::fired(Deviation::X2Decl);
+            record = false;
+        }
+        if record
+            && has_no_name_character(ctx.text(current))
+            && deviation::active(Deviation::X2Scss)
+        {
+            deviation::fired(Deviation::X2Scss);
+            record = false;
+        }
+        if record {
             let line = start_line(current);
             let column = ctx.column(current);
             references.push(ReferenceInfo {

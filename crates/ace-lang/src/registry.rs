@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::extensions::C_FAMILY_EXTENSIONS;
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 use tree_sitter::{Language, Parser};
@@ -146,11 +147,25 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        parser.parse_utf16_le_with_options(&mut |i, _| oracle_chunk(units, i), None, None)
+        if deviation::active(Deviation::X3Chunk) {
+            if units.len() > ORACLE_CHUNK_UNITS && has_surrogate(units) {
+                deviation::fired(Deviation::X3Chunk);
+            }
+            parser.parse_utf16_le(units, None)
+        } else {
+            parser.parse_utf16_le_with_options(&mut |i, _| oracle_chunk(units, i), None, None)
+        }
     })
 }
 
-/// The oracle's Node binding hands tree-sitter the text in chunks of at most 32,767 UTF-16 units
+/// Whether `units` contain a surrogate (the fire test of deviation `X3-chunk`: over-approximates
+/// "a pair lands on a chunk boundary").
+fn has_surrogate(units: &[u16]) -> bool {
+    units.iter().any(|&u| (0xD800..0xE000).contains(&u))
+}
+
+/// Deviation `X3-chunk` off (oracle behaviour; removed at cutover): the oracle's Node binding hands
+/// tree-sitter the text in chunks of at most 32,767 UTF-16 units
 /// (a 32,768-unit buffer filled by `napi_get_value_string_utf16`, which writes a NUL after the
 /// copied units), each starting where tree-sitter asks.
 const ORACLE_CHUNK_UNITS: usize = 32 * 1024 - 1;
@@ -245,6 +260,56 @@ mod tests {
         );
     }
 
+    /// Deviation `X3-chunk` (design item 48): a surrogate pair starting at code unit 32,766 sits
+    /// on the oracle's chunk boundary. Parsed whole, the char literal lexes and the astral
+    /// character is no usage; the oracle path keeps the bogus `usage:𝑥@2:18`.
+    #[test]
+    fn surrogate_pair_on_the_chunk_boundary_parses_whole() {
+        use ace_core::deviation::{ALL, capture, scoped};
+        let source = format!(
+            "{}\nconst C: char = '\u{1D465}'; pub fn g() -> char {{ f(C) }}\n",
+            "/".repeat(32748)
+        );
+        assert_eq!(source.encode_utf16().position(|u| u == 0xD835), Some(32766));
+        let refs = |extraction: Extraction| -> Vec<(String, u32, u32)> {
+            extraction
+                .references
+                .into_iter()
+                .map(|r| (r.name, r.line, r.column))
+                .collect()
+        };
+        let only_chunk = ALL & !Deviation::X3Chunk.bit();
+        let (fixed, fires) = capture(|| scoped(only_chunk, || extract("rs", &source, &[])));
+        assert_eq!(
+            refs(fixed.unwrap()),
+            [("f".to_owned(), 2, 44), ("C".to_owned(), 2, 46)]
+        );
+        assert_eq!(fires, [(Deviation::X3Chunk, "-".to_owned())]);
+        let oracle = scoped(ALL, || extract("rs", &source, &[])).unwrap();
+        assert_eq!(
+            refs(oracle),
+            [
+                ("\u{1D465}".to_owned(), 2, 18),
+                ("f".to_owned(), 2, 44),
+                ("C".to_owned(), 2, 46)
+            ]
+        );
+    }
+
+    /// Below the chunk size, or with no surrogate, `X3-chunk` changes nothing and does not fire.
+    #[test]
+    fn whole_text_parse_fires_only_for_long_text_with_surrogates() {
+        use ace_core::deviation::{ALL, capture, scoped};
+        let only_chunk = ALL & !Deviation::X3Chunk.bit();
+        let short = "const S: &str = \"\u{1F600}\"; fn f() {}\n".to_owned();
+        let long = format!("{}\nfn f() {{}}\n", "/".repeat(40000));
+        for source in [short, long] {
+            let (fixed, fires) = capture(|| scoped(only_chunk, || extract("rs", &source, &[])));
+            assert!(fires.is_empty(), "{fires:?}");
+            assert_eq!(fixed, scoped(ALL, || extract("rs", &source, &[])));
+        }
+    }
+
     #[test]
     fn columns_after_astral_characters_count_utf16_units() {
         let extraction = extract("ts", "const s = \"\u{1F600}\u{E9}\"; f(s);\n", &[]).unwrap();
@@ -254,5 +319,76 @@ mod tests {
             .find(|r| r.name == "f")
             .unwrap();
         assert_eq!(usage.column, 18);
+    }
+}
+
+#[cfg(test)]
+mod probe_tmp {
+    #[test]
+    #[ignore]
+    fn blast() {
+        use ace_core::deviation::{ALL, scoped, Deviation};
+        let root = std::env::var("BLAST_ROOT").unwrap();
+        let d = match std::env::var("BLAST_DEV").unwrap().as_str() {
+            "doc" => Deviation::X3Doc, "decl" => Deviation::X2Decl, "php" => Deviation::X2Php,
+            "scss" => Deviation::X2Scss, _ => Deviation::X3Chunk };
+        let mask = ALL & !d.bit();
+        let mut stack = vec![std::path::PathBuf::from(&root)];
+        let mut stats: std::collections::BTreeMap<String,(usize,usize,usize)> = Default::default();
+        let mut samples = 0;
+        while let Some(dir) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = p.file_name().unwrap().to_string_lossy().to_string();
+                if name.starts_with('.') || name == "node_modules" || name == "target" { continue; }
+                if p.is_dir() { stack.push(p); continue; }
+                let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if !super::has_language(&ext) { continue; }
+                let Ok(bytes) = std::fs::read(&p) else { continue };
+                if bytes.iter().take(8000).any(|&b| b == 0) { continue; }
+                let src = String::from_utf8_lossy(&bytes).to_string();
+                let a = scoped(ALL, || super::extract(&ext, &src, &[])).unwrap();
+                let b = scoped(mask, || super::extract(&ext, &src, &[])).unwrap();
+                let st = stats.entry(ext.clone()).or_default();
+                st.0 += 1;
+                if d == Deviation::X3Doc {
+                    for (x, y) in a.symbols.iter().zip(&b.symbols) {
+                        if x.doc_comment != y.doc_comment {
+                            st.1 += 1;
+                            if samples < 100000 && std::env::var("BLAST_SHOW").is_ok() {
+                                samples += 1;
+                                println!("DOC {}:{} {} => {:?}", p.display(), y.line_start, y.name, y.doc_comment.as_deref().unwrap_or("").chars().take(100).collect::<String>());
+                            }
+                        }
+                    }
+                } else {
+                    let ra: std::collections::HashSet<_> = a.references.iter().map(|r| format!("{:?}", r)).collect();
+                    let rb: std::collections::HashSet<_> = b.references.iter().map(|r| format!("{:?}", r)).collect();
+                    for r in ra.difference(&rb) { st.1 += 1; if samples < 60 && std::env::var("BLAST_SHOW").is_ok() { samples += 1; println!("DROP {} {r}", p.display()); } }
+                    for r in rb.difference(&ra) { st.2 += 1; if samples < 60 && std::env::var("BLAST_SHOW").is_ok() { samples += 1; println!("ADD {} {r}", p.display()); } }
+                    if a.imports != b.imports { st.2 += 1000000; }
+                }
+            }
+        }
+        for (k, v) in stats { println!("STAT {k} files={} changed/dropped={} added={}", v.0, v.1, v.2); }
+    }
+
+    #[test]
+    #[ignore]
+    fn probe() {
+        let ext = std::env::var("PROBE_EXT").unwrap();
+        let src = std::fs::read_to_string(std::env::var("PROBE_SRC").unwrap()).unwrap();
+        let mask: u64 = std::env::var("PROBE_MASK").map(|m| m.parse().unwrap()).unwrap_or(ace_core::deviation::ALL);
+        let (out, fires) = ace_core::deviation::capture(|| ace_core::deviation::scoped(mask, || super::extract(&ext, &src, &[]).unwrap()));
+        for s in &out.symbols { println!("S {}", serde_json::to_string(s).unwrap()); }
+        for s in &out.imports { println!("I {}", serde_json::to_string(s).unwrap()); }
+        for s in &out.references { println!("R {}", serde_json::to_string(s).unwrap()); }
+        println!("FIRES {fires:?}");
+        if std::env::var("PROBE_SEXP").is_ok() {
+            let ctx = super::Ctx::new(&src);
+            let t = super::parse(super::language_for_extension(&ext).unwrap(), &ctx.units).unwrap();
+            println!("S {}", t.root_node().to_sexp());
+        }
     }
 }

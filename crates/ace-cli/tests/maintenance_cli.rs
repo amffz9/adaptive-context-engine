@@ -755,3 +755,73 @@ fn query_embed_notice_goes_to_stderr_unless_quiet() {
         "ace: run \"ace embed\" to enable semantic results\n"
     );
 }
+
+/// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
+/// `ACE_COMPAT=""` (empty) runs with every deviation active.
+#[test]
+fn repo_local_cache_clear_warns_m23() {
+    let scratch = Scratch::new(&[
+        ("a.ts", "export const a = 1;\n"),
+        (".ace.json", "{\"indexDir\": \".\"}\n"),
+    ]);
+    let xdg = scratch.base.join("xdg").to_string_lossy().into_owned();
+    let home = scratch.base.to_string_lossy().into_owned();
+    let run = |args: &[&str], compat: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(args)
+            .current_dir(&scratch.root)
+            .env("ACE_COMPAT", compat)
+            .env_remove("ACE_INDEX_DIR")
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", &xdg)
+            .env_remove("ACE_ROOT")
+            .output()
+            .expect("runs");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    run(&["stats", "--quiet"], "");
+    let local = scratch.root.join(".ace.db");
+    assert!(local.exists());
+    let value: Value = serde_json::from_str(&run(&["cache", "clear", "--json"], "")).expect("json");
+    assert_eq!(value["data"]["removed"], serde_json::json!([]));
+    assert_eq!(
+        value["warnings"],
+        serde_json::json!([format!(
+            "Repo-local index {}/.ace.db is not managed by ace cache; delete it to rebuild.",
+            scratch.root_text()
+        )])
+    );
+    assert!(local.exists());
+    // `ACE_COMPAT=M23` restores the oracle's silent envelope.
+    let value: Value =
+        serde_json::from_str(&run(&["cache", "clear", "--json"], "M23")).expect("json");
+    assert_eq!(value["warnings"], serde_json::json!([]));
+}
+
+/// Deviation `M25` (recorded run D2): a relative `XDG_CACHE_HOME` is ignored, so the index goes
+/// under `$HOME/.cache`, not into the project, and `locate g` finds only `g.ts`.
+#[test]
+fn relative_xdg_cache_home_is_ignored_m25() {
+    let scratch = Scratch::new(&[("g.ts", "export const g = 1;\n")]);
+    let home = scratch.base.join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let home_text = home.to_string_lossy().into_owned();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
+    let output = command
+        .args(["locate", "g", "--quiet"])
+        .current_dir(&scratch.root)
+        .env("ACE_COMPAT", "")
+        .env_remove("ACE_INDEX_DIR")
+        .env("HOME", &home_text)
+        .env("XDG_CACHE_HOME", "xdg")
+        .env_remove("ACE_ROOT")
+        .output()
+        .expect("runs");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("g.ts"), "{stdout}");
+    assert!(!stdout.contains("root.json"), "{stdout}");
+    assert!(!scratch.root.join("xdg").exists());
+    assert!(home.join(".cache/ace/indexes").is_dir());
+}

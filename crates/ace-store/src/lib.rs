@@ -657,6 +657,15 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Distinct file ids with a symbol whose name is `LIKE pattern ESCAPE '\' COLLATE NOCASE`, in
+    /// id order: the statement [`Store::search_candidates`] runs with `%escaped query%` (query
+    /// seeds, deviation `Q1`).
+    pub fn file_ids_by_symbol_name_like(&self, pattern: &str) -> StoreResult<Vec<i64>> {
+        let mut statement = self.stmt(sql::FILE_IDS_BY_SYMBOL_NAME_LIKE)?;
+        let rows = statement.query_map([pattern], |row| row.get::<_, i64>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// One file by row id with its symbols and imports in row-id order, no references (the
     /// oracle's `reconstructFile(row, false)`).
     pub fn file_by_id(&self, id: i64) -> StoreResult<Option<FileIndex>> {
