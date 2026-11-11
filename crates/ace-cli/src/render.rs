@@ -2,7 +2,7 @@
 //! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
 
 use ace_core::envelope::{Envelope, whole_float};
-use ace_core::text::js_trim_end;
+use ace_core::text::{js_to_fixed, js_trim_end};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Component, Path};
@@ -37,6 +37,7 @@ pub fn render_text(envelope: &Envelope) -> String {
         "stats" => render_stats(data),
         "reindex" => ace_engine::maintenance::render_reindex_text(data),
         "cache" => cache_text(envelope),
+        "embed" => render_embed(data),
         _ => String::new(),
     };
     format!("{}\n", js_trim_end(&body))
@@ -183,6 +184,20 @@ fn render_refs(data: &Value) -> String {
     lines.join("\n")
 }
 
+/// `renderEmbed` (contract `embeddings.md` section 6.3): the seconds use `toFixed(1)`, so 250 ms
+/// prints `0.3s` (round half up on the exact double), not Rust's `{:.1}`.
+fn render_embed(data: &Value) -> String {
+    let elapsed = data.get("elapsedMs").and_then(Value::as_f64).unwrap_or(0.0);
+    format!(
+        "Embedded {} symbols ({} reused from cache) with {} [dim {}] in {}s",
+        field(data, "embedded"),
+        field(data, "reused"),
+        field(data, "model"),
+        field(data, "dim"),
+        js_to_fixed(elapsed / 1000.0, 1)
+    )
+}
+
 /// `renderQuery`: an optional `query "<q>" (<mode>)` header, then per result a head line with the
 /// primary-reason label and coverage, and under `--explain` a line of matched tokens and reasons.
 fn render_query(data: &Value) -> String {
@@ -251,9 +266,8 @@ fn render_query(data: &Value) -> String {
             if let Some(rank) = result.get("denseRank") {
                 parts.push(format!("dense rank: {}", js_str(rank)));
             }
-            // milestone 3: `dense sim` uses `toFixed(2)`.
             if let Some(similarity) = result.get("denseSimilarity").and_then(Value::as_f64) {
-                parts.push(format!("dense sim: {similarity:.2}"));
+                parts.push(format!("dense sim: {}", js_to_fixed(similarity, 2)));
             }
             if !parts.is_empty() {
                 lines.push(format!("  {}", parts.join("; ")));
@@ -656,6 +670,65 @@ Member references:\n\
         assert_eq!(
             render_text(&explained),
             "query \"q\" (lexical)\nsrc/util/paths.ts  [path 2/2]\n  matched: util, paths; reasons: seed-path, full-coverage, path-token\nlib/tuner.ts:3  function go  [sig 1/1]\n  matched: bitrate; reasons: signature-token\nlib/x.ts  [candidate]\n  reasons: seed-fts\n"
+        );
+    }
+
+    #[test]
+    fn embed_text_uses_to_fixed_seconds() {
+        let data = |elapsed: f64| {
+            json!({"model": "fake", "dim": 16, "embedded": 39, "reused": 0, "total": 39,
+                   "elapsedMs": elapsed})
+        };
+        // E01.
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data(2.0))),
+            "Embedded 39 symbols (0 reused from cache) with fake [dim 16] in 0.0s\n"
+        );
+        // `toFixed` rounds half up on the exact double: 250 ms is `0.3s` (`{:.1}` gives `0.2s`).
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data(250.0))),
+            "Embedded 39 symbols (0 reused from cache) with fake [dim 16] in 0.3s\n"
+        );
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data(12_345.0))),
+            "Embedded 39 symbols (0 reused from cache) with fake [dim 16] in 12.3s\n"
+        );
+    }
+
+    #[test]
+    fn query_explain_prints_ranks_and_dense_sim_with_to_fixed() {
+        // D07 (the first two lines) and H15's file line; `0.125` checks round half up.
+        let results = json!([
+            {"file": "src/services/capture.ts", "line": 4, "kind": "method", "symbol": "start",
+             "score": 299.9112260633847, "matchType": "symbol", "primaryReason": "dense",
+             "reasons": ["dense"], "matchedTokens": [], "matchedSemanticTokens": 0,
+             "totalSemanticTokens": 1, "denseRank": 1, "denseSimilarity": 0.29991122606338466},
+            {"file": "src/app.ts", "score": 13.1, "matchType": "file", "primaryReason": "import",
+             "reasons": ["seed-dense", "seed-import", "import-token"], "matchedTokens": ["capture"],
+             "matchedSemanticTokens": 1, "totalSemanticTokens": 1, "lexicalScore": 900,
+             "lexicalRank": 2},
+            {"file": "a.ts", "line": 1, "kind": "function", "symbol": "f", "matchType": "symbol",
+             "primaryReason": "dense", "reasons": ["dense"], "matchedTokens": [],
+             "matchedSemanticTokens": 0, "totalSemanticTokens": 1, "denseRank": 3,
+             "denseSimilarity": 0.125},
+            {"file": "b.ts", "line": 2, "kind": "function", "symbol": "g", "matchType": "symbol",
+             "primaryReason": "dense", "reasons": ["dense"], "matchedTokens": [],
+             "matchedSemanticTokens": 0, "totalSemanticTokens": 1, "denseRank": 4,
+             "denseSimilarity": -0.001}
+        ]);
+        let data =
+            json!({"query": "capture", "explain": true, "mode": "dense", "results": results});
+        assert_eq!(
+            render_text(&envelope("query", "/r", data)),
+            "query \"capture\" (dense)\n\
+             src/services/capture.ts:4  method start  [dense 0/1]\n\
+             \x20 reasons: dense; dense rank: 1; dense sim: 0.30\n\
+             src/app.ts  [import 1/1]\n\
+             \x20 matched: capture; reasons: seed-dense, seed-import, import-token; lexical rank: 2\n\
+             a.ts:1  function f  [dense 0/1]\n\
+             \x20 reasons: dense; dense rank: 3; dense sim: 0.13\n\
+             b.ts:2  function g  [dense 0/1]\n\
+             \x20 reasons: dense; dense rank: 4; dense sim: -0.00\n"
         );
     }
 

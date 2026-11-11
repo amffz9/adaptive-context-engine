@@ -8,7 +8,7 @@
 
 use ace_core::deviation::{self, Deviation};
 use ace_core::request::{
-    CacheRequest, Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest,
+    CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest, LsRequest, QueryRequest,
     QueryTextRequest, RefsRequest, Request,
 };
 use ace_core::text::{js_lower, js_trim};
@@ -173,16 +173,17 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         ],
         "ls" => &["tree"],
         "cache" => &["all", "older-than"],
+        "embed" => &["model", "force"],
         _ => &[],
     }
 }
 
-/// How many positionals a command takes. `cache` takes any number: the command itself reports a
-/// wrong count with the oracle's usage text (envelope command `cache`).
+/// How many positionals a command takes. `cache` and `embed` take any number: the command itself
+/// reports a wrong count with the oracle's usage text (envelope command `cache` or `embed`).
 fn max_positionals(command: &str) -> usize {
     match command {
         "stats" | "reindex" => 0,
-        "cache" => usize::MAX,
+        "cache" | "embed" => usize::MAX,
         _ => 1,
     }
 }
@@ -199,6 +200,7 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "stats" => Some("stats"),
         "reindex" => Some("reindex"),
         "cache" => Some("cache"),
+        "embed" => Some("embed"),
         _ => None,
     }
 }
@@ -302,6 +304,13 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             // `--older-than=` stays `Some("")`: the command rejects it.
             older_than: scanned.last("older-than").map(str::to_string),
             root: global.root.clone(),
+        }),
+        "embed" => Command::Embed(EmbedRequest {
+            positionals: scanned.positional.clone(),
+            // `--model=` stays `Some("")`: the command treats an empty `--model` as given (it
+            // skips `.ace.json`) and resolves it to the default.
+            model: scanned.last("model").map(str::to_string),
+            force: scanned.has("force"),
         }),
         _ => Command::DumpIndex,
     };
@@ -664,7 +673,6 @@ mod tests {
         let message = error(&["bogus"]);
         assert!(message.starts_with("Unknown command: bogus\n\nace — Adaptive Context Engine\n"));
         assert!(message.ends_with("Only changed files are re-parsed."));
-        assert!(error(&["embed"]).starts_with("Unknown command: embed\n\n"));
         assert!(error(&["bogus", "--help"]).starts_with("Unknown command: bogus\n\n"));
     }
 
@@ -882,6 +890,53 @@ mod tests {
             }
         );
         assert!(error(&["c"]).starts_with("Unknown command: c\n\n"));
+    }
+
+    #[test]
+    fn embed_parses_model_force_and_any_positionals() {
+        assert_eq!(command(&["embed"]), Command::Embed(EmbedRequest::default()));
+        assert_eq!(
+            command(&["embed", "--model", "a", "--model=b", "--force"]),
+            Command::Embed(EmbedRequest {
+                positionals: vec![],
+                model: Some("b".into()),
+                force: true,
+            })
+        );
+        // `--model=` is given (it skips `.ace.json`); `--force=false` is off.
+        assert_eq!(
+            command(&["embed", "--model=", "--force=false"]),
+            Command::Embed(EmbedRequest {
+                positionals: vec![],
+                model: Some(String::new()),
+                force: false,
+            })
+        );
+        // Positionals reach the command, which prints the oracle's usage (E09).
+        assert_eq!(
+            command(&["embed", "extra", "more", "--json", "--quiet"]),
+            Command::Embed(EmbedRequest {
+                positionals: vec!["extra".into(), "more".into()],
+                model: None,
+                force: false,
+            })
+        );
+        assert_eq!(error(&["embed", "--model"]), "Missing value for --model");
+        assert_eq!(
+            error(&["embed", "--exact"]),
+            "Flag --exact is not valid for \"ace embed\""
+        );
+        assert_eq!(
+            error(&["query", "x", "--model", "m"]),
+            "Flag --model is not valid for \"ace query\""
+        );
+        assert_eq!(
+            command(&["embed", "--help"]),
+            Command::Help {
+                command: Some("embed".into())
+            }
+        );
+        assert!(global(&["embed", "--root", "/p", "--json"]).json);
     }
 
     #[test]

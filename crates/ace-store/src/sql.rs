@@ -134,3 +134,21 @@ pub(crate) const STATS_TOTALS: &str = "SELECT
   COALESCE((SELECT SUM(totalTokens) FROM files), 0),
   COALESCE((SELECT SUM(signatureTokens) FROM symbols), 0)";
 pub(crate) const ALL_RELATIVE_PATHS: &str = "SELECT relativePath FROM files ORDER BY id";
+
+// ── vectors (`index-store.ts:2021-2366`, contract `embeddings.md` section 4) ──
+pub(crate) const VECTOR_ID_BY_HASH: &str =
+    "SELECT id FROM vector_cache WHERE model = ?1 AND dim = ?2 AND textHash = ?3";
+pub(crate) const VECTOR_IDS_OF_MODEL: &str =
+    "SELECT textHash, id FROM vector_cache WHERE model = ?1 AND dim = ?2";
+pub(crate) const UPSERT_VECTOR: &str = "INSERT INTO vector_cache (model, dim, textHash, vec) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (model, dim, textHash) DO UPDATE SET vec = excluded.vec RETURNING id";
+pub(crate) const LINK_SYMBOL_VECTOR: &str =
+    "INSERT OR REPLACE INTO symbol_vectors (symbolId, vectorId) VALUES (?1, ?2)";
+/// Links only a symbol that still exists (phase 1 runs after the pending list was read).
+pub(crate) const LINK_EXISTING_SYMBOL_VECTOR: &str = "INSERT OR REPLACE INTO symbol_vectors (symbolId, vectorId) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM symbols WHERE id = ?1)";
+pub(crate) const DELETE_ALL_SYMBOL_VECTORS: &str = "DELETE FROM symbol_vectors";
+pub(crate) const DELETE_MODEL_VECTORS: &str = "DELETE FROM vector_cache WHERE model = ?1";
+pub(crate) const EMBEDDED_COUNT: &str =
+    "SELECT COUNT(*) FROM symbol_vectors sv JOIN symbols s ON s.id = sv.symbolId";
+pub(crate) const PENDING_EMBED_SYMBOLS: &str = "SELECT s.id, s.kind, s.name, s.signature, s.docComment, f.relativePath FROM symbols s JOIN files f ON f.id = s.fileId LEFT JOIN symbol_vectors sv ON sv.symbolId = s.id WHERE sv.symbolId IS NULL ORDER BY s.id";
+pub(crate) const CURRENT_EMBED_SOURCE: &str = "SELECT s.name, s.kind, s.signature, s.docComment, f.relativePath FROM symbols s JOIN files f ON f.id = s.fileId WHERE s.id = ?1";
+pub(crate) const VECTOR_MATRIX: &str = "SELECT sv.symbolId, s.fileId, vc.vec FROM symbol_vectors sv JOIN symbols s ON s.id = sv.symbolId JOIN vector_cache vc ON vc.id = sv.vectorId ORDER BY sv.symbolId";

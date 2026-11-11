@@ -1,9 +1,10 @@
-//! Schema DDL. The logical layout is the oracle's (`src/index-store.ts:51-155`) without the
-//! vector tables (milestone 3). Tables, secondary indexes and FTS triggers are kept apart so a
+//! Schema DDL. The logical layout is the oracle's (`src/index-store.ts:51-155`), with the vector
+//! tables of `ace-rs-3` (contract `embeddings.md` section 4.1, deviation 2: xxh3-128 text hash,
+//! vectors referenced by id, no sign bits, cache keyed by `(model, dim, textHash)`). Tables, secondary indexes and FTS triggers are kept apart so a
 //! bulk build can load rows with no secondary index or trigger live and create them at the end.
 
 /// Stored under meta key `version`. A different value drops and recreates every table.
-pub const SCHEMA_VERSION: &str = "ace-rs-2";
+pub const SCHEMA_VERSION: &str = "ace-rs-3";
 
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS meta (
@@ -64,6 +65,22 @@ CREATE TABLE IF NOT EXISTS file_refs (
   fileId INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
   n      INTEGER NOT NULL,
   data   BLOB NOT NULL
+);
+
+-- Vectors: one row per (model, width, embed text); `symbol_vectors` links symbols of the current
+-- model to them. `vector_cache` survives bulk rebuilds so unchanged texts relink on insert.
+CREATE TABLE IF NOT EXISTS vector_cache (
+  id       INTEGER PRIMARY KEY,
+  model    TEXT    NOT NULL,
+  dim      INTEGER NOT NULL,
+  textHash BLOB    NOT NULL,
+  vec      BLOB    NOT NULL,
+  UNIQUE (model, dim, textHash)
+);
+
+CREATE TABLE IF NOT EXISTS symbol_vectors (
+  symbolId INTEGER PRIMARY KEY REFERENCES symbols(id) ON DELETE CASCADE,
+  vectorId INTEGER NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(

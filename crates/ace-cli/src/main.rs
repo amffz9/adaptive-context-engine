@@ -9,9 +9,13 @@ mod help;
 mod render;
 
 use ace_core::deviation;
+use ace_core::embedding::{FAKE_MODEL, model_cache_dir};
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
+use ace_core::text::js_trim;
+use ace_engine::embed::EmbedSettings;
 use ace_engine::indexer::{StderrHooks, progress_interval};
+use ace_engine::location::password_database_home;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
@@ -109,7 +113,37 @@ fn command_name(command: &Command) -> &'static str {
         Command::Stats => "stats",
         Command::Reindex => "reindex",
         Command::Cache(_) => "cache",
+        Command::Embed(_) => "embed",
         Command::DumpIndex => "debug",
+    }
+}
+
+/// The embedder settings of contract `embeddings.md` section 9.2, read through `var` (the process
+/// environment in production): `ACE_EMBEDDER` exactly `fake`, `ACE_EMBED_MODEL` raw, the model
+/// cache directory (`ACE_MODEL_CACHE`, else `<HOME>/.cache/ace/models`, both resolved against
+/// `cwd`, else the password-database home) and `ACE_THREADS` when it is a positive integer.
+fn embed_settings(cwd: &Path, var: impl Fn(&str) -> Option<String>) -> EmbedSettings {
+    let home = var("HOME");
+    let password_home = if home.as_deref().is_none_or(str::is_empty) {
+        password_database_home()
+    } else {
+        None
+    };
+    let cache_dir = model_cache_dir(
+        cwd,
+        var("ACE_MODEL_CACHE").as_deref(),
+        home.as_deref(),
+        password_home.as_deref(),
+    );
+    EmbedSettings {
+        fake: var("ACE_EMBEDDER").as_deref() == Some(FAKE_MODEL),
+        env_model: var("ACE_EMBED_MODEL"),
+        cache_dir,
+        threads: var("ACE_THREADS")
+            .as_deref()
+            .map(js_trim)
+            .and_then(|text| text.parse::<usize>().ok())
+            .filter(|count| *count > 0),
     }
 }
 
@@ -327,6 +361,54 @@ mod tests {
                 .stdout
                 .starts_with("Unknown command: bogus\n\nace \u{2014} ")
         );
+    }
+
+    #[test]
+    fn embed_settings_come_from_the_environment() {
+        let read = |pairs: &'static [(&'static str, &'static str)]| {
+            embed_settings(Path::new("/work"), move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+        let settings = read(&[
+            ("ACE_EMBEDDER", "fake"),
+            ("ACE_EMBED_MODEL", " BAAI/bge-small-en-v1.5 "),
+            ("ACE_MODEL_CACHE", "models"),
+            ("ACE_THREADS", " 3 "),
+            ("HOME", "/home/u"),
+        ]);
+        assert_eq!(
+            settings,
+            EmbedSettings {
+                fake: true,
+                env_model: Some(" BAAI/bge-small-en-v1.5 ".into()),
+                cache_dir: PathBuf::from("/work/models"),
+                threads: Some(3),
+            }
+        );
+
+        let settings = read(&[
+            ("ACE_EMBEDDER", "Fake"),
+            ("ACE_THREADS", "0"),
+            ("HOME", "/home/u"),
+        ]);
+        assert!(!settings.fake);
+        assert_eq!(settings.env_model, None);
+        assert_eq!(settings.threads, None);
+        assert_eq!(
+            settings.cache_dir,
+            PathBuf::from("/home/u/.cache/ace/models")
+        );
+        // An empty `ACE_MODEL_CACHE` falls back to `HOME`, resolved against the cwd.
+        let settings = read(&[("ACE_MODEL_CACHE", ""), ("HOME", "h"), ("ACE_THREADS", "x")]);
+        assert_eq!(
+            settings.cache_dir,
+            PathBuf::from("/work/h/.cache/ace/models")
+        );
+        assert_eq!(settings.threads, None);
     }
 
     #[test]
