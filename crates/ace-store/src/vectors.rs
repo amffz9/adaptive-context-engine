@@ -249,7 +249,9 @@ impl Store {
             let mut statement = self.stmt(sql::VECTOR_IDS_OF_MODEL)?;
             let mut rows = statement.query(params![config.model, config.dim])?;
             while let Some(row) = rows.next()? {
-                if let Some(hash) = hash_from_column(row.get_ref(0)?.as_blob()?) {
+                if let Some(hash) =
+                    hash_from_column(row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?)
+                {
                     preloaded.insert(hash, row.get::<_, i64>(1)?);
                 }
             }
@@ -465,7 +467,7 @@ impl Store {
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let symbol_id: i64 = row.get(0)?;
-            let blob = row.get_ref(2)?.as_blob()?;
+            let blob = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
             if blob.len() != width {
                 return Err(StoreError::Other(format!(
                     "vector row for symbol {symbol_id} has {} bytes; expected {width}; run \"ace embed --force\"",

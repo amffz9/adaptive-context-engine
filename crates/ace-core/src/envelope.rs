@@ -419,6 +419,147 @@ mod tests {
         );
     }
 
+    fn keys(value: &Value) -> Vec<String> {
+        value.as_object().unwrap().keys().cloned().collect()
+    }
+
+    #[test]
+    fn query_match_rank_keys_follow_the_oracle_orders() {
+        // H02 symbol `start`: `..., lexicalScore, denseRank, denseSimilarity, lexicalRank`.
+        let symbol = QueryMatch {
+            file: "src/services/capture.ts".into(),
+            line: Some(4),
+            kind: Some(crate::SymbolKind::Method),
+            symbol: Some("start".into()),
+            signature: Some("start(device: string)".into()),
+            score: 27.348425709081447,
+            matched_on: vec!["path:capture".into(), "dense".into()],
+            suggested_command: "ace inspect src/services/capture.ts --symbol start".into(),
+            match_type: MatchType::Symbol,
+            primary_reason: "path",
+            reasons: vec!["path-token", "exported", "dense"],
+            matched_tokens: vec!["capture".into()],
+            matched_semantic_tokens: 1,
+            total_semantic_tokens: 1,
+            lexical_score: Some(365.0),
+            lexical_rank: Some(3),
+            dense_rank: Some(1),
+            dense_similarity: Some(0.29991122606338466),
+        };
+        let value = serde_json::to_value(&symbol).unwrap();
+        assert_eq!(
+            keys(&value),
+            [
+                "file",
+                "line",
+                "kind",
+                "symbol",
+                "signature",
+                "score",
+                "matchedOn",
+                "suggestedCommand",
+                "matchType",
+                "primaryReason",
+                "reasons",
+                "matchedTokens",
+                "matchedSemanticTokens",
+                "totalSemanticTokens",
+                "lexicalScore",
+                "denseRank",
+                "denseSimilarity",
+                "lexicalRank"
+            ]
+        );
+        // H10 scored file: `lexicalScore, lexicalRank`; collapsed file (D05 shape with a
+        // lexical score, all four): `lexicalScore, lexicalRank, denseRank, denseSimilarity`.
+        let file = QueryMatch {
+            file: "src/services/capture.ts".into(),
+            line: None,
+            kind: None,
+            symbol: None,
+            signature: None,
+            match_type: MatchType::File,
+            ..symbol.clone()
+        };
+        let value = serde_json::to_value(&file).unwrap();
+        let tail: Vec<String> = keys(&value).split_off(5);
+        assert_eq!(
+            tail,
+            [
+                "primaryReason",
+                "reasons",
+                "matchedTokens",
+                "matchedSemanticTokens",
+                "totalSemanticTokens",
+                "lexicalScore",
+                "lexicalRank",
+                "denseRank",
+                "denseSimilarity"
+            ]
+        );
+        assert_eq!(keys(&value)[..2], ["file", "score"]);
+        let dense_only = QueryMatch {
+            lexical_score: None,
+            lexical_rank: None,
+            ..file
+        };
+        let value = serde_json::to_value(&dense_only).unwrap();
+        assert_eq!(
+            keys(&value)[9..],
+            ["totalSemanticTokens", "denseRank", "denseSimilarity"]
+        );
+        assert_eq!(value["denseSimilarity"], json!(0.29991122606338466));
+    }
+
+    #[test]
+    fn pretty_json_prints_floats_as_javascript() {
+        let envelope = Envelope {
+            ok: true,
+            command: "query".into(),
+            root: "/r".into(),
+            data: json!({
+                "small": 0.00001,
+                "tiny": 1e-7,
+                "big": 1.5e21,
+                "whole": 1435.0,
+                "huge": 1e20,
+                "sum": 0.1 + 0.2,
+                "negative": -0.028037069212547117,
+                "int": 3,
+                "list": [27.348425709081447, -0.0]
+            }),
+            error: None,
+            warnings: vec![],
+            suggestions: vec![],
+            stats: json!({"resultCount": 1}),
+            schema_version: SCHEMA_VERSION,
+        };
+        let text = to_pretty_json(&envelope);
+        for line in [
+            "    \"small\": 0.00001,",
+            "    \"tiny\": 1e-7,",
+            "    \"big\": 1.5e+21,",
+            "    \"whole\": 1435,",
+            "    \"huge\": 100000000000000000000,",
+            "    \"sum\": 0.30000000000000004,",
+            "    \"negative\": -0.028037069212547117,",
+            "    \"int\": 3,",
+            "      27.348425709081447,",
+            "      0",
+        ] {
+            assert!(
+                text.contains(&format!("{line}\n")),
+                "missing {line:?} in\n{text}"
+            );
+        }
+        assert!(text.starts_with("{\n  \"ok\": true,\n  \"command\": \"query\","));
+        assert!(text.ends_with("  \"schemaVersion\": 1\n}\n"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap()["data"]["small"],
+            json!(0.00001)
+        );
+    }
+
     #[test]
     fn exit_codes_follow_the_contract() {
         assert_eq!(ErrorCode::Internal.exit_code(), 1);

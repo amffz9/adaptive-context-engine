@@ -42,10 +42,8 @@ impl FakeEmbedder {
                 *slot = (f64::from(*slot) + term) as f32;
             }
         }
-        if !any_token {
-            if let Some(first) = vec.first_mut() {
-                *first = 1.0;
-            }
+        if !any_token && let Some(first) = vec.first_mut() {
+            *first = 1.0;
         }
         let mut sum = 0.0f64;
         for value in &vec {
