@@ -235,10 +235,10 @@ impl AssignedSymbols<'_> {
 }
 
 /// Deviation `X2-decl`: `node` (an identifier the oracle records as a usage) names a declaration,
-/// not a use: a Python parameter (plain, default, typed, `*args`/`**kw`, lambda), a Python keyword
-/// argument's name, a Python assignment target at module or class level that produced a symbol, a
-/// Go `var`/`const` spec name or variadic parameter, Java's `var` type, or a Java catch or lambda
-/// parameter.
+/// not a use: a parameter name in any grammar (function, method, lambda, closure, `catch`, and
+/// JavaScript destructuring parameters), a Python keyword argument's name, a Python assignment
+/// target at module or class level that produced a symbol, a Go `var`/`const` spec name, or
+/// Java's `var` type.
 fn is_declaration_name(
     ctx: &Ctx,
     node: Node,
@@ -274,7 +274,30 @@ fn is_declaration_name(
         // Go (`variadic_parameter_declaration` in C++ has no `name` field).
         "var_spec" | "const_spec" => fields(parent, "name").iter().any(|n| n.id() == node.id()),
         "variadic_parameter_declaration" => is_field(parent, "name", node),
-        // Java (only Java's `lambda_expression` takes a bare identifier as its parameters).
+        // JavaScript (TypeScript's parameter patterns are already declaration names).
+        "formal_parameters" => kind == "identifier",
+        "array_pattern" | "object_pattern" | "pair_pattern" | "assignment_pattern"
+        | "rest_pattern" => kind == "identifier" && is_js_parameter_pattern(ctx, node, parent),
+        "arrow_function" => is_field(parent, "parameter", node),
+        // JavaScript `catch (e)`, PHP `catch (E $e)`, C# `catch (E e)`.
+        "catch_clause" => is_field(parent, "parameter", node) || is_field(parent, "name", node),
+        "catch_declaration" => is_field(parent, "name", node),
+        // C++ (Go's `parameter_declaration` names a `name` field, already skipped).
+        "parameter_declaration" | "optional_parameter_declaration" => {
+            kind == "identifier" && is_field(parent, "declarator", node)
+        }
+        "variadic_declarator" => parent
+            .parent()
+            .is_some_and(|g| ctx.kind(g) == "variadic_parameter_declaration"),
+        // Rust closures; C# `params T[] name` (the grammar puts its name on the list).
+        "closure_parameters" => kind == "identifier",
+        "parameter_list" => is_field(parent, "name", node),
+        // PHP.
+        "simple_parameter" | "variadic_parameter" | "property_promotion_parameter" => {
+            is_field(parent, "name", node)
+        }
+        // Java (only Java's `lambda_expression` takes a bare identifier as its parameters) and C#
+        // (`x => x`, an `implicit_parameter`).
         "local_variable_declaration"
         | "enhanced_for_statement"
         | "formal_parameter"
@@ -283,8 +306,32 @@ fn is_declaration_name(
         }
         "catch_formal_parameter" => is_field(parent, "name", node),
         "inferred_parameters" => kind == "identifier",
-        "lambda_expression" => kind == "identifier" && is_field(parent, "parameters", node),
+        "lambda_expression" => {
+            matches!(kind, "identifier" | "implicit_parameter")
+                && is_field(parent, "parameters", node)
+        }
         _ => false,
+    }
+}
+
+/// A JavaScript identifier bound by a destructuring pattern of a parameter list, an arrow
+/// function's parameter or a `catch` parameter (not a default value or an object key).
+fn is_js_parameter_pattern(ctx: &Ctx, node: Node, parent: Node) -> bool {
+    let (mut child, mut holder) = (node, parent);
+    loop {
+        let holds = |name: &str| field(holder, name).map(|n| n.id()) == Some(child.id());
+        match ctx.kind(holder) {
+            "formal_parameters" => return true,
+            "arrow_function" | "catch_clause" => return holds("parameter"),
+            "array_pattern" | "object_pattern" | "rest_pattern" => {}
+            "assignment_pattern" if holds("left") => {}
+            "pair_pattern" if holds("value") => {}
+            _ => return false,
+        }
+        let Some(next) = holder.parent() else {
+            return false;
+        };
+        (child, holder) = (holder, next);
     }
 }
 

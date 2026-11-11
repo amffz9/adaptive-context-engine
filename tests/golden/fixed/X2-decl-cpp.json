@@ -1,0 +1,154 @@
+{
+ "path": "input.cpp",
+ "source": "int choose(int a, const char *s, int &r, int n = 3, int arr[], ...) { return a + n; }\nvoid g(int (*cb)(int x), std::string&& m);\nauto l = [](int y) { return y; };\ntemplate <typename T> T make(T value) { return value; }\ntemplate <typename... Args> void v(Args... args, int) { try {} catch (const std::exception& ex) {} }\n",
+ "macroRules": [],
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "choose",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "int choose(int a, const char *s, int &r, int n = 3, int arr[], ...)",
+    "tokens": 25,
+    "signatureTokens": 20,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "g",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "void g(int (*cb)(int x), std::string&& m)",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "l",
+    "kind": "variable",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "auto l = [](int y) { return y; }",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "make",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "T make(T value)",
+    "tokens": 10,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "v",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "void v(Args... args, int)",
+    "tokens": 21,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 1,
+    "column": 78,
+    "contextSymbol": "choose"
+   },
+   {
+    "kind": "usage",
+    "name": "n",
+    "line": 1,
+    "column": 82,
+    "contextSymbol": "choose"
+   },
+   {
+    "kind": "usage",
+    "name": "std",
+    "line": 2,
+    "column": 26,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "string",
+    "line": 2,
+    "column": 31,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 3,
+    "column": 29,
+    "contextSymbol": "l"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 4,
+    "column": 23,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 4,
+    "column": 30,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 4,
+    "column": 48,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "Args",
+    "line": 5,
+    "column": 23,
+    "contextSymbol": "v"
+   },
+   {
+    "kind": "usage",
+    "name": "Args",
+    "line": 5,
+    "column": 36,
+    "contextSymbol": "v"
+   },
+   {
+    "kind": "usage",
+    "name": "std",
+    "line": 5,
+    "column": 77,
+    "contextSymbol": "v"
+   },
+   {
+    "kind": "usage",
+    "name": "exception",
+    "line": 5,
+    "column": 82,
+    "contextSymbol": "v"
+   }
+  ]
+ }
+}

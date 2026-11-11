@@ -1,0 +1,31 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "mountWidget",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 6,
+    "docComment": "/**\n * Mount a widget.\n */",
+    "signature": "function mountWidget(node)",
+    "tokens": 13,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "node",
+    "line": 5,
+    "column": 10,
+    "contextSymbol": "mountWidget"
+   }
+  ]
+ }
+}

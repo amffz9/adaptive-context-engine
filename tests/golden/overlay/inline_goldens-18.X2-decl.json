@@ -1,0 +1,169 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Q",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 7,
+    "signature": "class Q",
+    "tokens": 46,
+    "signatureTokens": 2,
+    "children": [
+     "__invoke",
+     "chain",
+     "$untyped",
+     "$two",
+     "$legacy"
+    ],
+    "exported": false
+   },
+   {
+    "name": "__invoke",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "public function __invoke()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Q"
+   },
+   {
+    "name": "chain",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "public function chain()",
+    "tokens": 17,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Q"
+   },
+   {
+    "name": "$untyped",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "protected $untyped",
+    "tokens": 3,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Q"
+   },
+   {
+    "name": "$two",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "protected $two = 2",
+    "tokens": 3,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Q"
+   },
+   {
+    "name": "$legacy",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "var $legacy",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Q"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 4,
+    "column": 38,
+    "contextSymbol": "chain"
+   },
+   {
+    "kind": "member",
+    "name": "a",
+    "line": 4,
+    "column": 45,
+    "contextSymbol": "chain"
+   },
+   {
+    "kind": "member",
+    "name": "b",
+    "line": 4,
+    "column": 50,
+    "contextSymbol": "chain"
+   },
+   {
+    "kind": "member",
+    "name": "c",
+    "line": 4,
+    "column": 55,
+    "contextSymbol": "chain"
+   },
+   {
+    "kind": "member",
+    "name": "d",
+    "line": 4,
+    "column": 60,
+    "contextSymbol": "chain"
+   },
+   {
+    "kind": "usage",
+    "name": "$untyped",
+    "line": 5,
+    "column": 15,
+    "contextSymbol": "$two"
+   },
+   {
+    "kind": "usage",
+    "name": "$two",
+    "line": 5,
+    "column": 25,
+    "contextSymbol": "$two"
+   },
+   {
+    "kind": "usage",
+    "name": "$legacy",
+    "line": 6,
+    "column": 9,
+    "contextSymbol": "$legacy"
+   },
+   {
+    "kind": "usage",
+    "name": "$a",
+    "line": 8,
+    "column": 6
+   },
+   {
+    "kind": "usage",
+    "name": "$b",
+    "line": 8,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "$c",
+    "line": 9,
+    "column": 2
+   },
+   {
+    "kind": "usage",
+    "name": "$d",
+    "line": 9,
+    "column": 7
+   }
+  ]
+ }
+}

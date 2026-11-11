@@ -1,0 +1,95 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "FOO",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "const FOO = 1",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 8,
+    "signature": "class Widget",
+    "tokens": 25,
+    "signatureTokens": 4,
+    "children": [
+     "SIZE",
+     "name",
+     "mount"
+    ],
+    "exported": false
+   },
+   {
+    "name": "SIZE",
+    "kind": "property",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "static SIZE = 3",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "name",
+    "kind": "property",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "name = \"x\"",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "mount",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 7,
+    "signature": "mount(node)",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "SIZE",
+    "line": 3,
+    "column": 10,
+    "contextSymbol": "SIZE"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 4,
+    "column": 3,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "node",
+    "line": 6,
+    "column": 12,
+    "contextSymbol": "mount"
+   }
+  ]
+ }
+}

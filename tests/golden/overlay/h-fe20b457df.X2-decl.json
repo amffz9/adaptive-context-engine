@@ -1,0 +1,22 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "replacedDuringEmbed",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "int replacedDuringEmbed(int value)",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

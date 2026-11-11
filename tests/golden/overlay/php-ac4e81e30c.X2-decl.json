@@ -1,0 +1,36 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Component",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 4,
+    "signature": "class Component",
+    "tokens": 202,
+    "signatureTokens": 5,
+    "children": [
+     "Card"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Card",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "public static function Card(string $parameterNumber0 = '', string $parameterNumber1 = '', string $parameterNumber2 = '', string $parameterNumber3 = '', string $parameterNumber4 = '', string $parameterNumber5 = '', string $parameterNumber6 = '', string $parameterNumber7 = '', string $parameterNumber8 = '', string $parameterNumber9 = '', string $parameterNumber10 = '', string $parameterNumber11 = '', string $parameterNumber12 = '', string $parameterNumber13 = '', string $parameterNumber14 = '', string $parameterNumber15 = '', string $parameterNumber16 = '', string $parameterNumber17 = '', string $parameterNumber18 = '', string $parameterNumber19 = ''): string",
+    "tokens": 195,
+    "signatureTokens": 190,
+    "children": [],
+    "exported": false,
+    "parent": "Component"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

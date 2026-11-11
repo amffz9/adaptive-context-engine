@@ -1,0 +1,159 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "ui",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 6,
+    "signature": "namespace ui",
+    "tokens": 67,
+    "signatureTokens": 4,
+    "children": [
+     "detail",
+     "Widget",
+     "Widget::Inner::tick",
+     "Widget::at"
+    ],
+    "exported": false
+   },
+   {
+    "name": "detail",
+    "kind": "namespace",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "namespace detail",
+    "tokens": 16,
+    "signatureTokens": 5,
+    "children": [
+     "internalThing"
+    ],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "internalThing",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "int internalThing()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "detail"
+   },
+   {
+    "name": "Widget",
+    "kind": "struct",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "struct Widget",
+    "tokens": 18,
+    "signatureTokens": 4,
+    "children": [
+     "Inner",
+     "at"
+    ],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "Inner",
+    "kind": "struct",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "struct Inner",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [
+     "tick"
+    ],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "tick",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "void tick()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "at",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "int at(int i)",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Widget::Inner::tick",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "void Widget::Inner::tick()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "ui"
+   },
+   {
+    "name": "Widget::at",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "int Widget::at(int i)",
+    "tokens": 19,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "ui"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "ui",
+    "line": 5,
+    "column": 32,
+    "contextSymbol": "Widget::at"
+   },
+   {
+    "kind": "usage",
+    "name": "detail",
+    "line": 5,
+    "column": 36,
+    "contextSymbol": "Widget::at"
+   },
+   {
+    "kind": "member",
+    "name": "internalThing",
+    "line": 5,
+    "column": 44,
+    "contextSymbol": "Widget::at"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 5,
+    "column": 62,
+    "contextSymbol": "Widget::at"
+   }
+  ]
+ }
+}
