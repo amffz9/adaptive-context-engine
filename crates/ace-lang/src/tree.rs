@@ -321,7 +321,10 @@ mod tests {
             (tree_sitter_css::LANGUAGE.into(), Grammar::Css),
             (tree_sitter_scss::language(), Grammar::Scss),
             (tree_sitter_javascript::LANGUAGE.into(), Grammar::Other),
-            (tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), Grammar::Other),
+            (
+                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                Grammar::Other,
+            ),
             (tree_sitter_typescript::LANGUAGE_TSX.into(), Grammar::Other),
             (tree_sitter_cpp::LANGUAGE.into(), Grammar::Other),
             (tree_sitter_bash::LANGUAGE.into(), Grammar::Other),
@@ -332,65 +335,5 @@ mod tests {
             assert_eq!(KindTable::new(&language).grammar, expected);
         }
         assert_eq!(Ctx::new("x").grammar(), Grammar::Other);
-    }
-}
-
-#[cfg(test)]
-mod tmp_dump {
-    fn dump(node: tree_sitter::Node, src: &str, depth: usize, field: Option<&str>, out: &mut String) {
-        let text: String = src[node.start_byte() / 2..].chars().take(0).collect();
-        let _ = text;
-        out.push_str(&format!(
-            "{}{}{}{} [{}-{}]\n",
-            "  ".repeat(depth),
-            field.map(|f| format!("{f}: ")).unwrap_or_default(),
-            if node.is_named() { "" } else { "'" },
-            node.kind(),
-            node.start_position().row + 1,
-            node.end_position().row + 1
-        ));
-        let mut cursor = node.walk();
-        let kids: Vec<_> = node.children(&mut cursor).collect();
-        for (i, kid) in kids.into_iter().enumerate() {
-            let f = node.field_name_for_child(i as u32);
-            dump(kid, src, depth + 1, f, out);
-        }
-    }
-
-    #[test]
-    fn tmp_dump_tree() {
-        let Ok(file) = std::env::var("ACE_DUMP") else { return };
-        let src = std::fs::read_to_string(&file).unwrap();
-        let ext = file.rsplit('.').next().unwrap();
-        let lang: tree_sitter::Language = match ext {
-            "java" => tree_sitter_java::LANGUAGE.into(),
-            "cs" => tree_sitter_c_sharp::LANGUAGE.into(),
-            "rs" => tree_sitter_rust::LANGUAGE.into(),
-            "go" => tree_sitter_go::LANGUAGE.into(),
-            "php" => tree_sitter_php::LANGUAGE_PHP.into(),
-            "py" => tree_sitter_python::LANGUAGE.into(),
-            "css" => tree_sitter_css::LANGUAGE.into(),
-            "scss" => tree_sitter_scss::language(),
-            _ => panic!(),
-        };
-        let mut p = tree_sitter::Parser::new();
-        p.set_language(&lang).unwrap();
-        let tree = p.parse(&src, None).unwrap();
-        let mut out = String::new();
-        dump(tree.root_node(), &src, 0, None, &mut out);
-        eprintln!("{out}");
-        let mask = std::env::var("ACE_MASK").ok().map(|m| m.parse::<u64>().unwrap()).unwrap_or(ace_core::deviation::ALL);
-        let e = ace_core::deviation::scoped(mask, || crate::registry::extract(ext, &src, &[])).unwrap();
-        for s in &e.symbols {
-            eprintln!("{:?} {} L{}-{} ^{:?} sig={:?} ch={:?}", s.kind, s.name, s.line_start, s.line_end, s.parent, s.signature, s.children);
-        }
-        if let Ok(out) = std::env::var("ACE_GOLDEN_OUT") {
-            let ids: Vec<String> = std::env::var("ACE_GOLDEN_IDS").unwrap().split(',').map(str::to_owned).collect();
-            let v = serde_json::json!({"path": format!("input.{ext}"), "source": src, "macroRules": [], "deviations": ids,
-                "expected": {"symbols": e.symbols, "imports": e.imports, "references": e.references}});
-            std::fs::write(out, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
-        }
-        for i in &e.imports { eprintln!("import {:?}", i); }
-        for r in &e.references { eprintln!("ref {:?}", r); }
     }
 }

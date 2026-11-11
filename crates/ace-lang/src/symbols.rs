@@ -26,9 +26,8 @@ use crate::signatures::{
     strip_trailing_arrow, strip_trailing_brace, strip_trailing_semicolon,
 };
 use crate::tables::{
-    C_TYPE_SPECIFIER_TYPES, GUARDED_BLOCK_TYPES, GUARDED_DEFINITION_KINDS,
-    JAVA_MEMBER_BODY_TYPES, RECURSIVE_CONTAINER_TYPES, WRAPPER_TYPES, fixed_symbol_kind_for,
-    symbol_kind_for,
+    C_TYPE_SPECIFIER_TYPES, GUARDED_BLOCK_TYPES, GUARDED_DEFINITION_KINDS, JAVA_MEMBER_BODY_TYPES,
+    RECURSIVE_CONTAINER_TYPES, WRAPPER_TYPES, fixed_symbol_kind_for, symbol_kind_for,
 };
 use crate::tree::{
     Ctx, Grammar, children, end_line, field, fields, find_child, first_descendant_of_type,
@@ -152,15 +151,7 @@ fn extract_assigned_value_symbols(
         .map(|target| {
             let name = ctx.text(target).to_owned();
             let kind = classify_assigned_kind(&name, parent);
-            create_symbol_info(
-                ctx,
-                name,
-                kind,
-                node,
-                signature.clone(),
-                exported,
-                parent,
-            )
+            create_symbol_info(ctx, name, kind, node, signature.clone(), exported, parent)
         })
         .collect()
 }
@@ -1120,8 +1111,7 @@ pub(crate) fn extract_symbols(
                 symbols.extend(prototype_methods);
                 continue;
             }
-            let assigned =
-                extract_assigned_value_symbols(ctx, expression, exported, parent_name);
+            let assigned = extract_assigned_value_symbols(ctx, expression, exported, parent_name);
             if !assigned.is_empty() {
                 symbols.extend(assigned);
                 continue;

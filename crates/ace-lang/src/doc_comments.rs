@@ -83,6 +83,27 @@ pub(crate) fn extract_trailing_doc_comment(line: Option<&str>) -> Option<String>
     Some(js_trim(text).to_owned())
 }
 
+/// `#region`, `#endregion`, `#nullable` (C# directives `is_c_preprocessor_line` does not know).
+fn is_csharp_directive(text: &str) -> bool {
+    ["#region", "#endregion", "#nullable"]
+        .iter()
+        .any(|directive| text.starts_with(directive))
+}
+
+/// `text` (trimmed) is exactly one `/* ... */` or `<!-- ... -->` comment.
+fn is_whole_block_comment(text: &str) -> bool {
+    let (opener, closer) = if text.starts_with("/*") {
+        ("/*", "*/")
+    } else if text.starts_with("<!--") {
+        ("<!--", "-->")
+    } else {
+        return false;
+    };
+    text[opener.len()..]
+        .find(closer)
+        .is_some_and(|at| opener.len() + at + closer.len() == text.len())
+}
+
 fn is_block_comment_end(text: &str) -> bool {
     text.contains("*/") || text.contains("-->")
 }
@@ -111,8 +132,12 @@ pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Op
         }
         // Deviation `X3-doc`: the oracle also requires a blank line (or the file start) above the
         // run, so a documented member directly after code lost its doc.
+        // A C# region or nullable directive is no comment, so it is no doc after code either.
         let after_code = start > 0 && !js_trim(line_at(start - 1)).is_empty();
-        if after_code && !deviation::active(Deviation::X3Doc) {
+        if after_code
+            && (!deviation::active(Deviation::X3Doc)
+                || (start..=end).any(|i| is_csharp_directive(js_trim(line_at(i)))))
+        {
             return None;
         }
         let doc_lines: Vec<&str> = (start..=end)
@@ -144,18 +169,16 @@ pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Op
             return None;
         }
         let start = start as usize;
-        // Deviation `X3-doc`, as above. A block comment directly after code must also start its
-        // line: in `int a; /* count */` the comment belongs to `a`, and the code is no doc.
+        let joined = (start..=end).map(line_at).collect::<Vec<_>>().join("\n");
+        // Deviation `X3-doc`, as above, for a block that is one whole comment only: it opens its
+        // first line and its first closer ends the last line. Otherwise the lines hold code (in
+        // `int a; /* count */` the comment is `a`'s; `/\..*/;` is a regex literal).
         if start > 0 && !js_trim(line_at(start - 1)).is_empty() {
-            let opener = js_trim(line_at(start));
-            if !(opener.starts_with("/*") || opener.starts_with("<!--"))
-                || !deviation::active(Deviation::X3Doc)
-            {
+            if !is_whole_block_comment(js_trim(&joined)) || !deviation::active(Deviation::X3Doc) {
                 return None;
             }
             deviation::fired(Deviation::X3Doc);
         }
-        let joined = (start..=end).map(line_at).collect::<Vec<_>>().join("\n");
         return Some(js_trim_end(&joined).to_owned());
     }
 
@@ -209,13 +232,15 @@ mod tests {
     #[test]
     fn doc_directly_after_code() {
         let only_doc = deviation::ALL & !Deviation::X3Doc.bit();
-        let cases: [(&[&str], u32, Option<&str>); 6] = [
+        let cases: [(&[&str], u32, Option<&str>); 8] = [
             (&["x = 1", "# one", "# two", "def f(): pass"], 4, Some("# one\n# two")),
             (&["int a;", "/// doc g", "int g();"], 3, Some("/// doc g")),
             (&["  x = 1;", "  /**", "   * Doc m.", "   */", "  m() {}"], 5, Some("  /**\n   * Doc m.\n   */")),
             (&["int a;", "<!-- note -->", "<p>"], 3, Some("<!-- note -->")),
             (&["struct S {", "  int a; /* count */", "  int b;"], 3, None),
             (&["x", "// ----------", "int a;"], 3, None),
+            (&["}", "#region Types", "class A {}"], 3, None),
+            (&["x;", "/**", "* Constants", "*/", "const a = /[^.]*/;", "const b = /\\..*/;", "f();"], 7, None),
         ];
         for (lines, line_start, expected) in cases {
             let (fixed, fires) = deviation::capture(|| {
