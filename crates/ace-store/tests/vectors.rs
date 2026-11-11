@@ -815,8 +815,8 @@ fn nearest_equals_a_brute_force_sort_on_1200_random_unit_vectors() {
         let mut brute: Vec<(f64, i64, i64)> = (0..n)
             .map(|i| {
                 let mut sum = 0.0f64;
-                for j in 0..dim {
-                    sum += f64::from(query[j]) * f64::from(matrix.data[i * dim + j]);
+                for (q, r) in query.iter().zip(&matrix.data[i * dim..(i + 1) * dim]) {
+                    sum += f64::from(*q) * f64::from(*r);
                 }
                 (sum, matrix.symbol_ids[i], matrix.file_ids[i])
             })
