@@ -13,7 +13,8 @@ register keeps only the behaviour, reason and test columns.
 
 - Every defect-fix deviation is one variant of `ace_core::deviation::Deviation`
   (`crates/ace-core/src/deviation.rs`). The list is closed; packets add branch and fire points,
-  never variants. `cargo test -p ace-core` fails if a variant has no row in the second table.
+  never variants (milestone 3's wiring packet M3-0 added the two embeddings ids `E-D1` and
+  `E-download`). `cargo test -p ace-core` fails if a variant has no row in the second table.
 - `ACE_COMPAT` (hidden, removed at cutover): unset = every deviation active (shipped behaviour);
   `all` = oracle behaviour; a comma list turns just those off. Entries: an id (`Q1`, `X3-doc`), an
   id group (`X1` = every `X1-*`), `extraction` (every `X*`) or `commands` (every other id). Case is
@@ -73,6 +74,12 @@ Status values, updated by the packet that changes them (one column, no other edi
 | Help names `ace.db`, without the migration sentence (item 35) | Matches the Rust index | `crates/ace-cli/src/help.rs` tests | help not compared | shipped |
 | `cache` `indexPath` is the Rust file `ace.db` | Matches the Rust index | `crates/ace-engine/tests/maintenance.rs` | `index.db` -> `ace.db` mask in the differential run | shipped |
 | HOME-unset fallback reads `/etc/passwd` only | No libc account lookup | `crates/ace-engine/tests/discovery_location.rs` | not compared | shipped |
+| Vector tables are the `ace-rs-3` layout: `vector_cache(id, model, dim, textHash, vec)` keyed by `(model, dim, textHash)` with an xxh3-128 text hash, `symbol_vectors(symbolId, vectorId)`, no sign bits (embeddings deviation 2) | Internal; the first `ace-rs-3` run reindexes | milestone 3 (`contracts/embeddings.md` sections 4.1, 11) | not observable (counts, `stats.vectors` and query output equal) | planned (milestone 3) |
+| Real-model vectors differ from Node's; hybrid and dense output with a real model is judged by `bench/retrieval_eval.py`, not parity (embeddings deviation 3) | Owner decision (runtime bake-off) | milestone 3 (`contracts/embeddings.md` section 15) | parity runs only under `ACE_EMBEDDER=fake` | planned (milestone 3) |
+| The `detail` part of `embed_model_unavailable` is the Rust loader's (`model file not found: <path>`), not transformers.js's (embeddings deviation 4) | Names the cache path actually checked | milestone 3 (`crates/ace-cli/tests/embed_golden.rs`, R rows) | R-row detail masked in the golden replay | planned (milestone 3) |
+| `embed` takes the root's writer lock per write transaction, never across a model call (embeddings deviation 5) | One writer per root, as for indexing | milestone 3 (`contracts/embeddings.md` section 6.5) | not observable to the oracle | planned (milestone 3) |
+| A build without a runtime feature reports every registry model as unavailable (`this build has no embedding runtime`) (embeddings deviation 6) | Runtime chosen by Cargo feature | milestone 3 (`contracts/embeddings.md` section 3.1) | parity runs only under `ACE_EMBEDDER=fake` | planned (milestone 3) |
+| Downloads write `<file>.part-<pid>` and rename it over the final name; transformers.js writes in place (embeddings deviation 7) | An interrupted download never looks complete | milestone 3 (`contracts/embeddings.md` section 3.5) | not compared | planned (milestone 3) |
 | Queued for after parity, each its own deviation when built (item 54): `.gitignore`, `.c` files, upper-case extensions on Linux, HTML script and style blocks, import records for Rust, C#, Bash and SCSS, C# and TypeScript interface members, re-extracting only C-family files when macro rules change | Features, approved in principle | - | each takes the Stage A/B handling | planned (own packets) |
 
 ## 2. Defect-fix pass deviations (compatibility switch)
@@ -109,6 +116,8 @@ Harness handling for every row: Stage A runs with the deviation off (zero differ
 | `X2-decl` | 46 | PX2 | parameter names, keyword-argument names, Python/Go assignment targets and Java `var` are usage references -> dropped (owner A3) | Declarations are not usages | `tests/golden/fixed/X2-decl-*.json` | B1 | implemented, wider than the design's list: parameter names are dropped in every grammar, JavaScript and TypeScript included (owner A3) |
 | `X3-doc` | 6, 47 | PX3 | a doc comment is rejected unless the line above it is blank -> kept; plain `//` and `#` runs directly after code count too (owner A6) | Every documented member after the first loses its doc | `tests/golden/fixed/X3-doc-adjacent.json` | B1 | implemented, narrower than the design: after a line of code only a block that is one whole comment (not `int a; /* n */` or a regex literal) or a line-comment run without `#` code lines (C# `#region`, JavaScript `#field`) is a doc; accepted |
 | `X3-chunk` | 48 | PX3 | a surrogate pair at a 32,767-unit chunk boundary is mis-lexed -> whole text parsed at once | Bogus references, broken literals | `crates/ace-lang/src/registry.rs` unit test | B1 | implemented |
+| `E-D1` | embeddings Q1 (defect D1) | M3-C | a stored model not in the registry (e.g. `fake` queried without `ACE_EMBEDDER=fake`, runs M01, M02) is an internal error, exit 1 -> treated as unavailable: notice `ace: embedding model unavailable, using lexical search (run "ace embed")` and lexical results, or `embed_unavailable` exit 5 under `--embed-only` (owner, milestone 3) | An index embedded by the test fake should not crash `query` | milestone 3 (M3-C engine test, M3-E golden overlay of M01/M02) | B2 | planned |
+| `E-download` | embeddings Q3 | M3-F1 | `ace embed` is silent while it downloads model files -> one quiet-aware stderr line per fetched file, `[ace] downloading <repo>/<file> (<MB> MB)…` (owner, milestone 3) | A first `embed` otherwise looks hung for the whole download | milestone 3 (M3-F1) | stderr not compared | planned |
 
 ## 3. Item index (`defect-fixes-design.md` section 1)
 

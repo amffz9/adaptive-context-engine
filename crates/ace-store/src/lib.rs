@@ -11,6 +11,7 @@ mod refs_blob;
 mod rows;
 mod schema;
 mod sql;
+pub mod vectors;
 
 pub use schema::SCHEMA_VERSION;
 

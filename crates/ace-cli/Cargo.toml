@@ -11,8 +11,15 @@ repository.workspace = true
 name = "ace"
 path = "src/main.rs"
 
+[features]
+# Forwards the `ace-embed` features (contract section 15.1). Runtime features (`embed-ort`,
+# `embed-tract`, `embed-candle`, `embed-ort-tract`, `embed-ort-candle`) arrive with packet M3-0b.
+default = ["download"]
+download = ["ace-embed/download"]
+
 [dependencies]
 ace-core.workspace = true
+ace-embed.workspace = true
 ace-engine.workspace = true
 serde_json.workspace = true
 

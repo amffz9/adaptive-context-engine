@@ -3,6 +3,9 @@
 //! Skeleton only. Milestone 3 adds the fake embedder, the model registry use and the runtime
 //! chosen by the bake-off (each runtime a Cargo feature).
 
+pub mod fake;
+pub mod files;
+
 /// Why an embedding call failed.
 #[derive(Debug)]
 pub struct EmbedError(pub String);

@@ -7,6 +7,7 @@ name = "ace-cli"
 version = "3.0.0-dev"
 dependencies = [
  "ace-core",
+ "ace-embed",
  "ace-engine",
  "serde_json",
 ]
@@ -25,6 +26,7 @@ name = "ace-embed"
 version = "3.0.0-dev"
 dependencies = [
  "ace-core",
+ "sha1_smol",
 ]
 
 [[package]]
@@ -73,6 +75,7 @@ dependencies = [
  "ace-core",
  "rusqlite",
  "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -388,6 +391,12 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "shlex"

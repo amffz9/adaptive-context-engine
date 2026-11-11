@@ -84,10 +84,17 @@ pub enum Deviation {
     X3Doc,
     /// Item 48: the whole text is parsed at once (no 32,767-unit chunk split).
     X3Chunk,
+    /// Embeddings defect D1 (open question 1 of `contracts/embeddings.md`): a stored model that is
+    /// not in the registry is unavailable (notice and lexical, exit 5 under `--embed-only`), not an
+    /// internal error (packet M3-C).
+    ED1,
+    /// Embeddings open question 3: `ace embed` prints a quiet-aware download line on stderr per
+    /// fetched model file; the oracle is silent (packet M3-F1).
+    EDownload,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 26] = [
+pub const ALL_DEVIATIONS: [Deviation; 28] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -114,6 +121,8 @@ pub const ALL_DEVIATIONS: [Deviation; 26] = [
     Deviation::X2Decl,
     Deviation::X3Doc,
     Deviation::X3Chunk,
+    Deviation::ED1,
+    Deviation::EDownload,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -163,10 +172,14 @@ impl Deviation {
             Deviation::X2Decl => "X2-decl",
             Deviation::X3Doc => "X3-doc",
             Deviation::X3Chunk => "X3-chunk",
+            Deviation::ED1 => "E-D1",
+            Deviation::EDownload => "E-download",
         }
     }
 
-    /// The design items (`defect-fixes-design.md` section 1) this deviation covers.
+    /// The design items (`defect-fixes-design.md` section 1) this deviation covers. For the
+    /// embeddings ids (`E-*`) these are open-question numbers of `contracts/embeddings.md`
+    /// section 17, which has no design items.
     pub const fn items(self) -> &'static [u16] {
         match self {
             Deviation::Q1 => &[1],
@@ -193,6 +206,8 @@ impl Deviation {
             Deviation::X2Decl => &[46],
             Deviation::X3Doc => &[6, 47],
             Deviation::X3Chunk => &[48],
+            Deviation::ED1 => &[1],
+            Deviation::EDownload => &[3],
         }
     }
 

@@ -22,7 +22,7 @@ repository = "https://github.com/amffz9/adaptive-context-engine-public"
 ace-core = { path = "crates/ace-core" }
 ace-lang = { path = "crates/ace-lang" }
 ace-store = { path = "crates/ace-store" }
-ace-embed = { path = "crates/ace-embed" }
+ace-embed = { path = "crates/ace-embed", default-features = false }
 ace-engine = { path = "crates/ace-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -31,6 +31,7 @@ rayon = "1"
 rustix = { version = "1", features = ["process"] }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+sha1_smol = "=1.0.1"
 tree-sitter = "=0.25.10"
 tree-sitter-javascript = "=0.25.0"
 tree-sitter-typescript = "=0.23.2"

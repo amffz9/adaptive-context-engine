@@ -5,6 +5,7 @@
 //! the Node build's `src/types.ts` does, so envelopes and index dumps compare equal.
 
 pub mod deviation;
+pub mod embedding;
 pub mod envelope;
 pub mod extensions;
 pub mod relevance;

@@ -7,8 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Section 15.1 of `plans/rust-port/contracts/embeddings.md`. Stage 1 (milestone 3) has no runtime:
+# `download` is declared so the front end can forward it; its HTTP client is added with the
+# bake-off wiring (packet M3-0b), as are `onnx-common` and the `runtime-*` features.
+default = ["download"]
+download = []
+
 [dependencies]
 ace-core.workspace = true
+sha1_smol.workspace = true
 
 [lints]
 workspace = true
