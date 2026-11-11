@@ -36,10 +36,22 @@ pub fn render_text(envelope: &Envelope) -> String {
         "ls" => render_ls(data, &envelope.root),
         "stats" => render_stats(data),
         "reindex" => ace_engine::maintenance::render_reindex_text(data),
-        "cache" => ace_engine::maintenance::render_cache_text(data),
+        "cache" => cache_text(envelope),
         _ => String::new(),
     };
     format!("{}\n", js_trim_end(&body))
+}
+
+/// `cache` text plus one line per envelope warning (deviation `M23`: a repo-local `cache clear`
+/// says why it removed nothing). Under `ACE_COMPAT` the `cache` envelope has no warnings, so the
+/// text is the oracle's.
+fn cache_text(envelope: &Envelope) -> String {
+    let mut text = ace_engine::maintenance::render_cache_text(&envelope.data);
+    for warning in &envelope.warnings {
+        text.push('\n');
+        text.push_str(warning);
+    }
+    text
 }
 
 /// A JSON value as JavaScript would print it inside a template literal.
@@ -672,6 +684,22 @@ Member references:\n\
                 json!({"action": "clear", "indexes": [], "removed": ["/i/a/ace.db"]})
             )),
             "Removed 1 cached index(es).\n"
+        );
+    }
+
+    #[test]
+    fn cache_text_appends_envelope_warnings() {
+        let mut repo_local = envelope(
+            "cache",
+            "/r",
+            json!({"action": "clear", "indexes": [], "removed": []}),
+        );
+        repo_local.warnings = vec![
+            "Repo-local index /r/.ace.db is not managed by ace cache; delete it to rebuild.".into(),
+        ];
+        assert_eq!(
+            render_text(&repo_local),
+            "Removed 0 cached index(es).\nRepo-local index /r/.ace.db is not managed by ace cache; delete it to rebuild.\n"
         );
     }
 

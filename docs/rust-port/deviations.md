@@ -46,6 +46,9 @@ Status values, updated by the packet that changes them (one column, no other edi
 - `planned`: registered, no branch point yet (the build behaves as the oracle).
 - `landed <packet>`: branch and fire points in place, tests added; Stage A still zero.
 - `verified`: PZ gate passed (Stage A zero, B1/B2 zero unattributed, C reviewed).
+- `implemented`: written by PZ for every row of table 2: branch and fire points and tests in
+  place and the PZ gate passed (the report is `plans/rust-port/defect-pass-report.md`). A
+  qualifier after it names what is narrower than the design.
 - `shipped`: in place before the defect-fix pass (no switch; handled as described).
 
 ## 1. Shipped deviations (no compatibility switch)
@@ -58,7 +61,7 @@ Status values, updated by the packet that changes them (one column, no other edi
 | Either build's `cache clear` or `prune` removes both builds' indexes for a root | Shared directory | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | shipped |
 | Legacy `.ace-index.db` move is not ported; `ACE_INDEX_DIR` does not move a repo-local index (item 24) | Node-era format | `crates/ace-engine/tests/maintenance.rs` (`ace_index_dir_in_a_repo_local_root_leaves_the_local_index_untouched`) | maintenance differential run, explained | shipped |
 | `ace <command> --help` works; a flag a command does not use, or an extra positional, is a usage error | Clearer errors | `crates/ace-cli/tests/cli.rs` | parse-error rows not in workloads | shipped |
-| A non-numeric `--max` is a usage error | Clearer errors | see `A50` below | see `A50` | planned (`A50`) |
+| A non-numeric `--max` is a usage error | Clearer errors | see `A50` below | see `A50` | implemented (`A50`) |
 | Envelope gains `schemaVersion` | Lets consumers detect future changes | `crates/ace-cli/tests/cli.rs` | masked key | shipped |
 | Content hash algorithm changes | Internal only | `crates/ace-engine/tests/indexer.rs` | `fileHash` masked | shipped |
 | `ace daemon` and `ace serve` are absent until milestone 4 decides; `--no-daemon` and `ACE_NO_DAEMON` are accepted and ignored | Owner's decision | `crates/ace-cli/tests/cli.rs` | not compared | shipped |
@@ -80,32 +83,32 @@ Harness handling for every row: Stage A runs with the deviation off (zero differ
 
 | Id | Items | Packet | Behaviour (oracle -> Rust) | Reason | Test | Harness | Status |
 |---|---|---|---|---|---|---|---|
-| `Q1` | 1 | PQ | `query getUsers` misses `getUsers` when other seeds exist -> files whose symbol names contain the query are added as seeds | Seeds replaced instead of added | `plans/rust-port/contracts/examples/query/fixed-q1.json` | B2 | planned |
-| `Q2` | 2, 3 | PQ | stopword-only queries return arbitrary results, `!!!` returns results, matched > total -> raw tokens score, token-less query is `not_found` | Arbitrary output | `crates/ace-cli/tests/query.rs` | B2 | planned |
-| `Q5` | 5 | PQ | `--kinds` does not filter file results -> it does | Flag ignored for files | `crates/ace-engine/tests/query.rs` | B2 | planned |
-| `Q7` | 7 | PQ | score cutoff splits tied scores -> ties are kept together | Order-dependent truncation | `crates/ace-engine/tests/query.rs` | B2 | planned |
-| `Q14` | 14 | PQ | non-ASCII letters split tokens (`café` -> `caf`) -> Unicode letters are token characters | Wrong matches for non-ASCII names | `crates/ace-engine/tests/query.rs` | B2 | planned |
-| `A16` | 16 | PA | `--kind a,b` is one invalid kind -> split like `--kinds` | Inconsistent flags | `crates/ace-cli/tests/cli.rs` | B2 | planned |
-| `A50` | 8, 9, 50 | PA | `--max 3x` is 3, `--max=` disables the cutoff -> both are usage errors (`Invalid --max value: <raw>`, exit 2) | Registered deviation never implemented; silent misparse | `crates/ace-cli/tests/cli.rs` | B2 | planned |
-| `M17` | 17 | PM | `clear --all` removes any 16-hex directory -> only directories holding `root.json`, `ace.db` or `index.db` | Never delete an unidentified directory | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | planned |
-| `M23` | 23 | PM | repo-local `cache clear` silently removes nothing -> warning `Repo-local index <root>/.ace.db is not managed by ace cache; delete it to rebuild.`, nothing deleted (owner A2) | Silent no-op | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | planned |
-| `M25` | 25 | PM | relative `XDG_CACHE_HOME` used -> ignored (`$HOME/.cache`) | XDG Base Directory spec | `crates/ace-engine/tests/discovery_location.rs` | maintenance differential run | planned |
-| `M28` | 28 | PM | unparseable `lastUsedAt` never pruned -> counts as older than any cutoff | Garbage kept forever | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | planned |
-| `M29` | 29 | PM | `root.json` rewritten for another root keeps its `createdAt` -> `createdAt = now` | Wrong age | `crates/ace-engine/tests/discovery_location.rs` | maintenance differential run | planned |
-| `M32` | 32 | PM | `(C cached)` is the row count before the run -> files reused unchanged | Misleading stderr | `crates/ace-engine/tests/indexer.rs` | stderr not compared | planned |
-| `X1-java` | 38 | PX1 | records, `@interface`, enum constants and bodies, interface members dropped -> symbols | Lost declarations | `tests/golden/fixed/X1-java-members.json` | B1 | planned |
-| `X1-cs` | 39 | PX1 | fields and events `<anonymous>`; records, indexers, operators, destructors dropped -> named symbols | Lost declarations | `tests/golden/fixed/X1-cs-members.json` | B1 | planned |
-| `X1-rs` | 40 | PX1 | `impl Shape for Circle` named `Shape`, `impl<T>` anonymous, trait signatures and `macro_rules!` dropped -> `impl Circle` (signature `impl Shape for Circle`, owner A4), trait functions, macros | Wrong names, lost declarations | `tests/golden/fixed/X1-rs-impls.json` | B1 | planned |
-| `X1-go` | 41 | PX1 | `var (...)`, grouped `type (...)`, `X, Y int`, embedded fields lost or anonymous -> one symbol per name | Lost declarations | `tests/golden/fixed/X1-go-groups.json` | B1 | planned |
-| `X1-php` | 42 | PX1 | enum cases are not symbols -> constants under the enum | Lost declarations | `tests/golden/fixed/X1-php-*.json` | B1 | planned |
-| `X1-py` | 43 | PX1 | `elif` bodies, tuple and chained targets, `type` aliases dropped -> symbols | Lost declarations | `tests/golden/fixed/X1-py-*.json` | B1 | planned |
-| `X1-scss` | 44 | PX1 | `$variables` are not symbols -> variables | Lost declarations | `tests/golden/fixed/X1-scss-*.json` | B1 | planned |
-| `X1-css` | 45 | PX1 | rules inside `@layer`, `@container` dropped -> selectors | Lost declarations | `tests/golden/fixed/X1-css-*.json` | B1 | planned |
-| `X2-php` | 42 | PX2 | bogus `A\` import and empty-name reference from `use A\{B, C,}`; no references for class names in `extends`, `implements`, type hints, `X::y()` -> no bogus rows; usage references | Wrong and missing references | `tests/golden/fixed/X2-php-*.json` | B1 | planned |
-| `X2-scss` | 44 | PX2 | references named `-` -> references without a letter, digit, `_` or `$` are dropped (all languages) | Bogus references | `tests/golden/fixed/X2-scss-*.json` | B1 | planned |
-| `X2-decl` | 46 | PX2 | parameter names, keyword-argument names, Python/Go assignment targets and Java `var` are usage references -> dropped (owner A3) | Declarations are not usages | `tests/golden/fixed/X2-decl-*.json` | B1 | planned |
-| `X3-doc` | 6, 47 | PX3 | a doc comment is rejected unless the line above it is blank -> kept; plain `//` and `#` runs directly after code count too (owner A6) | Every documented member after the first loses its doc | `tests/golden/fixed/X3-doc-adjacent.json` | B1 | planned |
-| `X3-chunk` | 48 | PX3 | a surrogate pair at a 32,767-unit chunk boundary is mis-lexed -> whole text parsed at once | Bogus references, broken literals | `crates/ace-lang/src/registry.rs` unit test | B1 | planned |
+| `Q1` | 1 | PQ | `query getUsers` misses `getUsers` when other seeds exist -> files whose symbol names contain the query are added as seeds | Seeds replaced instead of added | `plans/rust-port/contracts/examples/query/fixed-q1.json` | B2 | implemented |
+| `Q2` | 2, 3 | PQ | stopword-only queries return arbitrary results, `!!!` returns results, matched > total -> raw tokens score, token-less query is `not_found` | Arbitrary output | `crates/ace-cli/tests/query.rs` | B2 | implemented |
+| `Q5` | 5 | PQ | `--kinds` does not filter file results -> it does | Flag ignored for files | `crates/ace-engine/tests/query.rs` | B2 | implemented |
+| `Q7` | 7 | PQ | score cutoff splits tied scores -> ties are kept together | Order-dependent truncation | `crates/ace-engine/tests/query.rs` | B2 | implemented |
+| `Q14` | 14 | PQ | non-ASCII letters split tokens (`café` -> `caf`) -> Unicode letters are token characters | Wrong matches for non-ASCII names | `crates/ace-engine/tests/query.rs` | B2 | implemented |
+| `A16` | 16 | PA | `--kind a,b` is one invalid kind -> split like `--kinds` | Inconsistent flags | `crates/ace-cli/tests/cli.rs` | B2 | implemented |
+| `A50` | 8, 9, 50 | PA | `--max 3x` is 3, `--max=` disables the cutoff -> both are usage errors (`Invalid --max value: <raw>`, exit 2) | Registered deviation never implemented; silent misparse | `crates/ace-cli/tests/cli.rs` | B2 | implemented |
+| `M17` | 17 | PM | `clear --all` removes any 16-hex directory -> only directories holding `root.json`, `ace.db` or `index.db` | Never delete an unidentified directory | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | implemented |
+| `M23` | 23 | PM | repo-local `cache clear` silently removes nothing -> warning `Repo-local index <root>/.ace.db is not managed by ace cache; delete it to rebuild.`, nothing deleted (owner A2) | Silent no-op | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | implemented (text output prints the warning as a second line, `crates/ace-cli/src/render.rs` `cache_text_appends_envelope_warnings`) |
+| `M25` | 25 | PM | relative `XDG_CACHE_HOME` used -> ignored (`$HOME/.cache`) | XDG Base Directory spec | `crates/ace-engine/tests/discovery_location.rs` | maintenance differential run | implemented |
+| `M28` | 28 | PM | unparseable `lastUsedAt` never pruned -> counts as older than any cutoff | Garbage kept forever | `crates/ace-engine/tests/maintenance.rs` | maintenance differential run | implemented |
+| `M29` | 29 | PM | `root.json` rewritten for another root keeps its `createdAt` -> `createdAt = now` | Wrong age | `crates/ace-engine/tests/discovery_location.rs` | maintenance differential run | implemented |
+| `M32` | 32 | PM | `(C cached)` is the row count before the run -> files reused unchanged | Misleading stderr | `crates/ace-engine/tests/indexer.rs` | stderr not compared | implemented |
+| `X1-java` | 38 | PX1 | records, `@interface`, enum constants and bodies, interface members dropped -> symbols | Lost declarations | `tests/golden/fixed/X1-java-members.json` | B1 | implemented (a new bodiless declaration keeps its trailing `;` in the signature, `double area();`; accepted) |
+| `X1-cs` | 39 | PX1 | fields and events `<anonymous>`; records, indexers, operators, destructors dropped -> named symbols | Lost declarations | `tests/golden/fixed/X1-cs-members.json` | B1 | implemented (a new bodiless declaration keeps its trailing `;` in the signature, `record R(int X);`; accepted) |
+| `X1-rs` | 40 | PX1 | `impl Shape for Circle` named `Shape`, `impl<T>` anonymous, trait signatures and `macro_rules!` dropped -> `impl Circle` (signature `impl Shape for Circle`, owner A4), trait functions, macros | Wrong names, lost declarations | `tests/golden/fixed/X1-rs-impls.json` | B1 | implemented (a new bodiless declaration keeps its trailing `;` in the signature, `fn area(&self) -> f64;`; accepted) |
+| `X1-go` | 41 | PX1 | `var (...)`, grouped `type (...)`, `X, Y int`, embedded fields lost or anonymous -> one symbol per name | Lost declarations | `tests/golden/fixed/X1-go-groups.json` | B1 | implemented |
+| `X1-php` | 42 | PX1 | enum cases are not symbols -> constants under the enum | Lost declarations | `tests/golden/fixed/X1-php-*.json` | B1 | implemented (signature `case Hearts;` keeps its `;`; accepted) |
+| `X1-py` | 43 | PX1 | `elif` bodies, tuple and chained targets, `type` aliases dropped -> symbols | Lost declarations | `tests/golden/fixed/X1-py-*.json` | B1 | implemented |
+| `X1-scss` | 44 | PX1 | `$variables` are not symbols -> variables | Lost declarations | `tests/golden/fixed/X1-scss-*.json` | B1 | implemented |
+| `X1-css` | 45 | PX1 | rules inside `@layer`, `@container` dropped -> selectors | Lost declarations | `tests/golden/fixed/X1-css-*.json` | B1 | implemented |
+| `X2-php` | 42 | PX2 | bogus `A\` import and empty-name reference from `use A\{B, C,}`; no references for class names in `extends`, `implements`, type hints, `X::y()` -> no bogus rows; usage references | Wrong and missing references | `tests/golden/fixed/X2-php-*.json` | B1 | implemented |
+| `X2-scss` | 44 | PX2 | references named `-` -> references without a letter, digit, `_` or `$` are dropped (all languages) | Bogus references | `tests/golden/fixed/X2-scss-*.json` | B1 | implemented |
+| `X2-decl` | 46 | PX2 | parameter names, keyword-argument names, Python/Go assignment targets and Java `var` are usage references -> dropped (owner A3) | Declarations are not usages | `tests/golden/fixed/X2-decl-*.json` | B1 | implemented, wider than the design's list: parameter names are dropped in every grammar, JavaScript and TypeScript included (owner A3) |
+| `X3-doc` | 6, 47 | PX3 | a doc comment is rejected unless the line above it is blank -> kept; plain `//` and `#` runs directly after code count too (owner A6) | Every documented member after the first loses its doc | `tests/golden/fixed/X3-doc-adjacent.json` | B1 | implemented, narrower than the design: after a line of code only a block that is one whole comment (not `int a; /* n */` or a regex literal) or a line-comment run without `#` code lines (C# `#region`, JavaScript `#field`) is a doc; accepted |
+| `X3-chunk` | 48 | PX3 | a surrogate pair at a 32,767-unit chunk boundary is mis-lexed -> whole text parsed at once | Bogus references, broken literals | `crates/ace-lang/src/registry.rs` unit test | B1 | implemented |
 
 ## 3. Item index (`defect-fixes-design.md` section 1)
 
