@@ -86,6 +86,7 @@ fn run_env(env: Env) -> RunEnv {
             threads: 2,
             trace: false,
         },
+        embed: Default::default(),
     }
 }
 
@@ -519,7 +520,14 @@ fn a_legacy_root_index_prints_nothing_and_stays_byte_identical() {
             },
             command: ace_core::request::Command::Stats,
         };
-        commands::run_with(&request, &root, &run_env(env.clone()), &mut stderr).expect("stats");
+        commands::run_with(
+            &request,
+            &root,
+            &run_env(env.clone()),
+            &ace_embed::DefaultLoader,
+            &mut stderr,
+        )
+        .expect("stats");
         let printed: Vec<String> = lines(stderr)
             .into_iter()
             .filter(|line| !line.starts_with("[ace] indexed "))

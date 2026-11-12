@@ -1,9 +1,7 @@
-//! Lexical `ace query`: candidate retrieval, scoring, grouping and ordering.
-//! Contract: `plans/rust-port/contracts/query.md` (sections 2-5); oracle `src/query.ts` and
-//! `src/index-store.ts` (`queryCandidates`).
-//!
-//! Hybrid and embed-only ranking are milestone 3. The places where they branch off are marked
-//! `// milestone 3:`; nothing here embeds anything.
+//! `ace query`: candidate retrieval, scoring, grouping and ordering, lexical, hybrid and dense.
+//! Contracts: `plans/rust-port/contracts/query.md` (sections 2-5) and `embeddings.md` (sections
+//! 7.2 and 8); oracle `src/query.ts` and `src/index-store.ts` (`queryCandidates`). Nothing here
+//! embeds anything: the dense hits come from the command.
 //!
 //! Scoring keeps compact entries (indexes into the candidates plus the bucket hits) and builds
 //! the serialisable [`QueryMatch`] only for the results that are returned.
@@ -16,6 +14,7 @@ use ace_core::relevance::{
     normalize_path, path_prefix_similarity, required_semantic_hits,
 };
 use ace_core::text::{compare_code_points, js_lower, js_trim};
+use ace_store::vectors::DenseHit;
 use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -23,13 +22,31 @@ use std::collections::HashMap;
 /// Symbol results kept per file before the final ordering.
 const MAX_SYMBOLS_PER_FILE: usize = 2;
 
+/// Reciprocal-rank fusion (hybrid mode): `(RRF_SCALE * w) / (RRF_K + rank)`.
+const RRF_K: f64 = 60.0;
+const RRF_SCALE: f64 = 1000.0;
+const W_LEXICAL: f64 = 1.0;
+const W_DENSE: f64 = 0.7;
+const W_FILE: f64 = 0.8;
+/// Dense-mode symbol scores are similarity times this.
+const DENSE_SCALE: f64 = 1000.0;
+/// Outside lexical mode a collapsed file match sits this far below its symbol.
+const COLLAPSE_EPSILON: f64 = 0.01;
+
+fn rrf(rank: Option<u32>, weight: f64) -> f64 {
+    match rank {
+        Some(rank) if rank > 0 => (RRF_SCALE * weight) / (RRF_K + f64::from(rank)),
+        _ => 0.0,
+    }
+}
+
 /// One file that may hold results, with what seeded it (`QueryCandidate`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueryCandidate {
     /// Path, symbols and imports (row-id order; `lineStart` order for the all-files fallback).
     pub file: CandidateFile,
     pub seed_score: i64,
-    /// Ordered subset of `seed-fts`, `seed-dense` (milestone 3), `seed-path`, `seed-import`.
+    /// Ordered subset of `seed-fts`, `seed-dense`, `seed-path`, `seed-import`.
     pub reasons: Vec<&'static str>,
     /// Query tokens the seeds matched, in the order they were first matched.
     pub matched_tokens: Vec<String>,
@@ -48,8 +65,9 @@ pub struct QueryOptions<'a> {
     pub files_only: bool,
     /// False when `--max` was given at all (even `--max=`).
     pub apply_score_cutoff: bool,
-    /// milestone 3: `Hybrid` and `Dense` also need the dense hits (`options.dense`).
     pub mode: QueryMode,
+    /// Nearest-vector hits in rank order (ignored in lexical mode).
+    pub dense: &'a [DenseHit],
 }
 
 /// The tokens retrieval uses: the semantic tokens, or the raw tokens when there are none.
@@ -108,12 +126,13 @@ impl Seeds {
     }
 }
 
-/// `queryCandidates` (contract section 3): FTS, path and import seeds; every file when nothing
-/// seeded. `max` is the parsed `--max`.
+/// `queryCandidates` (contract section 3): FTS, dense, path and import seeds; every file when
+/// nothing seeded. `max` is the parsed `--max`; `dense` the nearest-vector hits (may be empty).
 pub fn seed_candidates(
     store: &Store,
     terms: &QueryTerms,
     max: usize,
+    dense: &[DenseHit],
 ) -> StoreResult<Vec<QueryCandidate>> {
     let tokens = query_tokens(terms);
     let fts_limit = max.saturating_mul(20).max(100);
@@ -149,8 +168,21 @@ pub fn seed_candidates(
         }
     }
 
-    // milestone 3: dense seeds (`seed-dense`, 70 then 12, in rank order) go here when the gate
-    // produced dense hits.
+    // Dense seeds (`embeddings.md` 7.2): the first hit of a file is a strong seed, later hits of
+    // the same file add a little; in rank order.
+    if !dense.is_empty() {
+        let mut ordered: Vec<&DenseHit> = dense.iter().collect();
+        ordered.sort_by_key(|hit| hit.rank);
+        for hit in ordered {
+            let seed = seeds.get(hit.file_id);
+            seed.score += if seed.reasons.contains(&"seed-dense") {
+                12
+            } else {
+                70
+            };
+            seed.reason("seed-dense");
+        }
+    }
 
     // `relativePath LIKE %token% COLLATE NOCASE`, token by token (one pass over the files).
     for (token, ids) in tokens.iter().zip(store.file_ids_by_path_tokens(tokens)?) {
@@ -233,6 +265,8 @@ enum Bucket {
     Doc,
     Path,
     Import,
+    /// The `dense` entry of `matchedOn` (no token).
+    Dense,
 }
 
 impl Bucket {
@@ -244,6 +278,7 @@ impl Bucket {
             Bucket::Doc => "doc",
             Bucket::Path => "path",
             Bucket::Import => "import",
+            Bucket::Dense => "dense",
         }
     }
 }
@@ -257,6 +292,9 @@ struct Entry {
     match_type: MatchType,
     score: f64,
     lexical_score: Option<f64>,
+    lexical_rank: Option<u32>,
+    dense_rank: Option<u32>,
+    dense_similarity: Option<f64>,
     /// `matchedOn` in order: bucket and token index (semantic, or seed for `Candidate`).
     hits: Vec<(Bucket, u32)>,
     primary_reason: &'static str,
@@ -466,6 +504,9 @@ fn score_symbol(
         match_type: MatchType::Symbol,
         score,
         lexical_score: Some(score),
+        lexical_rank: None,
+        dense_rank: None,
+        dense_similarity: None,
         hits: scratch.hits.clone(),
         primary_reason,
         reasons,
@@ -582,6 +623,9 @@ fn score_file(
         match_type: MatchType::File,
         score: score as f64,
         lexical_score: None,
+        lexical_rank: None,
+        dense_rank: None,
+        dense_similarity: None,
         hits,
         primary_reason,
         reasons,
@@ -590,17 +634,58 @@ fn score_file(
     })
 }
 
-/// `collapseSymbolToFileMatch` in lexical mode.
-fn collapse(symbol: &Entry) -> Entry {
-    // milestone 3: hybrid and dense subtract 0.01 instead of 80 and copy the rank fields.
+/// `buildDenseSymbolMatch`: a dense hit that did not pass the lexical gate (`embeddings.md`
+/// 8.1). `None` when `--kinds` excludes the symbol (`--exact` never reaches dense ranking).
+fn dense_symbol(
+    candidate_index: usize,
+    symbol_index: usize,
+    symbol: &CandidateSymbol,
+    hit: &DenseHit,
+    options: &QueryOptions<'_>,
+) -> Option<Entry> {
+    if !options.kinds.is_empty() && !options.kinds.contains(&symbol.kind) {
+        return None;
+    }
+    Some(Entry {
+        candidate: candidate_index,
+        symbol: Some(symbol_index),
+        match_type: MatchType::Symbol,
+        score: 0.0,
+        lexical_score: None,
+        lexical_rank: None,
+        dense_rank: Some(hit.rank),
+        dense_similarity: Some(hit.similarity),
+        hits: vec![(Bucket::Dense, 0)],
+        primary_reason: "dense",
+        reasons: vec!["dense"],
+        matched_tokens: Vec::new(),
+        matched_count: 0,
+    })
+}
+
+/// `collapseSymbolToFileMatch`: 80 below the symbol in lexical mode, [`COLLAPSE_EPSILON`] below
+/// it (with its rank fields) otherwise; never below 0.
+fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
     let mut reasons = symbol.reasons.clone();
     reasons.push("symbol-derived");
+    let lexical = mode == QueryMode::Lexical;
     Entry {
         candidate: symbol.candidate,
         symbol: symbol.symbol,
         match_type: MatchType::File,
-        score: (symbol.score - 80.0).max(0.0),
-        lexical_score: None,
+        score: if lexical {
+            (symbol.score - 80.0).max(0.0)
+        } else {
+            (symbol.score - COLLAPSE_EPSILON).max(0.0)
+        },
+        lexical_score: if lexical { None } else { symbol.lexical_score },
+        lexical_rank: if lexical { None } else { symbol.lexical_rank },
+        dense_rank: if lexical { None } else { symbol.dense_rank },
+        dense_similarity: if lexical {
+            None
+        } else {
+            symbol.dense_similarity
+        },
         hits: symbol.hits.clone(),
         primary_reason: match symbol.primary_reason {
             "prefix" | "exact" => symbol.primary_reason,
@@ -664,37 +749,113 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             .then_with(|| line_of(a).cmp(&line_of(b)))
     };
 
-    // Symbol matches, in candidate order, with the best one per candidate.
-    // milestone 3: `Dense` scores no lexical symbols; `Hybrid` adds dense-only hits and replaces
-    // scores with scaled reciprocal-rank fusion.
-    let mut symbols: Vec<Entry> = Vec::new();
-    let mut best: Vec<Option<usize>> = vec![None; candidates.len()];
+    // `sortByKeyDesc`: a key descending, then path, then line.
+    let by_key_desc = |key_a: f64, key_b: f64, a: &Entry, b: &Entry| -> Ordering {
+        key_b
+            .partial_cmp(&key_a)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| {
+                compare_code_points(
+                    &candidates[a.candidate].file.relative_path,
+                    &candidates[b.candidate].file.relative_path,
+                )
+            })
+            .then_with(|| line_of(a).cmp(&line_of(b)))
+    };
+    let mode = options.mode;
+
+    // `collectSymbolMatches`: lexical matches (with their dense hit, if any) and dense-only hits,
+    // in candidate order.
+    let mut dense_by_id: HashMap<i64, &DenseHit> = HashMap::new();
+    if mode != QueryMode::Lexical {
+        for hit in options.dense {
+            dense_by_id.entry(hit.symbol_id).or_insert(hit);
+        }
+    }
+    let mut lexical: Vec<Entry> = Vec::new();
+    let mut dense_only: Vec<Entry> = Vec::new();
     let mut scratch = Scratch::default();
     for (candidate_index, candidate) in candidates.iter().enumerate() {
         for (symbol_index, symbol) in candidate.file.symbols.iter().enumerate() {
-            if let Some(entry) = score_symbol(
-                candidate_index,
-                symbol_index,
-                symbol,
-                &prepared[candidate_index],
-                options,
-                &query,
-                &mut scratch,
-            ) {
-                let slot = &mut best[candidate_index];
-                let better = match *slot {
-                    None => true,
-                    Some(current) => compare(&entry, &symbols[current]) == Ordering::Less,
-                };
-                if better {
-                    *slot = Some(symbols.len());
+            let hit = dense_by_id.get(&symbol.id).copied();
+            let entry = if mode == QueryMode::Dense {
+                None
+            } else {
+                score_symbol(
+                    candidate_index,
+                    symbol_index,
+                    symbol,
+                    &prepared[candidate_index],
+                    options,
+                    &query,
+                    &mut scratch,
+                )
+            };
+            match (entry, hit) {
+                (Some(mut entry), hit) => {
+                    if let Some(hit) = hit {
+                        entry.dense_rank = Some(hit.rank);
+                        entry.dense_similarity = Some(hit.similarity);
+                        entry.reasons.push("dense");
+                        entry.hits.push((Bucket::Dense, 0));
+                    }
+                    lexical.push(entry);
                 }
-                symbols.push(entry);
+                (None, Some(hit)) => {
+                    if let Some(entry) =
+                        dense_symbol(candidate_index, symbol_index, symbol, hit, options)
+                    {
+                        dense_only.push(entry);
+                    }
+                }
+                (None, None) => {}
             }
         }
     }
+    let symbols: Vec<Entry> = match mode {
+        QueryMode::Lexical => lexical,
+        QueryMode::Dense => {
+            for entry in &mut dense_only {
+                entry.score = entry.dense_similarity.unwrap_or(0.0) * DENSE_SCALE;
+            }
+            dense_only
+        }
+        QueryMode::Hybrid => {
+            lexical.sort_by(|a, b| {
+                by_key_desc(
+                    a.lexical_score.unwrap_or(a.score),
+                    b.lexical_score.unwrap_or(b.score),
+                    a,
+                    b,
+                )
+            });
+            for (position, entry) in lexical.iter_mut().enumerate() {
+                entry.lexical_rank = Some(position as u32 + 1);
+            }
+            let mut fused = lexical;
+            fused.append(&mut dense_only);
+            for entry in &mut fused {
+                entry.score = rrf(entry.lexical_rank, W_LEXICAL) + rrf(entry.dense_rank, W_DENSE);
+            }
+            fused
+        }
+    };
 
-    // File matches: collapsed ones (candidate order), then scored ones (candidate order).
+    // The best symbol per file, over the symbol list in its order (earlier wins ties).
+    let mut best: Vec<Option<usize>> = vec![None; candidates.len()];
+    for (index, entry) in symbols.iter().enumerate() {
+        let slot = &mut best[entry.candidate];
+        let better = match *slot {
+            None => true,
+            Some(current) => compare(entry, &symbols[current]) == Ordering::Less,
+        };
+        if better {
+            *slot = Some(index);
+        }
+    }
+
+    // File matches: collapsed ones (candidate order), then scored ones (candidate order, or in
+    // hybrid mode by lexical file score, re-scored by RRF).
     let mut files: Vec<Entry> = Vec::new();
     if !options.symbols_only {
         // Deviation `Q5`: with `--kinds`, a file only appears as its best kind-matching symbol
@@ -702,13 +863,17 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
         let filter_files = !options.kinds.is_empty() && deviation::active(Deviation::Q5);
         let mut scored: Vec<Entry> = Vec::new();
         for (candidate_index, candidate) in candidates.iter().enumerate() {
-            let entry = score_file(
-                candidate_index,
-                candidate,
-                &prepared[candidate_index],
-                options,
-                &query,
-            );
+            let entry = if mode == QueryMode::Dense {
+                None
+            } else {
+                score_file(
+                    candidate_index,
+                    candidate,
+                    &prepared[candidate_index],
+                    options,
+                    &query,
+                )
+            };
             let entry = match entry {
                 Some(_) if filter_files => {
                     deviation::fired(Deviation::Q5);
@@ -720,28 +885,39 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
                 Some(entry) => scored.push(entry),
                 None => {
                     if let Some(index) = best[candidate_index] {
-                        files.push(collapse(&symbols[index]));
+                        files.push(collapse(&symbols[index], mode));
                     }
                 }
             }
         }
-        // milestone 3: in `Hybrid`, scored files are ranked by lexical score and re-scored by RRF.
+        if mode == QueryMode::Hybrid {
+            scored.sort_by(|a, b| by_key_desc(a.score, b.score, a, b));
+            for (position, entry) in scored.iter_mut().enumerate() {
+                let rank = position as u32 + 1;
+                entry.lexical_score = Some(entry.score);
+                entry.lexical_rank = Some(rank);
+                entry.score = rrf(Some(rank), W_FILE);
+            }
+        }
         files.extend(scored);
     }
 
-    // Per-file cap. A candidate's symbols are contiguous, so groups follow candidate order.
+    // Per-file cap over the symbol list, groups in first-appearance order.
     let mut capped: Vec<Entry> = Vec::new();
     if !options.files_only {
-        let mut start = 0;
-        while start < symbols.len() {
-            let mut end = start + 1;
-            while end < symbols.len() && symbols[end].candidate == symbols[start].candidate {
-                end += 1;
-            }
-            let mut group: Vec<&Entry> = symbols[start..end].iter().collect();
+        let mut group_of: Vec<Option<usize>> = vec![None; candidates.len()];
+        let mut groups: Vec<Vec<&Entry>> = Vec::new();
+        for entry in &symbols {
+            let slot = &mut group_of[entry.candidate];
+            let group = *slot.get_or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[group].push(entry);
+        }
+        for mut group in groups {
             group.sort_by(|a, b| compare(a, b));
             capped.extend(group.into_iter().take(MAX_SYMBOLS_PER_FILE).cloned());
-            start = end;
         }
     }
 
@@ -801,6 +977,7 @@ fn materialise(entry: &Entry, candidates: &[QueryCandidate], terms: &QueryTerms)
         .iter()
         .map(|(bucket, index)| {
             let token = match bucket {
+                Bucket::Dense => return bucket.label().to_string(),
                 Bucket::Candidate => &candidate.matched_tokens[*index as usize],
                 _ => &semantic[*index as usize],
             };
@@ -835,8 +1012,8 @@ fn materialise(entry: &Entry, candidates: &[QueryCandidate], terms: &QueryTerms)
         matched_semantic_tokens: entry.matched_count,
         total_semantic_tokens: semantic.len(),
         lexical_score: entry.lexical_score,
-        lexical_rank: None,
-        dense_rank: None,
-        dense_similarity: None,
+        lexical_rank: entry.lexical_rank,
+        dense_rank: entry.dense_rank,
+        dense_similarity: entry.dense_similarity,
     }
 }

@@ -137,7 +137,13 @@ pub trait IndexHooks {
     /// A command's informational stderr line (e.g. `query`'s "run ace embed" notice); suppressed
     /// under `--quiet` by the implementation. Default: dropped.
     fn notice(&mut self, _line: &str) {}
+    /// `ace embed` progress after each committed batch (`Embedding <done>/<total>…`). Default:
+    /// dropped.
+    fn embed_progress(&mut self, _done: usize, _total: usize) {}
 }
+
+/// `ACE_PROGRESS_INTERVAL_MS` fallback for `embed` progress (indexing uses 5000).
+pub const EMBED_PROGRESS_FALLBACK_MS: f64 = 2000.0;
 
 /// The stderr lines of a command (`indexProgress` and `getStore` in `src/engine.ts`): throttled
 /// progress, the `indexed` summary, the writer-wait notice and trace lines. `--quiet` suppresses
@@ -149,6 +155,9 @@ pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     pub label: Option<String>,
     interval: std::time::Duration,
     last: Instant,
+    /// `embed` progress throttle; the first line always prints (the oracle's `lastReport = 0`).
+    embed_interval: std::time::Duration,
+    embed_last: Option<Instant>,
     out: W,
 }
 
@@ -167,8 +176,16 @@ impl<W: std::io::Write> StderrHooks<W> {
             label: None,
             interval,
             last: Instant::now(),
+            embed_interval: std::time::Duration::from_millis(EMBED_PROGRESS_FALLBACK_MS as u64),
+            embed_last: None,
             out,
         }
+    }
+
+    /// Sets the `embed` progress interval (default [`EMBED_PROGRESS_FALLBACK_MS`]).
+    pub fn with_embed_interval(mut self, interval: std::time::Duration) -> Self {
+        self.embed_interval = interval;
+        self
     }
 
     /// The writer (tests read what was written).
@@ -227,6 +244,22 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
         if !self.quiet {
             self.note(line);
         }
+    }
+
+    fn embed_progress(&mut self, done: usize, total: usize) {
+        if self.quiet {
+            return;
+        }
+        let now = Instant::now();
+        if done < total
+            && self
+                .embed_last
+                .is_some_and(|last| now.duration_since(last) < self.embed_interval)
+        {
+            return;
+        }
+        self.embed_last = Some(now);
+        self.note(&format!("Embedding {done}/{total}\u{2026}"));
     }
 }
 

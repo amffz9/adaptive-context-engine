@@ -9,13 +9,11 @@ mod help;
 mod render;
 
 use ace_core::deviation;
-use ace_core::embedding::{FAKE_MODEL, model_cache_dir};
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
-use ace_core::text::js_trim;
+use ace_embed::DefaultLoader;
 use ace_engine::embed::EmbedSettings;
-use ace_engine::indexer::{StderrHooks, progress_interval};
-use ace_engine::location::password_database_home;
+use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, StderrHooks, progress_interval};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
@@ -123,28 +121,7 @@ fn command_name(command: &Command) -> &'static str {
 /// cache directory (`ACE_MODEL_CACHE`, else `<HOME>/.cache/ace/models`, both resolved against
 /// `cwd`, else the password-database home) and `ACE_THREADS` when it is a positive integer.
 fn embed_settings(cwd: &Path, var: impl Fn(&str) -> Option<String>) -> EmbedSettings {
-    let home = var("HOME");
-    let password_home = if home.as_deref().is_none_or(str::is_empty) {
-        password_database_home()
-    } else {
-        None
-    };
-    let cache_dir = model_cache_dir(
-        cwd,
-        var("ACE_MODEL_CACHE").as_deref(),
-        home.as_deref(),
-        password_home.as_deref(),
-    );
-    EmbedSettings {
-        fake: var("ACE_EMBEDDER").as_deref() == Some(FAKE_MODEL),
-        env_model: var("ACE_EMBED_MODEL"),
-        cache_dir,
-        threads: var("ACE_THREADS")
-            .as_deref()
-            .map(js_trim)
-            .and_then(|text| text.parse::<usize>().ok())
-            .filter(|count| *count > 0),
-    }
+    EmbedSettings::from_vars(cwd, var)
 }
 
 fn execute(argv: &[String], cwd: &Path) -> Outcome {
@@ -157,12 +134,13 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
         return Outcome::stdout(format!("{}\n", help::help_text(command.as_deref())), 0);
     }
     // Read once per process; both passes of a command share the throttle.
-    let interval = progress_interval(
-        std::env::var("ACE_PROGRESS_INTERVAL_MS").ok().as_deref(),
-        PROGRESS_FALLBACK_MS,
-    );
-    let mut hooks = StderrHooks::stderr(request.global.quiet, interval);
-    let env = ace_engine::commands::RunEnv::from_process();
+    let interval_var = std::env::var("ACE_PROGRESS_INTERVAL_MS").ok();
+    let interval = progress_interval(interval_var.as_deref(), PROGRESS_FALLBACK_MS);
+    let embed_interval = progress_interval(interval_var.as_deref(), EMBED_PROGRESS_FALLBACK_MS);
+    let mut hooks =
+        StderrHooks::stderr(request.global.quiet, interval).with_embed_interval(embed_interval);
+    let mut env = ace_engine::commands::RunEnv::from_process(cwd);
+    env.embed = embed_settings(cwd, |name| std::env::var(name).ok());
     if let Command::DumpIndex = request.command {
         // Hidden: newline-delimited JSON on stdout, errors as for any command.
         return match ace_engine::commands::dump_index(&request, cwd, &env, &mut hooks) {
@@ -173,7 +151,7 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
             }
         };
     }
-    let result = ace_engine::commands::run_with(&request, cwd, &env, &mut hooks);
+    let result = ace_engine::commands::run_with(&request, cwd, &env, &DefaultLoader, &mut hooks);
     // Node reports the resolved root, or the working directory when resolution failed.
     let root = hooks.label.clone().unwrap_or(cwd_text);
     command_outcome(

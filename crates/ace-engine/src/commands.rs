@@ -4,6 +4,7 @@
 //! (`inspectData`), `src/index-store.ts` (`searchFilesDetailed`, `findReferencesDetailed`,
 //! `listDirectory`, `getStatsSummary`).
 
+use crate::embed::{self, EmbedSettings};
 use crate::indexer::{
     self, IndexHooks, IndexOptions, IndexSummary, node_relative, resolve_against,
 };
@@ -11,16 +12,20 @@ use crate::location::{self, Env};
 use crate::query;
 use crate::ranking::{self, RankOptions};
 use ace_core::deviation::{self, Deviation};
+use ace_core::embedding::resolve_embed_model;
 use ace_core::envelope::QueryMode;
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
 use ace_core::extensions::extension_of;
 use ace_core::relevance::build_query_terms;
 use ace_core::relevance::tokenize_text;
 use ace_core::request::{
-    Command, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
+    Command, EmbedRequest, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest,
+    Request,
 };
 use ace_core::text::{compare_code_points, js_round, js_trim};
 use ace_core::{RetrievalLevel, SymbolKind};
+use ace_embed::{DefaultLoader, EmbedError, Embedder, EmbedderLoader, LoadRequest};
+use ace_store::vectors::{DenseHit, nearest};
 use ace_store::{Store, StoreError};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -30,12 +35,15 @@ use std::path::{Path, PathBuf};
 pub struct RunEnv {
     pub env: Env,
     pub index: IndexOptions,
+    /// Embedder settings (`ACE_EMBEDDER`, `ACE_EMBED_MODEL`, `ACE_MODEL_CACHE`, `ACE_THREADS`).
+    pub embed: EmbedSettings,
 }
 
 impl RunEnv {
     /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, `GIT_*`, `ACE_THREADS`,
-    /// `ACE_TRACE_STAGES` from the process environment.
-    pub fn from_process() -> Self {
+    /// `ACE_TRACE_STAGES` and the embedder settings from the process environment (`cwd` resolves
+    /// a relative `ACE_MODEL_CACHE` or `HOME`).
+    pub fn from_process(cwd: &Path) -> Self {
         let var = |name: &str| std::env::var(name).ok();
         RunEnv {
             env: Env {
@@ -47,6 +55,7 @@ impl RunEnv {
                     .any(|(key, _)| key.to_string_lossy().starts_with("GIT_")),
             },
             index: IndexOptions::from_env(),
+            embed: EmbedSettings::from_process(cwd),
         }
     }
 }
@@ -82,13 +91,20 @@ fn not_found_or_no_match(exact: bool, message: String) -> CliError {
     )
 }
 
-/// Runs one parsed request against the index for the resolved root (process environment).
+/// Runs one parsed request against the index for the resolved root (process environment, the
+/// default embedder loader).
 pub fn run(
     request: &Request,
     cwd: &Path,
     hooks: &mut dyn IndexHooks,
 ) -> Result<Envelope, CliError> {
-    run_with(request, cwd, &RunEnv::from_process(), hooks)
+    run_with(
+        request,
+        cwd,
+        &RunEnv::from_process(cwd),
+        &DefaultLoader,
+        hooks,
+    )
 }
 
 /// Resolves the root, opens its index and (except for `inspect`) brings it up to date.
@@ -115,11 +131,12 @@ pub fn open_context(
     Ok(Context { root, store, init })
 }
 
-/// [`run`] with an explicit environment.
+/// [`run`] with an explicit environment and embedder loader (`embed` and `query` load through it).
 pub fn run_with(
     request: &Request,
     cwd: &Path,
     env: &RunEnv,
+    loader: &dyn EmbedderLoader,
     hooks: &mut dyn IndexHooks,
 ) -> Result<Envelope, CliError> {
     let initialize = !matches!(request.command, Command::Inspect(_));
@@ -144,7 +161,8 @@ pub fn run_with(
                 Command::Locate(query) => cmd_locate(&context, query),
                 Command::Search(query) => cmd_search(&context, query),
                 Command::Refs(refs) => cmd_refs(&context, refs),
-                Command::Query(query) => cmd_query(&context, query, hooks),
+                Command::Query(query) => cmd_query(&context, query, env, loader, hooks),
+                Command::Embed(embed) => cmd_embed(&mut context, embed, env, loader, hooks),
                 Command::Ls(ls) => cmd_ls(&context, ls),
                 Command::Stats => cmd_stats(&context),
                 Command::Help { .. }
@@ -543,10 +561,121 @@ const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,meth
 /// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
 const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
 
-/// `cmdQuery` (`engine.ts:738-855`, contract `query.md`). Validation order is the oracle's.
+/// Written to stderr (unless `--quiet`) when vectors exist but the model cannot be loaded.
+const MODEL_UNAVAILABLE_NOTICE: &str =
+    "ace: embedding model unavailable, using lexical search (run \"ace embed\")";
+
+/// Loads the index's model without downloading and embeds the query verbatim.
+fn embed_query_text(
+    model: &str,
+    query: &str,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+) -> Result<Vec<f32>, EmbedError> {
+    let mut embedder = loader.load(&LoadRequest {
+        model,
+        fake: env.embed.fake,
+        allow_download: false,
+        cache_dir: &env.embed.cache_dir,
+        threads: env.embed.threads,
+    })?;
+    embedder.embed_query(query)
+}
+
+/// The query gate (`embeddings.md` 7.1): the mode and the dense hits, or the `--embed-only`
+/// failures; notices go through `hooks`.
+fn dense_gate(
+    store: &Store,
+    request: &QueryTextRequest,
+    query: &str,
+    max: usize,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<(QueryMode, Vec<DenseHit>), CliError> {
+    if request.no_embed || request.exact {
+        return Ok((QueryMode::Lexical, Vec::new()));
+    }
+    let status = store.embedding_status().map_err(store_error)?;
+    let has_vectors = status.model.is_some()
+        && status.total > 0
+        && status.embedded as f64 / status.total as f64 >= 0.5;
+    let Some(model) = status.model.clone().filter(|_| has_vectors) else {
+        if request.embed_only {
+            return Err(CliError::new(
+                ErrorCode::EmbedUnavailable,
+                if status.model.is_none() {
+                    "No embeddings in the index. Run \"ace embed\" first.".to_string()
+                } else {
+                    format!(
+                        "Only {}/{} symbols are embedded. Run \"ace embed\" to finish.",
+                        status.embedded, status.total
+                    )
+                },
+            ));
+        }
+        hooks.notice(EMBED_NOTICE);
+        return Ok((QueryMode::Lexical, Vec::new()));
+    };
+    let query_vector = match embed_query_text(&model, query, env, loader) {
+        Ok(vector) => vector,
+        Err(error) => {
+            let unavailable = match &error {
+                EmbedError::Unavailable { .. } => {
+                    embed::embed_unavailable_error(&error, &env.embed.cache_dir)
+                }
+                // Deviation `E-D1`: a stored model outside the registry (e.g. `fake` queried
+                // without `ACE_EMBEDDER=fake`) is unavailable, not an internal error (the
+                // oracle's defect D1, runs M01 and M02).
+                EmbedError::UnknownModel(name) if deviation::active(Deviation::ED1) => {
+                    deviation::fired(Deviation::ED1);
+                    CliError::new(
+                        ErrorCode::EmbedUnavailable,
+                        format!(
+                            "{} {name} could not be loaded (run \"ace embed\" to embed the index \
+                             with a supported model): {}",
+                            ace_embed::EMBED_MODEL_UNAVAILABLE,
+                            error.message()
+                        ),
+                    )
+                }
+                _ => return Err(internal(error.message())),
+            };
+            if request.embed_only {
+                return Err(unavailable);
+            }
+            hooks.notice(MODEL_UNAVAILABLE_NOTICE);
+            return Ok((QueryMode::Lexical, Vec::new()));
+        }
+    };
+    let dense = match store.load_vector_matrix().map_err(store_error)? {
+        Some(matrix) => {
+            if query_vector.len() != matrix.dim {
+                return Err(internal(format!(
+                    "Query vector is {}-dim; index is {}-dim",
+                    query_vector.len(),
+                    matrix.dim
+                )));
+            }
+            nearest(&matrix, &query_vector, max.saturating_mul(4).max(200))
+        }
+        None => Vec::new(),
+    };
+    let mode = if request.embed_only {
+        QueryMode::Dense
+    } else {
+        QueryMode::Hybrid
+    };
+    Ok((mode, dense))
+}
+
+/// `cmdQuery` (`engine.ts:738-855`, contracts `query.md` and `embeddings.md` 7-8). Validation
+/// order is the oracle's.
 fn cmd_query(
     context: &Context,
     request: &QueryTextRequest,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
     hooks: &mut dyn IndexHooks,
 ) -> Result<Envelope, CliError> {
     let query = required(&request.query, QUERY_USAGE)?;
@@ -570,37 +699,10 @@ fn cmd_query(
     let max_explicit = request.max.is_some();
     let max = parse_max(request.max.as_deref(), 5)?;
     let store = &context.store;
-
-    let mode = QueryMode::Lexical;
-    if !request.no_embed && !request.exact {
-        let status = store.embedding_status().map_err(store_error)?;
-        let has_vectors = status.model.is_some()
-            && status.total > 0
-            && status.embedded as f64 / status.total as f64 >= 0.5;
-        // milestone 3: with `has_vectors`, load the embedder (no download), embed the query, take
-        // `dense_candidates(vec, max(4 * max, 200))` and set the mode to `Dense` under
-        // `--embed-only`, else `Hybrid`; a missing model is `embed_unavailable` under
-        // `--embed-only`, otherwise the "embedding model unavailable" notice and lexical mode.
-        // The milestone 2 store has no vectors, so only this branch runs.
-        if !has_vectors {
-            if request.embed_only {
-                return Err(CliError::new(
-                    ErrorCode::EmbedUnavailable,
-                    match status.model {
-                        None => "No embeddings in the index. Run \"ace embed\" first.".to_string(),
-                        Some(_) => format!(
-                            "Only {}/{} symbols are embedded. Run \"ace embed\" to finish.",
-                            status.embedded, status.total
-                        ),
-                    },
-                ));
-            }
-            hooks.notice(EMBED_NOTICE);
-        }
-    }
+    let (mode, dense) = dense_gate(store, request, query, max, env, loader, hooks)?;
 
     let terms = build_query_terms(query);
-    let candidates = query::seed_candidates(store, &terms, max).map_err(store_error)?;
+    let candidates = query::seed_candidates(store, &terms, max, &dense).map_err(store_error)?;
     let results = query::run_query(
         &candidates,
         &query::QueryOptions {
@@ -613,6 +715,7 @@ fn cmd_query(
             files_only: request.files_only,
             apply_score_cutoff: !max_explicit,
             mode,
+            dense: &dense,
         },
     );
     if results.is_empty() {
@@ -646,6 +749,66 @@ fn cmd_query(
         Value::Object(data),
         suggestions,
         json!({"resultCount": count}),
+    ))
+}
+
+// ── embed ────────────────────────────────────────────────────────
+
+const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--force] [--json] [--quiet]";
+
+/// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
+/// embedder (downloads allowed) and embeds every pending symbol.
+fn cmd_embed(
+    context: &mut Context,
+    request: &EmbedRequest,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    if !request.positionals.is_empty() {
+        return Err(usage(EMBED_USAGE));
+    }
+    // `--model` (even empty) > `.ace.json` `embedModel` > `ACE_EMBED_MODEL` > default. The
+    // config is read (and validated) under the fake too, which then ignores every name.
+    let requested = match &request.model {
+        Some(model) => Some(model.clone()),
+        None => embed::load_embed_model_config(&context.root)?,
+    };
+    let model = if env.embed.fake {
+        ace_core::embedding::FAKE_MODEL
+    } else {
+        resolve_embed_model(requested.as_deref(), env.embed.env_model.as_deref())
+            .map_err(usage)?
+            .name
+    };
+
+    let start = std::time::Instant::now();
+    let mut embedder: Box<dyn Embedder> = loader
+        .load(&LoadRequest {
+            model,
+            fake: env.embed.fake,
+            allow_download: true,
+            cache_dir: &env.embed.cache_dir,
+            threads: env.embed.threads,
+        })
+        .map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))?;
+    let outcome =
+        embed::embed_project(&mut context.store, embedder.as_mut(), request.force, hooks)?;
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    let symbols = context.store.embedding_status().map_err(store_error)?.total;
+    Ok(envelope(
+        context,
+        "embed",
+        json!({
+            "model": embedder.model(),
+            "dim": embedder.dimension(),
+            "embedded": outcome.embedded,
+            "reused": outcome.reused,
+            "total": outcome.total,
+            "elapsedMs": elapsed_ms,
+        }),
+        Vec::new(),
+        json!({"indexedSymbols": symbols}),
     ))
 }
 
@@ -719,6 +882,7 @@ fn language_key(relative_path: &str) -> String {
 
 fn cmd_stats(context: &Context) -> Result<Envelope, CliError> {
     let stats = context.store.stats().map_err(store_error)?;
+    let vectors = context.store.embedding_status().map_err(store_error)?;
     let savings_pct = if stats.total_tokens > 0 {
         js_round((1.0 - stats.signature_tokens as f64 / stats.total_tokens as f64) * 100.0) as i64
     } else {
@@ -745,7 +909,12 @@ fn cmd_stats(context: &Context) -> Result<Envelope, CliError> {
         "signatureTokens": stats.signature_tokens,
         "savingsPct": savings_pct,
         "languages": languages,
-        "vectors": {"model": null, "dim": null, "embedded": 0, "total": stats.symbols},
+        "vectors": {
+            "model": vectors.model,
+            "dim": vectors.dim,
+            "embedded": vectors.embedded,
+            "total": vectors.total,
+        },
     });
     Ok(envelope(
         context,

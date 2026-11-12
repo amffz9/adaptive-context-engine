@@ -59,6 +59,7 @@ fn run_env(index_dir: &Path, threads: usize) -> RunEnv {
             threads,
             trace: false,
         },
+        embed: Default::default(),
     }
 }
 
@@ -357,6 +358,7 @@ fn read_commands_write_nothing_under_the_root() {
             &request(root.path(), command),
             root.path(),
             &env,
+            &ace_embed::DefaultLoader,
             &mut NoHooks,
         )
         .expect("command");
@@ -377,6 +379,7 @@ fn commands_report_the_oracle_errors() {
             &request(root.path(), command),
             root.path(),
             &env,
+            &ace_embed::DefaultLoader,
             &mut NoHooks,
         )
     };

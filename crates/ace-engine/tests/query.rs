@@ -50,6 +50,7 @@ fn options(query: &str) -> QueryOptions<'_> {
         files_only: false,
         apply_score_cutoff: true,
         mode: QueryMode::Lexical,
+        dense: &[],
     }
 }
 

@@ -86,7 +86,14 @@ pub fn run_env(vars: &BTreeMap<String, String>) -> (RunEnv, Option<String>) {
         threads: location::worker_count(var("ACE_THREADS").as_deref()),
         trace: var("ACE_TRACE_STAGES").as_deref() == Some("1"),
     };
-    (RunEnv { env, index }, var("ACE_PROGRESS_INTERVAL_MS"))
+    (
+        RunEnv {
+            env,
+            index,
+            embed: Default::default(),
+        },
+        var("ACE_PROGRESS_INTERVAL_MS"),
+    )
 }
 
 fn render_json(envelope: &Envelope) -> String {
