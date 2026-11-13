@@ -700,9 +700,14 @@ fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
 /// `runQuery` (contract sections 4-5).
 pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> Vec<QueryMatch> {
     let terms = build_query_terms(options.query);
-    // Deviation `Q2`: a query with no token at all (`!!!`) matches nothing, instead of every
-    // candidate with nothing matched (`--exact` still compares the whole text).
-    if terms.raw_tokens.is_empty() && !options.exact && deviation::active(Deviation::Q2) {
+    // Deviation `Q2`: a lexical query with no token at all (`!!!`) matches nothing, instead of
+    // every candidate with nothing matched (`--exact` still compares the whole text). Lexical mode
+    // only: in hybrid and dense mode the query vector can still answer a query with no tokens.
+    if terms.raw_tokens.is_empty()
+        && !options.exact
+        && options.mode == QueryMode::Lexical
+        && deviation::active(Deviation::Q2)
+    {
         if !candidates.is_empty() {
             deviation::fired(Deviation::Q2);
         }

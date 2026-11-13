@@ -4,6 +4,12 @@
 //!    cold index and after each step of a scripted edit, add and delete sequence.
 //! 2. Command output: every read-only row of a workload file, run on both builds with `--json`,
 //!    compared as parsed JSON after masking the fields that legitimately differ.
+//! 3. Embeddings (`ACE_EMBEDDER=fake`, contract `embeddings.md` section 13): `embed`, `stats`,
+//!    a hybrid and a dense row per `query.` row (compared while the embedded symbol count is at
+//!    most `max(16 · max, 800)`, otherwise counted as skipped), the `embed.` and `hybrid.` rows, a
+//!    final `embed` with nothing pending; in the edit sequence an `embed` and the `stats` vectors
+//!    after every step, and the vectors after a final `reindex`. Stage A, with B2 attributing the
+//!    read-only rows.
 //!
 //! Registered deviations (`docs/rust-port/deviations.md`) are proven in profiles of the Rust
 //! build (`plans/rust-port/defect-fixes-design.md` section 2); the oracle side runs once:
@@ -48,6 +54,7 @@ struct Options {
     skip: Vec<String>,
     threads_stage: bool,
     edit_sequence: bool,
+    embed_stage: bool,
     max_diffs: usize,
     stages: Stages,
 }
@@ -152,6 +159,8 @@ fn usage() -> &'static str {
      --skip <prefix>       skip workload rows whose id starts with prefix (repeatable)\n\
      --no-threads-stage    skip the check that ACE_THREADS=1 and =4 give the same index\n\
      --no-edit-sequence    skip the edit, add and delete sequence\n\
+     --no-embed-stage      skip the embeddings stage (ACE_EMBEDDER=fake: embed, stats, hybrid and\n\
+     \x20                     dense query rows, embeds in the edit sequence)\n\
      --max-diffs <n>       differences to print per stage (default 10)"
 }
 
@@ -169,6 +178,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         skip: Vec::new(),
         threads_stage: true,
         edit_sequence: true,
+        embed_stage: true,
         max_diffs: 10,
         stages: Stages::ALL,
     };
@@ -221,6 +231,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--no-edit-sequence" => {
                 o.edit_sequence = false;
+                i += 1;
+            }
+            "--no-embed-stage" => {
+                o.embed_stage = false;
                 i += 1;
             }
             "--rust-cmd" => {
@@ -412,8 +426,23 @@ fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<Tally, String> {
         }
     }
 
-    if let (Some(workloads), Some(name)) = (&o.workloads, &o.name) {
-        compare_commands(o, &sides, corpus, workloads, name, work, &mut tally)?;
+    let rows = match (&o.workloads, &o.name) {
+        (Some(workloads), Some(name)) => {
+            let rows = workload_rows(o, workloads, name)?;
+            compare_commands(o, &sides, corpus, &rows, name, work, &mut tally)?;
+            rows
+        }
+        _ => Vec::new(),
+    };
+
+    // The embeddings stage compares the oracle with Stage A's build (B2 attributes its read-only
+    // rows); it needs both sides.
+    let embeddings = o.embed_stage && o.stages.a;
+    if o.embed_stage && !o.stages.a {
+        println!("== embeddings: skipped (needs stage A)");
+    }
+    if embeddings {
+        compare_embeddings(o, &sides, corpus, &rows, work, &mut tally)?;
     }
 
     if o.edit_sequence {
@@ -423,10 +452,19 @@ fn stages(o: &Options, corpus: &Path, work: &Path) -> Result<Tally, String> {
         let seq = Sides::new(work, "-seq");
         let label = "edit sequence: cold build of the copy";
         dump_step(o, &seq, &copy, label, o.stages.b1, &mut tally)?;
+        if embeddings {
+            tally.a += embed_step(o, &seq, &copy, label)?;
+        }
         for step in edit_steps(&copy)? {
             step.apply(&copy)?;
             let label = format!("edit sequence: {}", step.label);
             dump_step(o, &seq, &copy, &label, o.stages.b1, &mut tally)?;
+            if embeddings {
+                tally.a += embed_step(o, &seq, &copy, &label)?;
+            }
+        }
+        if embeddings {
+            tally.a += reindex_vectors_step(o, &seq, &copy)?;
         }
     }
     Ok(tally)
@@ -815,18 +853,11 @@ fn compare_commands(
     o: &Options,
     sides: &Sides,
     root: &Path,
-    workloads: &Path,
+    rows: &[WorkloadRow],
     name: &str,
     work: &Path,
     tally: &mut Tally,
 ) -> Result<(), String> {
-    let spec: Value = serde_json::from_str(
-        &fs::read_to_string(workloads).map_err(|e| format!("{}: {e}", workloads.display()))?,
-    )
-    .map_err(|e| format!("{}: {e}", workloads.display()))?;
-    let rows = spec["workloads"]
-        .as_array()
-        .ok_or("workload file has no workloads")?;
     let row_trace = work.join("trace-row.jsonl");
     let mut a_differences = 0;
     let mut compared = 0;
@@ -839,37 +870,23 @@ fn compare_commands(
         println!("== command output ({name})");
     }
     for row in rows {
-        let id = row["id"].as_str().unwrap_or("?");
-        let corpora = row["corpus"]
-            .as_array()
-            .map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-            .unwrap_or_default();
-        // Read-only rows only: index changes, startup cost and the embedding rows are not output parity.
-        if !corpora.contains(&name)
-            || ["index.", "startup.", "embed.", "hybrid."]
-                .iter()
-                .any(|p| id.starts_with(p))
-            || o.skip.iter().any(|p| id.starts_with(p.as_str()))
+        let id = row.id.as_str();
+        let args = &row.args;
+        // Read-only rows only: index changes and startup cost are not output parity; the
+        // embedding rows run in the embeddings stage.
+        if ["index.", "startup.", "embed.", "hybrid."]
+            .iter()
+            .any(|p| id.starts_with(p))
         {
             continue;
         }
-        let args = row
-            .get(format!("{name}Args"))
-            .or_else(|| row.get("args"))
-            .and_then(Value::as_array);
-        let Some(args) = args else { continue };
-        let args: Vec<String> = args
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
         let tail = ["--json", "--quiet", "--root"];
         let run_rust = |profile: Profile, index: &Path, trace: Option<&Path>| {
             if let Some(trace) = trace {
                 let _ = fs::remove_file(trace);
             }
             rust_command(o, profile, trace)
-                .args(&args)
+                .args(args)
                 .args(tail)
                 .arg(root)
                 .current_dir(root)
@@ -883,7 +900,7 @@ fn compare_commands(
         let oracle = if needs_oracle {
             let out = Command::new(&o.node)
                 .arg(&o.oracle_cli)
-                .args(&args)
+                .args(args)
                 .args(tail)
                 .arg(root)
                 .current_dir(root)
@@ -991,6 +1008,370 @@ fn compare_commands(
         }
     }
     Ok(())
+}
+
+/// One workload row of this corpus, with its arguments for the corpus.
+struct WorkloadRow {
+    id: String,
+    args: Vec<String>,
+}
+
+/// The rows of `workloads` that list corpus `name`, minus the `--skip` prefixes, in file order.
+fn workload_rows(o: &Options, workloads: &Path, name: &str) -> Result<Vec<WorkloadRow>, String> {
+    let spec: Value = serde_json::from_str(
+        &fs::read_to_string(workloads).map_err(|e| format!("{}: {e}", workloads.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", workloads.display()))?;
+    let rows = spec["workloads"]
+        .as_array()
+        .ok_or("workload file has no workloads")?;
+    let mut out = Vec::new();
+    for row in rows {
+        let id = row["id"].as_str().unwrap_or("?");
+        let corpora = row["corpus"]
+            .as_array()
+            .map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if !corpora.contains(&name) || o.skip.iter().any(|p| id.starts_with(p.as_str())) {
+            continue;
+        }
+        let args = row
+            .get(format!("{name}Args"))
+            .or_else(|| row.get("args"))
+            .and_then(Value::as_array);
+        let Some(args) = args else { continue };
+        out.push(WorkloadRow {
+            id: id.to_owned(),
+            args: args
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        });
+    }
+    Ok(out)
+}
+
+// ── embeddings stage (contract `embeddings.md` section 13) ────────────────────────────────
+
+/// Arguments appended to every run of the embeddings stage.
+const EMBED_TAIL: [&str; 3] = ["--json", "--quiet", "--root"];
+
+/// The row's `--max` (`--max n` or `--max=n`), 5 when absent or unreadable.
+fn row_max(args: &[String]) -> usize {
+    let mut max = 5;
+    for (i, arg) in args.iter().enumerate() {
+        let value = match arg.strip_prefix("--max=") {
+            Some(value) => Some(value),
+            None if arg == "--max" => args.get(i + 1).map(String::as_str),
+            None => None,
+        };
+        if let Some(n) = value.and_then(|v| v.trim().parse().ok()) {
+            max = n;
+        }
+    }
+    max
+}
+
+/// Hybrid and dense results are compared only while the oracle's sign-bit shortlist covers every
+/// embedded symbol: `n <= max(16 · max, 800)` (deviation 1, exact scan).
+fn within_bound(embedded: u64, max: usize) -> bool {
+    embedded <= (16 * max as u64).max(800)
+}
+
+/// The hybrid (`--no-embed` removed) and dense (`--embed-only` added, not for `--exact`) rows
+/// derived from one `query.` workload row: (stage row id, args, max).
+fn vector_rows(row: &WorkloadRow) -> Vec<(String, Vec<String>, usize)> {
+    let hybrid: Vec<String> = row
+        .args
+        .iter()
+        .filter(|a| a.as_str() != "--no-embed")
+        .cloned()
+        .collect();
+    let max = row_max(&hybrid);
+    let mut out = Vec::new();
+    if !hybrid.iter().any(|a| a == "--exact") {
+        let mut dense = hybrid.clone();
+        dense.push("--embed-only".into());
+        out.push((format!("dense:{}", row.id), dense, max));
+    }
+    out.insert(0, (format!("hybrid:{}", row.id), hybrid, max));
+    out
+}
+
+/// One run of the oracle under the fake embedder.
+fn oracle_fake(
+    o: &Options,
+    root: &Path,
+    index: &Path,
+    args: &[String],
+) -> Result<RowOutput, String> {
+    Command::new(&o.node)
+        .arg(&o.oracle_cli)
+        .args(args)
+        .args(EMBED_TAIL)
+        .arg(root)
+        .current_dir(root)
+        .env("ACE_INDEX_DIR", index)
+        .env("ACE_NO_DAEMON", "1")
+        .env("ACE_EMBEDDER", "fake")
+        .output()
+        .map(|out| RowOutput::from(&out))
+        .map_err(|e| format!("oracle {}: {e}", args.join(" ")))
+}
+
+/// One run of the Rust build in `profile` under the fake embedder.
+fn rust_fake(
+    o: &Options,
+    profile: Profile,
+    root: &Path,
+    index: &Path,
+    args: &[String],
+    trace: Option<&Path>,
+) -> Result<RowOutput, String> {
+    if let Some(trace) = trace {
+        let _ = fs::remove_file(trace);
+    }
+    rust_command(o, profile, trace)
+        .args(args)
+        .args(EMBED_TAIL)
+        .arg(root)
+        .current_dir(root)
+        .env("ACE_INDEX_DIR", index)
+        .env("ACE_EMBEDDER", "fake")
+        .output()
+        .map(|out| RowOutput::from(&out))
+        .map_err(|e| format!("rust {}: {e}", args.join(" ")))
+}
+
+/// The embeddings stage's counters and report lines.
+struct EmbedStage<'a> {
+    o: &'a Options,
+    sides: &'a Sides,
+    root: &'a Path,
+    trace: PathBuf,
+    compared: usize,
+    a_differences: usize,
+    b2_lines: Vec<String>,
+    b2_unexplained: usize,
+    b2_explained: usize,
+}
+
+impl EmbedStage<'_> {
+    /// Runs one row on the oracle and on Stage A's build and compares them; a read-only row is
+    /// also run in the B2 profile (command deviations active) and attributed. Returns the
+    /// oracle's output.
+    fn row(&mut self, id: &str, args: &[String], read_only: bool) -> Result<RowOutput, String> {
+        let (o, sides, root) = (self.o, self.sides, self.root);
+        let oracle = oracle_fake(o, root, &sides.oracle_index, args)?;
+        let rust = rust_fake(o, Profile::Compat, root, &sides.rust_index, args, None)?;
+        self.compared += 1;
+        let problems = row_problems(&oracle, &rust, "oracle", "rust");
+        if !problems.is_empty() {
+            self.a_differences += 1;
+            if self.a_differences <= o.max_diffs {
+                println!("  {id}: {}", problems.join("; "));
+            }
+        }
+        if read_only && o.stages.b2 {
+            let b2 = rust_fake(
+                o,
+                Profile::Commands,
+                root,
+                &sides.rust_index,
+                args,
+                Some(&self.trace),
+            )?;
+            let fires: BTreeSet<String> =
+                read_trace(&self.trace)?.into_values().flatten().collect();
+            let problems = row_problems(&oracle, &b2, "oracle", "rust");
+            if !problems.is_empty() {
+                if fires.is_empty() {
+                    self.b2_unexplained += 1;
+                    self.b2_lines
+                        .push(format!("  unexplained {id}: {}", problems.join("; ")));
+                } else {
+                    self.b2_explained += 1;
+                    self.b2_lines.push(format!(
+                        "  explained {id} by {}: {}",
+                        join(&fires),
+                        problems.join("; ")
+                    ));
+                }
+            }
+        }
+        Ok(oracle)
+    }
+}
+
+/// `data.<key>` of a run's JSON as an unsigned number.
+fn data_count(output: &RowOutput, key: &str) -> Option<u64> {
+    output.json.as_ref().ok()?["data"][key].as_u64()
+}
+
+/// `embed`, `stats`, the hybrid and dense rows within the bound, the `embed.` and `hybrid.` rows,
+/// and a final `embed` that must find nothing pending, on the command stage's indexes.
+fn compare_embeddings(
+    o: &Options,
+    sides: &Sides,
+    root: &Path,
+    rows: &[WorkloadRow],
+    work: &Path,
+    tally: &mut Tally,
+) -> Result<(), String> {
+    println!("== embeddings (ACE_EMBEDDER=fake)");
+    let mut stage = EmbedStage {
+        o,
+        sides,
+        root,
+        trace: work.join("trace-embed-row.jsonl"),
+        compared: 0,
+        a_differences: 0,
+        b2_lines: Vec::new(),
+        b2_unexplained: 0,
+        b2_explained: 0,
+    };
+    let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    stage.row("embed", &words(&["embed"]), false)?;
+    let stats = stage.row("stats", &words(&["stats"]), true)?;
+    let embedded = stats
+        .json
+        .as_ref()
+        .ok()
+        .and_then(|v| v["data"]["vectors"]["embedded"].as_u64())
+        .ok_or("oracle stats has no data.vectors.embedded")?;
+    let mut skipped = 0;
+    for row in rows.iter().filter(|r| r.id.starts_with("query.")) {
+        for (id, args, max) in vector_rows(row) {
+            if within_bound(embedded, max) {
+                stage.row(&id, &args, true)?;
+            } else {
+                skipped += 1;
+            }
+        }
+    }
+    for row in rows {
+        if row.id.starts_with("embed.") {
+            stage.row(&row.id, &row.args, false)?;
+        } else if row.id.starts_with("hybrid.") {
+            let is_query = row.args.first().is_some_and(|a| a == "query");
+            if is_query && !within_bound(embedded, row_max(&row.args)) {
+                skipped += 1;
+            } else {
+                stage.row(&row.id, &row.args, true)?;
+            }
+        }
+    }
+    let again = stage.row("embed (again)", &words(&["embed"]), false)?;
+    let pending: Vec<Option<u64>> = ["embedded", "reused", "total"]
+        .iter()
+        .map(|key| data_count(&again, key))
+        .collect();
+    if pending != [Some(0), Some(0), Some(0)] {
+        stage.a_differences += 1;
+        println!("  embed (again): oracle reports {pending:?} for embedded, reused, total, not 0");
+    }
+    println!(
+        "  {} embedding rows compared, {skipped} skipped (exact scan, {embedded} embedded symbols): {} difference(s)",
+        stage.compared, stage.a_differences
+    );
+    tally.a += stage.a_differences;
+    if o.stages.b2 {
+        println!("== B2 embeddings (ACE_COMPAT=extraction)");
+        let shown = stage.b2_lines.len().min(o.max_diffs);
+        for line in &stage.b2_lines[..shown] {
+            println!("{line}");
+        }
+        if stage.b2_lines.len() > shown {
+            println!("  ({} more not shown)", stage.b2_lines.len() - shown);
+        }
+        println!(
+            "  {} explained, {} unexplained difference(s)",
+            stage.b2_explained, stage.b2_unexplained
+        );
+        tally.b2_unexplained += stage.b2_unexplained;
+        tally.b2_explained += stage.b2_explained;
+    }
+    Ok(())
+}
+
+/// `data.vectors` of a `stats` run, for comparing vector counts only.
+fn vectors_of(output: &RowOutput) -> RowOutput {
+    RowOutput {
+        code: output.code,
+        json: output
+            .json
+            .as_ref()
+            .map(|v| v["data"]["vectors"].clone())
+            .map_err(Clone::clone),
+    }
+}
+
+/// Edit sequence, after a dump step: `embed` on both sides (relink and embed counts), then the
+/// `stats` vectors. Returns the number of differing checks.
+fn embed_step(o: &Options, seq: &Sides, root: &Path, label: &str) -> Result<usize, String> {
+    println!("== {label}: embed (ACE_EMBEDDER=fake)");
+    let mut differences = 0;
+    for (what, args, vectors_only) in [
+        ("embed", vec!["embed".to_owned()], false),
+        ("stats vectors", vec!["stats".to_owned()], true),
+    ] {
+        let mut oracle = oracle_fake(o, root, &seq.oracle_index, &args)?;
+        let mut rust = rust_fake(o, Profile::Compat, root, &seq.rust_index, &args, None)?;
+        if vectors_only {
+            oracle = vectors_of(&oracle);
+            rust = vectors_of(&rust);
+        }
+        let problems = row_problems(&oracle, &rust, "oracle", "rust");
+        if problems.is_empty() {
+            let shown = oracle.json.as_ref().map(|v| match vectors_only {
+                true => brief(v),
+                false => format!(
+                    "embedded {}, reused {}, total {}",
+                    v["data"]["embedded"], v["data"]["reused"], v["data"]["total"]
+                ),
+            });
+            println!("  {what}: same ({})", shown.unwrap_or_default());
+        } else {
+            differences += 1;
+            println!("  {what}: {}", problems.join("; "));
+        }
+    }
+    Ok(differences)
+}
+
+/// End of the edit sequence: `reindex` on both sides, then the `stats` vectors (relinked from the
+/// vector cache).
+fn reindex_vectors_step(o: &Options, seq: &Sides, root: &Path) -> Result<usize, String> {
+    println!("== edit sequence: reindex, then stats vectors (ACE_EMBEDDER=fake)");
+    let reindex = vec!["reindex".to_owned()];
+    let stats = vec!["stats".to_owned()];
+    let mut differences = 0;
+    let oracle = oracle_fake(o, root, &seq.oracle_index, &reindex)?;
+    let rust = rust_fake(o, Profile::Compat, root, &seq.rust_index, &reindex, None)?;
+    let problems = row_problems(&oracle, &rust, "oracle", "rust");
+    if !problems.is_empty() {
+        differences += 1;
+        println!("  reindex: {}", problems.join("; "));
+    }
+    let oracle = vectors_of(&oracle_fake(o, root, &seq.oracle_index, &stats)?);
+    let rust = vectors_of(&rust_fake(
+        o,
+        Profile::Compat,
+        root,
+        &seq.rust_index,
+        &stats,
+        None,
+    )?);
+    let problems = row_problems(&oracle, &rust, "oracle", "rust");
+    if problems.is_empty() {
+        let shown = oracle.json.as_ref().map(brief).unwrap_or_default();
+        println!("  stats vectors: same ({shown})");
+    } else {
+        differences += 1;
+        println!("  stats vectors: {}", problems.join("; "));
+    }
+    Ok(differences)
 }
 
 fn join(ids: &BTreeSet<String>) -> String {
@@ -1331,6 +1712,39 @@ mod tests {
     }
 
     #[test]
+    fn vector_rows_follow_the_contract() {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let row = WorkloadRow {
+            id: "query.lexical".into(),
+            args: words(&["query", "a b", "--no-embed", "--max", "10"]),
+        };
+        let derived = vector_rows(&row);
+        assert_eq!(derived.len(), 2);
+        assert_eq!(derived[0].0, "hybrid:query.lexical");
+        assert_eq!(derived[0].1, words(&["query", "a b", "--max", "10"]));
+        assert_eq!(derived[0].2, 10);
+        assert_eq!(derived[1].0, "dense:query.lexical");
+        assert_eq!(
+            derived[1].1,
+            words(&["query", "a b", "--max", "10", "--embed-only"])
+        );
+        let exact = WorkloadRow {
+            id: "query.exact".into(),
+            args: words(&["query", "Foo", "--exact", "--no-embed"]),
+        };
+        let derived = vector_rows(&exact);
+        assert_eq!(derived.len(), 1);
+        assert_eq!(derived[0].1, words(&["query", "Foo", "--exact"]));
+        assert_eq!(derived[0].2, 5);
+        assert_eq!(row_max(&words(&["query", "x", "--max=60"])), 60);
+        // max(16 · max, 800).
+        assert!(within_bound(800, 5));
+        assert!(!within_bound(801, 5));
+        assert!(within_bound(960, 60));
+        assert!(!within_bound(961, 60));
+    }
+
+    #[test]
     fn profiles_set_the_compatibility_switch() {
         let o = Options {
             corpus: PathBuf::new(),
@@ -1348,6 +1762,7 @@ mod tests {
             skip: Vec::new(),
             threads_stage: true,
             edit_sequence: true,
+            embed_stage: true,
             max_diffs: 10,
             stages: Stages::ALL,
         };
