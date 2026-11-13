@@ -687,6 +687,7 @@ fn run_env(index_dir: &Path, fake: bool, cache: &Path) -> RunEnv {
             env_model: None,
             cache_dir: cache.to_path_buf(),
             threads: None,
+            ..EmbedSettings::default()
         },
     }
 }
@@ -799,7 +800,7 @@ fn embed_then_query_through_the_commands() {
     .expect("stats");
     assert_eq!(
         stats.data["vectors"],
-        serde_json::json!({"model": "fake", "dim": 16, "embedded": 39, "total": 39})
+        serde_json::json!({"model": "fake", "dtype": "q8", "dim": 16, "embedded": 39, "total": 39})
     );
 }
 
@@ -1007,4 +1008,246 @@ fn half_embedded_is_hybrid_and_less_is_lexical_with_a_notice() {
             "Only 2/5 symbols are embedded. Run \"ace embed\" to finish."
         )
     );
+}
+
+// ── batching, options and `ace benchmark` ───────────────────────
+
+fn embed_with(
+    settings: impl FnOnce(&mut EmbedSettings),
+    command: EmbedRequest,
+) -> serde_json::Value {
+    let root = q1_root();
+    let idx = Temp::new("opt-idx");
+    let cache = Temp::new("opt-cache");
+    let mut env = run_env(idx.path(), true, cache.path());
+    settings(&mut env.embed);
+    commands::run_with(
+        &request(root.path(), Command::Embed(command)),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect("embed")
+    .data
+}
+
+#[test]
+fn batch_options_do_not_change_what_is_stored() {
+    let sizes = |batch: &str, write: &str| {
+        let root = q1_root();
+        let idx = Temp::new("b-idx");
+        let mut store = open_indexed(root.path(), &idx.path().join("a.db"));
+        let mut fake = FakeEmbedder::new(DIM);
+        let options = ace_engine::embed::EmbedOptions {
+            batch: ace_core::embedding::parse_batch_size(batch, "b").unwrap(),
+            write_batch: write.parse().unwrap(),
+            sort_by_length: true,
+        };
+        let mut hooks = Recorder::default();
+        let report = ace_engine::embed::embed_project_with(
+            &mut store, &mut fake, false, &options, &mut hooks,
+        )
+        .expect("embed");
+        let status = store.embedding_status().unwrap();
+        (
+            report.outcome.embedded,
+            status.embedded,
+            report.batch_size,
+            report.trials.len(),
+        )
+    };
+    let one = sizes("1", "4096");
+    let many = sizes("7", "3");
+    assert_eq!((one.0, one.1), (many.0, many.1));
+    assert_eq!((one.2, many.2), (1, 7));
+    // `auto` times the candidate sizes that fit the sample and picks one of them.
+    let auto = sizes("auto", "4096");
+    assert_eq!(auto.0, one.0);
+    assert!(auto.3 >= 1);
+}
+
+#[test]
+fn out_of_memory_halves_the_batch_and_retries() {
+    struct Oom {
+        inner: FakeEmbedder,
+        limit: usize,
+    }
+    impl Embedder for Oom {
+        fn model(&self) -> &str {
+            self.inner.model()
+        }
+        fn dimension(&self) -> usize {
+            self.inner.dimension()
+        }
+        fn max_chars(&self) -> usize {
+            self.inner.max_chars()
+        }
+        fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+            if texts.len() > self.limit {
+                return Err(EmbedError::Runtime("Memory allocation failed".into()));
+            }
+            self.inner.embed_documents(texts)
+        }
+        fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+            self.inner.embed_query(text)
+        }
+    }
+    let root = q1_root();
+    let idx = Temp::new("oom-idx");
+    let mut store = open_indexed(root.path(), &idx.path().join("a.db"));
+    let mut embedder = Oom {
+        inner: FakeEmbedder::new(DIM),
+        limit: 3,
+    };
+    let options = ace_engine::embed::EmbedOptions {
+        batch: ace_core::embedding::BatchSize::Fixed(16),
+        write_batch: 4096,
+        sort_by_length: true,
+    };
+    let report = ace_engine::embed::embed_project_with(
+        &mut store,
+        &mut embedder,
+        false,
+        &options,
+        &mut Recorder::default(),
+    )
+    .expect("embed");
+    assert_eq!(report.batch_size, 2);
+    assert_eq!(
+        store.embedding_status().unwrap().embedded,
+        report.outcome.total
+    );
+}
+
+#[test]
+fn embed_options_follow_flag_then_config_then_environment() {
+    let from_env = embed_with(
+        |s| {
+            s.env_batch_size = Some("8".into());
+            s.env_write_batch_size = Some("64".into());
+            s.env_dtype = Some("fp32".into());
+        },
+        EmbedRequest::default(),
+    );
+    assert_eq!(from_env["batchSize"], 8);
+    assert_eq!(from_env["writeBatchSize"], 64);
+    assert_eq!(from_env["dtype"], "fp32");
+    assert_eq!(from_env["device"], "cpu");
+    let from_flag = embed_with(
+        |s| s.env_batch_size = Some("8".into()),
+        EmbedRequest {
+            batch_size: Some("2".into()),
+            dtype: Some("q8".into()),
+            ..EmbedRequest::default()
+        },
+    );
+    assert_eq!(from_flag["batchSize"], 2);
+    assert_eq!(from_flag["dtype"], "q8");
+    assert_eq!(from_flag["writeBatchSize"], 4096);
+    assert_eq!(from_flag["profile"], false);
+    assert!(from_flag["timings"]["writeMs"].is_number());
+}
+
+#[test]
+fn bad_embed_options_are_usage_errors() {
+    let root = q1_root();
+    let idx = Temp::new("bad-idx");
+    let cache = Temp::new("bad-cache");
+    let env = run_env(idx.path(), true, cache.path());
+    let fail = |command: EmbedRequest| {
+        commands::run_with(
+            &request(root.path(), Command::Embed(command)),
+            root.path(),
+            &env,
+            &DefaultLoader,
+            &mut Recorder::default(),
+        )
+        .expect_err("usage error")
+    };
+    let error = fail(EmbedRequest {
+        batch_size: Some("0".into()),
+        ..EmbedRequest::default()
+    });
+    assert_eq!(error.code, ErrorCode::Usage);
+    assert!(error.message.contains("1 to 4096"), "{}", error.message);
+    let error = fail(EmbedRequest {
+        device: Some("tpu".into()),
+        ..EmbedRequest::default()
+    });
+    assert_eq!(error.code, ErrorCode::Usage);
+    let error = fail(EmbedRequest {
+        dtype: Some("int3".into()),
+        ..EmbedRequest::default()
+    });
+    assert_eq!(error.code, ErrorCode::Usage);
+}
+
+#[test]
+fn a_config_file_supplies_embed_options_below_flags() {
+    let root = q1_root();
+    root.write(
+        ".ace.json",
+        "{\"embedBatchSize\": 5, \"embedDtype\": \"fp32\"}\n",
+    );
+    let idx = Temp::new("cfg-idx");
+    let cache = Temp::new("cfg-cache");
+    let env = run_env(idx.path(), true, cache.path());
+    let data = commands::run_with(
+        &request(root.path(), Command::Embed(EmbedRequest::default())),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect("embed")
+    .data;
+    assert_eq!(data["batchSize"], 5);
+    assert_eq!(data["dtype"], "fp32");
+    // A non-q8 index records its precision; `stats` reports it.
+    let stats = commands::run_with(
+        &request(root.path(), Command::Stats),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect("stats");
+    assert_eq!(stats.data["vectors"]["dtype"], "fp32");
+}
+
+#[test]
+fn benchmark_times_every_combination_without_touching_vectors() {
+    use ace_core::request::BenchmarkRequest;
+    let root = q1_root();
+    let idx = Temp::new("bm-idx");
+    let cache = Temp::new("bm-cache");
+    let env = run_env(idx.path(), true, cache.path());
+    let envelope = commands::run_with(
+        &request(
+            root.path(),
+            Command::Benchmark(BenchmarkRequest {
+                batch_sizes: vec!["1,4".into()],
+                sample_size: Some("6".into()),
+                ..BenchmarkRequest::default()
+            }),
+        ),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect("benchmark");
+    assert_eq!(envelope.command, "benchmark");
+    assert_eq!(envelope.data["results"].as_array().unwrap().len(), 2);
+    assert_eq!(envelope.data["recommended"]["device"], "cpu");
+    let stats = commands::run_with(
+        &request(root.path(), Command::Stats),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect("stats");
+    assert_eq!(stats.data["vectors"]["embedded"], 0);
 }

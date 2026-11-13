@@ -8,8 +8,8 @@
 
 use ace_core::deviation::{self, Deviation};
 use ace_core::request::{
-    CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest, LsRequest, QueryRequest,
-    QueryTextRequest, RefsRequest, Request,
+    BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest,
+    LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
 };
 use ace_core::text::{js_lower, js_trim};
 
@@ -29,7 +29,7 @@ impl ParseError {
     }
 }
 
-const BOOLEAN_FLAGS: [&str; 13] = [
+const BOOLEAN_FLAGS: [&str; 14] = [
     "json",
     "quiet",
     "exact",
@@ -43,9 +43,10 @@ const BOOLEAN_FLAGS: [&str; 13] = [
     "all",
     "no-daemon",
     "foreground",
+    "profile",
 ];
 
-const VALUE_FLAGS: [&str; 10] = [
+const VALUE_FLAGS: [&str; 15] = [
     "max",
     "level",
     "root",
@@ -56,6 +57,11 @@ const VALUE_FLAGS: [&str; 10] = [
     "symbol",
     "model",
     "older-than",
+    "device",
+    "dtype",
+    "batch-size",
+    "write-batch-size",
+    "sample-size",
 ];
 
 /// Flags every command accepts (`no-daemon` and `foreground` are accepted and ignored).
@@ -170,10 +176,20 @@ fn command_flags(command: &str) -> &'static [&'static str] {
             "no-embed",
             "embed-only",
             "explain",
+            "device",
         ],
         "ls" => &["tree"],
         "cache" => &["all", "older-than"],
-        "embed" => &["model", "force"],
+        "embed" => &[
+            "model",
+            "force",
+            "device",
+            "dtype",
+            "batch-size",
+            "write-batch-size",
+            "profile",
+        ],
+        "benchmark" => &["model", "device", "dtype", "batch-size", "sample-size"],
         _ => &[],
     }
 }
@@ -183,7 +199,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
 fn max_positionals(command: &str) -> usize {
     match command {
         "stats" | "reindex" => 0,
-        "cache" | "embed" => usize::MAX,
+        "cache" | "embed" | "benchmark" => usize::MAX,
         _ => 1,
     }
 }
@@ -201,6 +217,7 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "reindex" => Some("reindex"),
         "cache" => Some("cache"),
         "embed" => Some("embed"),
+        "benchmark" => Some("benchmark"),
         _ => None,
     }
 }
@@ -291,6 +308,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             // `--max=` stays `Some("")`: the oracle treats it as explicit (no score cutoff);
             // under `A50` the command rejects it.
             max: scanned.last("max").map(str::to_string),
+            device: scanned.last("device").map(str::to_string),
         }),
         "ls" => Command::Ls(LsRequest {
             dir: first_positional(&scanned),
@@ -311,6 +329,19 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             // skips `.ace.json`) and resolves it to the default.
             model: scanned.last("model").map(str::to_string),
             force: scanned.has("force"),
+            device: scanned.last("device").map(str::to_string),
+            dtype: scanned.last("dtype").map(str::to_string),
+            batch_size: scanned.last("batch-size").map(str::to_string),
+            write_batch_size: scanned.last("write-batch-size").map(str::to_string),
+            profile: scanned.has("profile"),
+        }),
+        "benchmark" => Command::Benchmark(BenchmarkRequest {
+            positionals: scanned.positional.clone(),
+            model: scanned.last("model").map(str::to_string),
+            devices: scanned.values("device").map(str::to_string).collect(),
+            dtypes: scanned.values("dtype").map(str::to_string).collect(),
+            batch_sizes: scanned.values("batch-size").map(str::to_string).collect(),
+            sample_size: scanned.last("sample-size").map(str::to_string),
         }),
         _ => Command::DumpIndex,
     };
@@ -786,6 +817,7 @@ mod tests {
                 from: Some("src".into()),
                 kinds: vec!["class".into(), "method".into(), "enum".into()],
                 max: Some(String::new()),
+                device: None,
             })
         );
         assert_eq!(
@@ -893,6 +925,61 @@ mod tests {
     }
 
     #[test]
+    fn embed_and_benchmark_parse_the_gpu_options() {
+        assert_eq!(
+            command(&[
+                "embed",
+                "--device",
+                "dml",
+                "--dtype=fp16",
+                "--batch-size",
+                "auto",
+                "--write-batch-size=512",
+                "--profile",
+            ]),
+            Command::Embed(EmbedRequest {
+                device: Some("dml".into()),
+                dtype: Some("fp16".into()),
+                batch_size: Some("auto".into()),
+                write_batch_size: Some("512".into()),
+                profile: true,
+                ..EmbedRequest::default()
+            })
+        );
+        // Repeated list flags are all kept for `benchmark`; `--device` is also a `query` flag.
+        assert_eq!(
+            command(&[
+                "benchmark",
+                "--device",
+                "dml,cpu",
+                "--device=cuda",
+                "--batch-size",
+                "32,64",
+                "--sample-size",
+                "100",
+            ]),
+            Command::Benchmark(BenchmarkRequest {
+                devices: vec!["dml,cpu".into(), "cuda".into()],
+                batch_sizes: vec!["32,64".into()],
+                sample_size: Some("100".into()),
+                ..BenchmarkRequest::default()
+            })
+        );
+        match command(&["query", "x", "--device", "cpu"]) {
+            Command::Query(query) => assert_eq!(query.device.as_deref(), Some("cpu")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            error(&["embed", "--sample-size", "3"]),
+            "Flag --sample-size is not valid for \"ace embed\""
+        );
+        assert_eq!(
+            error(&["benchmark", "--device"]),
+            "Missing value for --device"
+        );
+    }
+
+    #[test]
     fn embed_parses_model_force_and_any_positionals() {
         assert_eq!(command(&["embed"]), Command::Embed(EmbedRequest::default()));
         assert_eq!(
@@ -901,6 +988,7 @@ mod tests {
                 positionals: vec![],
                 model: Some("b".into()),
                 force: true,
+                ..EmbedRequest::default()
             })
         );
         // `--model=` is given (it skips `.ace.json`); `--force=false` is off.
@@ -910,6 +998,7 @@ mod tests {
                 positionals: vec![],
                 model: Some(String::new()),
                 force: false,
+                ..EmbedRequest::default()
             })
         );
         // Positionals reach the command, which prints the oracle's usage (E09).
@@ -919,6 +1008,7 @@ mod tests {
                 positionals: vec!["extra".into(), "more".into()],
                 model: None,
                 force: false,
+                ..EmbedRequest::default()
             })
         );
         assert_eq!(error(&["embed", "--model"]), "Missing value for --model");

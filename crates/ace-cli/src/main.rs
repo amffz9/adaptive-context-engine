@@ -112,6 +112,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Reindex => "reindex",
         Command::Cache(_) => "cache",
         Command::Embed(_) => "embed",
+        Command::Benchmark(_) => "benchmark",
         Command::DumpIndex => "debug",
     }
 }
@@ -365,6 +366,7 @@ mod tests {
                 env_model: Some(" BAAI/bge-small-en-v1.5 ".into()),
                 cache_dir: PathBuf::from("/work/models"),
                 threads: Some(3),
+                ..EmbedSettings::default()
             }
         );
 

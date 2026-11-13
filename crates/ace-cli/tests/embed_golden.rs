@@ -184,6 +184,46 @@ fn mask(value: &mut Value) {
     }
 }
 
+/// The oracle recordings predate the device/dtype options: the new summary fields are rewritten
+/// back to the recorded shape (`[q8, dim 16, device cpu, batch 1]` is `[dim 16]`, and
+/// `(fake, q8, dim 16)` is `(fake, dim 16)`), and the new JSON keys are dropped.
+fn legacy_text(text: &str) -> String {
+    let mut out = text.replace(
+        "[--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json]",
+        "[--model name] [--force] [--json]",
+    );
+    for dim in ["dim 16", "dim 384", "dim 768"] {
+        out = out.replace(
+            &format!("[q8, {dim}, device cpu, batch 1]"),
+            &format!("[{dim}]"),
+        );
+        out = out.replace(&format!(", q8, {dim})"), &format!(", {dim})"));
+    }
+    out
+}
+
+fn legacy_json(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = legacy_text(text),
+        Value::Object(map) => {
+            for key in [
+                "device",
+                "dtype",
+                "batchSize",
+                "writeBatchSize",
+                "batchTrials",
+                "profile",
+                "timings",
+            ] {
+                map.remove(key);
+            }
+            map.values_mut().for_each(legacy_json);
+        }
+        Value::Array(items) => items.iter_mut().for_each(legacy_json),
+        _ => {}
+    }
+}
+
 /// `in 72ms` and `in 0.0s` style timings, which depend on the machine.
 fn mask_timings(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -291,7 +331,11 @@ fn oracle_runs_replay_under_compat_all() {
                 (k.clone(), value)
             })
             .collect();
+        // The recordings wrote and reported 32 groups at a time; the CLI default is 4096.
+        let mut vars = vars;
+        vars.push(("ACE_EMBED_WRITE_BATCH_SIZE".to_string(), "32".to_string()));
         let (code, stdout, stderr) = scratch.run(scenario, &args, &vars, Some("all"));
+        let (stdout, stderr) = (legacy_text(&stdout), legacy_text(&stderr));
         let detail = scenario == "r";
 
         let want_code = run["exit"].as_i64().expect("exit");
@@ -318,6 +362,7 @@ fn oracle_runs_replay_under_compat_all() {
                         continue;
                     }
                 };
+                legacy_json(&mut got);
                 mask(&mut want);
                 mask(&mut got);
                 if detail {

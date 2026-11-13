@@ -158,6 +158,9 @@ pub struct CandidateFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbeddingStatus {
     pub model: Option<String>,
+    /// The precision of the stored vectors (`q8` when the index predates dtype selection);
+    /// `None` exactly when `model` is.
+    pub dtype: Option<String>,
     pub dim: Option<u32>,
     pub embedded: u64,
     pub total: u64,
@@ -901,8 +904,13 @@ impl Store {
         } else {
             0
         };
+        let dtype = match model {
+            Some(_) => Some(self.current_embed_dtype()?),
+            None => None,
+        };
         Ok(EmbeddingStatus {
             model,
+            dtype,
             dim,
             embedded,
             total,

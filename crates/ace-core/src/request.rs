@@ -54,6 +54,8 @@ pub struct QueryTextRequest {
     /// The last raw `--max` value, with `Some("")` kept: `--max=` is explicit (it turns the score
     /// cutoff off) while the value itself falls back to 5.
     pub max: Option<String>,
+    /// The last `--device` value (device used to embed the query), raw.
+    pub device: Option<String>,
 }
 
 /// `refs <symbol>`
@@ -96,6 +98,29 @@ pub struct EmbedRequest {
     pub model: Option<String>,
     /// `--force` (`hasFlag`: present and the last value is not `"false"`).
     pub force: bool,
+    /// The last `--device` value (oracle commit ebfa18c), raw.
+    pub device: Option<String>,
+    /// The last `--dtype` value, raw.
+    pub dtype: Option<String>,
+    /// The last `--batch-size` value, raw (`N` or `auto`).
+    pub batch_size: Option<String>,
+    /// The last `--write-batch-size` value, raw.
+    pub write_batch_size: Option<String>,
+    /// `--profile`.
+    pub profile: bool,
+}
+
+/// `benchmark [--model <name>] [--device <list>]... [--dtype <list>]... [--batch-size <list>]...
+/// [--sample-size N]`: flags may repeat and hold comma- or space-separated lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BenchmarkRequest {
+    pub positionals: Vec<String>,
+    pub model: Option<String>,
+    /// Every `--device` value, raw.
+    pub devices: Vec<String>,
+    pub dtypes: Vec<String>,
+    pub batch_sizes: Vec<String>,
+    pub sample_size: Option<String>,
 }
 
 /// One parsed command line.
@@ -117,6 +142,8 @@ pub enum Command {
     Cache(CacheRequest),
     /// `embed`: index, then embed every pending symbol.
     Embed(EmbedRequest),
+    /// `benchmark`: time embedding devices, dtypes and batch sizes on an indexed sample.
+    Benchmark(BenchmarkRequest),
     /// Hidden: `ace debug dump-index`, prints the `ace-index-dump/1` shape.
     DumpIndex,
 }
