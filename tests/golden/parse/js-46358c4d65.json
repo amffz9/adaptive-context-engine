@@ -22,13 +22,6 @@
    {
     "kind": "usage",
     "name": "node",
-    "line": 4,
-    "column": 22,
-    "contextSymbol": "mountWidget"
-   },
-   {
-    "kind": "usage",
-    "name": "node",
     "line": 5,
     "column": 10,
     "contextSymbol": "mountWidget"

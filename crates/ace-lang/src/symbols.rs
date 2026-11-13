@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::text::js_trim;
 use ace_core::{SymbolInfo, SymbolKind, estimate_tokens};
 use regex::Regex;
@@ -123,9 +122,7 @@ fn extract_assigned_value_symbols(
     else {
         return Vec::new();
     };
-    let python = node.kind() == "assignment"
-        && ctx.grammar() == Grammar::Python
-        && deviation::active(Deviation::X1Py);
+    let python = node.kind() == "assignment" && ctx.grammar() == Grammar::Python;
     let oracle_target = matches!(left.kind(), "identifier" | "variable_name");
     let mut targets = Vec::new();
     if python {
@@ -138,9 +135,6 @@ fn extract_assigned_value_symbols(
                 Some(right) if right.kind() == "assignment" => current = right,
                 _ => break,
             }
-        }
-        if targets.len() > usize::from(oracle_target) {
-            deviation::fired(Deviation::X1Py);
         }
     } else if oracle_target {
         targets.push(left);
@@ -335,7 +329,6 @@ fn extract_csharp_field_symbols(
             )
         })
         .collect();
-    deviation::fired(Deviation::X1Cs);
     Some(symbols)
 }
 
@@ -357,9 +350,6 @@ fn extract_go_field_symbols(
         [_] => return None,
         many => many.iter().map(|n| ctx.text(*n).to_owned()).collect(),
     };
-    if names.len() > 1 || names[0] != get_node_name(ctx, node) {
-        deviation::fired(Deviation::X1Go);
-    }
     let signature = statement_signature(ctx, node);
     Some(
         names
@@ -388,14 +378,12 @@ fn extract_field_symbols(
 ) -> Vec<SymbolInfo> {
     if ctx.grammar() == Grammar::CSharp
         && matches!(node.kind(), "field_declaration" | "event_field_declaration")
-        && deviation::active(Deviation::X1Cs)
         && let Some(symbols) = extract_csharp_field_symbols(ctx, node, exported, parent)
     {
         return symbols;
     }
     if ctx.grammar() == Grammar::Go
         && node.kind() == "field_declaration"
-        && deviation::active(Deviation::X1Go)
         && let Some(symbols) = extract_go_field_symbols(ctx, node, exported, parent)
     {
         return symbols;
@@ -494,12 +482,10 @@ fn extract_go_spec_symbols(
         "const_spec"
     };
     let mut specs = Vec::new();
-    let mut grouped = find_child(node, &["("]).is_some();
     for child in children(node) {
         if child.kind() == spec_type {
             specs.push(child);
         } else if child.kind() == "var_spec_list" {
-            grouped = true;
             specs.extend(declaration_elements(child, &[spec_type]));
         }
     }
@@ -510,9 +496,6 @@ fn extract_go_spec_symbols(
             .into_iter()
             .filter(|n| n.is_named())
             .collect();
-        if grouped || names.len() > 1 {
-            deviation::fired(Deviation::X1Go);
-        }
         let signature = normalize_whitespace(&strip_trailing_semicolon(&format!(
             "{keyword} {}",
             ctx.text(spec)
@@ -548,7 +531,6 @@ fn extract_go_type_symbols(
     if !grouped && !specs.iter().any(|s| s.kind() == "type_alias") {
         return None;
     }
-    deviation::fired(Deviation::X1Go);
     let mut symbols = Vec::new();
     for spec in specs {
         let name = field(spec, "name")
@@ -597,7 +579,7 @@ fn extract_declaration_symbols(
     parent: Option<&str>,
     container_kind: Option<SymbolKind>,
 ) -> Vec<SymbolInfo> {
-    if ctx.grammar() == Grammar::Go && deviation::active(Deviation::X1Go) {
+    if ctx.grammar() == Grammar::Go {
         match node.kind() {
             "var_declaration" => {
                 return extract_go_spec_symbols(
@@ -622,10 +604,7 @@ fn extract_declaration_symbols(
             _ => {}
         }
     }
-    if node.kind() == "event_field_declaration"
-        && ctx.grammar() == Grammar::CSharp
-        && deviation::active(Deviation::X1Cs)
-    {
+    if node.kind() == "event_field_declaration" && ctx.grammar() == Grammar::CSharp {
         return extract_field_symbols(ctx, node, exported, parent);
     }
     match node.kind() {
@@ -917,30 +896,24 @@ fn extract_html_symbol(ctx: &Ctx, node: Node, parent: Option<&str>) -> Vec<Symbo
     )]
 }
 
-/// `guardedBlocks`. With `elif` set (`X1-py`, item 43) a Python `elif_clause` is searched too;
-/// each block says whether it was reached through one (the oracle skips them).
-fn guarded_blocks(node: Node, elif: bool) -> Vec<(Node, bool)> {
+/// The blocks of an `if` statement and its `else` branches. With `elif` set a Python
+/// `elif_clause` is searched too.
+fn guarded_blocks(node: Node, elif: bool) -> Vec<Node> {
     let mut blocks = Vec::new();
-    collect_guarded_blocks(node, elif, false, &mut blocks);
+    collect_guarded_blocks(node, elif, &mut blocks);
     blocks
 }
 
-fn collect_guarded_blocks<'t>(
-    node: Node<'t>,
-    elif: bool,
-    via_elif: bool,
-    blocks: &mut Vec<(Node<'t>, bool)>,
-) {
+fn collect_guarded_blocks<'t>(node: Node<'t>, elif: bool, blocks: &mut Vec<Node<'t>>) {
     for child in named_children(node) {
         if GUARDED_BLOCK_TYPES.contains(&child.kind()) {
-            blocks.push((child, via_elif));
+            blocks.push(child);
         } else if matches!(
             child.kind(),
             "else_clause" | "else_if_clause" | "if_statement"
-        ) {
-            collect_guarded_blocks(child, elif, via_elif, blocks);
-        } else if elif && child.kind() == "elif_clause" {
-            collect_guarded_blocks(child, elif, true, blocks);
+        ) || (elif && child.kind() == "elif_clause")
+        {
+            collect_guarded_blocks(child, elif, blocks);
         }
     }
 }
@@ -978,17 +951,13 @@ pub(crate) fn extract_symbols(
         }
 
         if child.kind() == "if_statement" {
-            let elif = ctx.grammar() == Grammar::Python && deviation::active(Deviation::X1Py);
-            for (block, via_elif) in guarded_blocks(child, elif) {
-                let before = symbols.len();
+            let elif = ctx.grammar() == Grammar::Python;
+            for block in guarded_blocks(child, elif) {
                 symbols.extend(
                     extract_symbols(ctx, block, parent_name, exported, container_kind)
                         .into_iter()
                         .filter(|s| GUARDED_DEFINITION_KINDS.contains(&s.kind)),
                 );
-                if via_elif && symbols.len() > before {
-                    deviation::fired(Deviation::X1Py);
-                }
             }
             continue;
         }
@@ -1068,13 +1037,12 @@ pub(crate) fn extract_symbols(
         }
 
         let mut kind = symbol_kind_for(target.kind());
-        let mut fixed_kind = None;
+        let mut fixed_kind = false;
         if kind.is_none()
-            && let Some((fixed, d)) = fixed_symbol_kind_for(ctx.grammar(), target.kind())
-            && deviation::active(d)
+            && let Some(fixed) = fixed_symbol_kind_for(ctx.grammar(), target.kind())
         {
             kind = Some(fixed);
-            fixed_kind = Some(d);
+            fixed_kind = true;
         }
 
         if target.kind() == "function_definition"
@@ -1102,16 +1070,10 @@ pub(crate) fn extract_symbols(
             }
         }
 
-        if target.kind() == "at_rule"
-            && matches!(ctx.grammar(), Grammar::Css | Grammar::Scss)
-            && deviation::active(Deviation::X1Css)
-        {
+        if target.kind() == "at_rule" && matches!(ctx.grammar(), Grammar::Css | Grammar::Scss) {
             // Item 45: rules inside `@layer`, `@container` and other block at-rules.
             if let Some(block) = find_child(target, &["block"]) {
                 let nested = extract_symbols(ctx, block, parent_name, exported, container_kind);
-                if !nested.is_empty() {
-                    deviation::fired(Deviation::X1Css);
-                }
                 symbols.extend(nested);
             }
             continue;
@@ -1120,12 +1082,10 @@ pub(crate) fn extract_symbols(
         if target.kind() == "declaration"
             && node.kind() == "stylesheet"
             && ctx.grammar() == Grammar::Scss
-            && deviation::active(Deviation::X1Scss)
             && let Some(property) = find_child(target, &["property_name"])
             && ctx.text(property).starts_with('$')
         {
             // Item 44: a top-level `$variable: value;`.
-            deviation::fired(Deviation::X1Scss);
             symbols.push(create_symbol_info(
                 ctx,
                 ctx.text(property).to_owned(),
@@ -1140,7 +1100,6 @@ pub(crate) fn extract_symbols(
 
         if target.kind() == "type_declaration"
             && ctx.grammar() == Grammar::Go
-            && deviation::active(Deviation::X1Go)
             && let Some(types) = extract_go_type_symbols(ctx, target, exported, parent_name)
         {
             symbols.extend(types);
@@ -1239,23 +1198,20 @@ pub(crate) fn extract_symbols(
                     .unwrap_or_else(|| "<anonymous>".to_owned()),
                 _ => get_node_name(ctx, target),
             };
-            if let Some(d) = fixed_kind {
-                deviation::fired(d);
+            if fixed_kind {
                 name = fixed_symbol_name(ctx, target, name);
             }
             if target.kind() == "impl_item"
                 && ctx.grammar() == Grammar::Rust
-                && deviation::active(Deviation::X1Rs)
                 && let Some(type_name) = rust_impl_type_name(ctx, target)
                 && type_name != name
             {
                 // Item 40: `impl Shape for Circle` is `Circle`, `impl<T> Wrapper<T>` `Wrapper`.
-                deviation::fired(Deviation::X1Rs);
                 name = type_name;
             }
             let signature = if target.kind() == "enumerator" {
                 normalize_whitespace(ctx.text(target))
-            } else if fixed_kind.is_some() && target.kind() == "macro_definition" {
+            } else if fixed_kind && target.kind() == "macro_definition" {
                 format!("macro_rules! {name}")
             } else {
                 extract_signature(ctx, target)

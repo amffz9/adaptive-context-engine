@@ -11,7 +11,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::{ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo};
 use tree_sitter::Node;
 
@@ -420,9 +419,7 @@ pub(crate) fn extract_imports_and_references(
             && !in_declaration_name
             && let Some(p) = parent
             && is_php_class_name(ctx, current, current_type, p, parent_kind)
-            && deviation::active(Deviation::X2Php)
         {
-            deviation::fired(Deviation::X2Php);
             record = true;
         }
         if record
@@ -430,16 +427,10 @@ pub(crate) fn extract_imports_and_references(
             && !member
             && let Some(p) = parent
             && is_declaration_name(ctx, current, current_type, p, parent_kind, &mut assigned)
-            && deviation::active(Deviation::X2Decl)
         {
-            deviation::fired(Deviation::X2Decl);
             record = false;
         }
-        if record
-            && has_no_name_character(ctx.text(current))
-            && deviation::active(Deviation::X2Scss)
-        {
-            deviation::fired(Deviation::X2Scss);
+        if record && has_no_name_character(ctx.text(current)) {
             record = false;
         }
         if record {

@@ -35,13 +35,6 @@
    {
     "kind": "usage",
     "name": "self",
-    "line": 2,
-    "column": 12,
-    "contextSymbol": "go"
-   },
-   {
-    "kind": "usage",
-    "name": "self",
     "line": 3,
     "column": 9,
     "contextSymbol": "go"

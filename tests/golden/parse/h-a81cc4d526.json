@@ -609,13 +609,6 @@
    },
    {
     "kind": "usage",
-    "name": "id",
-    "line": 23,
-    "column": 30,
-    "contextSymbol": "Widget"
-   },
-   {
-    "kind": "usage",
     "name": "kDefaultSize",
     "line": 26,
     "column": 22,
@@ -633,13 +626,6 @@
     "name": "WidgetId",
     "line": 27,
     "column": 27,
-    "contextSymbol": "create"
-   },
-   {
-    "kind": "usage",
-    "name": "id",
-    "line": 27,
-    "column": 36,
     "contextSymbol": "create"
    },
    {
@@ -791,23 +777,9 @@
    },
    {
     "kind": "usage",
-    "name": "N",
-    "line": 47,
-    "column": 27,
-    "contextSymbol": "ui"
-   },
-   {
-    "kind": "usage",
     "name": "T",
     "line": 50,
     "column": 5,
-    "contextSymbol": "at"
-   },
-   {
-    "kind": "usage",
-    "name": "i",
-    "line": 50,
-    "column": 15,
     "contextSymbol": "at"
    },
    {
@@ -821,29 +793,8 @@
     "kind": "usage",
     "name": "x",
     "line": 54,
-    "column": 23,
-    "contextSymbol": "helper"
-   },
-   {
-    "kind": "usage",
-    "name": "x",
-    "line": 54,
     "column": 35,
     "contextSymbol": "helper"
-   },
-   {
-    "kind": "usage",
-    "name": "a",
-    "line": 55,
-    "column": 22,
-    "contextSymbol": "freeFunction"
-   },
-   {
-    "kind": "usage",
-    "name": "b",
-    "line": 55,
-    "column": 29,
-    "contextSymbol": "freeFunction"
    },
    {
     "kind": "usage",
@@ -864,12 +815,6 @@
     "name": "int",
     "line": 65,
     "column": 16
-   },
-   {
-    "kind": "usage",
-    "name": "argc",
-    "line": 65,
-    "column": 32
    }
   ]
  }

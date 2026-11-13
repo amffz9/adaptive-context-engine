@@ -7,7 +7,6 @@
 //! the serialisable [`QueryMatch`] only for the results that are returned.
 
 use ace_core::SymbolKind;
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{MatchType, QueryMatch, QueryMode};
 use ace_core::relevance::{
     QueryTerms, build_query_terms, escape_like_pattern, last_path_segment, last_qualified_segment,
@@ -183,7 +182,7 @@ pub fn seed_candidates(
     // Deviation `X4-body`: files whose body text has a query word, with the tokens per symbol.
     // Only the semantic tokens (they are what scoring counts), at most 64 of them.
     let mut body_hits: HashMap<i64, HashMap<i64, u64>> = HashMap::new();
-    if deviation::active(Deviation::X4Body) && !terms.semantic_tokens.is_empty() {
+    if !terms.semantic_tokens.is_empty() {
         for (index, token) in terms.semantic_tokens.iter().take(64).enumerate() {
             let query = format!("\"{}\"", token.replace('"', "\"\""));
             // An FTS error yields no rows, as for the other full-text seeds.
@@ -251,7 +250,7 @@ pub fn seed_candidates(
     // `search` does), so a file the other seeds missed is not lost just because something else
     // seeded. Only when something seeded: the all-files fallback decision stays the oracle's. Such a
     // file gets no seed score, reason or token, so every other candidate scores as before.
-    if !seeds.order.is_empty() && deviation::active(Deviation::Q1) {
+    if !seeds.order.is_empty() {
         let pattern = format!("%{}%", escape_like_pattern(&terms.normalized_raw_query));
         for id in store.file_ids_by_symbol_name_like(&pattern)? {
             seeds.get(id);
@@ -262,7 +261,7 @@ pub fn seed_candidates(
     // full-text seeds above only match whole words (`database` does not find `initDatabase`) while
     // scoring matches substrings, so such a file was never scored. Same rules as `Q1`: no seed
     // score, reason or token, and only when something seeded.
-    if !seeds.order.is_empty() && deviation::active(Deviation::Q9) {
+    if !seeds.order.is_empty() {
         let patterns: Vec<String> = tokens
             .iter()
             .map(|token| format!("%{}%", escape_like_pattern(token)))
@@ -520,7 +519,7 @@ fn score_symbol(
     let matched_count = scratch.matched.iter().filter(|hit| **hit).count();
     let mut backfill = false;
     if !options.exact && matched_count < query.minimum_semantic_hits {
-        if matched_count == 0 || !deviation::active(Deviation::Q8) {
+        if matched_count == 0 {
             return None;
         }
         backfill = true;
@@ -681,7 +680,7 @@ fn score_file(
     let matched_count = matched.iter().filter(|hit| **hit).count() + extra_seed_tokens;
     let mut backfill = false;
     if !options.exact && matched_count < query.minimum_semantic_hits {
-        if matched_count == 0 || !deviation::active(Deviation::Q8) {
+        if matched_count == 0 {
             return None;
         }
         backfill = true;
@@ -831,28 +830,16 @@ fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
 )]
 pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> Vec<QueryMatch> {
     let terms = build_query_terms(options.query);
-    // Deviation `Q2`: a lexical query with no token at all (`!!!`) matches nothing, instead of
-    // every candidate with nothing matched (`--exact` still compares the whole text). Lexical mode
-    // only: in hybrid and dense mode the query vector can still answer a query with no tokens.
-    if terms.raw_tokens.is_empty()
-        && !options.exact
-        && options.mode == QueryMode::Lexical
-        && deviation::active(Deviation::Q2)
-    {
-        if !candidates.is_empty() {
-            deviation::fired(Deviation::Q2);
-        }
+    // A lexical query with no token at all (`!!!`) matches nothing (`--exact` still compares the
+    // whole text). Lexical mode only: in hybrid and dense mode the query vector can still answer
+    // a query with no tokens.
+    if terms.raw_tokens.is_empty() && !options.exact && options.mode == QueryMode::Lexical {
         return Vec::new();
     }
-    // Deviation `Q2` (hybrid half): with no token the lexical side has nothing to say, so only the
-    // dense hits are returned instead of the dense hits fused with arbitrary lexical candidates.
-    let skip_lexical = terms.raw_tokens.is_empty()
-        && !options.exact
-        && options.mode == QueryMode::Hybrid
-        && deviation::active(Deviation::Q2);
-    if skip_lexical && !candidates.is_empty() {
-        deviation::fired(Deviation::Q2);
-    }
+    // In hybrid mode, with no token the lexical side has nothing to say, so only the dense hits
+    // are returned.
+    let skip_lexical =
+        terms.raw_tokens.is_empty() && !options.exact && options.mode == QueryMode::Hybrid;
     let prepared: Vec<PreparedCandidate> = candidates
         .iter()
         .map(|candidate| PreparedCandidate {
@@ -1006,7 +993,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     if !options.symbols_only {
         // Deviation `Q5`: with `--kinds`, a file only appears as its best kind-matching symbol
         // (collapsed), never as a scored file match.
-        let filter_files = !options.kinds.is_empty() && deviation::active(Deviation::Q5);
+        let filter_files = !options.kinds.is_empty();
         let mut scored: Vec<Entry> = Vec::new();
         for (candidate_index, candidate) in candidates.iter().enumerate() {
             let entry = if mode == QueryMode::Dense || skip_lexical {
@@ -1021,10 +1008,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
                 )
             };
             let entry = match entry {
-                Some(_) if filter_files => {
-                    deviation::fired(Deviation::Q5);
-                    None
-                }
+                Some(_) if filter_files => None,
                 entry => entry,
             };
             match entry {
@@ -1071,47 +1055,24 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     all.extend(files);
     all.sort_by(|a, b| compare(a, b));
 
-    // Deviation `Q1` fires when a file seeded only by symbol name gives a result: in a seeded
-    // candidate list every other candidate has a seed reason.
-    let name_seeds = (deviation::active(Deviation::Q1) || deviation::active(Deviation::Q9))
-        && candidates.iter().any(|c| !c.reasons.is_empty());
     let mut selected: Vec<&Entry> = Vec::new();
     let mut symbol_files: Vec<usize> = Vec::new();
     for entry in &all {
         if selected.len() >= options.max {
             break;
         }
-        let mut kept_tie = false;
         if options.apply_score_cutoff && selected.len() >= 3 {
             let top = selected[0].score;
             let previous = selected[selected.len() - 1].score;
             if entry.score < previous * 0.7 || entry.score < top * 0.5 {
-                // Deviation `Q7`: an entry tied with the last selected one is never cut.
-                if entry.score < previous || !deviation::active(Deviation::Q7) {
+                // An entry tied with the last selected one is never cut.
+                if entry.score < previous {
                     break;
                 }
-                kept_tie = true;
             }
         }
         if entry.match_type == MatchType::File && symbol_files.contains(&entry.candidate) {
             continue;
-        }
-        if kept_tie {
-            deviation::fired(Deviation::Q7);
-        }
-        if name_seeds && candidates[entry.candidate].reasons.is_empty() {
-            if deviation::active(Deviation::Q1) {
-                deviation::fired(Deviation::Q1);
-            }
-            if deviation::active(Deviation::Q9) {
-                deviation::fired(Deviation::Q9);
-            }
-        }
-        if entry.backfill {
-            deviation::fired(Deviation::Q8);
-        }
-        if entry.body_only > 0 || candidates[entry.candidate].reasons == ["seed-body"] {
-            deviation::fired(Deviation::X4Body);
         }
         selected.push(entry);
         if entry.match_type == MatchType::Symbol {

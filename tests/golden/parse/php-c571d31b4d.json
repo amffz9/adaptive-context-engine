@@ -29,21 +29,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "$query",
-    "line": 2,
-    "column": 19,
-    "contextSymbol": "runQuery"
-   },
-   {
-    "kind": "usage",
-    "name": "$sql",
-    "line": 5,
-    "column": 23,
-    "contextSymbol": "splitBatches"
-   }
-  ]
+  "references": []
  }
 }

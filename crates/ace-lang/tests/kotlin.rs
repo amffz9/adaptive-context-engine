@@ -2,14 +2,13 @@
 //! `tests/parser-kotlin.test.mjs` (the oracle's Kotlin suite). The fixture is read with LF line
 //! endings so a CRLF checkout gives the same documentation comment.
 
-use ace_core::deviation;
 use ace_core::{SymbolInfo, SymbolKind};
 use ace_lang::{Extraction, extract};
 
 const FIXTURE: &str = include_str!("../../../tests/fixtures/kotlin-project/com/example/Widget.kt");
 
 fn extraction(source: &str, extension: &str) -> Extraction {
-    deviation::scoped(deviation::ALL, || extract(extension, source, &[])).expect("Kotlin extracts")
+    extract(extension, source, &[]).expect("Kotlin extracts")
 }
 
 fn fixture() -> Extraction {

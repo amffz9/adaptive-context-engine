@@ -99,13 +99,6 @@
     "line": 3,
     "column": 29,
     "contextSymbol": "Query"
-   },
-   {
-    "kind": "usage",
-    "name": "x",
-    "line": 3,
-    "column": 47,
-    "contextSymbol": "Query"
    }
   ]
  }

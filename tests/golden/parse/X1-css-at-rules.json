@@ -1,0 +1,44 @@
+{
+ "path": "input.css",
+ "source": "@layer base { .btn { color: red } }\n@container (min-width: 1px) { .card { color: blue } }\n.top { color: green }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": ".btn",
+    "kind": "selector",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": ".btn",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".card",
+    "kind": "selector",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": ".card",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".top",
+    "kind": "selector",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": ".top",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

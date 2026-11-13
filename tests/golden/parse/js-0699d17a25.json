@@ -40,13 +40,6 @@
     "kind": "usage",
     "name": "row",
     "line": 1,
-    "column": 27,
-    "contextSymbol": "rowStatus"
-   },
-   {
-    "kind": "usage",
-    "name": "row",
-    "line": 1,
     "column": 41,
     "contextSymbol": "rowStatus"
    },

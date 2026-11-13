@@ -140,8 +140,7 @@ mod tests {
         ),
     ];
 
-    const TABLE: &str =
-        include_str!("../../../plans/rust-port/contracts/examples/embeddings/fake-vectors.json");
+    const TABLE: &str = include_str!("../tests/fixtures/fake-vectors.json");
 
     fn f32_le_hex(vec: &[f32]) -> String {
         vec.iter()

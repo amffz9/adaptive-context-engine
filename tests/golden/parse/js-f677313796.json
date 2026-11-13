@@ -50,13 +50,6 @@
     "kind": "usage",
     "name": "node",
     "line": 2,
-    "column": 27,
-    "contextSymbol": "mount"
-   },
-   {
-    "kind": "usage",
-    "name": "node",
-    "line": 2,
     "column": 36,
     "contextSymbol": "mount"
    }

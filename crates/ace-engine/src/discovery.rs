@@ -140,13 +140,9 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
 /// Environment switch that turns ignore-file handling off (any value but empty, `0`, `false`).
 pub const NO_GITIGNORE_ENV: &str = "ACE_NO_GITIGNORE";
 
-/// Whether discovery should honour ignore files for `root`: deviation `G1` is active, and neither
-/// `ACE_NO_GITIGNORE` nor `"respectGitignore": false` in `<root>/.ace.json` opts out. Call on the
-/// command's thread (the deviation mask is thread-local).
+/// Whether discovery should honour ignore files for `root`: neither `ACE_NO_GITIGNORE` nor
+/// `"respectGitignore": false` in `<root>/.ace.json` opts out.
 pub fn respects_ignore_files(root: &Path) -> bool {
-    if !ace_core::deviation::active(ace_core::deviation::Deviation::G1) {
-        return false;
-    }
     let opted_out_by_env = std::env::var(NO_GITIGNORE_ENV)
         .is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false"));
     if opted_out_by_env {

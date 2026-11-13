@@ -31,14 +31,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "self",
-    "line": 2,
-    "column": 15,
-    "contextSymbol": "inner"
-   }
-  ]
+  "references": []
  }
 }

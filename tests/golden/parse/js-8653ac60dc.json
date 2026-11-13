@@ -98,13 +98,6 @@
     "contextSymbol": "templateQuery"
    },
    {
-    "kind": "usage",
-    "name": "selector",
-    "line": 1,
-    "column": 102,
-    "contextSymbol": "templateQuery"
-   },
-   {
     "kind": "member",
     "name": "querySelector",
     "line": 2,

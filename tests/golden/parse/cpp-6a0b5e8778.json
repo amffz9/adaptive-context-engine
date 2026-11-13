@@ -252,13 +252,6 @@
    },
    {
     "kind": "usage",
-    "name": "id",
-    "line": 10,
-    "column": 25,
-    "contextSymbol": "Widget::Widget"
-   },
-   {
-    "kind": "usage",
     "name": "m_id",
     "line": 10,
     "column": 31,
@@ -283,13 +276,6 @@
     "name": "WidgetId",
     "line": 13,
     "column": 24,
-    "contextSymbol": "Widget::create"
-   },
-   {
-    "kind": "usage",
-    "name": "id",
-    "line": 13,
-    "column": 33,
     "contextSymbol": "Widget::create"
    },
    {
@@ -399,13 +385,6 @@
    },
    {
     "kind": "usage",
-    "name": "N",
-    "line": 25,
-    "column": 27,
-    "contextSymbol": "ui"
-   },
-   {
-    "kind": "usage",
     "name": "T",
     "line": 26,
     "column": 1,
@@ -434,13 +413,6 @@
    },
    {
     "kind": "usage",
-    "name": "i",
-    "line": 26,
-    "column": 29,
-    "contextSymbol": "FixedArray<T, N>::at"
-   },
-   {
-    "kind": "usage",
     "name": "data",
     "line": 26,
     "column": 41,
@@ -457,20 +429,6 @@
     "kind": "usage",
     "name": "a",
     "line": 28,
-    "column": 22,
-    "contextSymbol": "freeFunction"
-   },
-   {
-    "kind": "usage",
-    "name": "b",
-    "line": 28,
-    "column": 29,
-    "contextSymbol": "freeFunction"
-   },
-   {
-    "kind": "usage",
-    "name": "a",
-    "line": 28,
     "column": 41,
     "contextSymbol": "freeFunction"
    },
@@ -480,13 +438,6 @@
     "line": 28,
     "column": 45,
     "contextSymbol": "freeFunction"
-   },
-   {
-    "kind": "usage",
-    "name": "argc",
-    "line": 34,
-    "column": 28,
-    "contextSymbol": "c_entry"
    },
    {
     "kind": "usage",

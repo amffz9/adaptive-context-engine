@@ -1,0 +1,5159 @@
+{
+ "runs": [
+  {
+   "id": "E01",
+   "scenario": "a",
+   "args": [
+    "embed"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake",
+    "ACE_PROGRESS_INTERVAL_MS": "0"
+   },
+   "exit": 0,
+   "stderr": "[ace] indexing /tmp/m3/e1: 0/21 files…\n[ace] indexing /tmp/m3/e1: 1/21 files…\n[ace] indexing /tmp/m3/e1: 2/21 files…\n[ace] indexing /tmp/m3/e1: 3/21 files…\n[ace] indexing /tmp/m3/e1: 4/21 files…\n[ace] indexing /tmp/m3/e1: 5/21 files…\n[ace] indexing /tmp/m3/e1: 6/21 files…\n[ace] indexing /tmp/m3/e1: 7/21 files…\n[ace] indexing /tmp/m3/e1: 8/21 files…\n[ace] indexing /tmp/m3/e1: 9/21 files…\n[ace] indexing /tmp/m3/e1: 10/21 files…\n[ace] indexing /tmp/m3/e1: 11/21 files…\n[ace] indexing /tmp/m3/e1: 12/21 files…\n[ace] indexing /tmp/m3/e1: 13/21 files…\n[ace] indexing /tmp/m3/e1: 14/21 files…\n[ace] indexing /tmp/m3/e1: 15/21 files…\n[ace] indexing /tmp/m3/e1: 16/21 files…\n[ace] indexing /tmp/m3/e1: 17/21 files…\n[ace] indexing /tmp/m3/e1: 18/21 files…\n[ace] indexing /tmp/m3/e1: 19/21 files…\n[ace] indexing /tmp/m3/e1: 20/21 files…\n[ace] indexed 21 files (0 cached) in <t>ms\nEmbedding 0/39…\nEmbedding 39/39…\n",
+   "stdout": "Embedded 39 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 16] in <t>s\n",
+   "note": "cold root: indexes, then embeds every symbol"
+  },
+  {
+   "id": "E02",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--json"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake",
+    "ACE_PROGRESS_INTERVAL_MS": "0"
+   },
+   "exit": 0,
+   "stderr": "[ace] indexing /tmp/m3/e1: 0/21 files…\n[ace] indexing /tmp/m3/e1: 1/21 files…\n[ace] indexing /tmp/m3/e1: 2/21 files…\n[ace] indexing /tmp/m3/e1: 3/21 files…\n[ace] indexing /tmp/m3/e1: 4/21 files…\n[ace] indexing /tmp/m3/e1: 5/21 files…\n[ace] indexing /tmp/m3/e1: 6/21 files…\n[ace] indexing /tmp/m3/e1: 7/21 files…\n[ace] indexing /tmp/m3/e1: 8/21 files…\n[ace] indexing /tmp/m3/e1: 9/21 files…\n[ace] indexing /tmp/m3/e1: 10/21 files…\n[ace] indexing /tmp/m3/e1: 11/21 files…\n[ace] indexing /tmp/m3/e1: 12/21 files…\n[ace] indexing /tmp/m3/e1: 13/21 files…\n[ace] indexing /tmp/m3/e1: 14/21 files…\n[ace] indexing /tmp/m3/e1: 15/21 files…\n[ace] indexing /tmp/m3/e1: 16/21 files…\n[ace] indexing /tmp/m3/e1: 17/21 files…\n[ace] indexing /tmp/m3/e1: 18/21 files…\n[ace] indexing /tmp/m3/e1: 19/21 files…\n[ace] indexing /tmp/m3/e1: 20/21 files…\nEmbedding 0/0…\n",
+   "stdout": {
+    "ok": true,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "model": "fake",
+     "device": "cpu",
+     "dtype": "q8",
+     "dim": 16,
+     "embedded": 0,
+     "reused": 0,
+     "total": 0,
+     "batchSize": 16,
+     "writeBatchSize": 4096,
+     "batchTrials": [],
+     "profile": false
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedSymbols": 39
+    },
+    "schemaVersion": 1
+   },
+   "note": "nothing pending: total 0, progress line 0/0 still printed"
+  },
+  {
+   "id": "E03",
+   "scenario": "a",
+   "args": [
+    "stats",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "stats",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "project": "/tmp/m3/e1",
+     "indexedFiles": 21,
+     "totalSymbols": 39,
+     "fullReadTokens": 451,
+     "signatureTokens": 231,
+     "savingsPct": 49,
+     "languages": [
+      {
+       "extension": "ts",
+       "files": 18
+      },
+      {
+       "extension": "cpp",
+       "files": 1
+      },
+      {
+       "extension": "hpp",
+       "files": 1
+      },
+      {
+       "extension": "json",
+       "files": 1
+      }
+     ],
+     "parsedFiles": 21,
+     "rawFiles": 0,
+     "rawFileTokens": 0,
+     "vectors": {
+      "model": "fake",
+      "dtype": "q8",
+      "dim": 16,
+      "embedded": 39,
+      "total": 39
+     }
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedFiles": 21,
+     "indexedSymbols": 39
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "E04",
+   "scenario": "a",
+   "args": [
+    "stats",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": "Project: /tmp/m3/e1\nFiles indexed: 21\nTotal symbols: 39\nVectors: 39/39 symbols (fake, q8, dim 16)\nToken estimates:\n  Full reads (L3): ~451 tokens\n  Signatures (L1): ~231 tokens\n  Savings at L1:   ~49%\nLanguages:\n  .ts: 18 files\n  .cpp: 1 files\n  .hpp: 1 files\n  .json: 1 files\nOther files (no symbols): 0 files, ~0 tokens\n"
+  },
+  {
+   "id": "H01",
+   "scenario": "a",
+   "args": [
+    "query",
+    "refresh token flow",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "refresh token flow",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "auth.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "refreshTokenFlow",
+       "signature": "function refreshTokenFlow()",
+       "score": 27.33094262295082,
+       "matchedOn": [
+        "name:refresh",
+        "name:token",
+        "name:flow",
+        "signature:refresh",
+        "signature:token",
+        "signature:flow",
+        "doc:refresh",
+        "doc:token",
+        "doc:flow",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect auth.ts --symbol refreshTokenFlow",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "full-coverage",
+        "name-token",
+        "signature-token",
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "refresh",
+        "token",
+        "flow"
+       ],
+       "matchedSemanticTokens": 3,
+       "totalSemanticTokens": 3,
+       "lexicalScore": 1800,
+       "denseRank": 4,
+       "denseSimilarity": 0.49326508878284536,
+       "lexicalRank": 1
+      },
+      {
+       "file": "auth.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "TOKEN_CACHE",
+       "signature": "const TOKEN_CACHE = 1",
+       "score": 24.08357771260997,
+       "matchedOn": [
+        "name:token",
+        "signature:token",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect auth.ts --symbol TOKEN_CACHE",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "signature-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "token"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 3,
+       "lexicalScore": 107.5,
+       "denseRank": 28,
+       "denseSimilarity": -0.08459493435441617,
+       "lexicalRank": 2
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 3,
+       "kind": "method",
+       "symbol": "handleResponse",
+       "signature": "handleResponse()",
+       "score": 11.475409836065571,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol handleResponse",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 1,
+       "denseSimilarity": 0.5770983085284886
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect auth.ts --symbol refreshTokenFlow"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect auth.ts --symbol TOKEN_CACHE"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts --symbol handleResponse"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H02",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 27.348425709081447,
+       "matchedOn": [
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 365,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466,
+       "lexicalRank": 3
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 27.33094262295082,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500,
+       "denseRank": 4,
+       "denseSimilarity": 0.25286831884201155,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 23.619909502262445,
+       "matchedOn": [
+        "body:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "body",
+       "reasons": [
+        "body-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 135,
+       "denseRank": 25,
+       "denseSimilarity": -0.19398992013710137,
+       "lexicalRank": 5
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol start"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H03",
+   "scenario": "a",
+   "args": [
+    "query",
+    "widget size",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "widget size",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "struct",
+       "symbol": "Widget",
+       "signature": "struct Widget",
+       "score": 27.60444209413009,
+       "matchedOn": [
+        "name:widget",
+        "signature:widget",
+        "path:widget",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol Widget",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "widget"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1170,
+       "denseRank": 1,
+       "denseSimilarity": 0.7208848717133018,
+       "lexicalRank": 2
+      },
+      {
+       "file": "lib/shape.cpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "Widget::resize",
+       "signature": "void Widget::resize(int w)",
+       "score": 27.50455373406193,
+       "matchedOn": [
+        "name:widget",
+        "name:size",
+        "signature:widget",
+        "signature:size",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp --symbol Widget::resize",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "full-coverage",
+        "name-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "widget",
+        "size"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1490,
+       "denseRank": 3,
+       "denseSimilarity": 0.5179501445762698,
+       "lexicalRank": 1
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "drawWidget",
+       "signature": "void drawWidget(Widget w)",
+       "score": 27.163338453661034,
+       "matchedOn": [
+        "name:widget",
+        "signature:widget",
+        "path:widget",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol drawWidget",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "widget"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1170,
+       "denseRank": 2,
+       "denseSimilarity": 0.5727113533005325,
+       "lexicalRank": 3
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol Widget"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/shape.cpp --symbol Widget::resize"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol drawWidget"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H04",
+   "scenario": "a",
+   "args": [
+    "query",
+    "scan channels",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "scan channels",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "lib/tuner.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "scanAll",
+       "signature": "function scanAll()",
+       "score": 26.538370159182705,
+       "matchedOn": [
+        "name:scan",
+        "signature:scan",
+        "doc:scan",
+        "doc:channels",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/tuner.ts --symbol scanAll",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "full-coverage",
+        "name-token",
+        "signature-token",
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "scan",
+        "channels"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1580,
+       "denseRank": 9,
+       "denseSimilarity": 0.2795063476408392,
+       "lexicalRank": 1
+      },
+      {
+       "file": "view.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "renderHome",
+       "signature": "function renderHome()",
+       "score": 11.475409836065571,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect view.ts --symbol renderHome",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 1,
+       "denseSimilarity": 0.6684654117783115
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "height",
+       "signature": "int height",
+       "score": 11.290322580645162,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol height",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 2,
+       "denseSimilarity": 0.5994579575312754
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/tuner.ts --symbol scanAll"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect view.ts --symbol renderHome"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol height"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H05",
+   "scenario": "a",
+   "args": [
+    "query",
+    "getUsers",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "getUsers",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "lib/data.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "getUsers",
+       "signature": "function getUsers()",
+       "score": 27.86885245901639,
+       "matchedOn": [
+        "name:get",
+        "name:users",
+        "signature:get",
+        "signature:users",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/data.ts --symbol getUsers",
+       "matchType": "symbol",
+       "primaryReason": "exact",
+       "reasons": [
+        "full-coverage",
+        "exact-name",
+        "signature-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "get",
+        "users"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 2355,
+       "denseRank": 1,
+       "denseSimilarity": 0.4571005790584825,
+       "lexicalRank": 1
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "height",
+       "signature": "int height",
+       "score": 25.75757575757576,
+       "matchedOn": [
+        "path:get",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol height",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "get"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 340,
+       "denseRank": 6,
+       "denseSimilarity": 0.1823778303196633,
+       "lexicalRank": 6
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "width",
+       "signature": "int width",
+       "score": 24.02659069325736,
+       "matchedOn": [
+        "path:get",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol width",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "get"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 340,
+       "denseRank": 21,
+       "denseSimilarity": -0.1737074820595789,
+       "lexicalRank": 5
+      },
+      {
+       "file": "lib/shape.cpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "Widget::resize",
+       "signature": "void Widget::resize(int w)",
+       "score": 23.76453488372093,
+       "matchedOn": [
+        "name:get",
+        "signature:get",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp --symbol Widget::resize",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "get"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1050,
+       "denseRank": 26,
+       "denseSimilarity": -0.2804515392034443,
+       "lexicalRank": 4
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/data.ts --symbol getUsers"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol height"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol width"
+     }
+    ],
+    "stats": {
+     "resultCount": 4
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H06",
+   "scenario": "a",
+   "args": [
+    "query",
+    "zzqx wvvk plorbinate",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "zzqx wvvk plorbinate",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "lib/qux.ts",
+       "line": 2,
+       "kind": "method",
+       "symbol": "quxMethod",
+       "signature": "quxMethod()",
+       "score": 11.475409836065571,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol quxMethod",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 1,
+       "denseSimilarity": 0.5005068063010503
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 11.290322580645162,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 2,
+       "denseSimilarity": 0.4549431297169138
+      },
+      {
+       "file": "lib/tuner.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "go",
+       "signature": "function go(bitrate: number)",
+       "score": 11.11111111111111,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/tuner.ts --symbol go",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 3,
+       "denseSimilarity": 0.4449615342139735
+      },
+      {
+       "file": "auth.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "refreshTokenFlow",
+       "signature": "function refreshTokenFlow()",
+       "score": 10.9375,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect auth.ts --symbol refreshTokenFlow",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 4,
+       "denseSimilarity": 0.409068824451024
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "canonicalRoot",
+       "signature": "function canonicalRoot(path: string): string",
+       "score": 10.76923076923077,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol canonicalRoot",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 5,
+       "denseSimilarity": 0.4061862367307833
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/qux.ts --symbol quxMethod"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/tuner.ts --symbol go"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H07",
+   "scenario": "a",
+   "args": [
+    "query",
+    "root",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "root",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/util/paths.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "canonicalRoot",
+       "signature": "function canonicalRoot(path: string): string",
+       "score": 27.163338453661034,
+       "matchedOn": [
+        "name:root",
+        "signature:root",
+        "doc:root",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol canonicalRoot",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "signature-token",
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "root"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1140,
+       "denseRank": 2,
+       "denseSimilarity": 0.7688254852485699,
+       "lexicalRank": 3
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 26.5625,
+       "matchedOn": [
+        "body:root",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "body",
+       "reasons": [
+        "body-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "root"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 135,
+       "denseRank": 4,
+       "denseSimilarity": 0.714296227039451,
+       "lexicalRank": 4
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 3,
+       "kind": "constant",
+       "symbol": "rootA",
+       "signature": "const rootA = 1",
+       "score": 26.538370159182705,
+       "matchedOn": [
+        "name:root",
+        "signature:root",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol rootA",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "signature-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "root"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1315,
+       "denseRank": 9,
+       "denseSimilarity": 0.5779928221797185,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 22.91149710504549,
+       "matchedOn": [
+        "body:root",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "body",
+       "reasons": [
+        "body-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "root"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 135,
+       "denseRank": 33,
+       "denseSimilarity": -0.001845476745116453,
+       "lexicalRank": 5
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol canonicalRoot"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol rootA"
+     }
+    ],
+    "stats": {
+     "resultCount": 4
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H08",
+   "scenario": "a",
+   "args": [
+    "query",
+    "the",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "the",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "lib/tuner.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "scanAll",
+       "signature": "function scanAll()",
+       "score": 27.86885245901639,
+       "matchedOn": [
+        "doc:the",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/tuner.ts --symbol scanAll",
+       "matchType": "symbol",
+       "primaryReason": "doc",
+       "reasons": [
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "the"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 310,
+       "denseRank": 1,
+       "denseSimilarity": 0.6825658918311333,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 27.240143369175627,
+       "matchedOn": [
+        "doc:the",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "doc",
+       "reasons": [
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "the"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 310,
+       "denseRank": 3,
+       "denseSimilarity": 0.6229512987156011,
+       "lexicalRank": 2
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "canonicalRoot",
+       "signature": "function canonicalRoot(path: string): string",
+       "score": 27.163338453661034,
+       "matchedOn": [
+        "doc:the",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol canonicalRoot",
+       "matchType": "symbol",
+       "primaryReason": "doc",
+       "reasons": [
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "the"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 310,
+       "denseRank": 2,
+       "denseSimilarity": 0.6237168761327456,
+       "lexicalRank": 3
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/tuner.ts --symbol scanAll"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol canonicalRoot"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H09",
+   "scenario": "a",
+   "args": [
+    "query",
+    "paths.ts",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "paths.ts",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/util/paths.ts",
+       "line": 4,
+       "kind": "function",
+       "symbol": "projectName",
+       "signature": "function projectName()",
+       "score": 26.23106060606061,
+       "matchedOn": [
+        "path:paths",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol projectName",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 340,
+       "denseRank": 6,
+       "denseSimilarity": 0.5831222509557168,
+       "lexicalRank": 4
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "canonicalRoot",
+       "signature": "function canonicalRoot(path: string): string",
+       "score": 25.603968938740294,
+       "matchedOn": [
+        "path:paths",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol canonicalRoot",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 365,
+       "denseRank": 16,
+       "denseSimilarity": 0.4643544995483586,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/services/capture.ts",
+       "score": 12.903225806451612,
+       "matchedOn": [
+        "candidate:paths",
+        "import:paths"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-dense",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 426,
+       "lexicalRank": 2
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol projectName"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol canonicalRoot"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H10",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--files-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "score": 13.114754098360656,
+       "matchedOn": [
+        "candidate:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "path",
+       "reasons": [
+        "seed-fts",
+        "seed-body",
+        "seed-dense",
+        "seed-path",
+        "prefix-basename"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1295,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/app.ts",
+       "score": 12.903225806451612,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-dense",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 390,
+       "lexicalRank": 2
+      },
+      {
+       "file": "lib/pair.ts",
+       "score": 11.280322580645162,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 2,
+       "denseSimilarity": 0.28675569017375446
+      },
+      {
+       "file": "lib/widget.hpp",
+       "score": 11.101111111111113,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 3,
+       "denseSimilarity": 0.2560976476164851
+      },
+      {
+       "file": "src/util/paths.ts",
+       "score": 10.134927536231883,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 9,
+       "denseSimilarity": 0.12986892539623157
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/pair.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H11",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--symbols-only",
+    "--max",
+    "10",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 27.348425709081447,
+       "matchedOn": [
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 365,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466,
+       "lexicalRank": 3
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 27.33094262295082,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500,
+       "denseRank": 4,
+       "denseSimilarity": 0.25286831884201155,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 23.619909502262445,
+       "matchedOn": [
+        "body:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "body",
+       "reasons": [
+        "body-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 135,
+       "denseRank": 25,
+       "denseSimilarity": -0.19398992013710137,
+       "lexicalRank": 5
+      },
+      {
+       "file": "lib/pair.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "appleMoo",
+       "signature": "const appleMoo = 2",
+       "score": 11.290322580645162,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts --symbol appleMoo",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 2,
+       "denseSimilarity": 0.28675569017375446
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "height",
+       "signature": "int height",
+       "score": 11.11111111111111,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol height",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 3,
+       "denseSimilarity": 0.2560976476164851
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "struct",
+       "symbol": "Widget",
+       "signature": "struct Widget",
+       "score": 10.76923076923077,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol Widget",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 5,
+       "denseSimilarity": 0.1601904117588217
+      },
+      {
+       "file": "lib/pair.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "zebraMoo",
+       "signature": "const zebraMoo = 1",
+       "score": 10.606060606060606,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts --symbol zebraMoo",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 6,
+       "denseSimilarity": 0.1499992264150966
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 4,
+       "kind": "function",
+       "symbol": "projectName",
+       "signature": "function projectName()",
+       "score": 10.144927536231885,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol projectName",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 9,
+       "denseSimilarity": 0.12986892539623157
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 1,
+       "kind": "class",
+       "symbol": "HTTPServer",
+       "signature": "class HTTPServer",
+       "score": 10,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol HTTPServer",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 10,
+       "denseSimilarity": 0.11047262303260048
+      },
+      {
+       "file": "lib/shape.cpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "Widget::resize",
+       "signature": "void Widget::resize(int w)",
+       "score": 9.859154929577464,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp --symbol Widget::resize",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 11,
+       "denseSimilarity": 0.10521110521385794
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol start"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     }
+    ],
+    "stats": {
+     "resultCount": 10
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H12",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--kinds",
+    "function",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 25.254202116621705,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435,
+       "denseRank": 19,
+       "denseSimilarity": -0.12574506455976092,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 24.364326375711578,
+       "matchedOn": [
+        "body:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "body",
+       "reasons": [
+        "body-token",
+        "exported",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 135,
+       "denseRank": 25,
+       "denseSimilarity": -0.19398992013710137,
+       "lexicalRank": 2
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "drawWidget",
+       "signature": "void drawWidget(Widget w)",
+       "score": 10.294117647058824,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol drawWidget",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 8,
+       "denseSimilarity": 0.13313099750384266
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol drawWidget"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H13",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--from",
+    "src/services",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "from": "src/services",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 27.348425709081447,
+       "matchedOn": [
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "exported",
+        "path-bias",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 389,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466,
+       "lexicalRank": 3
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 27.33094262295082,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported",
+        "path-bias",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1524,
+       "denseRank": 4,
+       "denseSimilarity": 0.25286831884201155,
+       "lexicalRank": 1
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 23.619909502262445,
+       "matchedOn": [
+        "body:capture",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "body",
+       "reasons": [
+        "body-token",
+        "exported",
+        "path-bias",
+        "dense"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 147,
+       "denseRank": 25,
+       "denseSimilarity": -0.19398992013710137,
+       "lexicalRank": 5
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol start"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H14",
+   "scenario": "a",
+   "args": [
+    "query",
+    "refresh token flow",
+    "--explain",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": "query \"refresh token flow\" (hybrid)\nauth.ts:3  function refreshTokenFlow  [name 3/3]\n  matched: refresh, token, flow; reasons: full-coverage, name-token, signature-token, doc-token, exported, dense; lexical rank: 1; dense rank: 4; dense sim: 0.49\nauth.ts:1  constant TOKEN_CACHE  [name 1/3]\n  matched: token; reasons: name-token, signature-token, exported, dense; lexical rank: 2; dense rank: 28; dense sim: -0.08\nlib/mixed_case.ts:3  method handleResponse  [dense 0/3]\n  reasons: dense; dense rank: 1; dense sim: 0.58\n"
+  },
+  {
+   "id": "H15",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--explain",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": "query \"capture\" (hybrid)\nsrc/services/capture.ts:4  method start  [path 1/1]\n  matched: capture; reasons: path-token, exported, dense; lexical rank: 3; dense rank: 1; dense sim: 0.30\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, doc-token, exported, dense; lexical rank: 1; dense rank: 4; dense sim: 0.25\nsrc/app.ts:3  function main  [body 1/1]\n  matched: capture; reasons: body-token, exported, dense; lexical rank: 5; dense rank: 25; dense sim: -0.19\n"
+  },
+  {
+   "id": "H16",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--no-embed",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1500,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 320,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H17",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--exact",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 4,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "no_match",
+     "message": "No query results for \"capture\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   },
+   "note": "--exact skips the gate"
+  },
+  {
+   "id": "H18",
+   "scenario": "a",
+   "args": [
+    "query",
+    "CaptureService",
+    "--exact",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "CaptureService",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 2540,
+       "matchedOn": [
+        "name:capture",
+        "name:service",
+        "signature:capture",
+        "signature:service",
+        "doc:capture",
+        "path:capture",
+        "path:service"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "exact",
+       "reasons": [
+        "full-coverage",
+        "exact-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture",
+        "service"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 2540
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     }
+    ],
+    "stats": {
+     "resultCount": 1
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H19",
+   "scenario": "a",
+   "args": [
+    "query",
+    "widget size",
+    "--max",
+    "20",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "widget size",
+     "explain": false,
+     "mode": "hybrid",
+     "results": [
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "struct",
+       "symbol": "Widget",
+       "signature": "struct Widget",
+       "score": 27.60444209413009,
+       "matchedOn": [
+        "name:widget",
+        "signature:widget",
+        "path:widget",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol Widget",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "widget"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1170,
+       "denseRank": 1,
+       "denseSimilarity": 0.7208848717133018,
+       "lexicalRank": 2
+      },
+      {
+       "file": "lib/shape.cpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "Widget::resize",
+       "signature": "void Widget::resize(int w)",
+       "score": 27.50455373406193,
+       "matchedOn": [
+        "name:widget",
+        "name:size",
+        "signature:widget",
+        "signature:size",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp --symbol Widget::resize",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "full-coverage",
+        "name-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "widget",
+        "size"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1490,
+       "denseRank": 3,
+       "denseSimilarity": 0.5179501445762698,
+       "lexicalRank": 1
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "drawWidget",
+       "signature": "void drawWidget(Widget w)",
+       "score": 27.163338453661034,
+       "matchedOn": [
+        "name:widget",
+        "signature:widget",
+        "path:widget",
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol drawWidget",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "dense"
+       ],
+       "matchedTokens": [
+        "widget"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 1170,
+       "denseRank": 2,
+       "denseSimilarity": 0.5727113533005325,
+       "lexicalRank": 3
+      },
+      {
+       "file": "lib/settings.json",
+       "score": 12.698412698412698,
+       "matchedOn": [
+        "body:size"
+       ],
+       "suggestedCommand": "ace inspect lib/settings.json",
+       "matchType": "file",
+       "primaryReason": "body",
+       "reasons": [
+        "seed-body"
+       ],
+       "matchedTokens": [
+        "size"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 125,
+       "lexicalRank": 3
+      },
+      {
+       "file": "alpha/alpha-4.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing4",
+       "signature": "function alphaThing4()",
+       "score": 10.9375,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-4.ts --symbol alphaThing4",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 4,
+       "denseSimilarity": 0.4521579387621134
+      },
+      {
+       "file": "alpha/alpha-2.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing2",
+       "signature": "function alphaThing2()",
+       "score": 10.76923076923077,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-2.ts --symbol alphaThing2",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 5,
+       "denseSimilarity": 0.3050796399982196
+      },
+      {
+       "file": "alpha/alpha-3.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing3",
+       "signature": "function alphaThing3()",
+       "score": 10.606060606060606,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-3.ts --symbol alphaThing3",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 6,
+       "denseSimilarity": 0.3009093398361598
+      },
+      {
+       "file": "alpha/alpha-0.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing0",
+       "signature": "function alphaThing0()",
+       "score": 10.447761194029852,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-0.ts --symbol alphaThing0",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 7,
+       "denseSimilarity": 0.2710686697522607
+      },
+      {
+       "file": "alpha/alpha-6.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing6",
+       "signature": "function alphaThing6()",
+       "score": 10.294117647058824,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-6.ts --symbol alphaThing6",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 8,
+       "denseSimilarity": 0.24135975265436024
+      },
+      {
+       "file": "alpha/alpha-5.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing5",
+       "signature": "function alphaThing5()",
+       "score": 10.144927536231885,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-5.ts --symbol alphaThing5",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 9,
+       "denseSimilarity": 0.21476211307801377
+      },
+      {
+       "file": "lib/qux.ts",
+       "line": 2,
+       "kind": "class",
+       "symbol": "Zed",
+       "signature": "class Zed",
+       "score": 10,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol Zed",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 10,
+       "denseSimilarity": 0.20758704819867485
+      },
+      {
+       "file": "lib/data.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "loadAccounts",
+       "signature": "function loadAccounts()",
+       "score": 9.859154929577464,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/data.ts --symbol loadAccounts",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 11,
+       "denseSimilarity": 0.19139705747505104
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 1,
+       "kind": "class",
+       "symbol": "HTTPServer",
+       "signature": "class HTTPServer",
+       "score": 9.72222222222222,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol HTTPServer",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 12,
+       "denseSimilarity": 0.18337942149229913
+      },
+      {
+       "file": "lib/qux.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "aQux",
+       "signature": "const aQux = 2",
+       "score": 9.58904109589041,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol aQux",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 13,
+       "denseSimilarity": 0.1351812856922977
+      },
+      {
+       "file": "alpha/alpha-1.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing1",
+       "signature": "function alphaThing1()",
+       "score": 9.45945945945946,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-1.ts --symbol alphaThing1",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 14,
+       "denseSimilarity": 0.12199109120572468
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 4,
+       "kind": "function",
+       "symbol": "projectName",
+       "signature": "function projectName()",
+       "score": 9.210526315789474,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol projectName",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 16,
+       "denseSimilarity": 0.10673141481231246
+      },
+      {
+       "file": "and.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "andOperator",
+       "signature": "function andOperator()",
+       "score": 9.090909090909092,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect and.ts --symbol andOperator",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 17,
+       "denseSimilarity": 0.10324810072177744
+      },
+      {
+       "file": "lib/pair.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "zebraMoo",
+       "signature": "const zebraMoo = 1",
+       "score": 8.974358974358974,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts --symbol zebraMoo",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 18,
+       "denseSimilarity": 0.022749334408175975
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "handleError",
+       "signature": "handleError()",
+       "score": 8.860759493670885,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol handleError",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 19,
+       "denseSimilarity": -0.026291992339170636
+      },
+      {
+       "file": "lib/data.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "getUsers",
+       "signature": "function getUsers()",
+       "score": 8.75,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/data.ts --symbol getUsers",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 20,
+       "denseSimilarity": -0.06120398588209802
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol Widget"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/shape.cpp --symbol Widget::resize"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol drawWidget"
+     }
+    ],
+    "stats": {
+     "resultCount": 20
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D01",
+   "scenario": "a",
+   "args": [
+    "query",
+    "refresh token flow",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "refresh token flow",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 3,
+       "kind": "method",
+       "symbol": "handleResponse",
+       "signature": "handleResponse()",
+       "score": 577.0983085284887,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol handleResponse",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 1,
+       "denseSimilarity": 0.5770983085284886
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "handleError",
+       "signature": "handleError()",
+       "score": 552.5322779195895,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol handleError",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 2,
+       "denseSimilarity": 0.5525322779195896
+      },
+      {
+       "file": "alpha/alpha-0.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing0",
+       "signature": "function alphaThing0()",
+       "score": 500.18220549698066,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-0.ts --symbol alphaThing0",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 3,
+       "denseSimilarity": 0.5001822054969807
+      },
+      {
+       "file": "auth.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "refreshTokenFlow",
+       "signature": "function refreshTokenFlow()",
+       "score": 493.26508878284534,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect auth.ts --symbol refreshTokenFlow",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 4,
+       "denseSimilarity": 0.49326508878284536
+      },
+      {
+       "file": "lib/qux.ts",
+       "line": 2,
+       "kind": "method",
+       "symbol": "quxMethod",
+       "signature": "quxMethod()",
+       "score": 387.3025521728033,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol quxMethod",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 6,
+       "denseSimilarity": 0.3873025521728033
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts --symbol handleResponse"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts --symbol handleError"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-0.ts --symbol alphaThing0"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D02",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 299.9112260633847,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466
+      },
+      {
+       "file": "lib/pair.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "appleMoo",
+       "signature": "const appleMoo = 2",
+       "score": 286.7556901737545,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts --symbol appleMoo",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 2,
+       "denseSimilarity": 0.28675569017375446
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "height",
+       "signature": "int height",
+       "score": 256.0976476164851,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol height",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 3,
+       "denseSimilarity": 0.2560976476164851
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 252.86831884201155,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 4,
+       "denseSimilarity": 0.25286831884201155
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol start"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/pair.ts --symbol appleMoo"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol height"
+     }
+    ],
+    "stats": {
+     "resultCount": 4
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D03",
+   "scenario": "a",
+   "args": [
+    "query",
+    "widget size",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "widget size",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "struct",
+       "symbol": "Widget",
+       "signature": "struct Widget",
+       "score": 720.8848717133019,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol Widget",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 1,
+       "denseSimilarity": 0.7208848717133018
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "drawWidget",
+       "signature": "void drawWidget(Widget w)",
+       "score": 572.7113533005324,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol drawWidget",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 2,
+       "denseSimilarity": 0.5727113533005325
+      },
+      {
+       "file": "lib/shape.cpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "Widget::resize",
+       "signature": "void Widget::resize(int w)",
+       "score": 517.9501445762697,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp --symbol Widget::resize",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 3,
+       "denseSimilarity": 0.5179501445762698
+      },
+      {
+       "file": "alpha/alpha-4.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing4",
+       "signature": "function alphaThing4()",
+       "score": 452.1579387621134,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect alpha/alpha-4.ts --symbol alphaThing4",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 2,
+       "denseRank": 4,
+       "denseSimilarity": 0.4521579387621134
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol Widget"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol drawWidget"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/shape.cpp --symbol Widget::resize"
+     }
+    ],
+    "stats": {
+     "resultCount": 4
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D04",
+   "scenario": "a",
+   "args": [
+    "query",
+    "zzqx wvvk plorbinate",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "zzqx wvvk plorbinate",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "lib/qux.ts",
+       "line": 2,
+       "kind": "method",
+       "symbol": "quxMethod",
+       "signature": "quxMethod()",
+       "score": 500.5068063010503,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol quxMethod",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 1,
+       "denseSimilarity": 0.5005068063010503
+      },
+      {
+       "file": "src/app.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "main",
+       "signature": "function main()",
+       "score": 454.9431297169138,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts --symbol main",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 2,
+       "denseSimilarity": 0.4549431297169138
+      },
+      {
+       "file": "lib/tuner.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "go",
+       "signature": "function go(bitrate: number)",
+       "score": 444.9615342139735,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/tuner.ts --symbol go",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 3,
+       "denseSimilarity": 0.4449615342139735
+      },
+      {
+       "file": "auth.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "refreshTokenFlow",
+       "signature": "function refreshTokenFlow()",
+       "score": 409.068824451024,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect auth.ts --symbol refreshTokenFlow",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 4,
+       "denseSimilarity": 0.409068824451024
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "canonicalRoot",
+       "signature": "function canonicalRoot(path: string): string",
+       "score": 406.18623673078326,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol canonicalRoot",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 3,
+       "denseRank": 5,
+       "denseSimilarity": 0.4061862367307833
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/qux.ts --symbol quxMethod"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts --symbol main"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/tuner.ts --symbol go"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D05",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--files-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "score": 299.9012260633847,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466
+      },
+      {
+       "file": "lib/pair.ts",
+       "score": 286.7456901737545,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 2,
+       "denseSimilarity": 0.28675569017375446
+      },
+      {
+       "file": "lib/widget.hpp",
+       "score": 256.0876476164851,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 3,
+       "denseSimilarity": 0.2560976476164851
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/pair.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D06",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--symbols-only",
+    "--max",
+    "3",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 299.9112260633847,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466
+      },
+      {
+       "file": "lib/pair.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "appleMoo",
+       "signature": "const appleMoo = 2",
+       "score": 286.7556901737545,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts --symbol appleMoo",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 2,
+       "denseSimilarity": 0.28675569017375446
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "height",
+       "signature": "int height",
+       "score": 256.0976476164851,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol height",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 3,
+       "denseSimilarity": 0.2560976476164851
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol start"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/pair.ts --symbol appleMoo"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol height"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "D07",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--explain",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": "query \"capture\" (dense)\nsrc/services/capture.ts:4  method start  [dense 0/1]\n  reasons: dense; dense rank: 1; dense sim: 0.30\nlib/pair.ts:1  constant appleMoo  [dense 0/1]\n  reasons: dense; dense rank: 2; dense sim: 0.29\nlib/widget.hpp:1  property height  [dense 0/1]\n  reasons: dense; dense rank: 3; dense sim: 0.26\nsrc/services/capture.ts:3  class CaptureService  [dense 0/1]\n  reasons: dense; dense rank: 4; dense sim: 0.25\n"
+  },
+  {
+   "id": "D08",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--kinds",
+    "class",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 252.86831884201155,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 4,
+       "denseSimilarity": 0.25286831884201155
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 1,
+       "kind": "class",
+       "symbol": "HTTPServer",
+       "signature": "class HTTPServer",
+       "score": 110.47262303260048,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol HTTPServer",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 10,
+       "denseSimilarity": 0.11047262303260048
+      },
+      {
+       "file": "lib/qux.ts",
+       "score": 0,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "dense",
+        "symbol-derived"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 33,
+       "denseSimilarity": -0.27645817183296506
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts --symbol HTTPServer"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/qux.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "H20",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": "src/services/capture.ts:4  method start  [path 1/1]\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n",
+   "note": "hybrid, text, no --quiet: no notice"
+  },
+  {
+   "id": "E05",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--json"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake",
+    "ACE_PROGRESS_INTERVAL_MS": "0"
+   },
+   "exit": 0,
+   "stderr": "[ace] indexing /tmp/m3/e1: 0/21 files…\n[ace] indexing /tmp/m3/e1: 1/21 files…\n[ace] indexing /tmp/m3/e1: 2/21 files…\n[ace] indexing /tmp/m3/e1: 3/21 files…\n[ace] indexing /tmp/m3/e1: 4/21 files…\n[ace] indexing /tmp/m3/e1: 5/21 files…\n[ace] indexing /tmp/m3/e1: 6/21 files…\n[ace] indexing /tmp/m3/e1: 7/21 files…\n[ace] indexing /tmp/m3/e1: 8/21 files…\n[ace] indexing /tmp/m3/e1: 9/21 files…\n[ace] indexing /tmp/m3/e1: 10/21 files…\n[ace] indexing /tmp/m3/e1: 11/21 files…\n[ace] indexing /tmp/m3/e1: 12/21 files…\n[ace] indexing /tmp/m3/e1: 13/21 files…\n[ace] indexing /tmp/m3/e1: 14/21 files…\n[ace] indexing /tmp/m3/e1: 15/21 files…\n[ace] indexing /tmp/m3/e1: 16/21 files…\n[ace] indexing /tmp/m3/e1: 17/21 files…\n[ace] indexing /tmp/m3/e1: 18/21 files…\n[ace] indexing /tmp/m3/e1: 19/21 files…\n[ace] indexing /tmp/m3/e1: 20/21 files…\n[ace] indexed 1 files (20 cached) in <t>ms\nEmbedding 0/1…\nEmbedding 1/1…\n",
+   "stdout": {
+    "ok": true,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "model": "fake",
+     "device": "cpu",
+     "dtype": "q8",
+     "dim": 16,
+     "embedded": 1,
+     "reused": 0,
+     "total": 1,
+     "batchSize": 16,
+     "writeBatchSize": 4096,
+     "batchTrials": [],
+     "profile": false
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedSymbols": 40
+    },
+    "schemaVersion": 1
+   },
+   "note": "one file edited: its unchanged symbols relink at index time, one new symbol embedded"
+  },
+  {
+   "id": "E06",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--force",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "model": "fake",
+     "device": "cpu",
+     "dtype": "q8",
+     "dim": 16,
+     "embedded": 40,
+     "reused": 0,
+     "total": 40,
+     "batchSize": 16,
+     "writeBatchSize": 4096,
+     "batchTrials": [],
+     "profile": false
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedSymbols": 40
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "E06b",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--force"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "Embedding 0/40…\nEmbedding 40/40…\n",
+   "stdout": "Embedded 40 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 16] in <t>s\n",
+   "note": "default intervals: first and last progress lines only"
+  },
+  {
+   "id": "E07",
+   "scenario": "a",
+   "args": [
+    "reindex",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "reindex",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "indexed": 21
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "E08",
+   "scenario": "a",
+   "args": [
+    "stats",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "stats",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "project": "/tmp/m3/e1",
+     "indexedFiles": 21,
+     "totalSymbols": 40,
+     "fullReadTokens": 460,
+     "signatureTokens": 238,
+     "savingsPct": 48,
+     "languages": [
+      {
+       "extension": "ts",
+       "files": 18
+      },
+      {
+       "extension": "cpp",
+       "files": 1
+      },
+      {
+       "extension": "hpp",
+       "files": 1
+      },
+      {
+       "extension": "json",
+       "files": 1
+      }
+     ],
+     "parsedFiles": 21,
+     "rawFiles": 0,
+     "rawFileTokens": 0,
+     "vectors": {
+      "model": "fake",
+      "dtype": "q8",
+      "dim": 16,
+      "embedded": 40,
+      "total": 40
+     }
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedFiles": 21,
+     "indexedSymbols": 40
+    },
+    "schemaVersion": 1
+   },
+   "note": "after reindex: vectors relinked from the cache"
+  },
+  {
+   "id": "E09",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "extra",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": "Usage: ace embed [--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json] [--quiet]"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "E10",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--model",
+    "whatever",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "model": "fake",
+     "device": "cpu",
+     "dtype": "q8",
+     "dim": 16,
+     "embedded": 0,
+     "reused": 0,
+     "total": 0,
+     "batchSize": 16,
+     "writeBatchSize": 4096,
+     "batchTrials": [],
+     "profile": false
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedSymbols": 40
+    },
+    "schemaVersion": 1
+   },
+   "note": "fake ignores --model"
+  },
+  {
+   "id": "P01",
+   "scenario": "a",
+   "args": [
+    "stats",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "stats",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "project": "/tmp/m3/e1",
+     "indexedFiles": 42,
+     "totalSymbols": 82,
+     "fullReadTokens": 828,
+     "signatureTokens": 491,
+     "savingsPct": 41,
+     "languages": [
+      {
+       "extension": "ts",
+       "files": 39
+      },
+      {
+       "extension": "cpp",
+       "files": 1
+      },
+      {
+       "extension": "hpp",
+       "files": 1
+      },
+      {
+       "extension": "json",
+       "files": 1
+      }
+     ],
+     "parsedFiles": 42,
+     "rawFiles": 0,
+     "rawFileTokens": 0,
+     "vectors": {
+      "model": "fake",
+      "dtype": "q8",
+      "dim": 16,
+      "embedded": 40,
+      "total": 82
+     }
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedFiles": 42,
+     "indexedSymbols": 82
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "P02",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--json"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1500,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 320,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   },
+   "note": "below 50%: lexical with notice"
+  },
+  {
+   "id": "P03",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 5,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "embed_unavailable",
+     "message": "Only 40/82 symbols are embedded. Run \"ace embed\" to finish."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "M01",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--json",
+    "--quiet"
+   ],
+   "env": {},
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1500,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 320,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   },
+   "note": "index embedded by the fake, query without ACE_EMBEDDER"
+  },
+  {
+   "id": "M02",
+   "scenario": "a",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {},
+   "exit": 5,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "embed_unavailable",
+     "message": "embed_model_unavailable: fake could not be loaded (run \"ace embed\" to embed the index with a supported model): Unknown embedding model \"fake\". Supported: Snowflake/snowflake-arctic-embed-xs, BAAI/bge-small-en-v1.5, nomic-ai/nomic-embed-text-v1.5, jinaai/jina-embeddings-v2-base-code"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "M03",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--model",
+    "bogus/model",
+    "--json",
+    "--quiet"
+   ],
+   "env": {},
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": "Unknown embedding model \"bogus/model\". Supported: Snowflake/snowflake-arctic-embed-xs, BAAI/bge-small-en-v1.5, nomic-ai/nomic-embed-text-v1.5, jinaai/jina-embeddings-v2-base-code"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "M04",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--json",
+    "--quiet"
+   ],
+   "env": {},
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": ".ace.json: embedModel must be a non-empty string"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "M05",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": ".ace.json: embedModel must be a non-empty string"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   },
+   "note": ".ace.json embedModel is read even under the fake"
+  },
+  {
+   "id": "M06",
+   "scenario": "a",
+   "args": [
+    "embed",
+    "--json",
+    "--quiet"
+   ],
+   "env": {},
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "embed",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": "Unknown embedding model \"nope\". Supported: Snowflake/snowflake-arctic-embed-xs, BAAI/bge-small-en-v1.5, nomic-ai/nomic-embed-text-v1.5, jinaai/jina-embeddings-v2-base-code"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "N01",
+   "scenario": "c",
+   "args": [
+    "stats",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": "Project: /tmp/m3/e1\nFiles indexed: 21\nTotal symbols: 40\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~460 tokens\n  Signatures (L1): ~238 tokens\n  Savings at L1:   ~48%\nLanguages:\n  .ts: 18 files\n  .cpp: 1 files\n  .hpp: 1 files\n  .json: 1 files\nOther files (no symbols): 0 files, ~0 tokens\n"
+  },
+  {
+   "id": "N02",
+   "scenario": "c",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 5,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "embed_unavailable",
+     "message": "No embeddings in the index. Run \"ace embed\" first."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "R01",
+   "scenario": "r",
+   "args": [
+    "query",
+    "capture",
+    "--json"
+   ],
+   "env": {
+    "ACE_MODEL_CACHE": "/tmp/m3/empty-models"
+   },
+   "exit": 0,
+   "stderr": "ace: embedding model unavailable, using lexical search (run \"ace embed\")\n",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1500,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 320,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   },
+   "note": "default model recorded, model files absent"
+  },
+  {
+   "id": "R02",
+   "scenario": "r",
+   "args": [
+    "query",
+    "capture",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_MODEL_CACHE": "/tmp/m3/empty-models"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1500,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "doc:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1500
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 320,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-body",
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "R03",
+   "scenario": "r",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_MODEL_CACHE": "/tmp/m3/empty-models"
+   },
+   "exit": 5,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": null,
+    "error": {
+     "code": "embed_unavailable",
+     "message": "embed_model_unavailable: Snowflake/snowflake-arctic-embed-xs could not be loaded (run with downloads enabled to fetch it): <detail>\nHint: the model is downloaded from huggingface.co on first use and cached in /tmp/m3/empty-models (override with ACE_MODEL_CACHE). Check network access, or copy a populated cache directory to an offline machine."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {},
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "R04",
+   "scenario": "r",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only"
+   ],
+   "env": {
+    "ACE_MODEL_CACHE": "/tmp/m3/empty-models"
+   },
+   "exit": 5,
+   "stderr": "",
+   "stdout": "embed_model_unavailable: Snowflake/snowflake-arctic-embed-xs could not be loaded (run with downloads enabled to fetch it): <detail>\nHint: the model is downloaded from huggingface.co on first use and cached in /tmp/m3/empty-models (override with ACE_MODEL_CACHE). Check network access, or copy a populated cache directory to an offline machine.\n",
+   "note": "text mode"
+  },
+  {
+   "id": "R05",
+   "scenario": "r",
+   "args": [
+    "stats",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_MODEL_CACHE": "/tmp/m3/empty-models"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "stats",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "project": "/tmp/m3/e1",
+     "indexedFiles": 21,
+     "totalSymbols": 40,
+     "fullReadTokens": 460,
+     "signatureTokens": 238,
+     "savingsPct": 48,
+     "languages": [
+      {
+       "extension": "ts",
+       "files": 18
+      },
+      {
+       "extension": "cpp",
+       "files": 1
+      },
+      {
+       "extension": "hpp",
+       "files": 1
+      },
+      {
+       "extension": "json",
+       "files": 1
+      }
+     ],
+     "parsedFiles": 21,
+     "rawFiles": 0,
+     "rawFileTokens": 0,
+     "vectors": {
+      "model": "Snowflake/snowflake-arctic-embed-xs",
+      "dtype": "q8",
+      "dim": 16,
+      "embedded": 40,
+      "total": 40
+     }
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {
+     "indexedFiles": 21,
+     "indexedSymbols": 40
+    },
+    "schemaVersion": 1
+   }
+  },
+  {
+   "id": "R06",
+   "scenario": "r",
+   "args": [
+    "query",
+    "capture",
+    "--embed-only",
+    "--json",
+    "--quiet"
+   ],
+   "env": {
+    "ACE_EMBEDDER": "fake"
+   },
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/m3/e1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "dense",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 4,
+       "kind": "method",
+       "symbol": "start",
+       "signature": "start(device: string)",
+       "score": 299.9112260633847,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol start",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 1,
+       "denseSimilarity": 0.29991122606338466
+      },
+      {
+       "file": "lib/pair.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "appleMoo",
+       "signature": "const appleMoo = 2",
+       "score": 286.7556901737545,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/pair.ts --symbol appleMoo",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 2,
+       "denseSimilarity": 0.28675569017375446
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 1,
+       "kind": "property",
+       "symbol": "height",
+       "signature": "int height",
+       "score": 256.0976476164851,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol height",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 3,
+       "denseSimilarity": 0.2560976476164851
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 252.86831884201155,
+       "matchedOn": [
+        "dense"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "dense",
+       "reasons": [
+        "dense"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 1,
+       "denseRank": 4,
+       "denseSimilarity": 0.25286831884201155
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol start"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/pair.ts --symbol appleMoo"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol height"
+     }
+    ],
+    "stats": {
+     "resultCount": 4
+    },
+    "schemaVersion": 1
+   },
+   "note": "stored model Snowflake/..., ACE_EMBEDDER=fake: the fake answers with 16-dim vectors for a 16-dim index"
+  }
+ ]
+}

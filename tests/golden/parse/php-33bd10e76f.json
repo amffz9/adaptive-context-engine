@@ -30,42 +30,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "$query",
-    "line": 4,
-    "column": 22,
-    "contextSymbol": "pm_paginate"
-   },
-   {
-    "kind": "usage",
-    "name": "$bindings",
-    "line": 4,
-    "column": 30,
-    "contextSymbol": "pm_paginate"
-   },
-   {
-    "kind": "usage",
-    "name": "$tiebreaker_column",
-    "line": 4,
-    "column": 41,
-    "contextSymbol": "pm_paginate"
-   },
-   {
-    "kind": "usage",
-    "name": "$queryRow",
-    "line": 7,
-    "column": 18,
-    "contextSymbol": "markRow"
-   },
-   {
-    "kind": "usage",
-    "name": "$trackId",
-    "line": 7,
-    "column": 29,
-    "contextSymbol": "markRow"
-   }
-  ]
+  "references": []
  }
 }

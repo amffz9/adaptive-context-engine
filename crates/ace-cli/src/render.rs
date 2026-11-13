@@ -1,7 +1,6 @@
 //! JSON and text renderers for envelopes. Packet P8.
 //! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{Envelope, whole_float};
 use ace_core::text::{js_to_fixed, js_trim_end};
 use serde_json::Value;
@@ -45,9 +44,8 @@ pub fn render_text(envelope: &Envelope) -> String {
     format!("{}\n", js_trim_end(&body))
 }
 
-/// `cache` text plus one line per envelope warning (deviation `M23`: a repo-local `cache clear`
-/// says why it removed nothing). Under `ACE_COMPAT` the `cache` envelope has no warnings, so the
-/// text is the oracle's.
+/// `cache` text plus one line per envelope warning (a repo-local `cache clear` says why it
+/// removed nothing).
 fn cache_text(envelope: &Envelope) -> String {
     let mut text = ace_engine::maintenance::render_cache_text(&envelope.data);
     for warning in &envelope.warnings {
@@ -105,29 +103,10 @@ fn render_search(data: &Value, stats: &Value) -> String {
             field(data, "query")
         ));
     }
-    let compact = deviation::active(Deviation::C1);
     for result in array(data, "results") {
-        if compact {
-            deviation::fired(Deviation::C1);
-            lines.push(compact_symbol_line(result, ""));
-            continue;
-        }
-        let export = if result.get("exported").and_then(Value::as_bool) == Some(true) {
-            "export "
-        } else {
-            ""
-        };
-        lines.push(format!(
-            "{}:{}  {}{} {}",
-            field(result, "file"),
-            field(result, "lineStart"),
-            export,
-            field(result, "kind"),
-            field(result, "name")
-        ));
-        lines.push(format!("  {}", field(result, "signature")));
+        lines.push(compact_symbol_line(result, ""));
     }
-    // Deviation `S1`: only present when an exact-name hit hid weaker matches.
+    // Only present when an exact-name hit hid weaker matches.
     if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
         lines.push(format!(
             "({trimmed} weaker matches hidden because the name matched exactly; --all shows them)"
@@ -136,9 +115,9 @@ fn render_search(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
-/// Deviation `C1`: one line per symbol, `<indent><file>:<line>  [export ]<signature>`. The
-/// signature already names the symbol (and usually its kind: `function f(..)`, `class A`, `pub fn
-/// f(..)`), so the old kind/name line is dropped. `export ` is added for an exported symbol unless
+/// One line per symbol, `<indent><file>:<line>  [export ]<signature>`. The signature already
+/// names the symbol (and usually its kind: `function f(..)`, `class A`, `pub fn f(..)`), so
+/// there is no separate kind/name line. `export ` is added for an exported symbol unless
 /// the signature already opens with a visibility word (`export`, `pub`, `public`). A signature that
 /// is empty or does not contain the symbol's name falls back to `<kind> <name>` plus the signature.
 fn compact_symbol_line(symbol: &Value, indent: &str) -> String {
@@ -184,21 +163,8 @@ fn render_refs(data: &Value) -> String {
     let definitions = array(data, "definitions");
     if !definitions.is_empty() {
         lines.push("Definitions:".to_string());
-        let compact = deviation::active(Deviation::C1);
         for definition in definitions {
-            if compact {
-                deviation::fired(Deviation::C1);
-                lines.push(compact_symbol_line(definition, "  "));
-                continue;
-            }
-            lines.push(format!(
-                "  {}:{}  {} {}",
-                field(definition, "file"),
-                field(definition, "lineStart"),
-                field(definition, "kind"),
-                field(definition, "name")
-            ));
-            lines.push(format!("  {}", field(definition, "signature")));
+            lines.push(compact_symbol_line(definition, "  "));
         }
     }
     for (label, key) in [
@@ -653,19 +619,10 @@ mod tests {
             "/r",
             json!({"query": "foo", "nameMatched": true, "results": results}),
         );
-        // Oracle layout (deviation `C1` off): a kind/name line, then the signature.
-        deviation::scoped(deviation::ALL, || {
-            assert_eq!(
-                render_text(&matched),
-                "a.ts:3  export function foo\n  function foo(): void\nb/c.ts:10  method bar\n  bar()\n"
-            );
-        });
-        deviation::scoped(deviation::NONE, || {
-            assert_eq!(
-                render_text(&matched),
-                "a.ts:3  export function foo(): void\nb/c.ts:10  bar()\n"
-            );
-        });
+        assert_eq!(
+            render_text(&matched),
+            "a.ts:3  export function foo(): void\nb/c.ts:10  bar()\n"
+        );
         let partial = envelope(
             "search",
             "/r",
@@ -759,20 +716,11 @@ mod tests {
             ],
             "members": [{"file": "c.ts", "line": 2, "kind": "member", "name": "foo", "contextSymbol": "go"}]
         });
-        // Fixtures `refs_oracle.txt` / `refs_compact.txt`: the same refs data rendered with `C1` off
-        // (kind/name line plus signature line) and on (one definition line); hand-written.
-        deviation::scoped(deviation::ALL, || {
-            assert_eq!(
-                render_text(&envelope("refs", "/r", data.clone())),
-                include_str!("../tests/fixtures/refs_oracle.txt"),
-            );
-        });
-        deviation::scoped(deviation::NONE, || {
-            assert_eq!(
-                render_text(&envelope("refs", "/r", data)),
-                include_str!("../tests/fixtures/refs_compact.txt"),
-            );
-        });
+        // Hand-written fixture.
+        assert_eq!(
+            render_text(&envelope("refs", "/r", data)),
+            include_str!("../tests/fixtures/refs_compact.txt"),
+        );
     }
 
     #[test]

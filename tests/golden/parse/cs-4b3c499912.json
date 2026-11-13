@@ -13,13 +13,13 @@
     "tokens": 15,
     "signatureTokens": 2,
     "children": [
-     "<anonymous>",
+     "field",
      "F"
     ],
     "exported": false
    },
    {
-    "name": "<anonymous>",
+    "name": "field",
     "kind": "property",
     "lineStart": 1,
     "lineEnd": 1,

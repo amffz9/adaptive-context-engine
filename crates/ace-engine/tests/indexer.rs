@@ -527,65 +527,46 @@ fn killed_build_leaves_the_previous_state() {
     assert_eq!(after, dump(root.path(), &run_env(fresh.path(), 4)));
 }
 
-/// Deviation `M32` (maint 16): `summary.cached` (printed as `(C cached)`) counts the files whose
-/// stored row was reused, not the rows before the run.
+/// `summary.cached` (printed as `(C cached)`) counts the files whose stored row was reused, not
+/// the rows before the run.
 #[test]
-fn cached_counts_reused_files_m32() {
-    use ace_core::deviation::{self, Deviation};
-    let only = deviation::ALL & !Deviation::M32.bit();
-    let run = |mask: u64, root: &Path, env: &RunEnv, mode: indexer::IndexMode| {
-        deviation::capture(|| {
-            deviation::scoped(mask, || {
-                let mut store = open_store(root, env);
-                indexer::index_project_mode(root, &mut store, &mut NoHooks, &env.index, mode)
-                    .expect("index")
-            })
-        })
+fn cached_counts_reused_files() {
+    let run = |root: &Path, env: &RunEnv, mode: indexer::IndexMode| {
+        let mut store = open_store(root, env);
+        indexer::index_project_mode(root, &mut store, &mut NoHooks, &env.index, mode)
+            .expect("index")
     };
     let normal = indexer::IndexMode::Normal;
-    for (mask, edited, added, rebuilt) in [
-        // (mask, edit 1 of 3, add 1 to 3, rebuild after editing 1 of 4)
-        (only, 2, 3, 3),
-        (deviation::ALL, 3, 3, 4),
-    ] {
-        let root = Temp::new("m32");
-        for name in ["a", "b", "c"] {
-            root.write(
-                &format!("{name}.ts"),
-                &format!("export const {name} = 1;\n"),
-            );
-        }
-        let idx = Temp::new("m32-idx");
-        let env = run_env(idx.path(), 2);
-        let (cold, fires) = run(mask, root.path(), &env, normal);
-        assert_eq!((cold.indexed, cold.cached), (3, 0));
-        assert!(fires.is_empty());
-
-        root.write("b.ts", "export const b = 22;\n");
-        bump_mtime(&root.join("b.ts"), 5);
-        let (summary, fires) = run(mask, root.path(), &env, normal);
-        assert_eq!((summary.indexed, summary.cached), (1, edited), "edit");
-        assert_eq!(
-            fires,
-            if mask == only {
-                vec![(Deviation::M32, "-".to_string())]
-            } else {
-                vec![]
-            }
-        );
-
-        root.write("d.ts", "export const d = 1;\n");
-        let (summary, fires) = run(mask, root.path(), &env, normal);
-        assert_eq!((summary.indexed, summary.cached), (1, added), "add");
-        assert!(fires.is_empty(), "same number: no fire");
-
-        root.write("a.ts", "export const a = 11;\n");
-        bump_mtime(&root.join("a.ts"), 10);
-        let (summary, _) = run(mask, root.path(), &env, indexer::IndexMode::Rebuild);
-        assert_eq!(
-            (summary.indexed, summary.changed, summary.cached),
-            (4, 1, rebuilt),
-            "rebuild"
+    let root = Temp::new("cached");
+    for name in ["a", "b", "c"] {
+        root.write(
+            &format!("{name}.ts"),
+            &format!("export const {name} = 1;\n"),
         );
     }
+    let idx = Temp::new("cached-idx");
+    let env = run_env(idx.path(), 2);
+    let cold = run(root.path(), &env, normal);
+    assert_eq!((cold.indexed, cold.cached), (3, 0));
+
+    // Edit 1 of 3.
+    root.write("b.ts", "export const b = 22;\n");
+    bump_mtime(&root.join("b.ts"), 5);
+    let summary = run(root.path(), &env, normal);
+    assert_eq!((summary.indexed, summary.cached), (1, 2), "edit");
+
+    // Add 1 to 3.
+    root.write("d.ts", "export const d = 1;\n");
+    let summary = run(root.path(), &env, normal);
+    assert_eq!((summary.indexed, summary.cached), (1, 3), "add");
+
+    // Rebuild after editing 1 of 4.
+    root.write("a.ts", "export const a = 11;\n");
+    bump_mtime(&root.join("a.ts"), 10);
+    let summary = run(root.path(), &env, indexer::IndexMode::Rebuild);
+    assert_eq!(
+        (summary.indexed, summary.changed, summary.cached),
+        (4, 1, 3),
+        "rebuild"
+    );
 }

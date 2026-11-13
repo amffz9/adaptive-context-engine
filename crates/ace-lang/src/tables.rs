@@ -4,7 +4,6 @@
 //! define simply never matches, so the tables are kept whole rather than split per language.
 
 use ace_core::SymbolKind;
-use ace_core::deviation::Deviation;
 
 use crate::tree::Grammar;
 
@@ -62,23 +61,19 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
     })
 }
 
-/// Node kinds `symbol_kind_for` misses that registered deviations map to a symbol kind, per
-/// grammar, with the deviation that gates them (`defect-fixes-design.md` items 38, 39, 40, 42,
-/// 43). The caller checks `deviation::active` and fires.
-pub(crate) fn fixed_symbol_kind_for(
-    grammar: Grammar,
-    node_type: &str,
-) -> Option<(SymbolKind, Deviation)> {
+/// Node kinds that are a symbol in one grammar only, which the shared `symbol_kind_for` table
+/// cannot hold.
+pub(crate) fn fixed_symbol_kind_for(grammar: Grammar, node_type: &str) -> Option<SymbolKind> {
     use SymbolKind::*;
     Some(match (grammar, node_type) {
-        (Grammar::Java, "annotation_type_element_declaration") => (Method, Deviation::X1Java),
-        (Grammar::CSharp, "indexer_declaration") => (Method, Deviation::X1Cs),
-        (Grammar::CSharp, "operator_declaration") => (Method, Deviation::X1Cs),
-        (Grammar::CSharp, "destructor_declaration") => (Method, Deviation::X1Cs),
-        (Grammar::Rust, "function_signature_item") => (Function, Deviation::X1Rs),
-        (Grammar::Rust, "macro_definition") => (Macro, Deviation::X1Rs),
-        (Grammar::Php, "enum_case") => (Constant, Deviation::X1Php),
-        (Grammar::Python, "type_alias_statement") => (Type, Deviation::X1Py),
+        (Grammar::Java, "annotation_type_element_declaration") => Method,
+        (Grammar::CSharp, "indexer_declaration") => Method,
+        (Grammar::CSharp, "operator_declaration") => Method,
+        (Grammar::CSharp, "destructor_declaration") => Method,
+        (Grammar::Rust, "function_signature_item") => Function,
+        (Grammar::Rust, "macro_definition") => Macro,
+        (Grammar::Php, "enum_case") => Constant,
+        (Grammar::Python, "type_alias_statement") => Type,
         _ => return None,
     })
 }

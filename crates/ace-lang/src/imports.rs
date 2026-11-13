@@ -5,7 +5,6 @@
 
 use std::sync::LazyLock;
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::relevance::last_qualified_segment;
 use ace_core::{ImportBinding, ImportBindingKind, ImportInfo, ReferenceInfo, ReferenceKind};
 use regex::Regex;
@@ -403,12 +402,9 @@ fn visit_namespace_use_declaration(
         else {
             continue;
         };
-        // Deviation `X2-php`: a trailing comma in a group use (`use A\{B, C,};`) leaves a clause
-        // whose name is MISSING; the oracle records it as an import of `A\` named "".
-        if (imported_node.is_missing() || ctx.text(imported_node).is_empty())
-            && deviation::active(Deviation::X2Php)
-        {
-            deviation::fired(Deviation::X2Php);
+        // A trailing comma in a group use (`use A\{B, C,};`) leaves a clause whose name is
+        // MISSING; it is no import.
+        if imported_node.is_missing() || ctx.text(imported_node).is_empty() {
             continue;
         }
         let imported_leaf = if imported_node.kind() == "name" {

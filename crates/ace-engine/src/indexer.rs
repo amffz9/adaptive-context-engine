@@ -12,7 +12,6 @@
 //! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
 use ace_core::body::FileBody;
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::CliError;
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
@@ -36,17 +35,6 @@ use crate::location::now_ms;
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "5";
 /// Meta value for `symbolExtractorVersion`.
 pub const SYMBOL_EXTRACTOR_VERSION: &str = "6";
-
-/// The reference extractor version recorded and compared for the current compatibility mode
-/// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).
-fn reference_version() -> String {
-    deviation::extractor_version(REFERENCE_EXTRACTOR_VERSION)
-}
-
-/// The symbol extractor version for the current compatibility mode.
-fn symbol_version() -> String {
-    deviation::extractor_version(SYMBOL_EXTRACTOR_VERSION)
-}
 
 const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
@@ -106,9 +94,9 @@ const BINARY_SNIFF_BYTES: usize = 8000;
 pub struct IndexSummary {
     /// Files (re-)extracted and written.
     pub indexed: usize,
-    /// File rows before the run (the oracle's `cachedCount`, printed as `(C cached)`). Deviation
-    /// `M32`: the files whose stored row was reused without re-extraction (unchanged, or only
-    /// their mtime and size refreshed); for a rebuild, those a normal run would have reused.
+    /// The files whose stored row was reused without re-extraction (unchanged, or only their
+    /// mtime and size refreshed), printed as `(C cached)`; for a rebuild, those a normal run
+    /// would have reused.
     pub cached: usize,
     /// Files a normal run would have (re-)extracted: equal to `indexed` for [`IndexMode::Normal`];
     /// for [`IndexMode::Rebuild`] the files that were new or changed against the previous index
@@ -395,12 +383,8 @@ fn is_c_family(extension: &str) -> bool {
     C_FAMILY_EXTENSIONS.contains(&extension)
 }
 
-/// Deviation `X4-body`: the words of the file's lines for the body index.
+/// The words of the file's lines for the body index.
 fn body_text(content: &str, symbols: Option<&[SymbolInfo]>) -> Option<FileBody> {
-    if !deviation::active(Deviation::X4Body) {
-        return None;
-    }
-    deviation::fired(Deviation::X4Body);
     Some(ace_core::body::file_body(content, symbols.unwrap_or(&[])))
 }
 
@@ -562,8 +546,6 @@ struct Plan {
     dropped: Dropped,
     /// The stored text of that map.
     dropped_text: Option<String>,
-    /// The calling thread's deviation state, carried into each extraction work item.
-    deviations: deviation::Context,
 }
 
 impl Plan {
@@ -602,12 +584,12 @@ fn make_plan(
         .get_meta(META_REFERENCE_VERSION)
         .map_err(store_error)?
         .as_deref()
-        == Some(reference_version().as_str())
+        == Some(REFERENCE_EXTRACTOR_VERSION)
         && store
             .get_meta(META_SYMBOL_VERSION)
             .map_err(store_error)?
             .as_deref()
-            == Some(symbol_version().as_str());
+            == Some(SYMBOL_EXTRACTOR_VERSION);
     let macros = macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?;
     let snapshot_changed = stored_snapshot.as_deref() != Some(macros.snapshot_text.as_str());
     let key_changed = stored_key.as_deref() != Some(macros.key.as_str());
@@ -634,7 +616,6 @@ fn make_plan(
         files_dirty,
         dropped,
         dropped_text,
-        deviations: deviation::context(),
     })
 }
 
@@ -692,7 +673,6 @@ fn process_file(
     force: bool,
     macro_rules: &[MacroRule],
     known_dropped: bool,
-    deviations: &deviation::Context,
 ) -> (Outcome, WorkTimes) {
     let mut times = WorkTimes::default();
     if !force
@@ -737,11 +717,8 @@ fn process_file(
     } else {
         &[]
     };
-    let (extraction, body) = deviation::within(deviations, &candidate.relative, || {
-        let extraction = ace_lang::extract(&candidate.extension, &content, rules);
-        let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
-        (extraction, body)
-    });
+    let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+    let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
     times.parse_extract = millis(started);
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();
@@ -860,7 +837,6 @@ pub fn index_project_mode(
     let respect_ignore_files = discovery::respects_ignore_files(root);
     if respect_ignore_files && discovery::inside_git_work_tree(root) {
         // `G1`: ignore files may have hidden files the oracle would have indexed.
-        deviation::fired(Deviation::G1);
     }
     let discovered = pool
         .install(|| {
@@ -943,8 +919,7 @@ pub fn index_project_mode(
     }
     summary.removed = plan.removed.len();
     summary.macro_rules = plan.macros.rules.clone();
-    // `M32`: from here `cached` counts reused rows; the oracle's row count is restored below.
-    let oracle_cached = summary.cached;
+    // From here `cached` counts reused rows.
     summary.cached = 0;
 
     let mut new_dropped = Dropped::new();
@@ -1008,21 +983,16 @@ pub fn index_project_mode(
         }
         if !plan.versions_ok {
             store
-                .set_meta(META_REFERENCE_VERSION, &reference_version())
+                .set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)
                 .map_err(store_error)?;
             store
-                .set_meta(META_SYMBOL_VERSION, &symbol_version())
+                .set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)
                 .map_err(store_error)?;
         }
         trace.commit += millis(t);
     }
     drop(lock);
 
-    if !deviation::active(Deviation::M32) {
-        summary.cached = oracle_cached;
-    } else if summary.cached != oracle_cached {
-        deviation::fired(Deviation::M32);
-    }
     summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if options.trace {
         hooks.trace(&trace.line(trace_mode, options.threads, total, summary.indexed));
@@ -1052,14 +1022,7 @@ fn process_chunk(
                     plan.stamps.get(&candidate.relative)
                 };
                 let known = !force && is_known_dropped(&plan.dropped, candidate);
-                process_file(
-                    candidate,
-                    existing,
-                    force,
-                    &plan.macros.rules,
-                    known,
-                    &plan.deviations,
-                )
+                process_file(candidate, existing, force, &plan.macros.rules, known)
             })
             .collect()
     })
@@ -1088,16 +1051,7 @@ fn run_bulk(
         pool,
         threads,
         candidates,
-        &|candidate| {
-            process_file(
-                candidate,
-                None,
-                true,
-                &plan.macros.rules,
-                false,
-                &plan.deviations,
-            )
-        },
+        &|candidate| process_file(candidate, None, true, &plan.macros.rules, false),
         &mut |index, (outcome, times): (Outcome, WorkTimes)| {
             hooks.progress(index, total);
             trace.read_hash += times.read_hash;
@@ -1389,12 +1343,12 @@ fn index_supplied(
         .get_meta(META_REFERENCE_VERSION)
         .map_err(store_error)?
         .as_deref()
-        == Some(reference_version().as_str())
+        == Some(REFERENCE_EXTRACTOR_VERSION)
         && store
             .get_meta(META_SYMBOL_VERSION)
             .map_err(store_error)?
             .as_deref()
-            == Some(symbol_version().as_str());
+            == Some(SYMBOL_EXTRACTOR_VERSION);
     let refresh = !versions_ok && had_rows;
 
     if discovery::looks_binary_text(source)
@@ -1431,11 +1385,8 @@ fn index_supplied(
     } else {
         &[]
     };
-    let (extraction, body) = deviation::within(&deviation::context(), relative, || {
-        let extraction = ace_lang::extract(extension, source, rules);
-        let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
-        (extraction, body)
-    });
+    let extraction = ace_lang::extract(extension, source, rules);
+    let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();
     let extraction = extraction.unwrap_or_default();
@@ -1463,8 +1414,8 @@ fn index_supplied(
             )?;
             if !had_rows {
                 // A first row in a fresh index: record the extractor versions it was made with.
-                store.set_meta(META_REFERENCE_VERSION, &reference_version())?;
-                store.set_meta(META_SYMBOL_VERSION, &symbol_version())?;
+                store.set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)?;
+                store.set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)?;
             }
             Ok(())
         })
@@ -1500,39 +1451,5 @@ mod tests {
         assert_eq!(entry.rules.len(), 3);
         assert!(parse_snapshot(Some("not json")).is_empty());
         assert!(parse_snapshot(None).is_empty());
-    }
-
-    /// An index built with extraction deviations off is re-extracted when they are on, and back.
-    #[test]
-    fn compatibility_mode_is_part_of_the_extractor_version() {
-        let base = std::env::temp_dir().join(format!("ace-indexer-compat-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let root = base.join("root");
-        std::fs::create_dir_all(&root).expect("mkdir");
-        std::fs::write(root.join("a.ts"), "export function a() {}\n").expect("write");
-        let root = crate::platform::canonicalize(&root).expect("canonical");
-        let mut store = Store::open(&base.join("ace.db")).expect("open store");
-        let options = IndexOptions {
-            threads: 2,
-            trace: false,
-        };
-        let mut run = |mask: u64| {
-            deviation::scoped(mask, || {
-                index_project_with(&root, &mut store, &mut NoHooks, &options)
-                    .expect("index")
-                    .indexed
-            })
-        };
-        assert_eq!(run(deviation::NONE), 1);
-        assert_eq!(run(deviation::NONE), 0);
-        // Command deviations do not touch stored rows.
-        assert_eq!(run(deviation::ALL & !deviation::EXTRACTION), 0);
-        assert_eq!(run(deviation::ALL), 1);
-        assert_eq!(run(deviation::ALL), 0);
-        assert_eq!(run(deviation::NONE), 1);
-        let version = store.get_meta(META_SYMBOL_VERSION).expect("meta");
-        assert_eq!(version.as_deref(), Some(SYMBOL_EXTRACTOR_VERSION));
-        drop(store);
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

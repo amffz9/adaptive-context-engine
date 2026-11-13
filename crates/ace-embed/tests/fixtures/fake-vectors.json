@@ -1,0 +1,361 @@
+{
+ "fakeVectors": [
+  {
+   "text": "",
+   "tokens": [],
+   "f32": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "f32LeHex": "0000803f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "text": "!!!",
+   "tokens": [],
+   "f32": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "f32LeHex": "0000803f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "text": "Widget",
+   "tokens": [
+    "widget"
+   ],
+   "f32": [
+    0.1825101524591446,
+    -0.044375017285346985,
+    -0.48740947246551514,
+    -0.17964725196361542,
+    -0.3535687029361725,
+    0.3199295699596405,
+    -0.05654236301779747,
+    0.36215740442276,
+    0.053679458796978,
+    0.0851714089512825,
+    0.32493963837623596,
+    0.11380045115947723,
+    0.06942543387413025,
+    0.18752025067806244,
+    -0.3843449354171753,
+    0.12954643368721008
+   ],
+   "f32LeHex": "f1e33a3e94c235bdbc8df9be73f537bef506b5becfcda33ef79867bdb26cb93efede5b3d596eae3d7d5ea63e3610e93dec2e8e3d4f05403edcc8c4bed2a7043e"
+  },
+  {
+   "text": "widget",
+   "tokens": [
+    "widget"
+   ],
+   "f32": [
+    0.1825101524591446,
+    -0.044375017285346985,
+    -0.48740947246551514,
+    -0.17964725196361542,
+    -0.3535687029361725,
+    0.3199295699596405,
+    -0.05654236301779747,
+    0.36215740442276,
+    0.053679458796978,
+    0.0851714089512825,
+    0.32493963837623596,
+    0.11380045115947723,
+    0.06942543387413025,
+    0.18752025067806244,
+    -0.3843449354171753,
+    0.12954643368721008
+   ],
+   "f32LeHex": "f1e33a3e94c235bdbc8df9be73f537bef506b5becfcda33ef79867bdb26cb93efede5b3d596eae3d7d5ea63e3610e93dec2e8e3d4f05403edcc8c4bed2a7043e"
+  },
+  {
+   "text": "capture",
+   "tokens": [
+    "capture"
+   ],
+   "f32": [
+    0.2443280965089798,
+    0.2631225883960724,
+    -0.22850117087364197,
+    0.16123676300048828,
+    0.47282928228378296,
+    0.07418869435787201,
+    -0.07023196667432785,
+    0.2631225883960724,
+    -0.11573436111211777,
+    -0.05440504103899002,
+    0.3818244934082031,
+    0.376878559589386,
+    0.17112858593463898,
+    0.25916585326194763,
+    0.1869555115699768,
+    0.23245790600776672
+   ],
+   "f32LeHex": "25317a3e01b8863e36fc69be401b253eae16f23e3ef0973dc7d58fbd01b8863e2306edbdd2d75ebd807ec33e3af6c03e553c2f3e63b1843e44713f3e72096e3e"
+  },
+  {
+   "text": "refresh token flow",
+   "tokens": [
+    "refresh",
+    "token",
+    "flow"
+   ],
+   "f32": [
+    0.10369113832712173,
+    0.37215176224708557,
+    0.2230069786310196,
+    -0.1425161361694336,
+    0.35321277379989624,
+    0.06676004827022552,
+    -0.07528261840343475,
+    -0.23010912537574768,
+    0.5866362452507019,
+    0.1027441918849945,
+    -0.2963956892490387,
+    0.10937286168336868,
+    0.12263016402721405,
+    -0.2490481436252594,
+    -0.20312102138996124,
+    0.14156918227672577
+   ],
+   "f32LeHex": "055cd43dad8abe3ef15b643ec0ef11be4ed8b43e7eb9883dc62d9abdbaa16bbecb2d163f8c6bd23d2dc197bee1fedf3d8625fb3d7a067fbef5fe4fbe83f7103e"
+  },
+  {
+   "text": "get_users v2",
+   "tokens": [
+    "get_users",
+    "v2"
+   ],
+   "f32": [
+    -0.07185227423906326,
+    -0.5666839480400085,
+    -0.36603984236717224,
+    0.1450602412223816,
+    -0.043382495641708374,
+    -0.5327913761138916,
+    0.19250985980033875,
+    0.04067109525203705,
+    0.2643621265888214,
+    -0.07591938227415085,
+    0.0813421979546547,
+    0.19928838312625885,
+    0.1518387645483017,
+    0.1870870590209961,
+    0.01626843586564064,
+    0.11794618517160416
+   ],
+   "f32LeHex": "492793bd331211bf9369bbbeac8a143ed8b131bd046508bf4e21453ebc96263d795a873e9f7b9bbdbd96a63d41124c3e9f7b1b3ec0933f3e6245853cc58df13d"
+  },
+  {
+   "text": "Café naïve",
+   "tokens": [
+    "caf",
+    "na",
+    "ve"
+   ],
+   "f32": [
+    0.013375267386436462,
+    0.5057124495506287,
+    0.5598504543304443,
+    0.11782974004745483,
+    -0.014012187719345093,
+    0.2120935469865799,
+    -0.12165123969316483,
+    -0.189801424741745,
+    0.18916448950767517,
+    0.1815214902162552,
+    0.2280164659023285,
+    -0.10126987844705582,
+    -0.11018672585487366,
+    -0.20253977179527283,
+    -0.36877521872520447,
+    0.024839790537953377
+   ],
+   "f32LeHex": "f0235b3c5f76013f5c520f3fb850f13d609365bc0d2f593e4924f9bd4e5b42be56b4413ec5e0393e267d693e9566cfbd94a9e1bd96664fbe1bd0bcbed17ccb3c"
+  },
+  {
+   "text": "function refreshTokenFlow function refreshTokenFlow()\n\nauth.ts",
+   "tokens": [
+    "function",
+    "refreshtokenflow",
+    "function",
+    "refreshtokenflow",
+    "auth",
+    "ts"
+   ],
+   "f32": [
+    -0.005323858931660652,
+    -0.12970872223377228,
+    -7.269675084131677e-9,
+    0.024683374911546707,
+    0.2642572820186615,
+    -0.04065496474504471,
+    -0.07308214902877808,
+    0.16165190935134888,
+    0.4646281898021698,
+    0.07017821818590164,
+    -0.08808577060699463,
+    -0.701298177242279,
+    -0.00629184115678072,
+    -0.2768409848213196,
+    0.209082692861557,
+    -0.1969829946756363
+   ],
+   "f32LeHex": "c473aebb5dd204bebdc8f9b1ca34ca3cbb4c873ed28526bd18ac95bd1488253ebfe3ed3e99b98f3d5066b4bd478833bfca2bcebb1abe8dbec619563ee9b549be"
+  }
+ ],
+ "embedTexts": [
+  {
+   "input": {
+    "kind": "function",
+    "name": "refreshTokenFlow",
+    "signature": "function refreshTokenFlow()",
+    "docComment": null,
+    "relativePath": "auth.ts"
+   },
+   "maxChars": 800,
+   "text": "function refreshTokenFlow function refreshTokenFlow()\n\nauth.ts",
+   "utf16Length": 62,
+   "sha1": "8a5ed000a09af86ffbdbd08567bf45e5cd9a3f74"
+  },
+  {
+   "input": {
+    "kind": "function",
+    "name": "scanAll",
+    "signature": "function scanAll()",
+    "docComment": "Scan the tuner for channels.",
+    "relativePath": "lib/tuner.ts"
+   },
+   "maxChars": 800,
+   "text": "function scanAll function scanAll()\nScan the tuner for channels.\nlib/tuner.ts",
+   "utf16Length": 77,
+   "sha1": "3800fa9d44b4f60e4722cf3536c68a13b410772d"
+  },
+  {
+   "input": {
+    "kind": "method",
+    "name": "Widget::resize",
+    "signature": "void Widget::resize(int w)",
+    "relativePath": "lib/shape.cpp"
+   },
+   "maxChars": 800,
+   "text": "method Widget::resize void Widget::resize(int w)\n\nlib/shape.cpp",
+   "utf16Length": 63,
+   "sha1": "fb4b51a7f59290cbb589b4d6d9c00fe3102d1177"
+  },
+  {
+   "input": {
+    "kind": "constant",
+    "name": "LONG",
+    "signature": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "docComment": null,
+    "relativePath": "long.ts"
+   },
+   "maxChars": 800,
+   "text": "constant LONG xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…(800 UTF-16 units)",
+   "utf16Length": 800,
+   "sha1": "4c1b51bd4512c1ed6b14c98ce7bc5f32adab3922"
+  },
+  {
+   "input": {
+    "kind": "function",
+    "name": "astral",
+    "signature": "const s = \"😀😀\"",
+    "docComment": null,
+    "relativePath": "a.ts"
+   },
+   "maxChars": 800,
+   "text": "function astral const s = \"😀😀\"\n\na.ts",
+   "utf16Length": 38,
+   "sha1": "217ac63648682b1c907b9395e04fad9ae910237e"
+  },
+  {
+   "note": "maxChars 3 cuts a surrogate pair: the lone high surrogate hashes as U+FFFD (UTF-8 EF BF BD)",
+   "text": "\"a \\ud83d\"",
+   "utf16Length": 3,
+   "sha1": "3c6d4f7d669f5de742c74523cdaff16e0a5a951b",
+   "utf8HexOfText": "6120efbfbd"
+  }
+ ],
+ "dots": [
+  {
+   "query": "capture",
+   "doc": "capture",
+   "dot": 1.0000000293941425
+  },
+  {
+   "query": "capture",
+   "doc": "Widget",
+   "dot": 0.2459953403884393
+  },
+  {
+   "query": "capture",
+   "doc": "refresh token flow",
+   "dot": -0.028037069212547117
+  }
+ ],
+ "realModelUnavailable": null,
+ "shortlist": {
+  "embeddedSymbols": 1200,
+  "k": 200,
+  "shortlist": 800,
+  "inExactNotOracle": 18,
+  "firstDifferentRank": 33,
+  "oracleTop3": [
+   [
+    500,
+    0.5824689887208808
+   ],
+   [
+    1074,
+    0.5760411662835597
+   ],
+   [
+    244,
+    0.5337370419742214
+   ]
+  ],
+  "exactTop3": [
+   [
+    500,
+    0.5824689887208808
+   ],
+   [
+    1074,
+    0.5760411662835597
+   ],
+   [
+    244,
+    0.5337370419742214
+   ]
+  ]
+ }
+}

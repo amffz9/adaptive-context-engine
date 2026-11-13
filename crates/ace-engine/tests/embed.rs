@@ -3,7 +3,6 @@
 //! `tests/query-dense.test.mjs` cases, the query gate (with deviation `E-D1`) and the `StderrHooks`
 //! embed throttle. Only the fake embedder runs.
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode, QueryMatch, QueryMode};
 use ace_core::relevance::build_query_terms;
 use ace_core::request::{Command, EmbedRequest, GlobalOptions, QueryTextRequest, Request};
@@ -92,13 +91,11 @@ fn options() -> IndexOptions {
     }
 }
 
-/// A root with the q1 fixture of `examples/query/lexical-q1.json` (the embeddings examples' root).
+/// A root with the q1 fixture of the CLI query recordings.
 fn q1_root() -> Temp {
     let root = Temp::new("q1");
-    let text = std::fs::read_to_string(
-        repo().join("plans/rust-port/contracts/examples/query/lexical-q1.json"),
-    )
-    .expect("q1 fixture");
+    let text = std::fs::read_to_string(repo().join("crates/ace-cli/tests/fixtures/query-q1.json"))
+        .expect("q1 fixture");
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     for (path, content) in parsed["fixture"].as_object().unwrap() {
         root.write(path, content.as_str().unwrap());
@@ -217,41 +214,6 @@ fn a_removed_and_restored_symbol_relinks_from_the_cache() {
         &options(),
     )
     .unwrap();
-    let status = store.embedding_status().unwrap();
-    assert_eq!((status.embedded, status.total), (1, 1));
-    assert_eq!(embed(&mut store, false).0, outcome(0, 0, 0));
-}
-
-/// Deviation `X4-body` changes what the index stores, so switching it rebuilds the index; the
-/// vectors of unchanged symbols are relinked from the cache and nothing needs embedding again.
-#[test]
-fn vectors_survive_the_rebuild_that_adds_body_text() {
-    let root = Temp::new("body-vectors");
-    root.write("a.ts", "export function alpha() {\n  return pelican;\n}\n");
-    let db = Temp::new("body-vectors-db");
-    let path = db.path().join("index.db");
-    let mut store = Store::open(&path).expect("open store");
-    deviation::scoped(deviation::ALL, || {
-        index_project_with(
-            root.path(),
-            &mut store,
-            &mut Recorder::default(),
-            &options(),
-        )
-        .expect("oracle index");
-    });
-    assert!(store.body_matches("\"pelican\"", 10).unwrap().is_empty());
-    assert_eq!(embed(&mut store, false).0, outcome(1, 0, 1));
-    deviation::scoped(deviation::NONE, || {
-        index_project_with(
-            root.path(),
-            &mut store,
-            &mut Recorder::default(),
-            &options(),
-        )
-        .expect("index with body text");
-    });
-    assert_eq!(store.body_matches("\"pelican\"", 10).unwrap().len(), 1);
     let status = store.embedding_status().unwrap();
     assert_eq!((status.embedded, status.total), (1, 1));
     assert_eq!(embed(&mut store, false).0, outcome(0, 0, 0));
@@ -445,14 +407,9 @@ const DOCUMENTED: &str = "#pragma once\n/// zebra quokka wombat platypus\nint ge
 
 #[test]
 fn hybrid_surfaces_a_symbol_with_zero_lexical_overlap_via_its_dense_rank() {
-    // Oracle extraction: under deviation `X3-doc` the doc comment after `#pragma once` is kept, so
-    // the symbol would also match lexically.
-    deviation::scoped(deviation::ALL, zero_lexical_overlap);
-}
-
-fn zero_lexical_overlap() {
     let project = make_project(&[("documented.h", DOCUMENTED)]);
-    let q = "zebra quokka wombat platypus";
+    // None of these words is in the file, its doc comment included.
+    let q = "heron osprey kestrel";
     assert!(!dense_for(&project.store, q).is_empty());
     let results = query(&project.store, q, opts(QueryMode::Hybrid));
     let hit = results
@@ -842,7 +799,7 @@ fn embed_then_query_through_the_commands() {
 }
 
 #[test]
-fn an_unknown_stored_model_is_internal_for_the_oracle_and_unavailable_under_e_d1() {
+fn an_unknown_stored_model_is_unavailable() {
     let root = q1_root();
     let idx = Temp::new("d1-idx");
     let cache = Temp::new("d1-cache");
@@ -858,59 +815,35 @@ fn an_unknown_stored_model_is_internal_for_the_oracle_and_unavailable_under_e_d1
     let env = run_env(idx.path(), false, cache.path());
     let supported = "Unknown embedding model \"fake\". Supported: Snowflake/snowflake-arctic-embed-xs, BAAI/bge-small-en-v1.5, nomic-ai/nomic-embed-text-v1.5, jinaai/jina-embeddings-v2-base-code";
 
-    // M01, M02 (oracle).
-    deviation::scoped(deviation::ALL, || {
-        for embed_only in [false, true] {
-            let error = commands::run_with(
-                &query_request(root.path(), "capture", embed_only),
-                root.path(),
-                &env,
-                &DefaultLoader,
-                &mut Recorder::default(),
-            )
-            .expect_err("internal");
-            assert_eq!(
-                (error.code, error.message.as_str()),
-                (ErrorCode::Internal, supported)
-            );
-        }
-    });
-
-    // `E-D1`: notice and lexical results, or `embed_unavailable` under `--embed-only`.
-    let only = deviation::ALL & !Deviation::ED1.bit();
-    let ((), fires) = deviation::capture(|| {
-        deviation::scoped(only, || {
-            let mut hooks = Recorder::default();
-            let result = commands::run_with(
-                &query_request(root.path(), "capture", false),
-                root.path(),
-                &env,
-                &DefaultLoader,
-                &mut hooks,
-            );
-            assert_eq!(mode_of(&result), "lexical");
-            assert_eq!(
-                hooks.notices,
-                ["ace: embedding model unavailable, using lexical search (run \"ace embed\")"]
-            );
-            let error = commands::run_with(
-                &query_request(root.path(), "capture", true),
-                root.path(),
-                &env,
-                &DefaultLoader,
-                &mut Recorder::default(),
-            )
-            .expect_err("unavailable");
-            assert_eq!(error.code, ErrorCode::EmbedUnavailable);
-            assert!(
-                error
-                    .message
-                    .starts_with("embed_model_unavailable: fake could not be loaded")
-            );
-            assert!(error.message.ends_with(supported));
-        })
-    });
-    assert_eq!(fires, [(Deviation::ED1, "-".to_string())]);
+    // Notice and lexical results, or `embed_unavailable` under `--embed-only`.
+    let mut hooks = Recorder::default();
+    let result = commands::run_with(
+        &query_request(root.path(), "capture", false),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut hooks,
+    );
+    assert_eq!(mode_of(&result), "lexical");
+    assert_eq!(
+        hooks.notices,
+        ["ace: embedding model unavailable, using lexical search (run \"ace embed\")"]
+    );
+    let error = commands::run_with(
+        &query_request(root.path(), "capture", true),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect_err("unavailable");
+    assert_eq!(error.code, ErrorCode::EmbedUnavailable);
+    assert!(
+        error
+            .message
+            .starts_with("embed_model_unavailable: fake could not be loaded")
+    );
+    assert!(error.message.ends_with(supported));
 }
 
 #[test]

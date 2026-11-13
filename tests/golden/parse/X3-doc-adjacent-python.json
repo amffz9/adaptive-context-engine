@@ -1,0 +1,34 @@
+{
+ "path": "input.py",
+ "source": "x = 1\n# Doc for f.\ndef f():\n    pass\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "x",
+    "kind": "variable",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "x = 1",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 4,
+    "docComment": "# Doc for f.",
+    "signature": "def f()",
+    "tokens": 5,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

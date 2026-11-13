@@ -28,13 +28,6 @@
     "kind": "usage",
     "name": "$value",
     "line": 3,
-    "column": 18,
-    "contextSymbol": "hsc"
-   },
-   {
-    "kind": "usage",
-    "name": "$value",
-    "line": 3,
     "column": 35,
     "contextSymbol": "hsc"
    }

@@ -4,7 +4,6 @@
 
 use crate::discovery::resolve_path;
 use crate::errors::usage;
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::{compare_code_points, js_trim};
 use serde_json::{Map, Value};
@@ -168,8 +167,7 @@ const INDEX_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-lock"];
 
 /// The directory that holds every per-root index directory (`cacheDirectory`).
 ///
-/// Deviation `M25`: a relative `XDG_CACHE_HOME` is ignored (XDG Base Directory spec); the oracle
-/// resolves it from `cwd`.
+/// A relative `XDG_CACHE_HOME` is ignored (XDG Base Directory spec).
 pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     if let Some(dir) = &env.ace_index_dir {
         return resolve_against(cwd, dir);
@@ -178,13 +176,8 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
         .xdg_cache_home
         .as_deref()
         .filter(|value| !value.is_empty())
-        .filter(|value| {
-            if !deviation::active(Deviation::M25) || Path::new(value).is_absolute() {
-                return true;
-            }
-            deviation::fired(Deviation::M25);
-            false
-        }) {
+        .filter(|value| Path::new(value).is_absolute())
+    {
         Some(xdg) => PathBuf::from(xdg),
         None => {
             // `options.home ?? os.homedir()`: the request's HOME, else the process's HOME, else
@@ -431,8 +424,7 @@ pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
             continue;
         }
         let directory = base.join(entry.file_name());
-        if deviation::active(Deviation::M17) && !holds_cache_marker(&directory) {
-            deviation::fired(Deviation::M17);
+        if !holds_cache_marker(&directory) {
             continue;
         }
         remove_directory(&directory)?;
@@ -492,8 +484,7 @@ pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Re
     let mut previous_created = previous_object
         .and_then(|map| map.get("createdAt"))
         .filter(|value| !value.is_null());
-    if !same_root && previous_created.is_some() && deviation::active(Deviation::M29) {
-        deviation::fired(Deviation::M29);
+    if !same_root && previous_created.is_some() {
         previous_created = None;
     }
     let created_at = previous_created

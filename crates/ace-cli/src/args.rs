@@ -6,7 +6,6 @@
 //! applies the registered deviations: per-command `--help`, strict per-command flags and
 //! positional counts.
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::request::{
     BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest,
     LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
@@ -163,10 +162,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
     match command {
         "inspect" => &["level", "symbol", "symbols", "kinds", "kind"],
         "locate" => &["max", "exact", "from"],
-        "search" if deviation::active(Deviation::S1) => {
-            &["max", "kinds", "kind", "exact", "all", "from"]
-        }
-        "search" => &["max", "kinds", "kind", "exact", "from"],
+        "search" => &["max", "kinds", "kind", "exact", "all", "from"],
         "refs" => &["exact", "from"],
         "query" => &[
             "max",
@@ -358,12 +354,8 @@ fn query_request(scanned: &Scanned) -> QueryRequest {
         all: scanned.has("all"),
         from: scanned.last_non_empty("from"),
         kinds: collect_kinds(scanned),
-        max: if deviation::active(Deviation::A50) {
-            // `--max=` reaches `parseMax`, which rejects it (fired there).
-            scanned.last("max").map(str::to_string)
-        } else {
-            scanned.last_non_empty("max")
-        },
+        // An empty `--max=` is passed on so the command can reject it.
+        max: scanned.last("max").map(str::to_string),
     }
 }
 
@@ -378,32 +370,17 @@ fn collect_symbols(scanned: &Scanned) -> Vec<String> {
         .collect()
 }
 
-/// `parseKindFlags` (`engine.ts:147`): every `--kinds` value split on `,`, then every `--kind` value
-/// as is (not split), each trimmed and lower-cased, empties dropped.
-///
-/// Deviation `A16`: `--kind` values are split on `,` too.
+/// Every `--kinds` value, then every `--kind` value, each split on `,`, trimmed and lower-cased,
+/// empties dropped.
 fn collect_kinds(scanned: &Scanned) -> Vec<String> {
     let split = scanned
         .values("kinds")
         .flat_map(|value| value.split(','))
         .map(|part| js_lower(js_trim(part)));
-    let single: Vec<String> = if deviation::active(Deviation::A16) {
-        scanned
-            .values("kind")
-            .inspect(|value| {
-                if value.contains(',') {
-                    deviation::fired(Deviation::A16);
-                }
-            })
-            .flat_map(|value| value.split(','))
-            .map(|part| js_lower(js_trim(part)))
-            .collect()
-    } else {
-        scanned
-            .values("kind")
-            .map(|value| js_lower(js_trim(value)))
-            .collect()
-    };
+    let single = scanned
+        .values("kind")
+        .flat_map(|value| value.split(','))
+        .map(|part| js_lower(js_trim(part)));
     split
         .chain(single)
         .filter(|name| !name.is_empty())
@@ -589,37 +566,26 @@ mod tests {
         );
     }
 
-    /// Deviation `A16`: `--kind` values are split on `,` (the oracle keeps `a,b` whole).
     #[test]
-    fn kind_values_split_under_a16() {
+    fn kind_values_are_split_on_commas() {
         let argv = ["search", "q", "--kind", "Method, class", "--kinds", "enum"];
-        let fixed = deviation::scoped(deviation::ALL & !Deviation::A16.bit(), || command(&argv));
-        let oracle = deviation::scoped(deviation::ALL, || command(&argv));
-        let kinds = |command: Command| match command {
+        let kinds = match command(&argv) {
             Command::Search(request) => request.kinds,
             other => panic!("not a search: {other:?}"),
         };
-        assert_eq!(kinds(fixed), ["enum", "method", "class"]);
-        assert_eq!(kinds(oracle), ["enum", "method, class"]);
+        assert_eq!(kinds, ["enum", "method", "class"]);
     }
 
-    /// Deviation `A50`: search and locate pass `--max=` on (the command rejects it); the oracle
-    /// drops it as absent.
+    /// Search and locate pass an empty `--max=` on, so the command rejects it.
     #[test]
-    fn empty_max_reaches_the_command_under_a50() {
+    fn empty_max_reaches_the_command() {
         for name in ["search", "locate"] {
             let argv = [name, "q", "--max", "3", "--max="];
             let max = |command: Command| match command {
                 Command::Search(request) | Command::Locate(request) => request.max,
                 other => panic!("not a search: {other:?}"),
             };
-            let fixed =
-                deviation::scoped(deviation::ALL & !Deviation::A50.bit(), || command(&argv));
-            assert_eq!(max(fixed), Some(String::new()));
-            assert_eq!(
-                max(deviation::scoped(deviation::ALL, || command(&argv))),
-                None
-            );
+            assert_eq!(max(command(&argv)), Some(String::new()));
         }
     }
 

@@ -63,21 +63,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "a",
-    "line": 4,
-    "column": 13,
-    "contextSymbol": "add"
-   },
-   {
-    "kind": "usage",
-    "name": "b",
-    "line": 4,
-    "column": 20,
-    "contextSymbol": "add"
-   }
-  ]
+  "references": []
  }
 }

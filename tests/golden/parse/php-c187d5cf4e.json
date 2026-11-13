@@ -31,14 +31,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "$query",
-    "line": 4,
-    "column": 43,
-    "contextSymbol": "db_fetchAll"
-   }
-  ]
+  "references": []
  }
 }

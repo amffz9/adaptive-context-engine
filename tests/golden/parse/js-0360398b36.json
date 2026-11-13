@@ -77,13 +77,6 @@
     "kind": "usage",
     "name": "node",
     "line": 4,
-    "column": 37,
-    "contextSymbol": "mount"
-   },
-   {
-    "kind": "usage",
-    "name": "node",
-    "line": 4,
     "column": 46,
     "contextSymbol": "mount"
    }

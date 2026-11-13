@@ -6,7 +6,6 @@
 
 #[path = "support/os.rs"]
 mod os;
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{Envelope, ErrorCode};
 use ace_engine::commands::{self, RunEnv};
 use ace_engine::indexer::{
@@ -588,16 +587,6 @@ fn empty_environment_paths_stay_relative_to_the_request_cwd() {
             .db_path
             .starts_with(temp.join(".cache/ace/indexes"))
     );
-    // D2: a relative XDG_CACHE_HOME is resolved against the cwd (oracle; deviation `M25`
-    // ignores it, `discovery_location.rs`).
-    let xdg = Env {
-        xdg_cache_home: Some("xdg".into()),
-        ..Env::default()
-    };
-    assert_eq!(
-        deviation::scoped(deviation::ALL, || cache_directory(temp.path(), &xdg)),
-        temp.join("xdg/ace/indexes")
-    );
 }
 
 #[test]
@@ -809,11 +798,11 @@ fn listing_ties_order_by_directory_and_root_exists_accepts_files() {
 
 // ── clear --all (K4) and the working-directory guard ─────────────
 
-/// Deviation `M17` (maint 1): `clear --all` leaves a hex directory holding none of `root.json`,
-/// `ace.db` and `index.db`; K4's identifiable directories (`root.json` only, invalid or
-/// incomplete `root.json`, index files only) are still removed.
+/// `clear --all` leaves a hex directory holding none of `root.json`, `ace.db` and `index.db`;
+/// identifiable directories (`root.json` only, invalid or incomplete `root.json`, index files
+/// only) are removed.
 #[test]
-fn clear_all_skips_hex_directories_it_cannot_identify_m17() {
+fn clear_all_skips_hex_directories_it_cannot_identify() {
     if !os::UNIX_SEMANTICS {
         return;
     }
@@ -822,18 +811,15 @@ fn clear_all_skips_hex_directories_it_cannot_identify_m17() {
     let cwd = temp.mkdir("b");
     let notes = write_dir(&base, "0123456789abcdef", None, &[("notes.txt", "mine")]);
     let empty = write_dir(&base, "00000000000000e0", None, &[]);
-    let make_identified = || {
-        write_dir(&base, "0000000000000001", Some(&metadata_for(&cwd)), &[]);
-        write_dir(&base, "0000000000000002", None, &[("index.db", "x")]);
-        write_dir(&base, "0000000000000004", Some("not json"), &[]);
-        write_dir(
-            &base,
-            "0000000000000005",
-            None,
-            &[("ace.db", "x"), ("x", "y")],
-        );
-    };
-    make_identified();
+    write_dir(&base, "0000000000000001", Some(&metadata_for(&cwd)), &[]);
+    write_dir(&base, "0000000000000002", None, &[("index.db", "x")]);
+    write_dir(&base, "0000000000000004", Some("not json"), &[]);
+    write_dir(
+        &base,
+        "0000000000000005",
+        None,
+        &[("ace.db", "x"), ("x", "y")],
+    );
     // A dangling `root.json` symlink still identifies the directory (lstat).
     let link = base.join("0000000000000006");
     std::fs::create_dir_all(&link).expect("mkdir");
@@ -842,12 +828,7 @@ fn clear_all_skips_hex_directories_it_cannot_identify_m17() {
         all: true,
         ..cache(&["clear"])
     };
-    let only = deviation::ALL & !Deviation::M17.bit();
-    let ((result, _), fires) = deviation::capture(|| {
-        deviation::scoped(only, || {
-            run(&request, &cwd, &env_with_dir(&base), location::now_ms())
-        })
-    });
+    let (result, _) = run(&request, &cwd, &env_with_dir(&base), location::now_ms());
     assert_eq!(
         removed(&result.expect("clear --all")),
         [
@@ -866,34 +847,12 @@ fn clear_all_skips_hex_directories_it_cannot_identify_m17() {
         "mine"
     );
     assert!(empty.is_dir());
-    assert_eq!(fires, [(Deviation::M17, "-".to_string())]);
-
-    // The oracle removes every 16-hex directory.
-    make_identified();
-    let (result, _) = deviation::scoped(deviation::ALL, || {
-        run(&request, &cwd, &env_with_dir(&base), location::now_ms())
-    });
-    assert_eq!(
-        removed(&result.expect("clear --all")),
-        [
-            "0000000000000001",
-            "0000000000000002",
-            "0000000000000004",
-            "0000000000000005",
-            "00000000000000e0",
-            "0123456789abcdef"
-        ]
-        .iter()
-        .map(|name| text(&base.join(name).join("ace.db")))
-        .collect::<Vec<_>>()
-    );
-    assert!(!notes.exists());
 }
 
-/// Deviation `M28` (maint 12): an unparseable `lastUsedAt` counts as older than any cutoff, so
-/// prune removes it (the oracle never does, P4); parseable dates follow the cutoff as before.
+/// An unparseable `lastUsedAt` counts as older than any cutoff, so prune removes it; parseable
+/// dates follow the cutoff.
 #[test]
-fn prune_removes_unparseable_last_used_at_m28() {
+fn prune_removes_unparseable_last_used_at() {
     let temp = Temp::new("m28");
     let base = temp.mkdir("idx");
     let root = temp.mkdir("r");
@@ -911,47 +870,32 @@ fn prune_removes_unparseable_last_used_at_m28() {
     };
     let fresh = entry("00000000000000f1", &iso(now - 86_400_000));
     let garbage = entry("00000000000000f2", "garbage");
-    let only = deviation::ALL & !Deviation::M28.bit();
     let prune = |older_than: Option<&str>| {
         let request = CacheRequest {
             older_than: older_than.map(str::to_string),
             ..cache(&["prune"])
         };
-        deviation::capture(|| {
-            deviation::scoped(only, || {
-                run(&request, temp.path(), &env_with_dir(&base), now)
-                    .0
-                    .expect("prune")
-            })
-        })
-    };
-    // The oracle keeps the unparseable entry.
-    let request = cache(&["prune"]);
-    let (oracle, _) = deviation::scoped(deviation::ALL, || {
         run(&request, temp.path(), &env_with_dir(&base), now)
-    });
-    assert!(removed(&oracle.expect("prune")).is_empty());
-    assert!(garbage.exists());
-
-    let (envelope, fires) = prune(Some("9007199254740991d"));
+            .0
+            .expect("prune")
+    };
+    let envelope = prune(Some("9007199254740991d"));
     assert_eq!(removed(&envelope), [text(&garbage.join("ace.db"))]);
     assert_eq!(
         render_cache_text(&envelope.data),
         "Removed 1 cached index(es)."
     );
-    assert_eq!(fires, [(Deviation::M28, "-".to_string())]);
     assert!(!garbage.exists());
     assert!(fresh.exists());
-    // Nothing left to select by this rule: no fire.
-    let (envelope, fires) = prune(None);
+    // Nothing left to select by this rule.
+    let envelope = prune(None);
     assert!(removed(&envelope).is_empty());
-    assert!(fires.is_empty());
 }
 
-/// Deviation `M23` (maint 7, owner decision A2): `cache clear` for a repo-local root warns that
-/// `<root>/.ace.db` is not managed by `ace cache` and deletes nothing. The oracle (D4) is silent.
+/// `cache clear` for a repo-local root warns that `<root>/.ace.db` is not managed by `ace cache`
+/// and deletes nothing.
 #[test]
-fn cache_clear_in_a_repo_local_root_warns_m23() {
+fn cache_clear_in_a_repo_local_root_warns() {
     let temp = Temp::new("m23");
     let root = temp.mkdir("source");
     std::fs::write(root.join(".ace.json"), r#"{"indexDir":"."}"#).expect("config");
@@ -964,12 +908,7 @@ fn cache_clear_in_a_repo_local_root_warns_m23() {
         root: Some(text(&root)),
         ..cache(&["clear"])
     };
-    let only = deviation::ALL & !Deviation::M23.bit();
-    let ((result, reported), fires) = deviation::capture(|| {
-        deviation::scoped(only, || {
-            run(&request, temp.path(), &env, location::now_ms())
-        })
-    });
+    let (result, reported) = run(&request, temp.path(), &env, location::now_ms());
     let envelope = result.expect("clear");
     assert_eq!(reported, text(&root));
     assert!(removed(&envelope).is_empty());
@@ -984,29 +923,18 @@ fn cache_clear_in_a_repo_local_root_warns_m23() {
         render_cache_text(&envelope.data),
         "Removed 0 cached index(es)."
     );
-    assert_eq!(fires, [(Deviation::M23, "-".to_string())]);
     assert_eq!(
         std::fs::read_to_string(root.join(".ace.db")).expect("read"),
         "local"
     );
-    // The oracle: no warning.
-    let (oracle, _) = deviation::scoped(deviation::ALL, || {
-        run(&request, temp.path(), &env, location::now_ms())
-    });
-    assert!(oracle.expect("clear").warnings.is_empty());
     // A per-user root is not affected.
     let plain = temp.mkdir("plain");
     let request = CacheRequest {
         root: Some(text(&plain)),
         ..cache(&["clear"])
     };
-    let ((result, _), fires) = deviation::capture(|| {
-        deviation::scoped(only, || {
-            run(&request, temp.path(), &env, location::now_ms())
-        })
-    });
+    let (result, _) = run(&request, temp.path(), &env, location::now_ms());
     assert!(result.expect("clear").warnings.is_empty());
-    assert!(fires.is_empty());
 }
 
 #[test]
@@ -1120,11 +1048,6 @@ fn an_empty_ace_index_dir_never_removes_directories_from_the_working_directory()
 
 #[test]
 fn prune_cutoff_is_strictly_less_than_now_minus_n_days() {
-    // The oracle keeps an unparseable `lastUsedAt` (deviation `M28` prunes it, tested below).
-    deviation::scoped(deviation::ALL, prune_cutoff_oracle);
-}
-
-fn prune_cutoff_oracle() {
     let temp = Temp::new("cutoff");
     let base = temp.mkdir("idx");
     let root = temp.mkdir("r");
@@ -1142,7 +1065,6 @@ fn prune_cutoff_oracle() {
     };
     let at_cutoff = entry("00000000000000d1", &iso(now - 2 * 86_400_000));
     let before_cutoff = entry("00000000000000d2", &iso(now - 2 * 86_400_000 - 1));
-    let garbage = entry("00000000000000d3", "garbage");
     let offset = entry("00000000000000d4", "2026-11-08T13:34:56.788+01:00");
     let request = CacheRequest {
         older_than: Some("2d".into()),
@@ -1158,10 +1080,6 @@ fn prune_cutoff_oracle() {
         ]
     );
     assert!(at_cutoff.exists());
-    assert!(
-        garbage.exists(),
-        "P4: an unparseable lastUsedAt is never pruned for age"
-    );
     // K11: `0d` removes everything used before now.
     let zero = CacheRequest {
         older_than: Some("0d".into()),
@@ -1169,7 +1087,6 @@ fn prune_cutoff_oracle() {
     };
     let (result, _) = run(&zero, temp.path(), &env_with_dir(&base), now);
     assert_eq!(removed(&result.expect("prune")).len(), 1);
-    assert!(garbage.exists());
 }
 
 // ── cache validation (U1-U15, K9-K10, I1) ────────────────────────

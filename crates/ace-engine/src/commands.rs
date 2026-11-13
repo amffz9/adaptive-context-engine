@@ -10,7 +10,6 @@ use crate::indexer::{self, IndexHooks, IndexOptions, IndexSummary, node_relative
 use crate::location::{self, Env, resolve_against};
 use crate::query;
 use crate::ranking::{self, RankOptions};
-use ace_core::deviation::{self, Deviation};
 use ace_core::embedding::{
     BatchSize, DEFAULT_EMBED_BATCH_SIZE, EmbedDevice, EmbedDtype, resolve_embed_model,
 };
@@ -203,34 +202,9 @@ fn parse_kinds(names: &[String]) -> Result<Vec<SymbolKind>, CliError> {
     Ok(kinds)
 }
 
-/// `Number.parseInt(raw, 10)`: leading whitespace, an optional sign, then digits.
-fn parse_int(raw: &str) -> Option<i64> {
-    let text = js_trim(raw);
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let end = digits
-        .bytes()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(digits.len());
-    if end == 0 {
-        return None;
-    }
-    let value: i64 = digits[..end].parse().unwrap_or(i64::MAX);
-    Some(if negative { -value } else { value })
-}
-
-/// `parseMax`: absent or empty is `fallback` (20 for search and locate, 5 for query); otherwise
-/// a positive integer.
-///
-/// Deviation `A50`: absent is `fallback`; otherwise the trimmed value must be all ASCII digits
-/// and positive (`--max=`, `3x`, `+3` are usage errors).
+/// `--max`: absent is `fallback` (20 for search and locate, 5 for query); otherwise the trimmed
+/// value must be all ASCII digits and positive (`--max=`, `3x`, `+3` are usage errors).
 fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
-    if !deviation::active(Deviation::A50) {
-        return oracle_parse_max(raw, fallback);
-    }
     let Some(raw) = raw else {
         return Ok(fallback);
     };
@@ -241,21 +215,7 @@ fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
     {
         return Ok(text.parse().unwrap_or(usize::MAX));
     }
-    if oracle_parse_max(Some(raw), fallback).is_ok() {
-        deviation::fired(Deviation::A50);
-    }
     Err(usage(format!("Invalid --max value: {raw}")))
-}
-
-/// The oracle's `parseMax` (`Number.parseInt` prefix rules, empty is absent).
-fn oracle_parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
-    let Some(raw) = raw.filter(|text| !text.is_empty()) else {
-        return Ok(fallback);
-    };
-    match parse_int(raw) {
-        Some(value) if value > 0 => Ok(usize::try_from(value).unwrap_or(usize::MAX)),
-        _ => Err(usage(format!("Invalid --max value: {raw}"))),
-    }
 }
 
 /// `resolveFrom`: `relative(root, resolve(root, from))`, absent when empty.
@@ -296,14 +256,12 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     let mut load = |text: &str| store.search_candidates(text, &tokenize_text(text));
     let mut results =
         ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
-    // `S1`: a whole-name hit answers the question; `--all` keeps the long tail.
-    let mut trimmed = 0;
-    if deviation::active(Deviation::S1) && !request.all {
-        trimmed = ranking::trim_to_exact_matches(&mut results);
-        if trimmed > 0 {
-            deviation::fired(Deviation::S1);
-        }
-    }
+    // A whole-name hit answers the question; `--all` keeps the long tail.
+    let trimmed = if request.all {
+        0
+    } else {
+        ranking::trim_to_exact_matches(&mut results)
+    };
     results.truncate(parse_max(request.max.as_deref(), 20)?);
     if results.is_empty() {
         return Err(not_found_or_no_match(
@@ -648,21 +606,17 @@ fn dense_gate(
                 EmbedError::Unavailable { .. } => {
                     embed::embed_unavailable_error(&error, &env.embed.cache_dir)
                 }
-                // Deviation `E-D1`: a stored model outside the registry (e.g. `fake` queried
-                // without `ACE_EMBEDDER=fake`) is unavailable, not an internal error (the
-                // oracle's defect D1, runs M01 and M02).
-                EmbedError::UnknownModel(name) if deviation::active(Deviation::ED1) => {
-                    deviation::fired(Deviation::ED1);
-                    CliError::new(
-                        ErrorCode::EmbedUnavailable,
-                        format!(
-                            "{} {name} could not be loaded (run \"ace embed\" to embed the index \
+                // A stored model outside the registry (e.g. `fake` queried without
+                // `ACE_EMBEDDER=fake`) is unavailable, not an internal error.
+                EmbedError::UnknownModel(name) => CliError::new(
+                    ErrorCode::EmbedUnavailable,
+                    format!(
+                        "{} {name} could not be loaded (run \"ace embed\" to embed the index \
                              with a supported model): {}",
-                            ace_embed::EMBED_MODEL_UNAVAILABLE,
-                            error.message()
-                        ),
-                    )
-                }
+                        ace_embed::EMBED_MODEL_UNAVAILABLE,
+                        error.message()
+                    ),
+                ),
                 _ => return Err(internal(error.message())),
             };
             if request.embed_only {
@@ -793,10 +747,6 @@ const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device nam
 
 /// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
 /// embedder (downloads allowed) and embeds every pending symbol.
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the 100-line limit; split it when it is next changed"
-)]
 fn cmd_embed(
     context: &mut Context,
     request: &EmbedRequest,
@@ -831,14 +781,9 @@ fn cmd_embed(
     };
 
     let start = std::time::Instant::now();
-    // Deviation `E-download`: one stderr line per downloaded file, through the command's hooks.
+    // One stderr line per downloaded file, through the command's hooks.
     let hooks_cell = std::cell::RefCell::new(&mut *hooks);
-    let announce = |line: &str| {
-        if deviation::active(Deviation::EDownload) {
-            deviation::fired(Deviation::EDownload);
-            hooks_cell.borrow_mut().notice(line);
-        }
-    };
+    let announce = |line: &str| hooks_cell.borrow_mut().notice(line);
     let loaded = loader.load(&LoadRequest {
         model,
         fake: env.embed.fake,
@@ -1517,60 +1462,26 @@ pub fn dump_index(
 mod tests {
     use super::*;
 
+    /// Only all-digit positive values; `--max=` is an error, absent falls back.
     #[test]
-    fn max_follows_parse_int() {
-        deviation::scoped(deviation::ALL, max_follows_parse_int_oracle);
-    }
-
-    fn max_follows_parse_int_oracle() {
+    fn max_must_be_a_positive_integer() {
+        let message = |raw: &str| parse_max(Some(raw), 20).err().map(|e| e.message);
         assert_eq!(parse_max(None, 20).ok(), Some(20));
-        assert_eq!(parse_max(Some(""), 20).ok(), Some(20));
-        assert_eq!(parse_max(Some(""), 5).ok(), Some(5));
+        assert_eq!(parse_max(None, 5).ok(), Some(5));
         assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
-        assert_eq!(parse_max(Some(" 7x"), 20).ok(), Some(7));
-        assert!(parse_max(Some("0"), 5).is_err());
-        assert!(parse_max(Some("-3"), 20).is_err());
+        assert_eq!(parse_max(Some(" 7 "), 20).ok(), Some(7));
+        assert_eq!(parse_max(Some("007"), 20).ok(), Some(7));
         assert_eq!(
-            parse_max(Some("abc"), 20).err().map(|e| e.message),
-            Some("Invalid --max value: abc".to_string())
+            parse_max(Some("99999999999999999999999"), 20).ok(),
+            Some(usize::MAX)
         );
-    }
-
-    /// Deviation `A50`: only all-digit positive values; `--max=` is an error, absent falls back.
-    #[test]
-    fn max_must_be_a_positive_integer_under_a50() {
-        let only = deviation::ALL & !Deviation::A50.bit();
-        deviation::scoped(only, || {
-            let message = |raw: &str| parse_max(Some(raw), 20).err().map(|e| e.message);
-            assert_eq!(parse_max(None, 20).ok(), Some(20));
-            assert_eq!(parse_max(None, 5).ok(), Some(5));
-            assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
-            assert_eq!(parse_max(Some(" 7 "), 20).ok(), Some(7));
-            assert_eq!(parse_max(Some("007"), 20).ok(), Some(7));
-            assert_eq!(
-                parse_max(Some("99999999999999999999999"), 20).ok(),
-                Some(usize::MAX)
-            );
-            assert_eq!(message(""), Some("Invalid --max value: ".to_string()));
-            assert_eq!(message("3x"), Some("Invalid --max value: 3x".to_string()));
-            assert_eq!(message(" 7x"), Some("Invalid --max value:  7x".to_string()));
-            assert_eq!(message("+3"), Some("Invalid --max value: +3".to_string()));
-            assert_eq!(message("0"), Some("Invalid --max value: 0".to_string()));
-            assert_eq!(message("-3"), Some("Invalid --max value: -3".to_string()));
-            assert_eq!(message("abc"), Some("Invalid --max value: abc".to_string()));
-        });
-        // Fires only where the oracle would have accepted the value.
-        let fires = |raw: &str| {
-            deviation::capture(|| deviation::scoped(only, || parse_max(Some(raw), 20)))
-                .1
-                .len()
-        };
-        assert_eq!(fires("3x"), 1);
-        assert_eq!(fires(""), 1);
-        assert_eq!(fires("+3"), 1);
-        assert_eq!(fires("abc"), 0);
-        assert_eq!(fires("0"), 0);
-        assert_eq!(fires("3"), 0);
+        assert_eq!(message(""), Some("Invalid --max value: ".to_string()));
+        assert_eq!(message("3x"), Some("Invalid --max value: 3x".to_string()));
+        assert_eq!(message(" 7x"), Some("Invalid --max value:  7x".to_string()));
+        assert_eq!(message("+3"), Some("Invalid --max value: +3".to_string()));
+        assert_eq!(message("0"), Some("Invalid --max value: 0".to_string()));
+        assert_eq!(message("-3"), Some("Invalid --max value: -3".to_string()));
+        assert_eq!(message("abc"), Some("Invalid --max value: abc".to_string()));
     }
 
     #[test]

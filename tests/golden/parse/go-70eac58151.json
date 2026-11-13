@@ -69,20 +69,6 @@
   "references": [
    {
     "kind": "usage",
-    "name": "Pi",
-    "line": 2,
-    "column": 7,
-    "contextSymbol": "Pi"
-   },
-   {
-    "kind": "usage",
-    "name": "Count",
-    "line": 3,
-    "column": 5,
-    "contextSymbol": "Count"
-   },
-   {
-    "kind": "usage",
     "name": "string",
     "line": 5,
     "column": 8,

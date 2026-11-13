@@ -1,9 +1,8 @@
 //! Goldens for the macro module: `tests/golden/strip-macros` and `tests/golden/seed-macro-rules`.
-//! `expected` is the oracle's output, checked with every registered deviation off (`ACE_COMPAT=all`).
+//! `expected` is the recorded output.
 
 use std::path::PathBuf;
 
-use ace_core::deviation;
 use ace_lang::macros::{MacroMode, MacroRule, seed_macro_rules, strip_macros};
 use serde_json::Value;
 
@@ -53,7 +52,7 @@ fn strip_macros_goldens() {
         let rules = rules_from(&golden["rules"]);
         let source = golden["source"].as_str().expect("source");
         let expected = golden["expected"].as_str().expect("expected");
-        let actual = deviation::scoped(deviation::ALL, || strip_macros(source, &rules));
+        let actual = strip_macros(source, &rules);
         assert_eq!(actual, expected, "{file}");
     }
 }
@@ -65,7 +64,7 @@ fn seed_macro_rules_goldens() {
     for (file, golden) in goldens {
         let source = golden["source"].as_str().expect("source");
         let expected = rules_from(&golden["expected"]);
-        let actual = deviation::scoped(deviation::ALL, || seed_macro_rules(source));
+        let actual = seed_macro_rules(source);
         assert_eq!(actual, expected, "{file}");
     }
 }

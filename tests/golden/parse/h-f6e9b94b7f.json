@@ -96,13 +96,6 @@
     "line": 1,
     "column": 15,
     "contextSymbol": "Cpp11"
-   },
-   {
-    "kind": "usage",
-    "name": "x",
-    "line": 3,
-    "column": 47,
-    "contextSymbol": "Query"
    }
   ]
  }
