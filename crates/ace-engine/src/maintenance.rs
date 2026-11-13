@@ -10,10 +10,11 @@
 //! renders the envelope with [`render_reindex_text`] / [`render_cache_text`] (text) or as JSON.
 
 use crate::commands::RunEnv;
+use crate::errors::{internal, usage};
 use crate::indexer::{self, IndexHooks, IndexMode, IndexSummary};
 use crate::location::{self, CacheEntry, Env};
 use ace_core::deviation::{self, Deviation};
-use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
+use ace_core::envelope::{CliError, Envelope, SCHEMA_VERSION};
 use ace_core::text::js_number;
 use ace_store::Store;
 use serde_json::{Map, Value, json};
@@ -47,14 +48,6 @@ const DEFAULT_PRUNE_DAYS: f64 = 30.0;
 const DAY_MS: f64 = 86_400_000.0;
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
-fn usage(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Usage, message)
-}
-
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
 
 fn io_error(error: &std::io::Error) -> CliError {
     internal(error.to_string())

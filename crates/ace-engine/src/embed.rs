@@ -4,6 +4,7 @@
 //! (`loadEmbedModelConfig`, `embedUnavailableError`, `cmdEmbed`) and `src/index-store.ts`
 //! (`embedProject`).
 
+use crate::errors::{internal, store_error, usage};
 use crate::indexer::IndexHooks;
 use crate::location::password_database_home;
 use ace_core::embedding::{
@@ -12,7 +13,7 @@ use ace_core::embedding::{
     resolve_embed_device, resolve_embed_dtype, select_auto_batch_size, vector_cache_model,
 };
 use ace_core::envelope::{CliError, ErrorCode};
-use ace_core::text::js_trim;
+use ace_core::text::{js_trim, utf16_len};
 use ace_embed::{EmbedError, Embedder};
 use ace_store::vectors::{TextHash, VectorGroup, embed_text_hash};
 use ace_store::{Store, StoreError};
@@ -93,14 +94,6 @@ impl EmbedSettings {
     }
 }
 
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
-
-fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
-}
-
 /// `embedUnavailableError` (section 7.3): `embed_unavailable` (exit 5) with the loader's message
 /// and the cache-directory hint.
 pub fn embed_unavailable_error(error: &EmbedError, cache_dir: &Path) -> CliError {
@@ -160,10 +153,6 @@ pub struct EmbedChoices {
     /// `None` keeps the default of one text per model call.
     pub batch: Option<BatchSize>,
     pub write_batch: usize,
-}
-
-fn usage(message: String) -> CliError {
-    CliError::new(ErrorCode::Usage, message)
 }
 
 /// The textual form of a `.ace.json` value for `Number(String(value))` parsing.
@@ -357,10 +346,6 @@ fn is_oom(message: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
 /// `embedProject` (section 6.4) with the original 32-group batching.
 pub fn embed_project(
     store: &mut Store,
@@ -374,6 +359,10 @@ pub fn embed_project(
 /// `embedProject` with batch size, write batch and length sorting: phase 1 links cached texts;
 /// phase 2 embeds the rest in length order, `batch` texts per model call (an out-of-memory error
 /// halves the batch and retries), and writes every `write_batch` groups.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub fn embed_project_with(
     store: &mut Store,
     embedder: &mut dyn Embedder,

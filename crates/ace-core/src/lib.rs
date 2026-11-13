@@ -4,6 +4,10 @@
 //! and depends on nothing but `serde`. Field names serialise exactly as
 //! the Node build's `src/types.ts` does, so envelopes and index dumps compare equal.
 
+// Library code returns errors and leaves printing to the front end (docs/code-standards.md).
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 pub mod body;
 pub mod deviation;
 pub mod embedding;

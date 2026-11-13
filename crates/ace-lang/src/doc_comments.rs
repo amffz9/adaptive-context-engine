@@ -11,6 +11,10 @@ use ace_core::text::{JS_WHITESPACE_CLASS, js_trim, js_trim_end, utf16_len};
 use regex::Regex;
 
 /// Builds a regex from a template where `\s` is written `{ws}` and `.` is written `{dot}`.
+#[expect(
+    clippy::panic,
+    reason = "the templates are fixed strings in this crate; a bad one fails every test"
+)]
 pub(crate) fn js_regex(template: &str) -> Regex {
     let pattern = template
         .replace("{ws}", &format!("[{JS_WHITESPACE_CLASS}]"))

@@ -449,6 +449,10 @@ fn visit_namespace_use_declaration(
 }
 
 /// The import and re-export branches of `visit` for one node.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub(crate) fn visit_imports(
     ctx: &Ctx,
     current: Node,

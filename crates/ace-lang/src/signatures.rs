@@ -184,38 +184,7 @@ pub(crate) fn declaration_signature(ctx: &Ctx, node: Node, element: Node) -> Str
     normalize_whitespace(&joined.join(" "))
 }
 
-/// `lastQualifiedSegment` (`relevance.ts:41`): split on `.`, `\` or `::`, drop empty parts, last.
-pub(crate) fn last_qualified_segment(text: &str) -> &str {
-    let mut last: Option<&str> = None;
-    let mut rest = text;
-    loop {
-        let next = [rest.find('.'), rest.find('\\'), rest.find("::")]
-            .into_iter()
-            .flatten()
-            .min();
-        match next {
-            Some(index) => {
-                let part = &rest[..index];
-                if !part.is_empty() {
-                    last = Some(part);
-                }
-                let sep_len = if rest[index..].starts_with("::") {
-                    2
-                } else {
-                    1
-                };
-                rest = &rest[index + sep_len..];
-            }
-            None => {
-                if !rest.is_empty() {
-                    last = Some(rest);
-                }
-                break;
-            }
-        }
-    }
-    last.unwrap_or(text)
-}
+pub(crate) use ace_core::relevance::last_qualified_segment;
 
 /// `capSignature`: 1000 UTF-16 units for callables, 200 otherwise.
 ///

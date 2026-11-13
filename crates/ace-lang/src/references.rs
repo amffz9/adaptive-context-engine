@@ -336,6 +336,10 @@ fn is_js_parameter_pattern(ctx: &Ctx, node: Node, parent: Node) -> bool {
 }
 
 /// `extractImportsAndReferences`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub(crate) fn extract_imports_and_references(
     ctx: &Ctx,
     root: Node,
@@ -521,6 +525,10 @@ impl FxHasher {
 }
 
 impl Hasher for FxHasher {
+    #[expect(
+        clippy::expect_used,
+        reason = "chunks_exact(8) yields only 8-byte slices"
+    )]
     fn write(&mut self, bytes: &[u8]) {
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {

@@ -32,7 +32,10 @@ fn render_i1(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test fixture builder with one parameter per field"
+)]
 fn sym(
     name: &str,
     kind: SymbolKind,

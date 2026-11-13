@@ -172,6 +172,10 @@ fn meta(root: &Path, last_used: &str) -> String {
         .to_string()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn scenarios() -> Vec<Scenario> {
     let r1_reason = "decision (b): reindex builds once, so the oracle's second pass of progress lines is absent";
     vec![

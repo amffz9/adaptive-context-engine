@@ -1175,6 +1175,10 @@ fn prune_cutoff_oracle() {
 // ── cache validation (U1-U15, K9-K10, I1) ────────────────────────
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn cache_usage_errors_follow_the_oracle_order_and_messages() {
     let temp = Temp::new("usage");
     let cwd = temp.mkdir("cwd");

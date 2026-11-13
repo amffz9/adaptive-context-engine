@@ -5,6 +5,10 @@
 //! depends on, and the fake ([`fake::FakeEmbedder`]). Real-model runtimes are Cargo features added
 //! by the bake-off (section 15); a build without one reports every registry model unavailable.
 
+// Library code returns errors and leaves printing to the front end (docs/code-standards.md).
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 #[cfg(feature = "download")]
 pub mod download;
 pub mod fake;

@@ -1,5 +1,8 @@
 //! Synthetic rows and scratch directories shared by the store tests.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each test crate uses a different subset of this module"
+)]
 
 use ace_core::{
     ImportBinding, ImportBindingKind, ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo,
@@ -109,5 +112,4 @@ pub fn without_ids(mut items: Vec<SymbolInfo>) -> Vec<SymbolInfo> {
 /// Whether the bundled SQLite's bm25 ranks equal the oracle's down to the last bit. FTS5 computes
 /// them with libm `log`, which macOS rounds differently from the platform the oracle digests were
 /// recorded on, so there only the result order is expected to match (boundary fact 3).
-#[allow(dead_code)] // not every test crate asks
 pub const BM25_BITS_MATCH_ORACLE: bool = !cfg!(target_os = "macos");

@@ -4,6 +4,9 @@
 //! map it to an exit code. Command errors go to stdout in both modes; only unexpected failures use
 //! stderr.
 
+// The front end returns errors too; it alone may print (docs/code-standards.md).
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 mod args;
 mod help;
 mod render;

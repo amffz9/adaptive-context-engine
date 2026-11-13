@@ -32,7 +32,11 @@ impl std::fmt::Debug for OrtRuntime {
 }
 
 /// GPU providers compiled into this build, in preference order.
-#[allow(unused_mut, clippy::vec_init_then_push)]
+#[allow(
+    unused_mut,
+    clippy::vec_init_then_push,
+    reason = "which providers are pushed depends on the enabled Cargo features"
+)]
 fn gpu_providers() -> Vec<ExecutionProviderDispatch> {
     let mut providers: Vec<ExecutionProviderDispatch> = Vec::new();
     #[cfg(feature = "ort-cuda")]

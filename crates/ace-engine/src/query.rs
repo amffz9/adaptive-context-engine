@@ -15,7 +15,7 @@ use ace_core::relevance::{
 };
 use ace_core::text::{compare_code_points, js_lower, js_trim};
 use ace_store::vectors::DenseHit;
-use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult};
+use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult, fts_query};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -96,15 +96,6 @@ fn query_tokens(terms: &QueryTerms) -> &[String] {
     }
 }
 
-/// `"t1" OR "t2"` with embedded quotes doubled.
-fn fts_query(tokens: &[String]) -> String {
-    tokens
-        .iter()
-        .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" OR ")
-}
-
 #[derive(Debug, Default)]
 struct Seed {
     score: i64,
@@ -145,6 +136,10 @@ impl Seeds {
 
 /// `queryCandidates` (contract section 3): FTS, dense, path and import seeds; every file when
 /// nothing seeded. `max` is the parsed `--max`; `dense` the nearest-vector hits (may be empty).
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub fn seed_candidates(
     store: &Store,
     terms: &QueryTerms,
@@ -440,6 +435,10 @@ fn matched_indexes(matched: &[bool]) -> Vec<u32> {
 }
 
 /// `scoreSymbol` (contract section 4).
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn score_symbol(
     candidate_index: usize,
     symbol_index: usize,
@@ -612,6 +611,10 @@ fn score_symbol(
 }
 
 /// `scoreFile` (contract section 4).
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn score_file(
     candidate_index: usize,
     candidate: &QueryCandidate,
@@ -822,6 +825,10 @@ fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
 }
 
 /// `runQuery` (contract sections 4-5).
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> Vec<QueryMatch> {
     let terms = build_query_terms(options.query);
     // Deviation `Q2`: a lexical query with no token at all (`!!!`) matches nothing, instead of

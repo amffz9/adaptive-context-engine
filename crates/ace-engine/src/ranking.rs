@@ -13,7 +13,7 @@ use ace_core::relevance::{
     last_path_segment, last_qualified_segment, matching_words, normalize_path, normalize_text,
     path_prefix_similarity, required_semantic_hits, tokenize_text,
 };
-use ace_core::text::{compare_code_points, utf16_len};
+use ace_core::text::{compare_code_points, is_js_whitespace, utf16_len};
 use ace_core::{FileIndex, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind};
 
 const OWNER_MATCH_BONUS: i64 = 500;
@@ -103,21 +103,6 @@ pub struct Grouped {
 
 // ── Intent ────────────────────────────────────────────────────────
 
-/// JavaScript `\s`.
-fn is_js_ws(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
 fn is_js_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
@@ -151,7 +136,7 @@ fn strip_declaration_modifiers(text: &str) -> &str {
             return rest;
         }
         let after = &rest[word_end..];
-        let trimmed = after.trim_start_matches(is_js_ws);
+        let trimmed = after.trim_start_matches(is_js_whitespace);
         if trimmed.len() == after.len() {
             return rest;
         }
@@ -185,8 +170,8 @@ fn split_declaration(text: &str) -> Option<(&str, &str)> {
         return None;
     }
     let rest = &text[letters_end..];
-    let name = rest.trim_start_matches(is_js_ws);
-    if name.len() == rest.len() || name.is_empty() || name.contains(is_js_ws) {
+    let name = rest.trim_start_matches(is_js_whitespace);
+    if name.len() == rest.len() || name.is_empty() || name.contains(is_js_whitespace) {
         return None;
     }
     Some((&text[..letters_end], name))

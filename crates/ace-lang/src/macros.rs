@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ace_core::text::{JS_WHITESPACE_CLASS, compare_code_points, js_trim, js_trim_end, utf16_len};
+use ace_core::text::{
+    JS_WHITESPACE_CLASS, compare_code_points, is_js_whitespace, js_trim, js_trim_end, utf16_len,
+};
 use regex::Regex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -287,11 +289,7 @@ fn is_define_prefix(prefix: &str) -> bool {
 }
 
 fn skip_ws(text: &str) -> &str {
-    text.trim_start_matches(is_js_ws)
-}
-
-fn is_js_ws(c: char) -> bool {
-    js_trim(c.encode_utf8(&mut [0u8; 4])).is_empty()
+    text.trim_start_matches(is_js_whitespace)
 }
 
 fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {

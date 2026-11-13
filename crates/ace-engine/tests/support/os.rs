@@ -8,7 +8,10 @@ use std::path::Path;
 pub const UNIX_SEMANTICS: bool = cfg!(unix);
 
 /// The path as text with `/` separators, as the engine prints paths relative to a root.
-#[allow(dead_code)] // each test crate uses a different subset of this module
+#[allow(
+    dead_code,
+    reason = "each test crate uses a different subset of this module"
+)]
 pub fn slash(path: impl AsRef<Path>) -> String {
     let text = path.as_ref().to_string_lossy().into_owned();
     if cfg!(windows) {
@@ -20,7 +23,10 @@ pub fn slash(path: impl AsRef<Path>) -> String {
 
 /// True where `Dist` and `dist` name different directories (macOS volumes default to
 /// case-insensitive).
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a different subset of this module"
+)]
 pub const CASE_SENSITIVE_FS: bool = cfg!(all(unix, not(target_os = "macos")));
 
 /// Creates a symbolic link `link` pointing at `target`.

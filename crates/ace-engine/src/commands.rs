@@ -5,10 +5,9 @@
 //! `listDirectory`, `getStatsSummary`).
 
 use crate::embed::{self, EmbedSettings};
-use crate::indexer::{
-    self, IndexHooks, IndexOptions, IndexSummary, node_relative, resolve_against,
-};
-use crate::location::{self, Env};
+use crate::errors::{internal, store_error, usage};
+use crate::indexer::{self, IndexHooks, IndexOptions, IndexSummary, node_relative};
+use crate::location::{self, Env, resolve_against};
 use crate::query;
 use crate::ranking::{self, RankOptions};
 use ace_core::deviation::{self, Deviation};
@@ -68,18 +67,6 @@ pub struct Context {
     pub root: PathBuf,
     pub store: Store,
     pub init: IndexSummary,
-}
-
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
-
-fn usage(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Usage, message)
-}
-
-fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
 }
 
 fn not_found_or_no_match(exact: bool, message: String) -> CliError {
@@ -450,6 +437,10 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
 
 const REFS_USAGE: &str = "Usage: ace refs <symbol> [--exact] [--from path] [--json] [--quiet]";
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
     let symbol = required(&request.symbol, REFS_USAGE)?;
     let exact = request.exact;
@@ -604,7 +595,10 @@ fn embed_query_text(
 
 /// The query gate (`embeddings.md` 7.1): the mode and the dense hits, or the `--embed-only`
 /// failures; notices go through `hooks`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+)]
 fn dense_gate(
     root: &Path,
     store: &Store,
@@ -799,6 +793,10 @@ const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device nam
 
 /// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
 /// embedder (downloads allowed) and embeds every pending symbol.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn cmd_embed(
     context: &mut Context,
     request: &EmbedRequest,
@@ -971,6 +969,10 @@ fn embedding_sample(
 
 /// `cmdBenchmark`: times every device x dtype x batch size on one sample, without touching the
 /// stored vectors. A combination that fails is a row with an `error`, not a command failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn cmd_benchmark(
     context: &Context,
     request: &BenchmarkRequest,

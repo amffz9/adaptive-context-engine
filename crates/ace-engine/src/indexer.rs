@@ -13,14 +13,14 @@
 
 use ace_core::body::FileBody;
 use ace_core::deviation::{self, Deviation};
-use ace_core::envelope::{CliError, ErrorCode};
+use ace_core::envelope::CliError;
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
 use ace_lang::macros::{
     MacroRule, format_macro_spec, load_macro_config, macro_rules_key, merge_macro_rules,
     parse_macro_spec, seed_macro_rules,
 };
-use ace_store::{FileRecord, FileStamp, Store, StoreError};
+use ace_store::{FileRecord, FileStamp, Store};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -29,6 +29,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use crate::discovery::{self, FileStat};
+use crate::errors::{internal, store_error};
+use crate::location::now_ms;
 
 /// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "5";
@@ -131,6 +133,10 @@ pub trait IndexHooks {
     /// A command's index run finished with `indexed > 0` (`[ace] indexed N files (C cached) in Tms`).
     fn indexed(&mut self, _summary: &IndexSummary) {}
     /// One `ACE_TRACE_STAGES` line.
+    #[expect(
+        clippy::print_stderr,
+        reason = "the default sink for trace lines; a front end overrides it to redirect them"
+    )]
     fn trace(&mut self, line: &str) {
         eprintln!("{line}");
     }
@@ -320,21 +326,6 @@ impl Default for IndexOptions {
     }
 }
 
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
-
-fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
 fn millis(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
@@ -383,11 +374,6 @@ fn discovered_relative(root: &Path, path: &Path, root_prefix: &[u8]) -> String {
         return String::from_utf8_lossy(rest).into_owned();
     }
     node_relative(root, path)
-}
-
-/// `resolve(root, input)`: absolute, `.` and `..` folded (no symlinks resolved).
-pub(crate) fn resolve_against(root: &Path, input: &str) -> PathBuf {
-    discovery::resolve_path(&root.join(input))
 }
 
 /// `canonicalFilePath`: a path under the root is kept; anything else has its directory
@@ -851,6 +837,10 @@ pub fn index_project_with(
 /// [`index_project_with`] in the given mode. `Rebuild` has the same discovery, stat sweep,
 /// macro-rule pass, per-file filters, progress calls and meta rows as `Normal`, but always takes
 /// the writer lock and writes every candidate again; per-file errors never fail it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub fn index_project_mode(
     root: &Path,
     store: &mut Store,
@@ -1075,7 +1065,10 @@ fn process_chunk(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+)]
 fn run_bulk(
     store: &mut Store,
     candidates: &[Candidate],
@@ -1190,7 +1183,10 @@ fn refresh_failure(failures: &[String]) -> CliError {
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+)]
 fn run_incremental(
     store: &mut Store,
     candidates: &[Candidate],
@@ -1372,7 +1368,10 @@ pub fn validate_file(
 }
 
 /// `indexFileContent` with supplied content.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+)]
 fn index_supplied(
     store: &mut Store,
     hooks: &mut dyn IndexHooks,

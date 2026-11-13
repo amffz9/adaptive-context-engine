@@ -5,6 +5,10 @@
 //! command prepares only what it runs. Rows of one file come back in insertion (row-id) order,
 //! which is extraction order.
 
+// Library code returns errors and leaves printing to the front end (docs/code-standards.md).
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 mod lean;
 mod lock;
 mod refs_blob;
@@ -204,7 +208,7 @@ fn is_busy(error: &StoreError) -> bool {
 }
 
 /// `"t1" OR "t2"` with embedded quotes doubled (`index-store.ts:1584`).
-fn fts_query(tokens: &[String]) -> String {
+pub fn fts_query(tokens: &[String]) -> String {
     tokens
         .iter()
         .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))

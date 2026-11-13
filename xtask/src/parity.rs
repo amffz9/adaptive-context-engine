@@ -164,6 +164,10 @@ fn usage() -> &'static str {
      --max-diffs <n>       differences to print per stage (default 10)"
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         corpus: PathBuf::new(),
@@ -848,7 +852,10 @@ struct DeviationRows {
     changed: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn compare_commands(
     o: &Options,
     sides: &Sides,

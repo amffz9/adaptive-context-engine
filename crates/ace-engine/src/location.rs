@@ -3,6 +3,7 @@
 //! Oracle: `src/engine.ts:181-267` (root and Git work tree), `src/index-location.ts`.
 
 use crate::discovery::resolve_path;
+use crate::errors::usage;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::{compare_code_points, js_trim};
@@ -45,13 +46,6 @@ pub enum GitProbe {
 /// Same-process one-hour window after which `root.json` is rewritten.
 const METADATA_REFRESH_MS: i64 = 3_600_000;
 
-fn usage(message: String) -> CliError {
-    CliError {
-        code: ErrorCode::Usage,
-        message,
-    }
-}
-
 fn internal(error: &std::io::Error) -> CliError {
     CliError {
         code: ErrorCode::Internal,
@@ -59,8 +53,8 @@ fn internal(error: &std::io::Error) -> CliError {
     }
 }
 
-/// `resolve(cwd, path)`.
-fn resolve_against(cwd: &Path, path: &str) -> PathBuf {
+/// `resolve(cwd, path)`: absolute, `.` and `..` folded (no symlinks resolved).
+pub(crate) fn resolve_against(cwd: &Path, path: &str) -> PathBuf {
     resolve_path(&cwd.join(path))
 }
 
@@ -763,7 +757,7 @@ mod tests {
         assert_eq!(crate::platform::home_for_uid(passwd, "42"), None);
         // The real database has an entry for the user running the tests (or none at all).
         if let Some(home) = password_database_home() {
-            assert!(std::path::Path::new(&home).is_absolute(), "{home}");
+            assert!(Path::new(&home).is_absolute(), "{home}");
         }
     }
 

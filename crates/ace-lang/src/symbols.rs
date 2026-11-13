@@ -61,7 +61,10 @@ pub(crate) fn create_symbol_info(
 
 /// A symbol literal with an explicit doc comment (the prototype, CSS and HTML paths use only the
 /// leading doc comment).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+)]
 fn plain_symbol(
     ctx: &Ctx,
     name: String,
@@ -812,7 +815,7 @@ fn extract_prototype_method_symbols(ctx: &Ctx, node: Node, exported: bool) -> Ve
         return Vec::new();
     }
     let signature = match field(current, "body") {
-        Some(body) => normalize_whitespace(&strip_trailing_arrow(ace_core::text::js_trim(
+        Some(body) => normalize_whitespace(&strip_trailing_arrow(js_trim(
             ctx.slice(node.start_byte(), body.start_byte()),
         ))),
         None => extract_assignment_signature(ctx, node),
@@ -943,6 +946,10 @@ fn collect_guarded_blocks<'t>(
 }
 
 /// `extractSymbols`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub(crate) fn extract_symbols(
     ctx: &Ctx,
     node: Node,
