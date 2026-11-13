@@ -11,6 +11,7 @@
 //! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
 //! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
+use ace_core::body::FileBody;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
@@ -32,7 +33,7 @@ use crate::discovery::{self, FileStat};
 /// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "5";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "5";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "6";
 
 /// The reference extractor version recorded and compared for the current compatibility mode
 /// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).
@@ -408,6 +409,15 @@ fn is_c_family(extension: &str) -> bool {
     C_FAMILY_EXTENSIONS.contains(&extension)
 }
 
+/// Deviation `X4-body`: the words of the file's lines for the body index.
+fn body_text(content: &str, symbols: Option<&[SymbolInfo]>) -> Option<FileBody> {
+    if !deviation::active(Deviation::X4Body) {
+        return None;
+    }
+    deviation::fired(Deviation::X4Body);
+    Some(ace_core::body::file_body(content, symbols.unwrap_or(&[])))
+}
+
 fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -741,8 +751,10 @@ fn process_file(
     } else {
         &[]
     };
-    let extraction = deviation::within(deviations, &candidate.relative, || {
-        ace_lang::extract(&candidate.extension, &content, rules)
+    let (extraction, body) = deviation::within(deviations, &candidate.relative, || {
+        let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+        let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
+        (extraction, body)
     });
     times.parse_extract = millis(started);
     // A file no language extracts from is still indexed, for its token count only.
@@ -757,6 +769,7 @@ fn process_file(
         size: candidate.size,
         last_indexed: now_ms(),
         parsed,
+        body,
     };
     (
         Outcome::Insert(Box::new(Extracted {
@@ -1419,8 +1432,10 @@ fn index_supplied(
     } else {
         &[]
     };
-    let extraction = deviation::within(&deviation::context(), relative, || {
-        ace_lang::extract(extension, source, rules)
+    let (extraction, body) = deviation::within(&deviation::context(), relative, || {
+        let extraction = ace_lang::extract(extension, source, rules);
+        let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
+        (extraction, body)
     });
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();
@@ -1434,6 +1449,7 @@ fn index_supplied(
         size: stat.size,
         last_indexed: now_ms(),
         parsed,
+        body,
     };
     let _lock = store
         .lock_writer(&mut || hooks.writer_wait())

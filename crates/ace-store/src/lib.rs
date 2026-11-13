@@ -73,6 +73,8 @@ pub struct FileRecord {
     pub last_indexed: i64,
     /// False when no language extracts symbols from the file (indexed for its tokens only).
     pub parsed: bool,
+    /// Deviation `X4-body`: the words of the file's lines for the body index; `None` stores none.
+    pub body: Option<ace_core::body::FileBody>,
 }
 
 /// What change detection needs about a stored file.
@@ -342,7 +344,8 @@ impl Store {
 
     fn ensure_schema(&self) -> StoreResult<()> {
         if self.stored_version().as_deref() == Some(SCHEMA_VERSION) {
-            return self.ensure_parsed_column();
+            self.ensure_parsed_column()?;
+            return self.ensure_body_table();
         }
         // Another process may be creating the schema at the same moment: decide under the lock.
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
@@ -355,6 +358,7 @@ impl Store {
             self.conn.flush_prepared_statement_cache();
             self.conn.execute_batch(schema::DROP_ALL)?;
             self.conn.execute_batch(schema::TABLES)?;
+            self.conn.execute_batch(schema::BODY_TABLE)?;
             self.conn.execute_batch(schema::INDEXES)?;
             self.conn.execute_batch(schema::TRIGGERS)?;
             self.stmt(sql::SET_META)?
@@ -388,6 +392,33 @@ impl Store {
                 self.conn.execute_batch(
                     "ALTER TABLE files ADD COLUMN parsed INTEGER NOT NULL DEFAULT 1",
                 )?;
+            }
+            Ok(())
+        })();
+        self.finish_transaction(result)
+    }
+
+    /// `body_fts` arrived after the first `ace-rs-3` indexes: create it (and the triggers that
+    /// keep it clean, which an older index lacks) rather than dropping the vectors. It stays empty
+    /// until the symbol extractor version changes and the index is rebuilt.
+    fn ensure_body_table(&self) -> StoreResult<()> {
+        let present = |store: &Store| -> StoreResult<bool> {
+            let count: i64 = store.conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'body_fts'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count > 0)
+        };
+        if present(self)? {
+            return Ok(());
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = (|| -> StoreResult<()> {
+            if !present(self)? {
+                self.conn.flush_prepared_statement_cache();
+                self.conn.execute_batch(schema::BODY_TABLE)?;
+                self.conn.execute_batch(schema::TRIGGERS)?;
             }
             Ok(())
         })();
@@ -480,6 +511,7 @@ impl Store {
         // so unchanged texts relink as the rows are inserted again (oracle `rebuildProject`).
         writer.store.conn.execute_batch(
             "INSERT INTO symbols_fts(symbols_fts) VALUES('delete-all');
+             INSERT INTO body_fts(body_fts) VALUES('delete-all');
              DELETE FROM symbol_vectors;
              DELETE FROM imports;
              DELETE FROM symbols;
@@ -512,7 +544,7 @@ impl Store {
 
         if !symbols.is_empty() {
             let mut insert = self.stmt(sql::INSERT_SYMBOL)?;
-            for symbol in symbols {
+            for (index, symbol) in symbols.iter().enumerate() {
                 let children = serde_json::to_string(&symbol.children)
                     .map_err(|e| StoreError::Other(format!("symbol children: {e}")))?;
                 insert.execute(params![
@@ -530,12 +562,30 @@ impl Store {
                     i64::from(symbol.exported),
                     symbol.parent,
                 ])?;
+                // Inside the FTS trigger the rowid changes, but it is restored afterwards.
+                let symbol_id = self.conn.last_insert_rowid();
+                if let Some(text) = record
+                    .body
+                    .as_ref()
+                    .and_then(|body| body.symbols.get(index))
+                    .filter(|text| !text.is_empty())
+                {
+                    self.stmt(sql::INSERT_BODY)?
+                        .execute(params![symbol_id, text])?;
+                }
                 if let Some(relinker) = relinker {
-                    // Inside the FTS trigger the rowid changes, but it is restored afterwards.
-                    let symbol_id = self.conn.last_insert_rowid();
                     self.relink_symbol(relinker, symbol_id, symbol, &record.relative_path)?;
                 }
             }
+        }
+        if let Some(text) = record
+            .body
+            .as_ref()
+            .map(|body| &body.file)
+            .filter(|text| !text.is_empty())
+        {
+            self.stmt(sql::INSERT_BODY)?
+                .execute(params![-file_id, text])?;
         }
 
         if !imports.is_empty() {
@@ -695,6 +745,24 @@ impl Store {
             Ok((row.get(0)?, row.get(1)?))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Deviation `X4-body`: `(rowid, file id)` of the body rows matching an FTS5 query, best first,
+    /// at most `limit`. A positive rowid is a symbol id, a negative one is minus the id of the file
+    /// whose unowned lines it holds. Rows of symbols that no longer exist are skipped.
+    pub fn body_matches(&self, fts_query: &str, limit: usize) -> StoreResult<Vec<(i64, i64)>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = self.stmt(sql::BODY_MATCH)?;
+        let rows = statement.query_map(params![fts_query, limit], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let (rowid, Some(file_id)) = row? {
+                out.push((rowid, file_id));
+            }
+        }
+        Ok(out)
     }
 
     /// One symbol row's file id and searchable text, for `ace query`'s FTS seeds

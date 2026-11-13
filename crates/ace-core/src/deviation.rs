@@ -114,10 +114,14 @@ pub enum Deviation {
     /// contains one query token (the full-text seeds only match whole words, so `database` never
     /// found `initDatabase`).
     Q9,
+    /// Agent-trial finding (owner request, no design item): the lexical index also holds the words
+    /// of each symbol's own body lines and of the lines no symbol owns, and `ace query` seeds and
+    /// scores with them (an extraction deviation: what the index stores).
+    X4Body,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 34] = [
+pub const ALL_DEVIATIONS: [Deviation; 35] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -152,6 +156,7 @@ pub const ALL_DEVIATIONS: [Deviation; 34] = [
     Deviation::C1,
     Deviation::Q8,
     Deviation::Q9,
+    Deviation::X4Body,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -209,6 +214,7 @@ impl Deviation {
             Deviation::C1 => "C1",
             Deviation::Q8 => "Q8",
             Deviation::Q9 => "Q9",
+            Deviation::X4Body => "X4-body",
         }
     }
 
@@ -249,7 +255,8 @@ impl Deviation {
             | Deviation::G1
             | Deviation::C1
             | Deviation::Q8
-            | Deviation::Q9 => &[],
+            | Deviation::Q9
+            | Deviation::X4Body => &[],
         }
     }
 
@@ -270,6 +277,7 @@ impl Deviation {
                 | Deviation::X2Decl
                 | Deviation::X3Doc
                 | Deviation::X3Chunk
+                | Deviation::X4Body
         )
     }
 
@@ -518,11 +526,12 @@ mod tests {
                             | Deviation::C1
                             | Deviation::Q8
                             | Deviation::Q9
+                            | Deviation::X4Body
                     )
             );
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
-        assert_eq!(EXTRACTION.count_ones(), 13);
+        assert_eq!(EXTRACTION.count_ones(), 14);
     }
 
     #[test]

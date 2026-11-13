@@ -20,6 +20,7 @@ fn record(path: &str) -> FileRecord {
         size: 1,
         last_indexed: 1,
         parsed: true,
+        body: None,
     }
 }
 

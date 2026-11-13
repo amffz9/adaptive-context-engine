@@ -468,12 +468,71 @@ export function other(): number { return 2; }
     assert_eq!(files(Some("all")), Vec::<String>::new());
     // `ACE_COMPAT` lists deviations to turn off. Without `Q9` only the full-text seed's file is
     // a candidate; without `Q8` nothing reaches the three-word gate.
-    assert_eq!(files(Some("Q9")), ["src/other.ts"]);
+    // (`X4-body` is off too: the body text of `scanBottomRows` would seed the file as well.)
+    assert_eq!(files(Some("Q9,X4-body")), ["src/other.ts"]);
+    assert_eq!(files(Some("X4-body")), ["src/scan.ts", "src/other.ts"]);
     assert_eq!(files(Some("Q8")), Vec::<String>::new());
     for id in ["Q8", "Q9"] {
-        let (_, trace) = project.trace(None, &query);
+        let (_, trace) = project.trace(Some("X4-body"), &query);
         assert!(trace.contains(&format!("\"{id}\"")), "{id}: {trace}");
     }
+}
+
+/// Deviation `X4-body`: the words inside a function body (and in text no symbol owns) are
+/// searchable; an edit replaces them; with the deviation off the index is the old layout and
+/// finds neither; switching mode rebuilds the index in place.
+#[test]
+fn query_finds_words_in_bodies_and_follows_edits_x4_body() {
+    let project = Project::new("x4");
+    let source = project.dir.join("root/src/work.ts");
+    std::fs::write(
+        &source,
+        "export function runJob(): number {\n  const quokkaTotal = 1;\n  return quokkaTotal;\n}\nconsole.log(\"zebrafish\");\n",
+    )
+    .expect("writes the source");
+    let files = |compat: Option<&str>, word: &str| -> Vec<String> {
+        let value = json(&project.run(compat, &["--quiet", "query", word, "--json"]));
+        value["data"]["results"]
+            .as_array()
+            .map(|results| {
+                results
+                    .iter()
+                    .map(|r| r["file"].as_str().expect("file").to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // Oracle layout first: neither word is in a name, signature or doc.
+    assert!(files(Some("all"), "quokka").is_empty());
+    assert!(files(Some("all"), "zebrafish").is_empty());
+    // The default mode rebuilds the index (a different extractor version) and finds both: the
+    // word split out of `quokkaTotal` in the function body, and one from the unowned comment.
+    assert_eq!(files(None, "quokka"), ["src/work.ts"]);
+    assert_eq!(files(None, "zebrafish"), ["src/work.ts"]);
+    let value = json(&project.run(None, &["--quiet", "query", "quokka", "--json"]));
+    assert_eq!(value["data"]["results"][0]["symbol"], "runJob");
+    assert_eq!(value["data"]["results"][0]["primaryReason"], "body");
+    // An edit: the old words are gone and the new one is found (incremental update).
+    std::fs::write(
+        &source,
+        "export function runJob(): number {\n  const wombatTotal = 2;\n  return wombatTotal;\n}\nconsole.log(\"zebrafish\");\n",
+    )
+    .expect("edits the source");
+    assert!(files(None, "quokka").is_empty());
+    assert_eq!(files(None, "wombat"), ["src/work.ts"]);
+    assert_eq!(files(None, "zebrafish"), ["src/work.ts"]);
+    // Deleting the file removes its body rows.
+    std::fs::remove_file(&source).expect("removes the source");
+    assert!(files(None, "wombat").is_empty());
+    assert!(files(None, "zebrafish").is_empty());
+    // The deviation fires when a body word produced the result.
+    std::fs::write(
+        &source,
+        "export function runJob() {\n  return pelican;\n}\n",
+    )
+    .expect("writes the source");
+    let (_, trace) = project.trace(None, &["query", "pelican"]);
+    assert!(trace.contains("\"X4-body\""), "{trace}");
 }
 
 #[test]

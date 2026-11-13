@@ -27,6 +27,10 @@ pub(crate) const INSERT_FILE: &str = "INSERT INTO files (filePath, relativePath,
 pub(crate) const INSERT_SYMBOL: &str = "INSERT INTO symbols (fileId, name, baseName, kind, lineStart, lineEnd, docComment, signature, tokens, signatureTokens, children, exported, parent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
 pub(crate) const INSERT_IMPORT: &str =
     "INSERT INTO imports (fileId, source, names, bindings, line) VALUES (?1, ?2, ?3, ?4, ?5)";
+pub(crate) const INSERT_BODY: &str = "INSERT INTO body_fts (rowid, body) VALUES (?1, ?2)";
+pub(crate) const BODY_MATCH: &str = "SELECT b.rowid, CASE WHEN b.rowid < 0 THEN -b.rowid ELSE s.fileId END \
+     FROM (SELECT rowid, rank FROM body_fts WHERE body_fts MATCH ?1 ORDER BY rank LIMIT ?2) b \
+     LEFT JOIN symbols s ON s.id = b.rowid ORDER BY b.rank";
 pub(crate) const DELETE_FILE_BY_PATH: &str = "DELETE FROM files WHERE filePath = ?1";
 pub(crate) const DELETE_FILE_BY_RELATIVE_PATH: &str = "DELETE FROM files WHERE relativePath = ?1";
 pub(crate) const TOUCH_FILE: &str =

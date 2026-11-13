@@ -4,6 +4,7 @@
 //! and depends on nothing but `serde`. Field names serialise exactly as
 //! the Node build's `src/types.ts` does, so envelopes and index dumps compare equal.
 
+pub mod body;
 pub mod deviation;
 pub mod embedding;
 pub mod envelope;

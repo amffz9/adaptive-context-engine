@@ -36,6 +36,7 @@ fn candidate(path: &str, symbols: Vec<CandidateSymbol>) -> QueryCandidate {
         seed_score: 0,
         reasons: Vec::new(),
         matched_tokens: Vec::new(),
+        body_hits: Default::default(),
     }
 }
 

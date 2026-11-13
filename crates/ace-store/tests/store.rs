@@ -272,6 +272,8 @@ fn bulk_build_creates_indexes_triggers_and_fts() {
     assert_eq!(
         names,
         [
+            "body_file_ad",
+            "body_sym_ad",
             "idx_files_relPath",
             "idx_imp_fileId",
             "idx_rn_baseName",
@@ -753,4 +755,81 @@ fn a_stored_ace_rs_3_index_without_the_parsed_column_gains_it() {
     );
     assert_eq!(store.all_files().unwrap().len(), 1, "the old row is kept");
     assert_eq!(store.stats().unwrap().raw_files, 0);
+}
+
+fn body_of(symbols: &[&str], file: &str) -> ace_core::body::FileBody {
+    ace_core::body::FileBody {
+        file: file.into(),
+        symbols: symbols.iter().map(|s| (*s).into()).collect(),
+    }
+}
+
+/// Deviation `X4-body`: body rows are searchable by symbol id (positive) and file id (negative),
+/// are replaced with the file and go with it.
+#[test]
+fn body_rows_follow_their_file() {
+    let scratch = Scratch::new("body-rows");
+    let mut store = Store::open(&scratch.db()).unwrap();
+    let symbols = vec![
+        symbol("alpha", SymbolKind::Function, 1),
+        symbol("beta", SymbolKind::Function, 5),
+    ];
+    let mut rec = record("src/a.ts");
+    rec.body = Some(body_of(&["pelican nest", ""], "topline heron"));
+    let file_id = store.replace_file(&rec, &symbols, &[], &[]).unwrap();
+    let hits = |store: &Store, word: &str| store.body_matches(&format!("\"{word}\""), 10).unwrap();
+    let file = store.file_by_path("src/a.ts").unwrap().unwrap();
+    let alpha = file.symbols[0].id.unwrap();
+    assert_eq!(hits(&store, "pelican"), [(alpha, file_id)]);
+    assert_eq!(hits(&store, "heron"), [(-file_id, file_id)]);
+    assert!(hits(&store, "absent").is_empty());
+
+    // Replaced with the file: the old words are gone, the new ones found.
+    rec.body = Some(body_of(&["", "otter"], ""));
+    let file_id = store.replace_file(&rec, &symbols, &[], &[]).unwrap();
+    assert!(hits(&store, "pelican").is_empty());
+    assert!(hits(&store, "heron").is_empty());
+    let beta = store.file_by_path("src/a.ts").unwrap().unwrap().symbols[1]
+        .id
+        .unwrap();
+    assert_eq!(hits(&store, "otter"), [(beta, file_id)]);
+
+    store.delete_file("src/a.ts").unwrap();
+    assert!(hits(&store, "otter").is_empty());
+}
+
+/// An index made before `body_fts` existed (same schema version) gains the table and its
+/// triggers on open, without losing anything else.
+#[test]
+fn an_index_without_the_body_table_gains_it_in_place() {
+    let scratch = Scratch::new("body-upgrade");
+    {
+        let mut store = Store::open(&scratch.db()).unwrap();
+        store
+            .replace_file(&record("src/a.ts"), &sample_symbols(), &[], &[])
+            .unwrap();
+        store.set_meta("keptKey", "kept").unwrap();
+    }
+    {
+        let raw = rusqlite::Connection::open(scratch.db()).unwrap();
+        raw.execute_batch(
+            "DROP TRIGGER body_sym_ad; DROP TRIGGER body_file_ad; DROP TABLE body_fts;",
+        )
+        .unwrap();
+    }
+    let mut store = Store::open(&scratch.db()).unwrap();
+    assert_eq!(store.get_meta("keptKey").unwrap().as_deref(), Some("kept"));
+    assert_eq!(
+        store.get_meta("version").unwrap().as_deref(),
+        Some(SCHEMA_VERSION)
+    );
+    assert!(store.file_by_path("src/a.ts").unwrap().is_some());
+    let mut rec = record("src/b.ts");
+    rec.body = Some(body_of(&["gull"], ""));
+    store
+        .replace_file(&rec, &[symbol("b", SymbolKind::Function, 1)], &[], &[])
+        .unwrap();
+    assert_eq!(store.body_matches("\"gull\"", 10).unwrap().len(), 1);
+    store.delete_file("src/b.ts").unwrap();
+    assert!(store.body_matches("\"gull\"", 10).unwrap().is_empty());
 }

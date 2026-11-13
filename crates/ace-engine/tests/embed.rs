@@ -222,6 +222,41 @@ fn a_removed_and_restored_symbol_relinks_from_the_cache() {
     assert_eq!(embed(&mut store, false).0, outcome(0, 0, 0));
 }
 
+/// Deviation `X4-body` changes what the index stores, so switching it rebuilds the index; the
+/// vectors of unchanged symbols are relinked from the cache and nothing needs embedding again.
+#[test]
+fn vectors_survive_the_rebuild_that_adds_body_text() {
+    let root = Temp::new("body-vectors");
+    root.write("a.ts", "export function alpha() {\n  return pelican;\n}\n");
+    let db = Temp::new("body-vectors-db");
+    let path = db.path().join("index.db");
+    let mut store = Store::open(&path).expect("open store");
+    deviation::scoped(deviation::ALL, || {
+        index_project_with(
+            root.path(),
+            &mut store,
+            &mut Recorder::default(),
+            &options(),
+        )
+        .expect("oracle index");
+    });
+    assert!(store.body_matches("\"pelican\"", 10).unwrap().is_empty());
+    assert_eq!(embed(&mut store, false).0, outcome(1, 0, 1));
+    deviation::scoped(deviation::NONE, || {
+        index_project_with(
+            root.path(),
+            &mut store,
+            &mut Recorder::default(),
+            &options(),
+        )
+        .expect("index with body text");
+    });
+    assert_eq!(store.body_matches("\"pelican\"", 10).unwrap().len(), 1);
+    let status = store.embedding_status().unwrap();
+    assert_eq!((status.embedded, status.total), (1, 1));
+    assert_eq!(embed(&mut store, false).0, outcome(0, 0, 0));
+}
+
 /// Counts model calls; the first call has another store take the writer lock and hold it for a
 /// while, which only works when `embed_project` does not hold the lock across the model call.
 struct LockingSpy {
