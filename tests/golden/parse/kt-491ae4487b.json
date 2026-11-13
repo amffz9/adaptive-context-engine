@@ -1,0 +1,10 @@
+{
+ "path": "input.kt",
+ "source": "",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

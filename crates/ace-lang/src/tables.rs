@@ -49,6 +49,11 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
         "struct_declaration" => Struct,
         "namespace_declaration" => Namespace,
         "file_scoped_namespace_declaration" => Namespace,
+        // Kotlin (`class_declaration` is reclassified in `extract_symbols`).
+        "object_declaration" => Class,
+        "companion_object" => Class,
+        "secondary_constructor" => Method,
+        "enum_entry" => Constant,
         _ => return None,
     })
 }

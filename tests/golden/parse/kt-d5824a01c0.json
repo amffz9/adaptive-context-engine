@@ -1,0 +1,569 @@
+{
+ "path": "input.kt",
+ "source": "package demo\n\nenum class Planet(val mass: Double, val radius: Double) {\n    MERCURY(3.303e+23, 2.4397e6),\n    EARTH(5.976e+24, 6.37814e6) {\n        override fun describe() = \"home\"\n    };\n\n    open fun describe(): String = name\n    val gravity: Double get() = mass / (radius * radius)\n}\n\nenum class Flag { ON, OFF }\n\ninterface Repository<T> {\n    val items: List<T>\n    fun find(id: Int): T?\n    fun save(item: T) {\n        println(item)\n    }\n    companion object {\n        val EMPTY = 0\n    }\n}\n\nclass Impl : Repository<String> {\n    override val items: List<String> = emptyList()\n    override fun find(id: Int): String? = null\n    init { println(\"init\") }\n    constructor(x: Int) : this()\n    constructor(x: Int, y: Int) : this(x)\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Planet",
+    "kind": "enum",
+    "lineStart": 3,
+    "lineEnd": 11,
+    "signature": "enum class Planet(val mass: Double, val radius: Double)",
+    "tokens": 78,
+    "signatureTokens": 16,
+    "children": [
+     "MERCURY",
+     "EARTH",
+     "describe",
+     "gravity"
+    ],
+    "exported": false
+   },
+   {
+    "name": "MERCURY",
+    "kind": "constant",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "MERCURY(3.303e+23, 2.4397e6)",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Planet"
+   },
+   {
+    "name": "EARTH",
+    "kind": "constant",
+    "lineStart": 5,
+    "lineEnd": 7,
+    "signature": "EARTH(5.976e+24, 6.37814e6)",
+    "tokens": 22,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Planet"
+   },
+   {
+    "name": "describe",
+    "kind": "method",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "open fun describe(): String = name",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Planet"
+   },
+   {
+    "name": "gravity",
+    "kind": "property",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "val gravity: Double get() = mass / (radius * radius)",
+    "tokens": 15,
+    "signatureTokens": 15,
+    "children": [],
+    "exported": false,
+    "parent": "Planet"
+   },
+   {
+    "name": "Flag",
+    "kind": "enum",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "enum class Flag",
+    "tokens": 8,
+    "signatureTokens": 5,
+    "children": [
+     "ON",
+     "OFF"
+    ],
+    "exported": false
+   },
+   {
+    "name": "ON",
+    "kind": "constant",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "ON",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Flag"
+   },
+   {
+    "name": "OFF",
+    "kind": "constant",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "OFF",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Flag"
+   },
+   {
+    "name": "Repository",
+    "kind": "interface",
+    "lineStart": 15,
+    "lineEnd": 24,
+    "signature": "interface Repository<T>",
+    "tokens": 52,
+    "signatureTokens": 7,
+    "children": [
+     "items",
+     "find",
+     "save",
+     "Companion"
+    ],
+    "exported": false
+   },
+   {
+    "name": "items",
+    "kind": "property",
+    "lineStart": 16,
+    "lineEnd": 16,
+    "signature": "val items: List<T>",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Repository"
+   },
+   {
+    "name": "find",
+    "kind": "method",
+    "lineStart": 17,
+    "lineEnd": 17,
+    "signature": "fun find(id: Int): T?",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Repository"
+   },
+   {
+    "name": "save",
+    "kind": "method",
+    "lineStart": 18,
+    "lineEnd": 20,
+    "signature": "fun save(item: T)",
+    "tokens": 14,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Repository"
+   },
+   {
+    "name": "Companion",
+    "kind": "class",
+    "lineStart": 21,
+    "lineEnd": 23,
+    "signature": "companion object",
+    "tokens": 14,
+    "signatureTokens": 5,
+    "children": [
+     "EMPTY"
+    ],
+    "exported": false,
+    "parent": "Repository"
+   },
+   {
+    "name": "EMPTY",
+    "kind": "property",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "val EMPTY = 0",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Companion"
+   },
+   {
+    "name": "Impl",
+    "kind": "class",
+    "lineStart": 26,
+    "lineEnd": 32,
+    "signature": "class Impl : Repository<String>",
+    "tokens": 68,
+    "signatureTokens": 9,
+    "children": [
+     "items",
+     "find",
+     "Impl"
+    ],
+    "exported": false
+   },
+   {
+    "name": "items",
+    "kind": "property",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "override val items: List<String> = emptyList()",
+    "tokens": 14,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false,
+    "parent": "Impl"
+   },
+   {
+    "name": "find",
+    "kind": "method",
+    "lineStart": 28,
+    "lineEnd": 28,
+    "signature": "override fun find(id: Int): String? = null",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Impl"
+   },
+   {
+    "name": "Impl",
+    "kind": "method",
+    "lineStart": 30,
+    "lineEnd": 30,
+    "signature": "constructor(x: Int) : this()",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Impl"
+   },
+   {
+    "name": "Impl",
+    "kind": "method",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "constructor(x: Int, y: Int) : this(x)",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Impl"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "demo",
+    "line": 1,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "mass",
+    "line": 3,
+    "column": 23,
+    "contextSymbol": "Planet"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 3,
+    "column": 29,
+    "contextSymbol": "Planet"
+   },
+   {
+    "kind": "usage",
+    "name": "radius",
+    "line": 3,
+    "column": 41,
+    "contextSymbol": "Planet"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 3,
+    "column": 49,
+    "contextSymbol": "Planet"
+   },
+   {
+    "kind": "usage",
+    "name": "MERCURY",
+    "line": 4,
+    "column": 5,
+    "contextSymbol": "MERCURY"
+   },
+   {
+    "kind": "usage",
+    "name": "EARTH",
+    "line": 5,
+    "column": 5,
+    "contextSymbol": "EARTH"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 9,
+    "column": 26,
+    "contextSymbol": "describe"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 9,
+    "column": 35,
+    "contextSymbol": "describe"
+   },
+   {
+    "kind": "usage",
+    "name": "gravity",
+    "line": 10,
+    "column": 9,
+    "contextSymbol": "gravity"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 10,
+    "column": 18,
+    "contextSymbol": "gravity"
+   },
+   {
+    "kind": "usage",
+    "name": "mass",
+    "line": 10,
+    "column": 33,
+    "contextSymbol": "gravity"
+   },
+   {
+    "kind": "usage",
+    "name": "radius",
+    "line": 10,
+    "column": 41,
+    "contextSymbol": "gravity"
+   },
+   {
+    "kind": "usage",
+    "name": "radius",
+    "line": 10,
+    "column": 50,
+    "contextSymbol": "gravity"
+   },
+   {
+    "kind": "usage",
+    "name": "ON",
+    "line": 13,
+    "column": 19,
+    "contextSymbol": "OFF"
+   },
+   {
+    "kind": "usage",
+    "name": "OFF",
+    "line": 13,
+    "column": 23,
+    "contextSymbol": "OFF"
+   },
+   {
+    "kind": "usage",
+    "name": "items",
+    "line": 16,
+    "column": 9,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "List",
+    "line": 16,
+    "column": 16,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 16,
+    "column": 21,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 17,
+    "column": 14,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 17,
+    "column": 18,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 17,
+    "column": 24,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "item",
+    "line": 18,
+    "column": 14,
+    "contextSymbol": "save"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 18,
+    "column": 20,
+    "contextSymbol": "save"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 19,
+    "column": 9,
+    "contextSymbol": "save"
+   },
+   {
+    "kind": "usage",
+    "name": "item",
+    "line": 19,
+    "column": 17,
+    "contextSymbol": "save"
+   },
+   {
+    "kind": "usage",
+    "name": "EMPTY",
+    "line": 22,
+    "column": 13,
+    "contextSymbol": "EMPTY"
+   },
+   {
+    "kind": "usage",
+    "name": "Repository",
+    "line": 26,
+    "column": 14,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 26,
+    "column": 25,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "items",
+    "line": 27,
+    "column": 18,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "List",
+    "line": 27,
+    "column": 25,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 27,
+    "column": 30,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "emptyList",
+    "line": 27,
+    "column": 40,
+    "contextSymbol": "items"
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 28,
+    "column": 23,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 28,
+    "column": 27,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 28,
+    "column": 33,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "null",
+    "line": 28,
+    "column": 43,
+    "contextSymbol": "find"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 29,
+    "column": 12,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 30,
+    "column": 17,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 30,
+    "column": 20,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 31,
+    "column": 17,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 31,
+    "column": 20,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 31,
+    "column": 25,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 31,
+    "column": 28,
+    "contextSymbol": "Impl"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 31,
+    "column": 40,
+    "contextSymbol": "Impl"
+   }
+  ]
+ }
+}

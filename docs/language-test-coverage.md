@@ -15,6 +15,7 @@ This document describes the parser contract exercised by `tests/language-conform
 | Rust | `rs` | Functions, structs, traits, impls, enums, modules | `use` not modeled | Syntactic name candidates | Module ownership | Malformed recovery |
 | Go | `go` | Functions, types, methods, fields, constants, variables | Grouped, inferred, aliased, blank, and dot imports | Calls and selectors | Receiver ownership | Malformed recovery is permissive |
 | Java | `java` | Classes and methods | Import declarations | Syntactic call candidates | Class members | Malformed recovery |
+| Kotlin | `kt`, `kts` | Classes, interfaces, enums, objects, companion objects, functions, methods, properties, constants | Plain, wildcard, and aliased imports | Syntactic usages and member candidates | Class, interface, enum and object members | Malformed recovery |
 | C# | `cs` | Namespaces, classes, structs, methods, properties | `using` not modeled | Syntactic call/member candidates | Namespace and class ownership | Malformed recovery |
 | C++ | `h`, `cpp`, `cc`, `cxx`, `hpp`, `hh`, `hxx` | Namespaces, classes, structs, enums, functions, methods, variables, macros | `#include` | Calls, members, scoped names | Namespace/class ownership | Templates, macro recovery, malformed recovery |
 | JSON | `json` | Intentionally no structural symbols | — | — | — | Parsed for inspection |
@@ -33,4 +34,4 @@ This document describes the parser contract exercised by `tests/language-conform
 - `parseFile` lowercases extensions, but filesystem discovery uses platform-sensitive matching. Uppercase extensions can be discovered on macOS/Windows and missed on Linux.
 - `.c` is not a supported extension. Header extensions use the C++ grammar, including `.h`.
 
-The focused suites remain authoritative for deeper behavior: `parser-cpp.test.mjs`, `parser-nesting.test.mjs`, `parser-references.test.mjs`, and `parser.test.mjs`.
+The focused suites remain authoritative for deeper behavior: `parser-cpp.test.mjs`, `parser-nesting.test.mjs`, `parser-references.test.mjs`, `parser-kotlin.test.mjs`, and `parser.test.mjs`.

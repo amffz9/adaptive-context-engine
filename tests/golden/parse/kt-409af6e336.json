@@ -1,0 +1,197 @@
+{
+ "path": "input.kt",
+ "source": "package a.b\r\n\r\nobject Outer {\r\n    class Inner {\r\n        fun go(a: Int): Int = a\r\n        fun go(a: String): String = a\r\n    }\r\n    val shared = Inner()\r\n}\r\n\r\nfun use() = Outer.shared.go(1)\r\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 9,
+    "signature": "object Outer",
+    "tokens": 41,
+    "signatureTokens": 4,
+    "children": [
+     "Inner",
+     "shared"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Inner",
+    "kind": "class",
+    "lineStart": 4,
+    "lineEnd": 7,
+    "signature": "class Inner",
+    "tokens": 27,
+    "signatureTokens": 4,
+    "children": [
+     "go"
+    ],
+    "exported": false,
+    "parent": "Outer"
+   },
+   {
+    "name": "go",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "fun go(a: Int): Int = a",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "go",
+    "kind": "method",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "fun go(a: String): String = a",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "shared",
+    "kind": "property",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "val shared = Inner()",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   },
+   {
+    "name": "use",
+    "kind": "function",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "fun use() = Outer.shared.go(1)",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 1,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 1,
+    "column": 11
+   },
+   {
+    "kind": "usage",
+    "name": "Outer",
+    "line": 3,
+    "column": 8,
+    "contextSymbol": "Outer"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 5,
+    "column": 16,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 5,
+    "column": 19,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 5,
+    "column": 25,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 5,
+    "column": 31,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 6,
+    "column": 16,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 6,
+    "column": 19,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 6,
+    "column": 28,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 6,
+    "column": 37,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "shared",
+    "line": 8,
+    "column": 9,
+    "contextSymbol": "shared"
+   },
+   {
+    "kind": "usage",
+    "name": "Inner",
+    "line": 8,
+    "column": 18,
+    "contextSymbol": "shared"
+   },
+   {
+    "kind": "usage",
+    "name": "Outer",
+    "line": 11,
+    "column": 13,
+    "contextSymbol": "use"
+   },
+   {
+    "kind": "usage",
+    "name": "shared",
+    "line": 11,
+    "column": 19,
+    "contextSymbol": "use"
+   },
+   {
+    "kind": "usage",
+    "name": "go",
+    "line": 11,
+    "column": 26,
+    "contextSymbol": "use"
+   }
+  ]
+ }
+}

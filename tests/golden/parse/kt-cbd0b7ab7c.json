@@ -1,0 +1,534 @@
+{
+ "path": "input.kt",
+ "source": "package demo\n\n/** Holds a pair. */\ndata class Pair<A, B>(val first: A, val second: B) {\n    fun swap(): Pair<B, A> = Pair(second, first)\n}\n\nsealed class Shape {\n    abstract fun area(): Double\n    class Circle(val r: Double) : Shape() {\n        override fun area(): Double = Math.PI * r * r\n    }\n    object Empty : Shape() {\n        override fun area() = 0.0\n    }\n}\n\nabstract class Base<T : Comparable<T>> {\n    abstract val id: T\n    protected open var label: String = \"x\"\n    inner class Node(val v: Int)\n    companion object Factory {\n        fun make(): Int = 1\n        const val NAME = \"base\"\n    }\n}\n\nannotation class Marker(val value: String = \"\")\nfun interface Handler { fun handle(x: Int): Boolean }\nvalue class Meters(val m: Double)\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Pair",
+    "kind": "class",
+    "lineStart": 4,
+    "lineEnd": 6,
+    "docComment": "/** Holds a pair. */",
+    "signature": "data class Pair<A, B>(val first: A, val second: B)",
+    "tokens": 30,
+    "signatureTokens": 15,
+    "children": [
+     "swap"
+    ],
+    "exported": false
+   },
+   {
+    "name": "swap",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "fun swap(): Pair<B, A> = Pair(second, first)",
+    "tokens": 13,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false,
+    "parent": "Pair"
+   },
+   {
+    "name": "Shape",
+    "kind": "class",
+    "lineStart": 8,
+    "lineEnd": 16,
+    "signature": "sealed class Shape",
+    "tokens": 65,
+    "signatureTokens": 6,
+    "children": [
+     "area",
+     "Circle",
+     "Empty"
+    ],
+    "exported": false
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "abstract fun area(): Double",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "Circle",
+    "kind": "class",
+    "lineStart": 10,
+    "lineEnd": 12,
+    "signature": "class Circle(val r: Double) : Shape()",
+    "tokens": 29,
+    "signatureTokens": 11,
+    "children": [
+     "area"
+    ],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "override fun area(): Double = Math.PI * r * r",
+    "tokens": 13,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false,
+    "parent": "Circle"
+   },
+   {
+    "name": "Empty",
+    "kind": "class",
+    "lineStart": 13,
+    "lineEnd": 15,
+    "signature": "object Empty : Shape()",
+    "tokens": 19,
+    "signatureTokens": 7,
+    "children": [
+     "area"
+    ],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "override fun area() = 0.0",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Empty"
+   },
+   {
+    "name": "Base",
+    "kind": "class",
+    "lineStart": 18,
+    "lineEnd": 26,
+    "signature": "abstract class Base<T : Comparable<T>>",
+    "tokens": 68,
+    "signatureTokens": 11,
+    "children": [
+     "id",
+     "label",
+     "Node",
+     "Factory"
+    ],
+    "exported": false
+   },
+   {
+    "name": "id",
+    "kind": "property",
+    "lineStart": 19,
+    "lineEnd": 19,
+    "signature": "abstract val id: T",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Base"
+   },
+   {
+    "name": "label",
+    "kind": "property",
+    "lineStart": 20,
+    "lineEnd": 20,
+    "signature": "protected open var label: String = \"x\"",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Base"
+   },
+   {
+    "name": "Node",
+    "kind": "class",
+    "lineStart": 21,
+    "lineEnd": 21,
+    "signature": "inner class Node(val v: Int)",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Base"
+   },
+   {
+    "name": "Factory",
+    "kind": "class",
+    "lineStart": 22,
+    "lineEnd": 25,
+    "signature": "companion object Factory",
+    "tokens": 27,
+    "signatureTokens": 7,
+    "children": [
+     "make",
+     "NAME"
+    ],
+    "exported": false,
+    "parent": "Base"
+   },
+   {
+    "name": "make",
+    "kind": "method",
+    "lineStart": 23,
+    "lineEnd": 23,
+    "signature": "fun make(): Int = 1",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Factory"
+   },
+   {
+    "name": "NAME",
+    "kind": "constant",
+    "lineStart": 24,
+    "lineEnd": 24,
+    "signature": "const val NAME = \"base\"",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Factory"
+   },
+   {
+    "name": "Marker",
+    "kind": "class",
+    "lineStart": 28,
+    "lineEnd": 28,
+    "signature": "annotation class Marker(val value: String = \"\")",
+    "tokens": 14,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Handler",
+    "kind": "interface",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "fun interface Handler",
+    "tokens": 16,
+    "signatureTokens": 6,
+    "children": [
+     "handle"
+    ],
+    "exported": false
+   },
+   {
+    "name": "handle",
+    "kind": "method",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "fun handle(x: Int): Boolean",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Handler"
+   },
+   {
+    "name": "Meters",
+    "kind": "class",
+    "lineStart": 30,
+    "lineEnd": 30,
+    "signature": "value class Meters(val m: Double)",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "demo",
+    "line": 1,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "first",
+    "line": 4,
+    "column": 27,
+    "contextSymbol": "Pair"
+   },
+   {
+    "kind": "usage",
+    "name": "A",
+    "line": 4,
+    "column": 34,
+    "contextSymbol": "Pair"
+   },
+   {
+    "kind": "usage",
+    "name": "second",
+    "line": 4,
+    "column": 41,
+    "contextSymbol": "Pair"
+   },
+   {
+    "kind": "usage",
+    "name": "B",
+    "line": 4,
+    "column": 49,
+    "contextSymbol": "Pair"
+   },
+   {
+    "kind": "usage",
+    "name": "Pair",
+    "line": 5,
+    "column": 17,
+    "contextSymbol": "swap"
+   },
+   {
+    "kind": "usage",
+    "name": "B",
+    "line": 5,
+    "column": 22,
+    "contextSymbol": "swap"
+   },
+   {
+    "kind": "usage",
+    "name": "A",
+    "line": 5,
+    "column": 25,
+    "contextSymbol": "swap"
+   },
+   {
+    "kind": "usage",
+    "name": "Pair",
+    "line": 5,
+    "column": 30,
+    "contextSymbol": "swap"
+   },
+   {
+    "kind": "usage",
+    "name": "second",
+    "line": 5,
+    "column": 35,
+    "contextSymbol": "swap"
+   },
+   {
+    "kind": "usage",
+    "name": "first",
+    "line": 5,
+    "column": 43,
+    "contextSymbol": "swap"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 9,
+    "column": 26,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "r",
+    "line": 10,
+    "column": 22,
+    "contextSymbol": "Circle"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 10,
+    "column": 25,
+    "contextSymbol": "Circle"
+   },
+   {
+    "kind": "usage",
+    "name": "Shape",
+    "line": 10,
+    "column": 35,
+    "contextSymbol": "Circle"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 11,
+    "column": 30,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "Math",
+    "line": 11,
+    "column": 39,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "PI",
+    "line": 11,
+    "column": 44,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "r",
+    "line": 11,
+    "column": 49,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "r",
+    "line": 11,
+    "column": 53,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "Empty",
+    "line": 13,
+    "column": 12,
+    "contextSymbol": "Empty"
+   },
+   {
+    "kind": "usage",
+    "name": "Shape",
+    "line": 13,
+    "column": 20,
+    "contextSymbol": "Empty"
+   },
+   {
+    "kind": "usage",
+    "name": "Comparable",
+    "line": 18,
+    "column": 25,
+    "contextSymbol": "Base"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 18,
+    "column": 36,
+    "contextSymbol": "Base"
+   },
+   {
+    "kind": "usage",
+    "name": "id",
+    "line": 19,
+    "column": 18,
+    "contextSymbol": "id"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 19,
+    "column": 22,
+    "contextSymbol": "id"
+   },
+   {
+    "kind": "usage",
+    "name": "label",
+    "line": 20,
+    "column": 24,
+    "contextSymbol": "label"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 20,
+    "column": 31,
+    "contextSymbol": "label"
+   },
+   {
+    "kind": "usage",
+    "name": "v",
+    "line": 21,
+    "column": 26,
+    "contextSymbol": "Node"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 21,
+    "column": 29,
+    "contextSymbol": "Node"
+   },
+   {
+    "kind": "usage",
+    "name": "Factory",
+    "line": 22,
+    "column": 22,
+    "contextSymbol": "Factory"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 23,
+    "column": 21,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "NAME",
+    "line": 24,
+    "column": 19,
+    "contextSymbol": "NAME"
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 28,
+    "column": 29,
+    "contextSymbol": "Marker"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 28,
+    "column": 36,
+    "contextSymbol": "Marker"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 29,
+    "column": 36,
+    "contextSymbol": "handle"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 29,
+    "column": 39,
+    "contextSymbol": "handle"
+   },
+   {
+    "kind": "usage",
+    "name": "Boolean",
+    "line": 29,
+    "column": 45,
+    "contextSymbol": "handle"
+   },
+   {
+    "kind": "usage",
+    "name": "m",
+    "line": 30,
+    "column": 24,
+    "contextSymbol": "Meters"
+   },
+   {
+    "kind": "usage",
+    "name": "Double",
+    "line": 30,
+    "column": 27,
+    "contextSymbol": "Meters"
+   }
+  ]
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "path": "input.kt",
+ "source": "package only\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "only",
+    "line": 1,
+    "column": 9
+   }
+  ]
+ }
+}

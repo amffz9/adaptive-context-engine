@@ -43,6 +43,7 @@ tree-sitter-css = "=0.25.0"
 tree-sitter-go = "=0.25.0"
 tree-sitter-html = "=0.23.2"
 tree-sitter-java = "=0.23.5"
+tree-sitter-kotlin-ng = "=1.1.0"
 tree-sitter-php = "=0.24.2"
 tree-sitter-python = "=0.25.0"
 tree-sitter-rust = "=0.24.0"
@@ -54,3 +55,6 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[patch.crates-io]
+tree-sitter-scss = { path = "vendor/tree-sitter-scss" }

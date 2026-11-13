@@ -248,6 +248,31 @@ fn extract_property_declaration_symbols(
     exported: bool,
     parent: Option<&str>,
 ) -> Vec<SymbolInfo> {
+    // Kotlin: `val`/`var` declarations nest their name inside a `variable_declaration` child
+    // rather than exposing a `name` field. Destructuring declarations are not extracted.
+    if let Some(variable) = find_child(node, &["variable_declaration"]) {
+        let name = find_child(variable, &["identifier"])
+            .map(|n| ctx.text(n).to_owned())
+            .unwrap_or_else(|| "<anonymous>".to_owned());
+        let modifiers = find_child(node, &["modifiers"])
+            .map(|m| ctx.text(m))
+            .unwrap_or("");
+        let kind = if modifiers.contains("const") {
+            SymbolKind::Constant
+        } else {
+            SymbolKind::Property
+        };
+        return vec![create_symbol_info(
+            ctx,
+            name,
+            kind,
+            node,
+            statement_signature(ctx, node),
+            exported,
+            parent,
+        )];
+    }
+
     let elements = declaration_elements(node, &["property_element"]);
     if elements.is_empty() {
         return vec![create_symbol_info(
@@ -681,8 +706,30 @@ fn go_receiver_type_name(ctx: &Ctx, node: Node) -> Option<String> {
         .map(|n| ctx.text(n).to_owned())
 }
 
-/// `getMemberContainer`.
-fn member_container<'t>(node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
+/// Kotlin's `class_declaration` covers plain classes, interfaces and `enum class` alike
+/// (`classifyKotlinClassDeclaration`). An `interface` keyword is a bare unnamed child; `enum` is a
+/// `class_modifier` under `modifiers`. Everything else (data, sealed, abstract, inner, annotation
+/// classes) stays a class.
+fn classify_kotlin_class_declaration(ctx: &Ctx, node: Node) -> SymbolKind {
+    if children(node).iter().any(|c| c.kind() == "interface") {
+        return SymbolKind::Interface;
+    }
+    let is_enum = find_child(node, &["modifiers"]).is_some_and(|modifiers| {
+        children(modifiers)
+            .iter()
+            .any(|c| c.kind() == "class_modifier" && ctx.text(*c) == "enum")
+    });
+    if is_enum {
+        SymbolKind::Enum
+    } else {
+        SymbolKind::Class
+    }
+}
+
+/// `getMemberContainer`. `kotlin` adds `interface` to the container kinds (the oracle does so for
+/// every grammar; the other grammars' interface bodies stay with `java_interface_body` and its
+/// deviation).
+fn member_container<'t>(node: Node<'t>, kind: SymbolKind, kotlin: bool) -> Option<Node<'t>> {
     if kind == SymbolKind::Type && node.kind() == "type_declaration" {
         let type_spec = find_child(node, &["type_spec"])?;
         let struct_type = find_child(type_spec, &["struct_type"])?;
@@ -697,7 +744,8 @@ fn member_container<'t>(node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
             | SymbolKind::Type
             | SymbolKind::Namespace
             | SymbolKind::Enum
-    ) {
+    ) && !(kotlin && kind == SymbolKind::Interface)
+    {
         return None;
     }
     field(node, "body")
@@ -709,6 +757,7 @@ fn member_container<'t>(node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
                     "declaration_list",
                     "field_declaration_list",
                     "class_body",
+                    "enum_class_body",
                     "block",
                     "statement_block",
                 ],
@@ -1036,6 +1085,22 @@ pub(crate) fn extract_symbols(
             kind = Some(SymbolKind::Method);
         }
 
+        if ctx.grammar() == Grammar::Kotlin {
+            // One node type covers class/interface/enum class; `fun` inside a class, interface or
+            // enum body is a method, not a free function.
+            if target.kind() == "class_declaration" {
+                kind = Some(classify_kotlin_class_declaration(ctx, target));
+            }
+            if target.kind() == "function_declaration"
+                && matches!(
+                    container_kind,
+                    Some(SymbolKind::Class | SymbolKind::Interface | SymbolKind::Enum)
+                )
+            {
+                kind = Some(SymbolKind::Method);
+            }
+        }
+
         if target.kind() == "at_rule"
             && matches!(ctx.grammar(), Grammar::Css | Grammar::Scss)
             && deviation::active(Deviation::X1Css)
@@ -1162,6 +1227,15 @@ pub(crate) fn extract_symbols(
                 Some(n) if matches!(n.kind(), "qualified_name" | "nested_identifier") => {
                     normalize_whitespace(ctx.text(n))
                 }
+                // Kotlin: an unnamed `companion object { ... }` is the class's "Companion" member at
+                // runtime; an unnamed `constructor(...)` (secondary constructor) conventionally
+                // shares its class's name.
+                _ if target.kind() == "companion_object" && field(target, "name").is_none() => {
+                    "Companion".to_owned()
+                }
+                _ if target.kind() == "secondary_constructor" => parent_name
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "<anonymous>".to_owned()),
                 _ => get_node_name(ctx, target),
             };
             if let Some(d) = fixed_kind {
@@ -1207,7 +1281,7 @@ pub(crate) fn extract_symbols(
                 continue;
             }
 
-            if let Some(body) = member_container(target, kind)
+            if let Some(body) = member_container(target, kind, ctx.grammar() == Grammar::Kotlin)
                 && name != "<anonymous>"
             {
                 symbols.extend(extract_symbols(

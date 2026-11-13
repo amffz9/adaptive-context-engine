@@ -39,6 +39,9 @@ pub(crate) enum Grammar {
     Python,
     Css,
     Scss,
+    /// Kotlin shares `class_declaration`, `function_declaration` and `property_declaration` with
+    /// other grammars; its reclassification rules apply to this grammar only.
+    Kotlin,
     Other,
 }
 
@@ -62,6 +65,8 @@ impl Grammar {
             Grammar::Scss
         } else if has("stylesheet") {
             Grammar::Css
+        } else if has("companion_object") && has("secondary_constructor") {
+            Grammar::Kotlin
         } else {
             Grammar::Other
         }
@@ -320,6 +325,7 @@ mod tests {
             (tree_sitter_python::LANGUAGE.into(), Grammar::Python),
             (tree_sitter_css::LANGUAGE.into(), Grammar::Css),
             (tree_sitter_scss::language(), Grammar::Scss),
+            (tree_sitter_kotlin_ng::LANGUAGE.into(), Grammar::Kotlin),
             (tree_sitter_javascript::LANGUAGE.into(), Grammar::Other),
             (
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),

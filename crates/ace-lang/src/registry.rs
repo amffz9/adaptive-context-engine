@@ -29,6 +29,7 @@ pub enum LanguageId {
     Go,
     Html,
     Java,
+    Kotlin,
     Php,
     Python,
     Rust,
@@ -51,6 +52,7 @@ impl LanguageId {
             LanguageId::Go => Some(tree_sitter_go::LANGUAGE.into()),
             LanguageId::Html => Some(tree_sitter_html::LANGUAGE.into()),
             LanguageId::Java => Some(tree_sitter_java::LANGUAGE.into()),
+            LanguageId::Kotlin => Some(tree_sitter_kotlin_ng::LANGUAGE.into()),
             LanguageId::Php => Some(tree_sitter_php::LANGUAGE_PHP.into()),
             LanguageId::Python => Some(tree_sitter_python::LANGUAGE.into()),
             LanguageId::Rust => Some(tree_sitter_rust::LANGUAGE.into()),
@@ -77,6 +79,7 @@ impl LanguageId {
             LanguageId::Rust => 13,
             LanguageId::Scss => 14,
             LanguageId::RawText => 15,
+            LanguageId::Kotlin => 16,
         }
     }
 }
@@ -103,6 +106,7 @@ pub fn language_for_extension(extension: &str) -> Option<LanguageId> {
         "go" => LanguageId::Go,
         "html" | "htm" => LanguageId::Html,
         "java" => LanguageId::Java,
+        "kt" | "kts" => LanguageId::Kotlin,
         "php" | "phtml" => LanguageId::Php,
         "py" => LanguageId::Python,
         "rs" => LanguageId::Rust,
@@ -119,9 +123,9 @@ pub fn has_language(extension: &str) -> bool {
 
 thread_local! {
     /// One parser per language per thread, created on first use.
-    static PARSERS: RefCell<[Option<Parser>; 16]> = const { RefCell::new([const { None }; 16]) };
+    static PARSERS: RefCell<[Option<Parser>; 17]> = const { RefCell::new([const { None }; 17]) };
     /// One kind table per language per thread, created on first use.
-    static KIND_TABLES: RefCell<[Option<Rc<KindTable>>; 16]> = const { RefCell::new([const { None }; 16]) };
+    static KIND_TABLES: RefCell<[Option<Rc<KindTable>>; 17]> = const { RefCell::new([const { None }; 17]) };
 }
 
 fn kind_table(language: LanguageId) -> Option<Rc<KindTable>> {

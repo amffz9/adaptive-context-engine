@@ -1,0 +1,639 @@
+{
+ "path": "input.kt",
+ "source": "package demo.util\n\nimport kotlin.collections.List as KList\nimport java.util.*\nimport kotlin.io.println\n\nconst val VERSION = \"1.0\"\nval ANSWER: Int = 42\nvar counter = 0\nlateinit var cache: Map<String, Int>\nval lazyValue by lazy { compute() }\nval (a, b) = Pair(1, 2)\n\ntypealias Handler = (String) -> Unit\n\nfun compute(): Int = 1 + 2\n\nfun String.shout(): String = this.uppercase() + \"!\"\n\nprivate fun <T> List<T>.firstOrDefault(default: T): T {\n    return if (isEmpty()) default else this[0]\n}\n\nsuspend fun load(url: String): String {\n    val client = Client(url)\n    return client.fetch().also { println(it) }\n}\n\nfun main(args: Array<String>) {\n    val xs = listOf(1, 2, 3)\n    xs.map { it * 2 }.forEach { println(it) }\n    println(\"Result: ${compute()} $ANSWER\")\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "VERSION",
+    "kind": "constant",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "const val VERSION = \"1.0\"",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "ANSWER",
+    "kind": "property",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "val ANSWER: Int = 42",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "counter",
+    "kind": "property",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "var counter = 0",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "cache",
+    "kind": "property",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "lateinit var cache: Map<String, Int>",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "lazyValue",
+    "kind": "property",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "val lazyValue by lazy { compute() }",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "<anonymous>",
+    "kind": "property",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "val (a, b) = Pair(1, 2)",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "compute",
+    "kind": "function",
+    "lineStart": 16,
+    "lineEnd": 16,
+    "signature": "fun compute(): Int = 1 + 2",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "shout",
+    "kind": "function",
+    "lineStart": 18,
+    "lineEnd": 18,
+    "signature": "fun String.shout(): String = this.uppercase() + \"!\"",
+    "tokens": 15,
+    "signatureTokens": 15,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "firstOrDefault",
+    "kind": "function",
+    "lineStart": 20,
+    "lineEnd": 22,
+    "signature": "private fun <T> List<T>.firstOrDefault(default: T): T",
+    "tokens": 30,
+    "signatureTokens": 16,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "load",
+    "kind": "function",
+    "lineStart": 24,
+    "lineEnd": 27,
+    "signature": "suspend fun load(url: String): String",
+    "tokens": 34,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "main",
+    "kind": "function",
+    "lineStart": 29,
+    "lineEnd": 33,
+    "signature": "fun main(args: Array<String>)",
+    "tokens": 44,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "kotlin.collections.List",
+    "names": [
+     "KList"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "List",
+      "localName": "KList",
+      "line": 3,
+      "column": 8,
+      "localLine": 3,
+      "localColumn": 35,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "java.util",
+    "names": [
+     "*"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 4,
+      "column": 18,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "kotlin.io.println",
+    "names": [
+     "println"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "println",
+      "localName": "println",
+      "line": 5,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "demo",
+    "line": 1,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "util",
+    "line": 1,
+    "column": 14
+   },
+   {
+    "kind": "import",
+    "name": "List",
+    "line": 3,
+    "column": 8,
+    "source": "kotlin.collections.List"
+   },
+   {
+    "kind": "import",
+    "name": "KList",
+    "line": 3,
+    "column": 35,
+    "source": "kotlin.collections.List"
+   },
+   {
+    "kind": "usage",
+    "name": "kotlin",
+    "line": 3,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "collections",
+    "line": 3,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "List",
+    "line": 3,
+    "column": 27
+   },
+   {
+    "kind": "usage",
+    "name": "KList",
+    "line": 3,
+    "column": 35
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 18,
+    "source": "java.util"
+   },
+   {
+    "kind": "usage",
+    "name": "java",
+    "line": 4,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "util",
+    "line": 4,
+    "column": 13
+   },
+   {
+    "kind": "import",
+    "name": "println",
+    "line": 5,
+    "column": 8,
+    "source": "kotlin.io.println"
+   },
+   {
+    "kind": "usage",
+    "name": "kotlin",
+    "line": 5,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "io",
+    "line": 5,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 5,
+    "column": 18
+   },
+   {
+    "kind": "usage",
+    "name": "VERSION",
+    "line": 7,
+    "column": 11,
+    "contextSymbol": "VERSION"
+   },
+   {
+    "kind": "usage",
+    "name": "ANSWER",
+    "line": 8,
+    "column": 5,
+    "contextSymbol": "ANSWER"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 8,
+    "column": 13,
+    "contextSymbol": "ANSWER"
+   },
+   {
+    "kind": "usage",
+    "name": "counter",
+    "line": 9,
+    "column": 5,
+    "contextSymbol": "counter"
+   },
+   {
+    "kind": "usage",
+    "name": "cache",
+    "line": 10,
+    "column": 14,
+    "contextSymbol": "cache"
+   },
+   {
+    "kind": "usage",
+    "name": "Map",
+    "line": 10,
+    "column": 21,
+    "contextSymbol": "cache"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 10,
+    "column": 25,
+    "contextSymbol": "cache"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 10,
+    "column": 33,
+    "contextSymbol": "cache"
+   },
+   {
+    "kind": "usage",
+    "name": "lazyValue",
+    "line": 11,
+    "column": 5,
+    "contextSymbol": "lazyValue"
+   },
+   {
+    "kind": "usage",
+    "name": "lazy",
+    "line": 11,
+    "column": 18,
+    "contextSymbol": "lazyValue"
+   },
+   {
+    "kind": "usage",
+    "name": "compute",
+    "line": 11,
+    "column": 25,
+    "contextSymbol": "lazyValue"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 12,
+    "column": 6,
+    "contextSymbol": "<anonymous>"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 12,
+    "column": 9,
+    "contextSymbol": "<anonymous>"
+   },
+   {
+    "kind": "usage",
+    "name": "Pair",
+    "line": 12,
+    "column": 14,
+    "contextSymbol": "<anonymous>"
+   },
+   {
+    "kind": "usage",
+    "name": "Handler",
+    "line": 14,
+    "column": 11
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 14,
+    "column": 22
+   },
+   {
+    "kind": "usage",
+    "name": "Unit",
+    "line": 14,
+    "column": 33
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 16,
+    "column": 16,
+    "contextSymbol": "compute"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 18,
+    "column": 5,
+    "contextSymbol": "shout"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 18,
+    "column": 21,
+    "contextSymbol": "shout"
+   },
+   {
+    "kind": "usage",
+    "name": "uppercase",
+    "line": 18,
+    "column": 35,
+    "contextSymbol": "shout"
+   },
+   {
+    "kind": "usage",
+    "name": "List",
+    "line": 20,
+    "column": 17,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 20,
+    "column": 22,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "default",
+    "line": 20,
+    "column": 40,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 20,
+    "column": 49,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 20,
+    "column": 53,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "isEmpty",
+    "line": 21,
+    "column": 16,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "default",
+    "line": 21,
+    "column": 27,
+    "contextSymbol": "firstOrDefault"
+   },
+   {
+    "kind": "usage",
+    "name": "url",
+    "line": 24,
+    "column": 18,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 24,
+    "column": 23,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 24,
+    "column": 32,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "client",
+    "line": 25,
+    "column": 9,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "Client",
+    "line": 25,
+    "column": 18,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "url",
+    "line": 25,
+    "column": 25,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "client",
+    "line": 26,
+    "column": 12,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "fetch",
+    "line": 26,
+    "column": 19,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "also",
+    "line": 26,
+    "column": 27,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 26,
+    "column": 34,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "it",
+    "line": 26,
+    "column": 42,
+    "contextSymbol": "load"
+   },
+   {
+    "kind": "usage",
+    "name": "args",
+    "line": 29,
+    "column": 10,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "Array",
+    "line": 29,
+    "column": 16,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 29,
+    "column": 22,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "xs",
+    "line": 30,
+    "column": 9,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "listOf",
+    "line": 30,
+    "column": 14,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "xs",
+    "line": 31,
+    "column": 5,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "map",
+    "line": 31,
+    "column": 8,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "it",
+    "line": 31,
+    "column": 14,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "forEach",
+    "line": 31,
+    "column": 23,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 31,
+    "column": 33,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "it",
+    "line": 31,
+    "column": 41,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 32,
+    "column": 5,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "compute",
+    "line": 32,
+    "column": 24,
+    "contextSymbol": "main"
+   }
+  ]
+ }
+}

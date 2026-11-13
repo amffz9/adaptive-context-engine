@@ -418,6 +418,11 @@ fn golden_java() {
 }
 
 #[test]
+fn golden_kotlin() {
+    run_extensions(&["kt", "kts"]);
+}
+
+#[test]
 fn golden_php() {
     run_extensions(&["php", "phtml"]);
 }

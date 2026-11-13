@@ -49,7 +49,7 @@ pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
     let body = children(node).into_iter().find(|c| {
         matches!(
             c.kind(),
-            "block" | "compound_statement" | "declaration_list"
+            "block" | "compound_statement" | "declaration_list" | "class_body" | "enum_class_body"
         )
     });
     if let Some(body) = body {

@@ -326,6 +326,65 @@ fn visit_import_declaration(
     );
 }
 
+/// The `import` branch (Kotlin): `import java.util.List`, `import kotlin.collections.*`,
+/// `import kotlin.math.PI as Pi`. The path is an `identifier` or `qualified_identifier` child, a
+/// wildcard is a sibling `*` token, and an alias is the child right after an `as` token (found by
+/// position, since it is a plain `identifier` like a one-segment path). The anonymous `import`
+/// keyword token has this kind too and has no children, so it records nothing.
+fn visit_kotlin_import(
+    ctx: &Ctx,
+    current: Node,
+    imports: &mut Vec<ImportInfo>,
+    references: &mut Vec<ReferenceInfo>,
+) {
+    let kids = children(current);
+    let alias_node = kids
+        .iter()
+        .position(|child| child.kind() == "as")
+        .and_then(|index| kids.get(index + 1))
+        .copied();
+    let Some(path_node) = kids.iter().copied().find(|child| {
+        matches!(child.kind(), "identifier" | "qualified_identifier")
+            && Some(child.id()) != alias_node.map(|a| a.id())
+    }) else {
+        return;
+    };
+    let wildcard = kids.iter().copied().find(|child| child.kind() == "*");
+    let imported_name = if wildcard.is_some() {
+        "*".to_owned()
+    } else {
+        last_qualified_segment(ctx.text(path_node)).to_owned()
+    };
+    let local_name = alias_node
+        .map(|a| ctx.text(a).to_owned())
+        .unwrap_or_else(|| imported_name.clone());
+    let kind = if wildcard.is_some() {
+        ImportBindingKind::Namespace
+    } else {
+        ImportBindingKind::Other
+    };
+    let binding_node = wildcard.unwrap_or(path_node);
+    let bindings = vec![binding_at(
+        ctx,
+        binding_node,
+        imported_name,
+        local_name.clone(),
+        kind,
+        false,
+        alias_node.unwrap_or(binding_node),
+    )];
+    record_import(
+        imports,
+        references,
+        ImportInfo {
+            source: ctx.text(path_node).to_owned(),
+            names: vec![local_name],
+            line: start_line(current),
+            bindings: Some(bindings),
+        },
+    );
+}
+
 /// The `namespace_use_declaration` branch (PHP `use`).
 fn visit_namespace_use_declaration(
     ctx: &Ctx,
@@ -494,6 +553,7 @@ pub(crate) fn visit_imports(
             }
         }
         "import_declaration" => visit_import_declaration(ctx, current, imports, references),
+        "import" => visit_kotlin_import(ctx, current, imports, references),
         "namespace_use_declaration" => {
             visit_namespace_use_declaration(ctx, current, imports, references)
         }

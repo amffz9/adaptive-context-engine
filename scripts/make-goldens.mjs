@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const keepAt = process.argv.indexOf("--keep-raw");
@@ -24,7 +24,7 @@ const raw = keepAt === -1 ? mkdtempSync(join(tmpdir(), "ace-golden-raw-")) : res
 const env = {
   ...process.env,
   ACE_GOLDEN_DIR: raw,
-  NODE_OPTIONS: `--import ${join(repo, "scripts/golden/register.mjs")}`,
+  NODE_OPTIONS: `--import ${pathToFileURL(join(repo, "scripts/golden/register.mjs")).href}`,
 };
 const run = (args) => spawnSync(process.execPath, args, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
 
@@ -34,6 +34,12 @@ for (const step of [["scripts/golden/fixtures.mjs"], ["scripts/run-tests.mjs"]])
   if (result.status !== 0 && step[0].endsWith("run-tests.mjs")) {
     console.error("test suite failed; retrying once");
     result = run(step);
+  }
+  // Windows hosts fail the daemon and symlink tests for platform reasons that never touch the
+  // parser; ACE_GOLDEN_TOLERATE_SUITE_FAILURES=1 keeps what the suite recorded anyway.
+  if (result.status !== 0 && step[0].endsWith("run-tests.mjs") && process.env.ACE_GOLDEN_TOLERATE_SUITE_FAILURES) {
+    console.error("test suite failed; recorded inputs kept (ACE_GOLDEN_TOLERATE_SUITE_FAILURES)");
+    continue;
   }
   if (result.status !== 0) {
     console.error(`${step[0]} failed (exit ${result.status}); no goldens written`);
