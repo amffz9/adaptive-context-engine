@@ -1,0 +1,2 @@
+# Checkouts use LF on every OS: fixtures, goldens and expected outputs compare byte for byte.
+* text=auto eol=lf
