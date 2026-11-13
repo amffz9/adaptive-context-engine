@@ -106,10 +106,18 @@ pub enum Deviation {
     /// Agent-trial finding (owner request): `search` and the `refs` definitions print one line per
     /// symbol, `file:line  [export ]signature`, not a kind/name line plus a signature line.
     C1,
+    /// Agent-trial finding (owner request): `ace query` entries below the coverage gate (fewer
+    /// matched tokens than `required_semantic_hits`) are kept as backfill ranked after every
+    /// entry that passes it, instead of being dropped.
+    Q8,
+    /// Agent-trial finding (owner request): `ace query` also seeds files with a symbol whose name
+    /// contains one query token (the full-text seeds only match whole words, so `database` never
+    /// found `initDatabase`).
+    Q9,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 32] = [
+pub const ALL_DEVIATIONS: [Deviation; 34] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -142,6 +150,8 @@ pub const ALL_DEVIATIONS: [Deviation; 32] = [
     Deviation::I1,
     Deviation::G1,
     Deviation::C1,
+    Deviation::Q8,
+    Deviation::Q9,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -197,6 +207,8 @@ impl Deviation {
             Deviation::I1 => "I1",
             Deviation::G1 => "G1",
             Deviation::C1 => "C1",
+            Deviation::Q8 => "Q8",
+            Deviation::Q9 => "Q9",
         }
     }
 
@@ -232,7 +244,12 @@ impl Deviation {
             Deviation::ED1 => &[1],
             Deviation::EDownload => &[3],
             // Not design items: requested after the agent trial (`bench/agent-trial`).
-            Deviation::S1 | Deviation::I1 | Deviation::G1 | Deviation::C1 => &[],
+            Deviation::S1
+            | Deviation::I1
+            | Deviation::G1
+            | Deviation::C1
+            | Deviation::Q8
+            | Deviation::Q9 => &[],
         }
     }
 
@@ -495,7 +512,12 @@ mod tests {
                 !d.items().is_empty()
                     || matches!(
                         d,
-                        Deviation::S1 | Deviation::I1 | Deviation::G1 | Deviation::C1
+                        Deviation::S1
+                            | Deviation::I1
+                            | Deviation::G1
+                            | Deviation::C1
+                            | Deviation::Q8
+                            | Deviation::Q9
                     )
             );
         }

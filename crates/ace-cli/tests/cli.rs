@@ -422,6 +422,60 @@ fn search_trims_to_exact_name_hits_s1() {
     assert!(!fires(&["search", "command"]));
 }
 
+/// Deviations `Q8` and `Q9`: a natural-language query of four words, of which a file only has
+/// one, is answered with that file after the files that cover more words. `scanBottomRows` holds
+/// `bottom` inside a camelCase name the full-text index cannot split (`Q9` adds the file), and one
+/// token is below the three-word coverage gate (`Q8` keeps it as backfill). The oracle finds
+/// nothing.
+#[test]
+fn query_backfills_below_the_coverage_gate_and_seeds_camel_case_names_q8_q9() {
+    let project = Project::new("q8");
+    std::fs::write(
+        project.dir.join("root/src/scan.ts"),
+        "export function scanBottomRows(): number { return 1; }
+",
+    )
+    .expect("writes the source");
+    std::fs::write(
+        project.dir.join("root/src/other.ts"),
+        "/** The detector. */
+export function other(): number { return 2; }
+",
+    )
+    .expect("writes the source");
+    let query = [
+        "query",
+        "detector strips bottom analysing",
+        "--max",
+        "8",
+        "--json",
+    ];
+    let files = |compat: Option<&str>| -> Vec<String> {
+        let mut args = vec!["--quiet"];
+        args.extend_from_slice(&query);
+        let value = json(&project.run(compat, &args));
+        value["data"]["results"]
+            .as_array()
+            .map(|results| {
+                results
+                    .iter()
+                    .map(|r| r["file"].as_str().expect("file").to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(files(None), ["src/scan.ts", "src/other.ts"]);
+    assert_eq!(files(Some("all")), Vec::<String>::new());
+    // `ACE_COMPAT` lists deviations to turn off. Without `Q9` only the full-text seed's file is
+    // a candidate; without `Q8` nothing reaches the three-word gate.
+    assert_eq!(files(Some("Q9")), ["src/other.ts"]);
+    assert_eq!(files(Some("Q8")), Vec::<String>::new());
+    for id in ["Q8", "Q9"] {
+        let (_, trace) = project.trace(None, &query);
+        assert!(trace.contains(&format!("\"{id}\"")), "{id}: {trace}");
+    }
+}
+
 #[test]
 fn unsupported_files_are_indexed_for_their_tokens_and_binaries_are_skipped() {
     let project = Project::new("raw");

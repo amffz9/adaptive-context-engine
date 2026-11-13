@@ -737,6 +737,25 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// File ids with a symbol whose name is `LIKE` any of `patterns` (`COLLATE NOCASE`, `\\` as the
+    /// escape), in id order: one pass over the symbols for all of them.
+    pub fn file_ids_by_symbol_name_like_any(&self, patterns: &[String]) -> StoreResult<Vec<i64>> {
+        if patterns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let clause = (1..=patterns.len())
+            .map(|n| format!("name LIKE ?{n} ESCAPE '\\' COLLATE NOCASE"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let mut statement = self.conn.prepare_cached(&format!(
+            "SELECT DISTINCT fileId FROM symbols WHERE {clause} ORDER BY fileId"
+        ))?;
+        let rows = statement.query_map(rusqlite::params_from_iter(patterns), |row| {
+            row.get::<_, i64>(0)
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// One file by row id with its symbols and imports in row-id order, no references (the
     /// oracle's `reconstructFile(row, false)`).
     pub fn file_by_id(&self, id: i64) -> StoreResult<Option<FileIndex>> {

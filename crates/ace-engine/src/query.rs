@@ -32,6 +32,9 @@ const W_FILE: f64 = 0.8;
 const DENSE_SCALE: f64 = 1000.0;
 /// Outside lexical mode a collapsed file match sits this far below its symbol.
 const COLLAPSE_EPSILON: f64 = 0.01;
+/// Deviation `Q8`: a backfill entry's score is divided by this. The best a one-token backfill
+/// can reach is about 1,800, so about 180 against the 380 a gated file match starts at.
+const BACKFILL_DIVISOR: f64 = 10.0;
 
 fn rrf(rank: Option<u32>, weight: f64) -> f64 {
     match rank {
@@ -215,6 +218,20 @@ pub fn seed_candidates(
         }
     }
 
+    // Deviation `Q9`: files with a symbol whose name contains one query token are added too. The
+    // full-text seeds above only match whole words (`database` does not find `initDatabase`) while
+    // scoring matches substrings, so such a file was never scored. Same rules as `Q1`: no seed
+    // score, reason or token, and only when something seeded.
+    if !seeds.order.is_empty() && deviation::active(Deviation::Q9) {
+        let patterns: Vec<String> = tokens
+            .iter()
+            .map(|token| format!("%{}%", escape_like_pattern(token)))
+            .collect();
+        for id in store.file_ids_by_symbol_name_like_any(&patterns)? {
+            seeds.get(id);
+        }
+    }
+
     if seeds.order.is_empty() {
         return Ok(store
             .all_candidate_files()?
@@ -302,6 +319,9 @@ struct Entry {
     /// Indexes of the matched semantic tokens, in query order.
     matched_tokens: Vec<u32>,
     matched_count: usize,
+    /// Deviation `Q8`: below the coverage gate, kept only as backfill (score divided by
+    /// [`BACKFILL_DIVISOR`], so it ranks after everything that passes the gate).
+    backfill: bool,
 }
 
 struct PreparedQuery<'a> {
@@ -437,8 +457,12 @@ fn score_symbol(
         return None;
     }
     let matched_count = scratch.matched.iter().filter(|hit| **hit).count();
+    let mut backfill = false;
     if !options.exact && matched_count < query.minimum_semantic_hits {
-        return None;
+        if matched_count == 0 || !deviation::active(Deviation::Q8) {
+            return None;
+        }
+        backfill = true;
     }
 
     let mut reasons: Vec<&'static str> = Vec::new();
@@ -497,7 +521,10 @@ fn score_symbol(
         "candidate"
     };
 
-    let score = score as f64;
+    let mut score = score as f64;
+    if backfill {
+        score /= BACKFILL_DIVISOR;
+    }
     Some(Entry {
         candidate: candidate_index,
         symbol: Some(symbol_index),
@@ -512,6 +539,7 @@ fn score_symbol(
         reasons,
         matched_tokens: matched_indexes(&scratch.matched),
         matched_count,
+        backfill,
     })
 }
 
@@ -570,8 +598,12 @@ fn score_file(
         return None;
     }
     let matched_count = matched.iter().filter(|hit| **hit).count() + extra_seed_tokens;
+    let mut backfill = false;
     if !options.exact && matched_count < query.minimum_semantic_hits {
-        return None;
+        if matched_count == 0 || !deviation::active(Deviation::Q8) {
+            return None;
+        }
+        backfill = true;
     }
 
     let mut reasons: Vec<&'static str> = candidate.reasons.clone();
@@ -621,7 +653,11 @@ fn score_file(
         candidate: candidate_index,
         symbol: None,
         match_type: MatchType::File,
-        score: score as f64,
+        score: if backfill {
+            score as f64 / BACKFILL_DIVISOR
+        } else {
+            score as f64
+        },
         lexical_score: None,
         lexical_rank: None,
         dense_rank: None,
@@ -631,6 +667,7 @@ fn score_file(
         reasons,
         matched_tokens: matched_indexes(&matched),
         matched_count,
+        backfill,
     })
 }
 
@@ -660,6 +697,7 @@ fn dense_symbol(
         reasons: vec!["dense"],
         matched_tokens: Vec::new(),
         matched_count: 0,
+        backfill: false,
     })
 }
 
@@ -694,6 +732,7 @@ fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
         reasons,
         matched_tokens: symbol.matched_tokens.clone(),
         matched_count: symbol.matched_count,
+        backfill: symbol.backfill,
     }
 }
 
@@ -722,11 +761,6 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     if skip_lexical && !candidates.is_empty() {
         deviation::fired(Deviation::Q2);
     }
-    let query = PreparedQuery {
-        terms: &terms,
-        normalized_path_query: normalize_path(js_trim(options.query)),
-        minimum_semantic_hits: required_semantic_hits(terms.semantic_tokens.len()),
-    };
     let prepared: Vec<PreparedCandidate> = candidates
         .iter()
         .map(|candidate| PreparedCandidate {
@@ -735,6 +769,11 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             bias: path_prefix_similarity(options.from, Some(&candidate.file.relative_path)),
         })
         .collect();
+    let query = PreparedQuery {
+        terms: &terms,
+        normalized_path_query: normalize_path(js_trim(options.query)),
+        minimum_semantic_hits: required_semantic_hits(terms.semantic_tokens.len()),
+    };
 
     let line_of = |entry: &Entry| -> u32 {
         match (entry.match_type, entry.symbol) {
@@ -941,8 +980,8 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
 
     // Deviation `Q1` fires when a file seeded only by symbol name gives a result: in a seeded
     // candidate list every other candidate has a seed reason.
-    let name_seeds =
-        deviation::active(Deviation::Q1) && candidates.iter().any(|c| !c.reasons.is_empty());
+    let name_seeds = (deviation::active(Deviation::Q1) || deviation::active(Deviation::Q9))
+        && candidates.iter().any(|c| !c.reasons.is_empty());
     let mut selected: Vec<&Entry> = Vec::new();
     let mut symbol_files: Vec<usize> = Vec::new();
     for entry in &all {
@@ -968,7 +1007,15 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             deviation::fired(Deviation::Q7);
         }
         if name_seeds && candidates[entry.candidate].reasons.is_empty() {
-            deviation::fired(Deviation::Q1);
+            if deviation::active(Deviation::Q1) {
+                deviation::fired(Deviation::Q1);
+            }
+            if deviation::active(Deviation::Q9) {
+                deviation::fired(Deviation::Q9);
+            }
+        }
+        if entry.backfill {
+            deviation::fired(Deviation::Q8);
         }
         selected.push(entry);
         if entry.match_type == MatchType::Symbol {
