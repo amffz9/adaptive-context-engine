@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function mountApp() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "mountApp",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function mountApp()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "mountApp",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

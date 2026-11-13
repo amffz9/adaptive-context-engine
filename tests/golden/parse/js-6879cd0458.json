@@ -1,0 +1,86 @@
+{
+ "path": "input.js",
+ "source": "const FOO = 1;\nlet bar = 2;\nclass Widget {\n  static SIZE = 3;\n  name = \"x\";\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "FOO",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "const FOO = 1",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "bar",
+    "kind": "variable",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "let bar = 2",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 6,
+    "signature": "class Widget",
+    "tokens": 14,
+    "signatureTokens": 4,
+    "children": [
+     "SIZE",
+     "name"
+    ],
+    "exported": false
+   },
+   {
+    "name": "SIZE",
+    "kind": "property",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "static SIZE = 3",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "name",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "name = \"x\"",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "SIZE",
+    "line": 4,
+    "column": 10,
+    "contextSymbol": "SIZE"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 5,
+    "column": 3,
+    "contextSymbol": "name"
+   }
+  ]
+ }
+}

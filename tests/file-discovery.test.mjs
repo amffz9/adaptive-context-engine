@@ -96,3 +96,18 @@ test("directory discovery matches glob for an absent root and empty extensions",
   assert.deepEqual(await discoverSourceFiles(root, ["ts"]), await currentGlobResults(root, ["ts"]));
   assert.deepEqual(await discoverSourceFiles(root, []), []);
 });
+
+test("discovered paths are ordered by code point, not UTF-16 code unit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ace-discovery-order-"));
+  try {
+    // U+FF21 is one UTF-16 unit above the surrogate range; U+1F600 is a surrogate pair that
+    // sorts before it by code unit but after it by code point (and by UTF-8 byte order).
+    await writeFile(join(root, "aＡ.ts"), "export const a = 1;\n");
+    await writeFile(join(root, "a\u{1F600}.ts"), "export const b = 2;\n");
+    await writeFile(join(root, "aB.ts"), "export const c = 3;\n");
+    const found = (await discoverSourceFiles(root, ["ts"])).map((p) => p.slice(root.length + 1));
+    assert.deepEqual(found, ["aB.ts", "aＡ.ts", "a\u{1F600}.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

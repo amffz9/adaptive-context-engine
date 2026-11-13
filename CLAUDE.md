@@ -31,7 +31,7 @@ Regardless of skill availability, follow the rules below.
 - Override the root with `--root <path>` or `ACE_ROOT` when needed.
 - ACE indexes more than just functions and classes; it also surfaces constants, globals, and class properties when the language grammar exposes them.
 - If you are unsure about current flags or examples, run `ace --help` or `ace inspect` with no file to see usage.
-- Supported languages in this repo include TypeScript, JavaScript, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, C#, C++, SQL, JSON, and YAML.
+- Supported languages in this repo include TypeScript, JavaScript, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, and YAML.
 - For C++, out-of-line definitions are indexed under their qualified name (`Widget::draw`); `search`, `refs`, and `--symbol` accept either the bare name (`draw`) or the qualified one. Header declarations are `method`s; out-of-line bodies are `function`s (except ctors/dtors).
 - Global flags (`--root`, `--json`, `--quiet`) may appear before or after the command.
 - `#define`s are indexed as kind `macro` (`--kinds macro`). Macros that wrap C++ declarations and break parsing can be listed in `.ace.json` (`ignoreMacros`); empty/identity macros defined in-repo are stripped automatically.

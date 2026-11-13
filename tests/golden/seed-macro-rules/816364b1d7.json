@@ -1,0 +1,4 @@
+{
+ "source": "#define Cpp11(x) int x\n",
+ "expected": []
+}

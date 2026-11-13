@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function externalWriteVisible() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "externalWriteVisible",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function externalWriteVisible()",
+    "tokens": 10,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "externalWriteVisible",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

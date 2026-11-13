@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function refreshTokenFlow() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "refreshTokenFlow",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function refreshTokenFlow()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "refreshTokenFlow",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

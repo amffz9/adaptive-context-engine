@@ -1,0 +1,71 @@
+{
+ "path": "input.java",
+ "source": "class W { Other field; void f(Input x){ body(); } }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "W",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class W",
+    "tokens": 15,
+    "signatureTokens": 2,
+    "children": [
+     "field",
+     "f"
+    ],
+    "exported": false
+   },
+   {
+    "name": "field",
+    "kind": "property",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "Other field",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   },
+   {
+    "name": "f",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void f(Input x)",
+    "tokens": 8,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Other",
+    "line": 1,
+    "column": 11,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 1,
+    "column": 31,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "body",
+    "line": 1,
+    "column": 41,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

@@ -1,0 +1,43 @@
+{
+ "path": "input.ts",
+ "source": "export class Widget {\n  mount(): void {}\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "class Widget",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [
+     "mount"
+    ],
+    "exported": true
+   },
+   {
+    "name": "mount",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "mount(): void",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "mount",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

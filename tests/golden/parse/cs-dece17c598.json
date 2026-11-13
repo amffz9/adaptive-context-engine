@@ -1,0 +1,36 @@
+{
+ "path": "input.cs",
+ "source": "namespace A { class Box<T> {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "A",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace A",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [
+     "Box"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Box",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Box<T>",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "A"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

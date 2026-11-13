@@ -1,0 +1,80 @@
+{
+ "path": "input.js",
+ "source": "export * from \"./all.js\";\nexport * as namespace from \"./namespace.js\";",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./all.js",
+    "names": [
+     "*"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 1,
+      "column": 1,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "./namespace.js",
+    "names": [
+     "*",
+     "namespace"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "namespace",
+      "line": 2,
+      "column": 13,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 1,
+    "column": 1,
+    "source": "./all.js"
+   },
+   {
+    "kind": "export",
+    "name": "*",
+    "line": 1,
+    "column": 1,
+    "source": "./all.js"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 13,
+    "source": "./namespace.js"
+   },
+   {
+    "kind": "import",
+    "name": "namespace",
+    "line": 2,
+    "column": 13,
+    "source": "./namespace.js"
+   },
+   {
+    "kind": "export",
+    "name": "namespace",
+    "line": 2,
+    "column": 1,
+    "source": "./namespace.js"
+   }
+  ]
+ }
+}

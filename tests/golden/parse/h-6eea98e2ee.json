@@ -1,0 +1,112 @@
+{
+ "path": "input.h",
+ "source": "#define Cpp11(x) x\nenum class Mode Cpp11(: int) { Off, On };\nclass Player { public: long ApiCall Query(int x); };\n",
+ "macroRules": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Cpp11",
+    "kind": "macro",
+    "lineStart": 1,
+    "lineEnd": 2,
+    "signature": "#define Cpp11(x) x",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Mode",
+    "kind": "enum",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "enum class Mode : int",
+    "tokens": 12,
+    "signatureTokens": 6,
+    "children": [
+     "Off",
+     "On"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Off",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "Off",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Mode"
+   },
+   {
+    "name": "On",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "On",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Mode"
+   },
+   {
+    "name": "Player",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "class Player",
+    "tokens": 15,
+    "signatureTokens": 4,
+    "children": [
+     "Query"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Query",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "long ApiCall Query(int x)",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Player"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 1,
+    "column": 15,
+    "contextSymbol": "Cpp11"
+   },
+   {
+    "kind": "usage",
+    "name": "ApiCall",
+    "line": 3,
+    "column": 29,
+    "contextSymbol": "Query"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 3,
+    "column": 47,
+    "contextSymbol": "Query"
+   }
+  ]
+ }
+}

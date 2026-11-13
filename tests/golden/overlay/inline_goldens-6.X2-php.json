@@ -1,0 +1,174 @@
+{
+ "deviations": [
+  "X2-php"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "App\\Models",
+    "kind": "namespace",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "namespace App\\Models;",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "HasName",
+    "kind": "interface",
+    "lineStart": 4,
+    "lineEnd": 5,
+    "signature": "#[Attribute] interface HasName",
+    "tokens": 19,
+    "signatureTokens": 9,
+    "children": [
+     "name"
+    ],
+    "exported": false
+   },
+   {
+    "name": "name",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "public function name(): string;",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "HasName"
+   },
+   {
+    "name": "Suit",
+    "kind": "enum",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "enum Suit: string",
+    "tokens": 17,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "User",
+    "kind": "class",
+    "lineStart": 9,
+    "lineEnd": 16,
+    "signature": "class User implements HasName",
+    "tokens": 79,
+    "signatureTokens": 9,
+    "children": [
+     "$label",
+     "name"
+    ],
+    "exported": false
+   },
+   {
+    "name": "$label",
+    "kind": "property",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "public string $label = \"x\"",
+    "tokens": 4,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "User"
+   },
+   {
+    "name": "name",
+    "kind": "method",
+    "lineStart": 11,
+    "lineEnd": 15,
+    "signature": "public function name(): string",
+    "tokens": 59,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "User"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "HasName",
+    "line": 9,
+    "column": 23,
+    "contextSymbol": "User"
+   },
+   {
+    "kind": "usage",
+    "name": "$label",
+    "line": 10,
+    "column": 19,
+    "contextSymbol": "$label"
+   },
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 12,
+    "column": 9,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "member",
+    "name": "label",
+    "line": 12,
+    "column": 16,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "$fn",
+    "line": 13,
+    "column": 9,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "$x",
+    "line": 13,
+    "column": 18,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "$x",
+    "line": 13,
+    "column": 25,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 14,
+    "column": 13,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "member",
+    "name": "label",
+    "line": 14,
+    "column": 20,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "$fn",
+    "line": 14,
+    "column": 51,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "namespace\\helper",
+    "line": 14,
+    "column": 86,
+    "contextSymbol": "name"
+   }
+  ]
+ }
+}

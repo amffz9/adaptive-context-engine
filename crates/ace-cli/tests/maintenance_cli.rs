@@ -1,0 +1,827 @@
+//! `ace reindex` and `ace cache list | prune | clear` end to end through the binary (contract
+//! `plans/rust-port/contracts/maintenance.md` sections 2, 3, 5, 6, 7): usage errors, exit codes,
+//! JSON envelopes and text output on temporary directories.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const CACHE_USAGE: &str =
+    "Usage: ace cache list | prune [--older-than <N>d] | clear [--root <path> | --all]";
+
+/// A project root and an index base directory under a fresh temporary directory.
+struct Scratch {
+    base: PathBuf,
+    root: PathBuf,
+    index: PathBuf,
+}
+
+impl Scratch {
+    fn new(files: &[(&str, &str)]) -> Scratch {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::temp_dir().join(format!(
+            "ace-cli-maint-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("mkdir base");
+        let base = ace_engine::platform::canonicalize(&base).expect("canonical base");
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).expect("mkdir root");
+        for (relative, text) in files {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&path, text).expect("write");
+        }
+        Scratch {
+            index: base.join("idx"),
+            base,
+            root,
+        }
+    }
+
+    fn two_files() -> Scratch {
+        Scratch::new(&[
+            ("a.ts", "export function alpha() {}\n"),
+            ("b.ts", "export const beta = 1;\n"),
+        ])
+    }
+
+    fn root_text(&self) -> String {
+        self.root.to_string_lossy().into_owned()
+    }
+
+    /// Runs `ace` in the root with `ACE_INDEX_DIR` set to the scratch index directory.
+    fn run(&self, args: &[&str]) -> Output {
+        self.run_with(&self.root, args, &[])
+    }
+
+    fn run_with(&self, cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
+        command
+            .args(args)
+            .current_dir(cwd)
+            .env("ACE_INDEX_DIR", &self.index)
+            .env("ACE_NO_DAEMON", "1")
+            .env_remove("ACE_ROOT")
+            .env("ACE_COMPAT", "all")
+            .env_remove("ACE_PROGRESS_INTERVAL_MS")
+            .env_remove("ACE_TRACE_STAGES");
+        for (key, value) in vars {
+            command.env(key, value);
+        }
+        let output = command.output().expect("runs ace");
+        Output {
+            code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// The cache directories (16 lower-case hex names) under the index base.
+    fn cache_dirs(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(&self.index) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+#[derive(Debug)]
+struct Output {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Output {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.stdout)
+            .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {}", self.stdout))
+    }
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    value.as_object().expect("object").keys().cloned().collect()
+}
+
+/// `<prefix><digits><suffix>` for every line (elapsed times vary).
+fn without_digits(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_digits = false;
+    for character in text.chars() {
+        if character.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+            }
+            in_digits = true;
+        } else {
+            in_digits = false;
+            out.push(character);
+        }
+    }
+    out
+}
+
+fn assert_usage(output: &Output, message: &str) {
+    assert_eq!(output.code, Some(2), "{output:?}");
+    assert_eq!(output.stdout, format!("{message}\n"), "{output:?}");
+    assert_eq!(output.stderr, "", "{output:?}");
+}
+
+fn assert_usage_envelope(output: &Output, command: &str, root: &str, message: &str) {
+    assert_eq!(output.code, Some(2), "{output:?}");
+    let value = output.json();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["command"], command);
+    assert_eq!(value["root"], root);
+    assert_eq!(value["data"], Value::Null);
+    assert_eq!(value["error"]["code"], "usage");
+    assert_eq!(value["error"]["message"], message);
+}
+
+// ── reindex ──────────────────────────────────────────────────────
+
+#[test]
+fn reindex_text_on_a_cold_root_prints_the_indexed_line_once() {
+    let scratch = Scratch::two_files();
+    let output = scratch.run(&["reindex"]);
+    assert_eq!(output.code, Some(0), "{output:?}");
+    assert_eq!(
+        without_digits(&output.stdout),
+        "Reindexed # files in #ms. Cache saved.\n"
+    );
+    assert!(output.stdout.starts_with("Reindexed 2 files in "));
+    assert_eq!(
+        without_digits(&output.stderr),
+        "[ace] indexed # files (# cached) in #ms\n"
+    );
+    assert!(
+        output
+            .stderr
+            .starts_with("[ace] indexed 2 files (0 cached) in ")
+    );
+
+    // Warm: still a full rebuild, nothing new to report on stderr.
+    let warm = scratch.run(&["reindex"]);
+    assert_eq!(warm.code, Some(0));
+    assert!(warm.stdout.starts_with("Reindexed 2 files in "));
+    assert_eq!(warm.stderr, "");
+}
+
+#[test]
+fn reindex_counts_without_pluralisation_and_quiet_silences_stderr() {
+    let scratch = Scratch::new(&[("only.js", "function one() {}\n")]);
+    let output = scratch.run(&["reindex", "--quiet"]);
+    assert_eq!(output.code, Some(0));
+    assert!(output.stdout.starts_with("Reindexed 1 files in "));
+    assert_eq!(output.stderr, "");
+}
+
+#[test]
+fn reindex_json_envelope() {
+    let scratch = Scratch::two_files();
+    let output = scratch.run(&["reindex", "--json"]);
+    assert_eq!(output.code, Some(0), "{output:?}");
+    let value = output.json();
+    assert_eq!(
+        keys(&value),
+        [
+            "ok",
+            "command",
+            "root",
+            "data",
+            "warnings",
+            "suggestions",
+            "stats",
+            "schemaVersion"
+        ]
+    );
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["command"], "reindex");
+    assert_eq!(value["root"], scratch.root_text());
+    assert_eq!(keys(&value["data"]), ["indexed", "elapsedMs"]);
+    assert_eq!(value["data"]["indexed"], 2);
+    assert!(value["data"]["elapsedMs"].is_u64());
+    assert_eq!(value["warnings"], serde_json::json!([]));
+    assert_eq!(value["suggestions"], serde_json::json!([]));
+    assert_eq!(value["stats"], serde_json::json!({}));
+}
+
+#[test]
+fn reindex_of_an_empty_root_indexes_nothing() {
+    let scratch = Scratch::new(&[]);
+    let output = scratch.run(&["reindex", "--json"]);
+    assert_eq!(output.code, Some(0), "{output:?}");
+    assert_eq!(output.json()["data"]["indexed"], 0);
+    assert_eq!(output.stderr, "");
+}
+
+#[test]
+fn reindex_progress_follows_the_interval_with_javascript_number_rules() {
+    let scratch = Scratch::two_files();
+    let root = scratch.root_text();
+    for interval in ["0", "0x0", "", " 0 "] {
+        let _ = std::fs::remove_dir_all(&scratch.index);
+        let output = scratch.run_with(
+            &scratch.root,
+            &["reindex"],
+            &[("ACE_PROGRESS_INTERVAL_MS", interval)],
+        );
+        assert_eq!(output.code, Some(0));
+        let lines: Vec<&str> = output.stderr.lines().collect();
+        assert_eq!(
+            lines[..2],
+            [
+                format!("[ace] indexing {root}: 0/2 files\u{2026}"),
+                format!("[ace] indexing {root}: 1/2 files\u{2026}"),
+            ],
+            "interval {interval:?}: {output:?}"
+        );
+        assert_eq!(lines.len(), 3, "{output:?}");
+        assert!(lines[2].starts_with("[ace] indexed 2 files (0 cached) in "));
+    }
+    for interval in ["abc", "Infinity", "-1"] {
+        let output = scratch.run_with(
+            &scratch.root,
+            &["reindex"],
+            &[("ACE_PROGRESS_INTERVAL_MS", interval)],
+        );
+        assert_eq!(output.stderr, "", "interval {interval:?}");
+    }
+    let quiet = scratch.run_with(
+        &scratch.root,
+        &["reindex", "--quiet"],
+        &[("ACE_PROGRESS_INTERVAL_MS", "0")],
+    );
+    assert_eq!(quiet.stderr, "");
+}
+
+#[test]
+fn reindex_usage_errors() {
+    let scratch = Scratch::two_files();
+    assert_usage(
+        &scratch.run(&["reindex", "extra"]),
+        "Unexpected argument for \"ace reindex\": extra",
+    );
+    assert_usage(
+        &scratch.run(&["reindex", "--all"]),
+        "Flag --all is not valid for \"ace reindex\"",
+    );
+    let missing = scratch.base.join("nope");
+    let missing_text = missing.to_string_lossy().into_owned();
+    assert_usage(
+        &scratch.run(&["reindex", "--root", missing_text.as_str()]),
+        &format!("--root does not exist: {missing_text}"),
+    );
+    let json = scratch.run(&["reindex", "extra", "--json"]);
+    assert_usage_envelope(
+        &json,
+        "help",
+        &scratch.root_text(),
+        "Unexpected argument for \"ace reindex\": extra",
+    );
+    let json = scratch.run(&["reindex", "--json", "--root", missing_text.as_str()]);
+    assert_usage_envelope(
+        &json,
+        "reindex",
+        &scratch.root_text(),
+        &format!("--root does not exist: {missing_text}"),
+    );
+    // Nothing was indexed by the failed runs.
+    assert!(scratch.cache_dirs().is_empty());
+}
+
+#[test]
+fn reindex_and_cache_have_their_own_help() {
+    let scratch = Scratch::two_files();
+    let reindex = scratch.run(&["reindex", "--help"]);
+    assert_eq!(reindex.code, Some(0));
+    assert!(reindex.stdout.starts_with(
+        "ace reindex\n\nace reindex\n    Force a full reindex and save cache.\n\nOptions:\n"
+    ));
+    let cache = scratch.run(&["cache", "--help"]);
+    assert_eq!(cache.code, Some(0));
+    assert!(
+        cache
+            .stdout
+            .starts_with("ace cache\n\nace cache list [--json]\n")
+    );
+    assert!(
+        cache
+            .stdout
+            .contains("ace cache prune [--older-than <N>d]\n")
+    );
+    assert!(
+        cache
+            .stdout
+            .contains("ace cache clear [--root <path> | --all]\n")
+    );
+    assert!(scratch.cache_dirs().is_empty());
+}
+
+#[test]
+fn global_help_names_the_rust_index_files() {
+    let scratch = Scratch::two_files();
+    let help = scratch.run(&["--help"]);
+    assert!(help.stdout.ends_with(
+        "Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default\n~/.cache/ace/indexes).\nACE_INDEX_DIR overrides the base directory. Otherwise \"indexDir\": \".\" in\n.ace.json keeps .ace.db at the root.\nRelative paths are resolved from the project root. Only changed files are re-parsed.\n"
+    ));
+    assert!(!help.stdout.contains("index.db"));
+    assert!(!help.stdout.contains("migrate"));
+}
+
+// ── cache: validation ────────────────────────────────────────────
+
+#[test]
+fn cache_usage_errors_report_command_cache_and_the_cwd() {
+    let scratch = Scratch::two_files();
+    let cwd = scratch.root_text();
+    for args in [
+        &["cache"][..],
+        &["cache", "bogus"],
+        &["cache", ""],
+        &["cache", "list", "prune"],
+    ] {
+        assert_usage(&scratch.run(args), CACHE_USAGE);
+    }
+    let json = scratch.run(&["cache", "bogus", "--json"]);
+    assert_usage_envelope(&json, "cache", &cwd, CACHE_USAGE);
+
+    let all = "--all is only valid for cache clear, without --root";
+    assert_usage(&scratch.run(&["cache", "list", "--all"]), all);
+    assert_usage(&scratch.run(&["cache", "prune", "--all"]), all);
+    assert_usage(
+        &scratch.run(&["cache", "clear", "--all", "--root", cwd.as_str()]),
+        all,
+    );
+    // `--all=false` is not `--all`; an empty `--root` is no root.
+    assert_eq!(scratch.run(&["cache", "list", "--all=false"]).code, Some(0));
+    assert_eq!(
+        scratch.run(&["cache", "clear", "--all", "--root="]).code,
+        Some(0)
+    );
+
+    let older = "--older-than requires a non-negative integer followed by d, for cache prune";
+    for args in [
+        &["cache", "list", "--older-than", "3d"][..],
+        &["cache", "clear", "--older-than", "3d"],
+        &["cache", "prune", "--older-than", "1.5d"],
+        &["cache", "prune", "--older-than", "3"],
+        &["cache", "prune", "--older-than="],
+        &["cache", "prune", "--older-than", "99999999999999999d"],
+    ] {
+        assert_usage(&scratch.run(args), older);
+    }
+    let json = scratch.run(&["cache", "list", "--older-than", "3d", "--json"]);
+    assert_usage_envelope(&json, "cache", &cwd, older);
+
+    // Flags the command does not use are a parse error (envelope command `help`).
+    assert_usage(
+        &scratch.run(&["cache", "list", "--exact"]),
+        "Flag --exact is not valid for \"ace cache\"",
+    );
+    assert_usage_envelope(
+        &scratch.run(&["cache", "list", "--exact", "--json"]),
+        "help",
+        &cwd,
+        "Flag --exact is not valid for \"ace cache\"",
+    );
+    assert_usage(
+        &scratch.run(&["cache", "prune", "--older-than"]),
+        "Missing value for --older-than",
+    );
+    // The cache command never creates the base directory.
+    assert!(!scratch.index.exists());
+}
+
+#[test]
+fn cache_clear_resolves_the_root_but_list_ignores_it() {
+    let scratch = Scratch::two_files();
+    let cwd = scratch.root_text();
+    let missing = scratch.base.join("nope");
+    let missing_text = missing.to_string_lossy().into_owned();
+    let json = scratch.run(&["cache", "clear", "--root", missing_text.as_str(), "--json"]);
+    assert_usage_envelope(
+        &json,
+        "cache",
+        &cwd,
+        &format!("--root does not exist: {missing_text}"),
+    );
+    let env_root = scratch.run_with(
+        &scratch.root,
+        &["cache", "clear"],
+        &[("ACE_ROOT", missing_text.as_str())],
+    );
+    assert_usage(
+        &env_root,
+        &format!("ACE_ROOT does not exist: {missing_text}"),
+    );
+
+    for args in [
+        &["cache", "list", "--root", missing_text.as_str()][..],
+        &["cache", "prune", "--root", missing_text.as_str()],
+    ] {
+        let output = scratch.run(args);
+        assert_eq!(output.code, Some(0), "{output:?}");
+    }
+    let listed = scratch.run_with(
+        &scratch.root,
+        &["cache", "list", "--json"],
+        &[("ACE_ROOT", missing_text.as_str())],
+    );
+    assert_eq!(listed.code, Some(0));
+    assert_eq!(listed.json()["root"], cwd);
+}
+
+#[test]
+fn cache_clear_rejects_a_bad_index_dir_setting_with_the_resolved_root() {
+    let scratch = Scratch::new(&[
+        ("a.ts", "export const a = 1;\n"),
+        (".ace.json", "{\"indexDir\": \"other\"}\n"),
+    ]);
+    let sub = scratch.root.join("sub");
+    std::fs::create_dir_all(&sub).expect("mkdir");
+    let root = scratch.root_text();
+    let output = scratch.run_with(
+        &sub,
+        &["cache", "clear", "--root", root.as_str(), "--json"],
+        &[],
+    );
+    assert_usage_envelope(
+        &output,
+        "cache",
+        &root,
+        ".ace.json: indexDir must be \".\" (repo-local mode)",
+    );
+}
+
+// ── cache: actions ───────────────────────────────────────────────
+
+#[test]
+fn cache_list_text_and_json() {
+    let scratch = Scratch::two_files();
+    let root = scratch.root_text();
+    // Missing base directory: no entries, a single newline.
+    let empty = scratch.run(&["cache", "list"]);
+    assert_eq!(empty.code, Some(0));
+    assert_eq!(empty.stdout, "\n");
+    assert_eq!(empty.stderr, "");
+
+    assert_eq!(scratch.run(&["stats", "--quiet"]).code, Some(0));
+    let dirs = scratch.cache_dirs();
+    assert_eq!(dirs.len(), 1);
+    let index_path = scratch.index.join(&dirs[0]).join("ace.db");
+    let index_text = index_path.to_string_lossy().into_owned();
+
+    let json = scratch.run(&["cache", "list", "--json"]);
+    assert_eq!(json.code, Some(0), "{json:?}");
+    let value = json.json();
+    assert_eq!(value["command"], "cache");
+    assert_eq!(value["root"], root);
+    assert_eq!(keys(&value["data"]), ["action", "indexes", "removed"]);
+    assert_eq!(value["data"]["action"], "list");
+    assert_eq!(value["data"]["removed"], serde_json::json!([]));
+    let entry = &value["data"]["indexes"][0];
+    assert_eq!(
+        keys(entry),
+        [
+            "root",
+            "createdAt",
+            "lastUsedAt",
+            "indexPath",
+            "sizeBytes",
+            "rootExists"
+        ]
+    );
+    assert_eq!(entry["root"], root);
+    assert_eq!(entry["indexPath"], index_text);
+    assert_eq!(entry["rootExists"], true);
+    let size = entry["sizeBytes"].as_u64().expect("size");
+    assert!(size > 0);
+    let last_used = entry["lastUsedAt"]
+        .as_str()
+        .expect("lastUsedAt")
+        .to_string();
+
+    let text = scratch.run(&["cache", "list"]);
+    assert_eq!(text.code, Some(0));
+    assert_eq!(
+        text.stdout,
+        format!("{root}\n  {index_text}  {size} bytes  last used {last_used}  root exists\n")
+    );
+    // `cache` never writes root.json, indexes or creates anything.
+    assert_eq!(scratch.cache_dirs(), dirs);
+}
+
+#[test]
+fn cache_list_shows_missing_roots_and_extra_keys() {
+    let scratch = Scratch::two_files();
+    let dir = scratch.index.join("00000000000000aa");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("ace.db"), b"0123456789").expect("db");
+    std::fs::write(
+        dir.join("root.json"),
+        "{\"extra\":1,\"root\":\"/gone/root\",\"createdAt\":\"c\",\"lastUsedAt\":\"garbage\"}",
+    )
+    .expect("root.json");
+    let json = scratch.run(&["cache", "list", "--json"]);
+    let entry = &json.json()["data"]["indexes"][0];
+    assert_eq!(
+        keys(entry),
+        [
+            "extra",
+            "root",
+            "createdAt",
+            "lastUsedAt",
+            "indexPath",
+            "sizeBytes",
+            "rootExists"
+        ]
+    );
+    assert_eq!(entry["sizeBytes"], 10);
+    assert_eq!(entry["rootExists"], false);
+    let text = scratch.run(&["cache", "list"]);
+    assert_eq!(
+        text.stdout,
+        format!(
+            "/gone/root\n  {}  10 bytes  last used garbage  root missing\n",
+            dir.join("ace.db").to_string_lossy()
+        )
+    );
+}
+
+#[test]
+fn cache_clear_removes_the_current_root_only() {
+    let scratch = Scratch::two_files();
+    assert_eq!(scratch.run(&["stats", "--quiet"]).code, Some(0));
+    let other = scratch.base.join("other");
+    std::fs::create_dir_all(&other).expect("mkdir");
+    std::fs::write(other.join("o.ts"), "export const o = 1;\n").expect("write");
+    let other_text = other.to_string_lossy().into_owned();
+    assert_eq!(
+        scratch
+            .run(&["stats", "--quiet", "--root", other_text.as_str()])
+            .code,
+        Some(0)
+    );
+    assert_eq!(scratch.cache_dirs().len(), 2);
+
+    let json = scratch.run(&["cache", "clear", "--json"]);
+    assert_eq!(json.code, Some(0), "{json:?}");
+    let value = json.json();
+    assert_eq!(value["root"], scratch.root_text());
+    assert_eq!(value["data"]["action"], "clear");
+    assert_eq!(value["data"]["indexes"], serde_json::json!([]));
+    let removed = value["data"]["removed"].as_array().expect("removed");
+    assert_eq!(removed.len(), 1);
+    assert!(std::path::Path::new(removed[0].as_str().expect("path")).ends_with("ace.db"));
+    assert_eq!(scratch.cache_dirs().len(), 1);
+
+    let again = scratch.run(&["cache", "clear"]);
+    assert_eq!(again.code, Some(0));
+    assert_eq!(again.stdout, "Removed 0 cached index(es).\n");
+
+    let by_root = scratch.run(&["cache", "clear", "--root", other_text.as_str()]);
+    assert_eq!(by_root.stdout, "Removed 1 cached index(es).\n");
+    assert!(scratch.cache_dirs().is_empty());
+}
+
+#[test]
+fn cache_clear_leaves_repo_local_indexes_alone() {
+    let scratch = Scratch::new(&[
+        ("a.ts", "export const a = 1;\n"),
+        (".ace.json", "{\"indexDir\": \".\"}\n"),
+    ]);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
+    let status = command
+        .args(["stats", "--quiet"])
+        .current_dir(&scratch.root)
+        .env("ACE_COMPAT", "all")
+        .env_remove("ACE_INDEX_DIR")
+        .env("HOME", &scratch.base)
+        .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
+        .env_remove("ACE_ROOT")
+        .status()
+        .expect("runs");
+    assert!(status.success());
+    let local = scratch.root.join(".ace.db");
+    assert!(local.exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_ace"))
+        .args(["cache", "clear", "--json"])
+        .current_dir(&scratch.root)
+        .env("ACE_COMPAT", "all")
+        .env_remove("ACE_INDEX_DIR")
+        .env("HOME", &scratch.base)
+        .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
+        .env_remove("ACE_ROOT")
+        .output()
+        .expect("runs");
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(value["data"]["removed"], serde_json::json!([]));
+    assert!(local.exists());
+}
+
+#[test]
+fn cache_prune_removes_missing_roots_and_old_entries() {
+    let scratch = Scratch::two_files();
+    assert_eq!(scratch.run(&["stats", "--quiet"]).code, Some(0));
+    let gone = scratch.index.join("00000000000000bb");
+    std::fs::create_dir_all(&gone).expect("mkdir");
+    std::fs::write(gone.join("ace.db"), b"x").expect("db");
+    let now = "2026-01-01T00:00:00.000Z";
+    std::fs::write(
+        gone.join("root.json"),
+        format!("{{\"root\":\"/gone/root\",\"createdAt\":\"{now}\",\"lastUsedAt\":\"{now}\"}}"),
+    )
+    .expect("root.json");
+
+    // Default 30 days: only the missing root goes.
+    let json = scratch.run(&["cache", "prune", "--json"]);
+    assert_eq!(json.code, Some(0), "{json:?}");
+    let value = json.json();
+    assert_eq!(value["data"]["action"], "prune");
+    assert_eq!(
+        value["data"]["removed"],
+        serde_json::json!([gone.join("ace.db").to_string_lossy()])
+    );
+    assert!(!gone.exists());
+    assert_eq!(scratch.cache_dirs().len(), 1);
+
+    let kept = scratch.run(&["cache", "prune", "--older-than", "007d"]);
+    assert_eq!(kept.stdout, "Removed 0 cached index(es).\n");
+    // A cutoff of now removes an entry used before now. (Wait for the clock to move on.)
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let all = scratch.run(&["cache", "prune", "--older-than", "0d"]);
+    assert_eq!(all.code, Some(0));
+    assert_eq!(all.stdout, "Removed 1 cached index(es).\n");
+    assert!(scratch.cache_dirs().is_empty());
+}
+
+#[test]
+fn cache_clear_all_removes_every_cache_directory_it_recognises() {
+    let scratch = Scratch::two_files();
+    assert_eq!(scratch.run(&["stats", "--quiet"]).code, Some(0));
+    std::fs::create_dir_all(scratch.index.join("notahash")).expect("mkdir");
+    std::fs::write(scratch.index.join("README"), "keep").expect("write");
+    let json = scratch.run(&["cache", "clear", "--all", "--json"]);
+    assert_eq!(json.code, Some(0), "{json:?}");
+    let value = json.json();
+    assert_eq!(value["root"], scratch.root_text());
+    assert_eq!(value["data"]["removed"].as_array().map(Vec::len), Some(1));
+    assert_eq!(scratch.cache_dirs(), ["README", "notahash"]);
+    let again = scratch.run(&["cache", "clear", "--all"]);
+    assert_eq!(again.stdout, "Removed 0 cached index(es).\n");
+}
+
+#[test]
+fn cache_on_an_unreadable_base_is_an_internal_error() {
+    let scratch = Scratch::two_files();
+    std::fs::write(&scratch.index, "not a directory").expect("write");
+    let text = scratch.run(&["cache", "list"]);
+    assert_eq!(text.code, Some(1), "{text:?}");
+    assert_eq!(text.stdout, "");
+    assert!(text.stderr.starts_with("[ace] error: "), "{text:?}");
+    let json = scratch.run(&["cache", "list", "--json"]);
+    assert_eq!(json.code, Some(1));
+    let value = json.json();
+    assert_eq!(value["command"], "cache");
+    assert_eq!(value["error"]["code"], "internal");
+    assert_eq!(json.stderr, "");
+}
+
+// ── environment and query notice ─────────────────────────────────
+
+#[test]
+fn daemon_and_debug_variables_are_accepted_and_ignored() {
+    let scratch = Scratch::two_files();
+    let plain = scratch.run(&["locate", "a.ts", "--quiet"]);
+    for (key, value) in [
+        ("ACE_NO_DAEMON", "0"),
+        ("ACE_DEBUG", "1"),
+        ("ACE_FRESHNESS", "strict"),
+    ] {
+        let output = scratch.run_with(&scratch.root, &["locate", "a.ts"], &[(key, value)]);
+        assert_eq!(output.code, Some(0));
+        assert_eq!(output.stdout, plain.stdout, "{key}");
+        assert_eq!(output.stderr, "", "{key}");
+    }
+}
+
+#[test]
+fn ace_root_selects_the_root_for_reindex() {
+    let scratch = Scratch::two_files();
+    let root = scratch.root_text();
+    let output = scratch.run_with(
+        &scratch.base,
+        &["reindex", "--json", "--quiet"],
+        &[("ACE_ROOT", root.as_str())],
+    );
+    assert_eq!(output.code, Some(0), "{output:?}");
+    assert_eq!(output.json()["root"], root);
+    assert_eq!(output.json()["data"]["indexed"], 2);
+}
+
+#[test]
+fn query_embed_notice_goes_to_stderr_unless_quiet() {
+    let scratch = Scratch::two_files();
+    let loud = scratch.run(&["query", "alpha"]);
+    assert_eq!(loud.code, Some(0), "{loud:?}");
+    assert!(
+        loud.stderr
+            .ends_with("ace: run \"ace embed\" to enable semantic results\n"),
+        "{loud:?}"
+    );
+    let quiet = scratch.run(&["query", "alpha", "--quiet"]);
+    assert_eq!(quiet.stdout, loud.stdout);
+    assert_eq!(quiet.stderr, "");
+    let json = scratch.run(&["query", "alpha", "--json"]);
+    assert_eq!(
+        json.stderr,
+        "ace: run \"ace embed\" to enable semantic results\n"
+    );
+}
+
+/// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
+/// `ACE_COMPAT=""` (empty) runs with every deviation active.
+#[test]
+fn repo_local_cache_clear_warns_m23() {
+    let scratch = Scratch::new(&[
+        ("a.ts", "export const a = 1;\n"),
+        (".ace.json", "{\"indexDir\": \".\"}\n"),
+    ]);
+    let xdg = scratch.base.join("xdg").to_string_lossy().into_owned();
+    let home = scratch.base.to_string_lossy().into_owned();
+    let run = |args: &[&str], compat: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(args)
+            .current_dir(&scratch.root)
+            .env("ACE_COMPAT", compat)
+            .env_remove("ACE_INDEX_DIR")
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", &xdg)
+            .env_remove("ACE_ROOT")
+            .output()
+            .expect("runs");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    run(&["stats", "--quiet"], "");
+    let local = scratch.root.join(".ace.db");
+    assert!(local.exists());
+    let value: Value = serde_json::from_str(&run(&["cache", "clear", "--json"], "")).expect("json");
+    assert_eq!(value["data"]["removed"], serde_json::json!([]));
+    assert_eq!(
+        value["warnings"],
+        serde_json::json!([format!(
+            "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
+            local.display()
+        )])
+    );
+    assert!(local.exists());
+    // `ACE_COMPAT=M23` restores the oracle's silent envelope.
+    let value: Value =
+        serde_json::from_str(&run(&["cache", "clear", "--json"], "M23")).expect("json");
+    assert_eq!(value["warnings"], serde_json::json!([]));
+}
+
+/// Deviation `M25` (recorded run D2): a relative `XDG_CACHE_HOME` is ignored, so the index goes
+/// under `$HOME/.cache`, not into the project, and `locate g` finds only `g.ts`.
+#[test]
+fn relative_xdg_cache_home_is_ignored_m25() {
+    let scratch = Scratch::new(&[("g.ts", "export const g = 1;\n")]);
+    let home = scratch.base.join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let home_text = home.to_string_lossy().into_owned();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
+    let output = command
+        .args(["locate", "g", "--quiet"])
+        .current_dir(&scratch.root)
+        .env("ACE_COMPAT", "")
+        .env_remove("ACE_INDEX_DIR")
+        .env("HOME", &home_text)
+        .env("XDG_CACHE_HOME", "xdg")
+        .env_remove("ACE_ROOT")
+        .output()
+        .expect("runs");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("g.ts"), "{stdout}");
+    assert!(!stdout.contains("root.json"), "{stdout}");
+    assert!(!scratch.root.join("xdg").exists());
+    assert!(home.join(".cache/ace/indexes").is_dir());
+}

@@ -1,0 +1,29 @@
+{
+ "path": "input.js",
+ "source": "export function appMain() { return 1; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "appMain",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function appMain()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "appMain",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

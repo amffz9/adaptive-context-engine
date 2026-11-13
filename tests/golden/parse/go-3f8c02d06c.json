@@ -1,0 +1,33 @@
+{
+ "path": "input.go",
+ "source": "package p\nfunc Kept() {}\nfunc Broken(",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Kept",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "func Kept()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Broken",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "func Broken(",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

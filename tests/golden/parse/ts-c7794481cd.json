@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function errorsSymbol() { return \"errors\"; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "errorsSymbol",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function errorsSymbol()",
+    "tokens": 13,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "errorsSymbol",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

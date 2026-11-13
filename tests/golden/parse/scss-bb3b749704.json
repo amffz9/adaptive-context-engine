@@ -1,0 +1,41 @@
+{
+ "path": "input.scss",
+ "source": "@mixin tone { color:red; }\n.card { @include tone; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "tone",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "@mixin tone",
+    "tokens": 8,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".card",
+    "kind": "selector",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": ".card",
+    "tokens": 7,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "tone",
+    "line": 2,
+    "column": 18,
+    "contextSymbol": ".card"
+   }
+  ]
+ }
+}

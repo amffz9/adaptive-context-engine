@@ -1,0 +1,162 @@
+{
+ "path": "input.py",
+ "source": "import alpha, beta as local\nfrom pkg import one, two as alias\nfrom .relative import item\nfrom allmod import *",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "alpha",
+    "names": [
+     "alpha"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "alpha",
+      "localName": "alpha",
+      "line": 1,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "beta",
+    "names": [
+     "beta",
+     "local"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "beta",
+      "localName": "local",
+      "line": 1,
+      "column": 15,
+      "localLine": 1,
+      "localColumn": 23,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "pkg",
+    "names": [
+     "one",
+     "two",
+     "alias"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "one",
+      "localName": "one",
+      "line": 2,
+      "column": 17,
+      "kind": "other"
+     },
+     {
+      "importedName": "two",
+      "localName": "alias",
+      "line": 2,
+      "column": 22,
+      "localLine": 2,
+      "localColumn": 29,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": ".relative",
+    "names": [
+     "item"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "item",
+      "localName": "item",
+      "line": 3,
+      "column": 23,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "allmod",
+    "names": [
+     "*"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 4,
+      "column": 20,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "alpha",
+    "line": 1,
+    "column": 8,
+    "source": "alpha"
+   },
+   {
+    "kind": "import",
+    "name": "beta",
+    "line": 1,
+    "column": 15,
+    "source": "beta"
+   },
+   {
+    "kind": "import",
+    "name": "local",
+    "line": 1,
+    "column": 23,
+    "source": "beta"
+   },
+   {
+    "kind": "import",
+    "name": "one",
+    "line": 2,
+    "column": 17,
+    "source": "pkg"
+   },
+   {
+    "kind": "import",
+    "name": "two",
+    "line": 2,
+    "column": 22,
+    "source": "pkg"
+   },
+   {
+    "kind": "import",
+    "name": "alias",
+    "line": 2,
+    "column": 29,
+    "source": "pkg"
+   },
+   {
+    "kind": "import",
+    "name": "item",
+    "line": 3,
+    "column": 23,
+    "source": ".relative"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 20,
+    "source": "allmod"
+   }
+  ]
+ }
+}

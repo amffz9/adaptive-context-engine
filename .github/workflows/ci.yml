@@ -1,5 +1,6 @@
-# Runs the test suite on Linux for every push to main and every pull request.
-# macOS is covered by running `npm test` locally.
+# Runs the Node suite on Linux and the Rust workspace checks (fmt, clippy, tests) on Linux, Windows and
+# macOS for every push to main and every pull request. The real-model smoke test stays opt-in
+# (ACE_TEST_REAL_EMBED=1).
 name: CI
 
 on:
@@ -17,3 +18,38 @@ jobs:
           node-version: 26
       - run: node scripts/ace-npm.mjs ci
       - run: node scripts/ace-npm.mjs test
+
+  rust:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Oracle source unchanged
+        if: runner.os == 'Linux'
+        run: |
+          expected="$(sed -n 's/^src-tree: //p' plans/rust-port/oracle.txt)"
+          actual="$(git rev-parse HEAD:src)"
+          if [ "$expected" != "$actual" ]; then
+            echo "src/ differs from the recorded oracle ($expected vs $actual)." >&2
+            echo "Update plans/rust-port/oracle.txt in the same commit if this is intended." >&2
+            exit 1
+          fi
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked

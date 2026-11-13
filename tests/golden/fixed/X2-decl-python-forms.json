@@ -1,0 +1,116 @@
+{
+ "path": "input.py",
+ "source": "def g(self, *args, c: int = 2, d: str, **kw):\n    w = 3\n    return lambda q: q + w\nclass C:\n    y = 2\nfor i in y: pass\nr = s = 3\n",
+ "macroRules": [],
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "g",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "def g(self, *args, c: int = 2, d: str, **kw)",
+    "tokens": 24,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "C",
+    "kind": "class",
+    "lineStart": 4,
+    "lineEnd": 5,
+    "signature": "class C",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [
+     "y"
+    ],
+    "exported": false
+   },
+   {
+    "name": "y",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "y = 2",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "r",
+    "kind": "variable",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "r = s = 3",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 1,
+    "column": 23,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "str",
+    "line": 1,
+    "column": 35,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "w",
+    "line": 2,
+    "column": 5,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "q",
+    "line": 3,
+    "column": 22,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "w",
+    "line": 3,
+    "column": 26,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 6,
+    "column": 5
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 6,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "s",
+    "line": 7,
+    "column": 5,
+    "contextSymbol": "r"
+   }
+  ]
+ }
+}

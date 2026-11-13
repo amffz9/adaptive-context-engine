@@ -1,0 +1,22 @@
+{
+ "path": "input.h",
+ "source": "#pragma once\n/// zebra quokka wombat platypus\nint gearboxThing(int);\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "gearboxThing",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "int gearboxThing(int)",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

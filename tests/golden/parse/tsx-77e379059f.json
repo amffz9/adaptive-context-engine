@@ -1,0 +1,30 @@
+{
+ "path": "input.tsx",
+ "source": "function Card(){ return <widget-card/>; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Card",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function Card()",
+    "tokens": 12,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "widget-card",
+    "line": 1,
+    "column": 26,
+    "contextSymbol": "Card"
+   }
+  ]
+ }
+}

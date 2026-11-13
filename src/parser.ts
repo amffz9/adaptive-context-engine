@@ -38,6 +38,8 @@ const languageMap: Record<string, { module: string; sub?: string }> = {
   rs: { module: "tree-sitter-rust" },
   go: { module: "tree-sitter-go" },
   java: { module: "tree-sitter-java" },
+  kt: { module: "@tree-sitter-grammars/tree-sitter-kotlin" },
+  kts: { module: "@tree-sitter-grammars/tree-sitter-kotlin" },
   cpp: { module: "tree-sitter-cpp" },
   cc: { module: "tree-sitter-cpp" },
   cxx: { module: "tree-sitter-cpp" },
@@ -102,8 +104,12 @@ const symbolKindMap: Record<string, SymbolKind> = {
   // Go
   method_declaration: "method",
   type_declaration: "type",
-  // Java
-  class_body_declaration: "method",
+  // Java (class/interface/enum/method/constructor node types are shared
+  // with JS/TS/C#/Go mappings above)
+  record_declaration: "class",
+  annotation_type_declaration: "interface",
+  compact_constructor_declaration: "method",
+  enum_constant: "constant",
   // C/C++
   class_specifier: "class",
   struct_specifier: "struct",
@@ -120,6 +126,13 @@ const symbolKindMap: Record<string, SymbolKind> = {
   struct_declaration: "struct",
   namespace_declaration: "namespace",
   file_scoped_namespace_declaration: "namespace",
+  // Kotlin (class_declaration is reclassified to "interface"/"enum" by
+  // classifyKotlinClassDeclaration; function_declaration is upgraded to
+  // "method" inside a class/interface/enum/object body — see extractSymbols)
+  object_declaration: "class",
+  companion_object: "class",
+  secondary_constructor: "method",
+  enum_entry: "constant",
 };
 
 // Node types that have a body child we want to exclude from signatures
@@ -146,6 +159,7 @@ const wrapperTypes = new Set([
   "preproc_else",
   "preproc_elif",
   "linkage_specification",
+  "enum_body_declarations", // Java: extra members after `;` in an enum body
 ]);
 
 const recursiveContainerTypes = new Set([
@@ -267,8 +281,11 @@ function extractSignature(node: Parser.SyntaxNode, source: string): string {
   }
 
   // Some grammars expose the body as an unnamed child rather than a field.
+  // Kotlin's class/object/companion/enum-class bodies are unnamed children too.
   const bodyNode = node.children.find((child) =>
-    ["block", "compound_statement", "declaration_list"].includes(child.type)
+    ["block", "compound_statement", "declaration_list", "class_body", "enum_class_body"].includes(
+      child.type
+    )
   );
   if (bodyNode) {
     const sig = source.slice(node.startIndex, bodyNode.startIndex).trim();
@@ -684,6 +701,28 @@ function extractPropertyDeclarationSymbols(
   exported: boolean,
   parentName?: string
 ): SymbolInfo[] {
+  // Kotlin: `val`/`var` declarations nest their name inside a
+  // variable_declaration child rather than exposing a `name` field (unlike
+  // C#'s property_declaration, which this function also handles below).
+  // Destructuring declarations (`val (a, b) = pair`) are not extracted.
+  const kotlinVarDecl = node.children.find((child) => child.type === "variable_declaration");
+  if (kotlinVarDecl) {
+    const nameNode = kotlinVarDecl.children.find((child) => child.type === "identifier");
+    const modifiers = node.children.find((child) => child.type === "modifiers")?.text ?? "";
+    const kind: SymbolKind = modifiers.includes("const") ? "constant" : "property";
+    return [
+      createSymbolInfo(
+        nameNode?.text ?? "<anonymous>",
+        kind,
+        node,
+        source,
+        normalizeWhitespace(node.text.replace(/\s*;\s*$/, "")),
+        exported,
+        parentName
+      ),
+    ];
+  }
+
   const elements = declarationElements(node, ["property_element"]);
   if (elements.length === 0) {
     return [
@@ -812,7 +851,7 @@ function extractFieldSymbols(
     ];
   }
 
-  if (node.type === "field_declaration") {
+  if (node.type === "field_declaration" || node.type === "constant_declaration") {
     const declarators = declarationElements(node, ["variable_declarator"]);
     if (declarators.length > 0) {
       const modifiers = node.children.find((child) => child.type === "modifiers")?.text ?? "";
@@ -924,6 +963,14 @@ function extractDeclarationSymbols(
     case "public_field_definition":
     case "field_declaration":
       return extractFieldSymbols(node, source, exported, parentName);
+    case "constant_declaration":
+      // Java interface constants: implicitly `public static final` even
+      // with no modifiers written in source, so force the kind rather
+      // than relying on extractFieldSymbols's modifier-text sniff.
+      return extractFieldSymbols(node, source, exported, parentName).map((symbol) => ({
+        ...symbol,
+        kind: "constant" as SymbolKind,
+      }));
     case "const_item":
       return [
         extractSingleDeclarationSymbol(
@@ -970,6 +1017,24 @@ function getGoReceiverTypeName(node: Parser.SyntaxNode): string | undefined {
   return inner?.text;
 }
 
+/**
+ * Kotlin's `class_declaration` node type covers plain classes, interfaces,
+ * and `enum class` alike — unlike every other grammar in this file, which
+ * gives interfaces/enums their own node type. An `interface` keyword is a
+ * bare unnamed child; `enum` shows up as a `class_modifier` under `modifiers`.
+ * Everything else (data/sealed/abstract/inner/annotation classes) stays "class".
+ */
+function classifyKotlinClassDeclaration(node: Parser.SyntaxNode): SymbolKind {
+  if (node.children.some((child) => child.type === "interface")) {
+    return "interface";
+  }
+  const modifiers = node.children.find((child) => child.type === "modifiers");
+  if (modifiers?.children.some((child) => child.type === "class_modifier" && child.text === "enum")) {
+    return "enum";
+  }
+  return "class";
+}
+
 function getMemberContainer(
   node: Parser.SyntaxNode,
   kind: SymbolKind
@@ -982,7 +1047,9 @@ function getMemberContainer(
     );
   }
 
-  if (!["class", "struct", "trait", "impl", "type", "namespace", "enum"].includes(kind)) {
+  if (
+    !["class", "struct", "trait", "impl", "type", "namespace", "enum", "interface"].includes(kind)
+  ) {
     return undefined;
   }
 
@@ -994,6 +1061,7 @@ function getMemberContainer(
         "declaration_list",
         "field_declaration_list",
         "class_body",
+        "enum_class_body", // Kotlin `enum class`
         "block",
         "statement_block",
       ].includes(child.type)
@@ -1283,6 +1351,20 @@ function extractSymbols(
       kind = "method";
     }
 
+    // Kotlin: one node type covers class/interface/enum class; re-derive
+    // from the node's own shape. `fun` inside a class/interface/enum/object
+    // body is a method, not a free function.
+    if (target.type === "class_declaration") {
+      kind = classifyKotlinClassDeclaration(target);
+    }
+    if (
+      target.type === "function_declaration" &&
+      containerKind &&
+      ["class", "interface", "enum"].includes(containerKind)
+    ) {
+      kind = "method";
+    }
+
     if (target.type === "rule_set") {
       const name = extractCssSelector(target);
       symbols.push({
@@ -1382,7 +1464,14 @@ function extractSymbols(
         namespaceNameNode &&
         ["qualified_name", "nested_identifier"].includes(namespaceNameNode.type)
           ? normalizeWhitespace(namespaceNameNode.text)
-          : getNodeName(target);
+          : // Kotlin: an unnamed `companion object { ... }` is the class's
+            // "Companion" member at runtime; an unnamed `constructor(...)`
+            // (secondary constructor) conventionally shares its class's name.
+            target.type === "companion_object" && !target.childForFieldName("name")
+            ? "Companion"
+            : target.type === "secondary_constructor"
+              ? parentName ?? "<anonymous>"
+              : getNodeName(target);
       const sig =
         target.type === "enumerator"
           ? normalizeWhitespace(target.text)
@@ -1632,10 +1721,10 @@ function isPartOfDefinitionName(node: Parser.SyntaxNode): boolean {
   // Only the *declarator* side counts; `ui::Widget w;` names a type in the
   // `type` field and is a real usage.
   if (cDeclaratorWrapperTypes.has(current.type)) {
-    return innerDeclarator(current) === chainTop;
+    return innerDeclarator(current)?.id === chainTop.id;
   }
   if (["function_definition", "declaration", "field_declaration"].includes(current.type)) {
-    return current.childrenForFieldName("declarator").includes(chainTop);
+    return current.childrenForFieldName("declarator").some((child) => child.id === chainTop.id);
   }
   return false;
 }
@@ -2037,6 +2126,42 @@ function extractImportsAndReferences(
             bindings,
           });
         }
+      }
+    } else if (currentType === "import") {
+      // Kotlin: `import java.util.List` / `import kotlin.collections.*` /
+      // `import kotlin.math.PI as Pi` — path is an identifier or
+      // qualified_identifier child; wildcard is a sibling `*` token; an
+      // alias is the identifier immediately after an `as` token (found by
+      // position, since the alias is also plain `identifier` like a
+      // single-segment path would be).
+      const children = current.children;
+      const asIndex = children.findIndex((child) => child.type === "as");
+      const aliasNode = asIndex !== -1 ? children[asIndex + 1] : undefined;
+      const pathNode = children.find(
+        (child) =>
+          (child.type === "identifier" || child.type === "qualified_identifier") &&
+          child !== aliasNode
+      );
+      if (pathNode) {
+        const wildcard = children.find((child) => child.type === "*");
+        const importedName = wildcard ? "*" : lastQualifiedSegment(pathNode.text);
+        const localName = aliasNode?.text ?? importedName;
+        const bindings = [
+          bindingAt(
+            wildcard ?? pathNode,
+            importedName,
+            localName,
+            wildcard ? "namespace" : "other",
+            false,
+            aliasNode ?? wildcard ?? pathNode
+          ),
+        ];
+        recordImport({
+          source: pathNode.text,
+          names: [localName],
+          line: current.startPosition.row + 1,
+          bindings,
+        });
       }
     } else if (currentType === "namespace_use_declaration") {
       const group = current.childForFieldName("body");

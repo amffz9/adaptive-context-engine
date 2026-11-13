@@ -1,0 +1,33 @@
+{
+ "path": "input.sh",
+ "source": "build_assets() {\n  npm run build\n}\n\ndeploy() {\n  ./ship.sh\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "build_assets",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "build_assets()",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "deploy",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 7,
+    "signature": "deploy()",
+    "tokens": 7,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

@@ -1,0 +1,47 @@
+{
+ "path": "input.php",
+ "source": "<?php\n\nclass UserController\n{\n    public function index() {}\n}\n\nfunction helper() {}\n\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "UserController",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 6,
+    "signature": "class UserController",
+    "tokens": 16,
+    "signatureTokens": 6,
+    "children": [
+     "index"
+    ],
+    "exported": false
+   },
+   {
+    "name": "index",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "public function index()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "UserController"
+   },
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "function helper()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

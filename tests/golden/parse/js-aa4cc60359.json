@@ -1,0 +1,37 @@
+{
+ "path": "input.js",
+ "source": "var Big = (function () {\n  function part0() { return 0; }\n  function part1() { return 1; }\n  function part2() { return 2; }\n  function part3() { return 3; }\n  function part4() { return 4; }\n  function part5() { return 5; }\n  function part6() { return 6; }\n  function part7() { return 7; }\n  function part8() { return 8; }\n  function part9() { return 9; }\n  function part10() { return 10; }\n  function part11() { return 11; }\n  function part12() { return 12; }\n  function part13() { return 13; }\n  function part14() { return 14; }\n  function part15() { return 15; }\n  function part16() { return 16; }\n  function part17() { return 17; }\n  function part18() { return 18; }\n  function part19() { return 19; }\n  function part20() { return 20; }\n  function part21() { return 21; }\n  function part22() { return 22; }\n  function part23() { return 23; }\n  function part24() { return 24; }\n  function part25() { return 25; }\n  function part26() { return 26; }\n  function part27() { return 27; }\n  function part28() { return 28; }\n  function part29() { return 29; }\n  function part30() { return 30; }\n  function part31() { return 31; }\n  function part32() { return 32; }\n  function part33() { return 33; }\n  function part34() { return 34; }\n  function part35() { return 35; }\n  function part36() { return 36; }\n  function part37() { return 37; }\n  function part38() { return 38; }\n  function part39() { return 39; }\n  function part40() { return 40; }\n  function part41() { return 41; }\n  function part42() { return 42; }\n  function part43() { return 43; }\n  function part44() { return 44; }\n  function part45() { return 45; }\n  function part46() { return 46; }\n  function part47() { return 47; }\n  function part48() { return 48; }\n  function part49() { return 49; }\n  return { part0: part0 };\n})();\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Big",
+    "kind": "variable",
+    "lineStart": 1,
+    "lineEnd": 53,
+    "signature": "var Big = (function () { function part0() { return 0; } function part1() { return 1; } function part2() { return 2; } function part3() { return 3; } function part4() { return 4; } function part5() { r …",
+    "tokens": 510,
+    "signatureTokens": 58,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "part0",
+    "line": 52,
+    "column": 12,
+    "contextSymbol": "Big"
+   },
+   {
+    "kind": "usage",
+    "name": "part0",
+    "line": 52,
+    "column": 19,
+    "contextSymbol": "Big"
+   }
+  ]
+ }
+}

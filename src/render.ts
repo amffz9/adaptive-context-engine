@@ -2,6 +2,7 @@ import { relative } from "path";
 import type {
   CacheData,
   CommandEnvelope,
+  EmbedBenchmarkData,
   EmbedData,
   InspectData,
   LocateData,
@@ -92,9 +93,7 @@ function renderLs(data: LsData, root: string): string {
   if (!data.tree) {
     const lines: string[] = [];
     for (const file of data.files) {
-      lines.push(
-        `${file.relativePath}  (${file.symbolCount} symbols, ~${file.totalTokens} tokens)`
-      );
+      lines.push(`${file.relativePath}  ${fileSummary(file)}`);
       if (file.symbols.length > 0) {
         lines.push(`  ${file.symbols.join(", ")}`);
       }
@@ -127,17 +126,23 @@ function renderLs(data: LsData, root: string): string {
     }
 
     const indent = dirPath ? "  ".repeat(parts.length - 1) : "";
-    lines.push(`${indent}${fileName}  (${file.symbolCount} symbols, ~${file.totalTokens} tokens)`);
+    lines.push(`${indent}${fileName}  ${fileSummary(file)}`);
   }
 
   return lines.join("\n").trimEnd();
+}
+
+function fileSummary(file: LsData["files"][number]): string {
+  return file.parsed
+    ? `(${file.symbolCount} symbols, ~${file.totalTokens} tokens)`
+    : `(~${file.totalTokens} tokens, no symbols)`;
 }
 
 function renderStats(data: StatsData): string {
   const vectors = data.vectors;
   const vectorLine =
     vectors && vectors.model !== null && vectors.embedded > 0
-      ? `Vectors: ${vectors.embedded}/${vectors.total} symbols (${vectors.model}, dim ${vectors.dim})`
+      ? `Vectors: ${vectors.embedded}/${vectors.total} symbols (${vectors.model}, ${vectors.dtype ?? "q8"}, dim ${vectors.dim})`
       : 'Vectors: none (run "ace embed")';
   return [
     `Project: ${data.project}`,
@@ -150,6 +155,7 @@ function renderStats(data: StatsData): string {
     `  Savings at L1:   ~${data.savingsPct}%`,
     `Languages:`,
     ...data.languages.map((language) => `  .${language.extension}: ${language.files} files`),
+    `Other files (no symbols): ${data.rawFiles} files, ~${data.rawFileTokens} tokens`,
   ].join("\n");
 }
 
@@ -159,7 +165,42 @@ function renderReindex(data: ReindexData): string {
 
 function renderEmbed(data: EmbedData): string {
   const seconds = (data.elapsedMs / 1000).toFixed(1);
-  return `Embedded ${data.embedded} symbols (${data.reused} reused from cache) with ${data.model} [dim ${data.dim}] in ${seconds}s`;
+  const summary = `Embedded ${data.embedded} symbols (${data.reused} reused from cache) with ${data.model} [${data.dtype}, dim ${data.dim}, device ${data.device}, batch ${data.batchSize}] in ${seconds}s`;
+  if (!data.profile) return summary;
+  const t = data.timings;
+  const timing = [
+    `Timing (ms): model ${t.modelLoadMs.toFixed(1)}, prepare ${t.prepareMs.toFixed(1)}, cache ${t.cacheMs.toFixed(1)},`,
+    `  tokenize+infer ${t.inferenceMs.toFixed(1)}, post-process ${t.postProcessMs.toFixed(1)}, SQLite ${t.writeMs.toFixed(1)}, tune ${t.tuneMs.toFixed(1)}`,
+  ].join("\n");
+  const trials = data.batchTrials.length === 0
+    ? ""
+    : `\nBatch trials: ${data.batchTrials.map((trial) =>
+        trial.error
+          ? `${trial.batchSize}=failed`
+          : `${trial.batchSize}=${trial.symbolsPerSecond.toFixed(0)} sym/s`
+      ).join(", ")}`;
+  return `${summary}\n${timing}${trials}`;
+}
+
+function renderBenchmark(data: EmbedBenchmarkData): string {
+  const lines = [
+    `Embedding benchmark: ${data.model} (${data.sampleSize} symbols)`,
+    "Device   Dtype  Batch  Load ms  Run ms  Symbols/s",
+  ];
+  for (const result of data.results) {
+    lines.push(
+      result.error
+        ? `${result.device.padEnd(8)} ${result.dtype.padEnd(6)} ${String(result.batchSize).padStart(5)}  FAILED: ${result.error}`
+        : `${result.device.padEnd(8)} ${result.dtype.padEnd(6)} ${String(result.batchSize).padStart(5)}  ${result.modelLoadMs.toFixed(0).padStart(7)}  ${result.elapsedMs.toFixed(0).padStart(6)}  ${result.symbolsPerSecond.toFixed(0).padStart(9)}`
+    );
+  }
+  if (data.recommended) {
+    const best = data.recommended;
+    lines.push(
+      `Recommended: --device ${best.device} --dtype ${best.dtype} --batch-size ${best.batchSize} (${best.symbolsPerSecond.toFixed(0)} symbols/s)`
+    );
+  }
+  return lines.join("\n");
 }
 
 function renderQuery(data: QueryData): string {
@@ -256,6 +297,9 @@ export function renderText(envelope: CommandEnvelope<unknown>): string {
       break;
     case "embed":
       body = renderEmbed(envelope.data as EmbedData);
+      break;
+    case "benchmark":
+      body = renderBenchmark(envelope.data as EmbedBenchmarkData);
       break;
   }
 

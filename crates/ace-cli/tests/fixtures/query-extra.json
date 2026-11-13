@@ -1,0 +1,2591 @@
+{
+ "fixture": "plans/rust-port/contracts/examples/query/lexical-q1.json",
+ "oracle": "ACE_NO_DAEMON=1 node dist/cli.js (oracle e3d9e26), --root /tmp/q1",
+ "examples": [
+  {
+   "id": "X01",
+   "args": [
+    "café",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"café\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X02",
+   "args": [
+    "café"
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"café\".\n"
+  },
+  {
+   "id": "X03",
+   "args": [
+    "naïve über straße",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "naïve über straße",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "lib/tuner.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "scanAll",
+       "signature": "function scanAll()",
+       "score": 1480,
+       "matchedOn": [
+        "name:na",
+        "signature:na",
+        "doc:e",
+        "path:e"
+       ],
+       "suggestedCommand": "ace inspect lib/tuner.ts --symbol scanAll",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "doc-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "na",
+        "e"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 5,
+       "lexicalScore": 1480
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "line": 1,
+       "kind": "class",
+       "symbol": "HTTPServer",
+       "signature": "class HTTPServer",
+       "score": 1415,
+       "matchedOn": [
+        "name:ve",
+        "name:e",
+        "signature:ve",
+        "signature:e",
+        "path:e"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts --symbol HTTPServer",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "ve",
+        "e"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 5,
+       "lexicalScore": 1415
+      },
+      {
+       "file": "lib/tuner.ts",
+       "line": 3,
+       "kind": "function",
+       "symbol": "go",
+       "signature": "function go(bitrate: number)",
+       "score": 655,
+       "matchedOn": [
+        "signature:ber",
+        "signature:e",
+        "path:e"
+       ],
+       "suggestedCommand": "ace inspect lib/tuner.ts --symbol go",
+       "matchType": "symbol",
+       "primaryReason": "signature",
+       "reasons": [
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "ber",
+        "e"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 5,
+       "lexicalScore": 655
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/tuner.ts --symbol scanAll"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts --symbol HTTPServer"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/tuner.ts --symbol go"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X04",
+   "args": [
+    "naïve über straße"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "lib/tuner.ts:2  function scanAll  [name 2/5]\nlib/mixed_case.ts:1  class HTTPServer  [name 2/5]\nlib/tuner.ts:3  function go  [sig 2/5]\n"
+  },
+  {
+   "id": "X05",
+   "args": [
+    "日本語 テスト",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "日本語 テスト",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "alpha/alpha-0.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing0",
+       "signature": "function alphaThing0()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-0.ts --symbol alphaThing0",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-1.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing1",
+       "signature": "function alphaThing1()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-1.ts --symbol alphaThing1",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-2.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing2",
+       "signature": "function alphaThing2()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-2.ts --symbol alphaThing2",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-3.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing3",
+       "signature": "function alphaThing3()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-3.ts --symbol alphaThing3",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-4.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing4",
+       "signature": "function alphaThing4()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-4.ts --symbol alphaThing4",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-0.ts --symbol alphaThing0"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-1.ts --symbol alphaThing1"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-2.ts --symbol alphaThing2"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    }
+   }
+  },
+  {
+   "id": "X06",
+   "args": [
+    "日本語 テスト"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "alpha/alpha-0.ts:1  function alphaThing0  [candidate]\nalpha/alpha-1.ts:1  function alphaThing1  [candidate]\nalpha/alpha-2.ts:1  function alphaThing2  [candidate]\nalpha/alpha-3.ts:1  function alphaThing3  [candidate]\nalpha/alpha-4.ts:1  function alphaThing4  [candidate]\n"
+  },
+  {
+   "id": "X07",
+   "args": [
+    "   ",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "   ",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "alpha/alpha-0.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing0",
+       "signature": "function alphaThing0()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-0.ts --symbol alphaThing0",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-1.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing1",
+       "signature": "function alphaThing1()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-1.ts --symbol alphaThing1",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-2.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing2",
+       "signature": "function alphaThing2()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-2.ts --symbol alphaThing2",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-3.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing3",
+       "signature": "function alphaThing3()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-3.ts --symbol alphaThing3",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      },
+      {
+       "file": "alpha/alpha-4.ts",
+       "line": 1,
+       "kind": "function",
+       "symbol": "alphaThing4",
+       "signature": "function alphaThing4()",
+       "score": 25,
+       "matchedOn": [],
+       "suggestedCommand": "ace inspect alpha/alpha-4.ts --symbol alphaThing4",
+       "matchType": "symbol",
+       "primaryReason": "candidate",
+       "reasons": [
+        "exported"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 0,
+       "totalSemanticTokens": 0,
+       "lexicalScore": 25
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-0.ts --symbol alphaThing0"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-1.ts --symbol alphaThing1"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect alpha/alpha-2.ts --symbol alphaThing2"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    }
+   }
+  },
+  {
+   "id": "X08",
+   "args": [
+    "   "
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "alpha/alpha-0.ts:1  function alphaThing0  [candidate]\nalpha/alpha-1.ts:1  function alphaThing1  [candidate]\nalpha/alpha-2.ts:1  function alphaThing2  [candidate]\nalpha/alpha-3.ts:1  function alphaThing3  [candidate]\nalpha/alpha-4.ts:1  function alphaThing4  [candidate]\n"
+  },
+  {
+   "id": "X09",
+   "args": [
+    "how does the index store work",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"how does the index store work\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X10",
+   "args": [
+    "how does the index store work"
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"how does the index store work\".\n"
+  },
+  {
+   "id": "X11",
+   "args": [
+    "say \"hello\" world",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"say \"hello\" world\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X12",
+   "args": [
+    "say \"hello\" world"
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"say \"hello\" world\".\n"
+  },
+  {
+   "id": "X13",
+   "args": [
+    "OR AND NOT NEAR",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"OR AND NOT NEAR\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X14",
+   "args": [
+    "OR AND NOT NEAR"
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"OR AND NOT NEAR\".\n"
+  },
+  {
+   "id": "X15",
+   "args": [
+    "a.b.c",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "a.b.c",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "lib/mixed_case.ts",
+       "score": 654,
+       "matchedOn": [
+        "candidate:a",
+        "candidate:b",
+        "candidate:c"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "seed-path"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 3,
+       "totalSemanticTokens": 0
+      },
+      {
+       "file": "lib/shape.cpp",
+       "score": 654,
+       "matchedOn": [
+        "candidate:a",
+        "candidate:b",
+        "candidate:c"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "seed-path"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 3,
+       "totalSemanticTokens": 0
+      },
+      {
+       "file": "src/app.ts",
+       "score": 476,
+       "matchedOn": [
+        "candidate:a",
+        "candidate:c"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "seed-path",
+        "seed-import"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 0
+      },
+      {
+       "file": "src/services/capture.ts",
+       "score": 476,
+       "matchedOn": [
+        "candidate:a",
+        "candidate:c"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "seed-path",
+        "seed-import"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 0
+      },
+      {
+       "file": "lib/data.ts",
+       "score": 436,
+       "matchedOn": [
+        "candidate:a",
+        "candidate:b"
+       ],
+       "suggestedCommand": "ace inspect lib/data.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "seed-path"
+       ],
+       "matchedTokens": [],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 0
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/shape.cpp"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    }
+   }
+  },
+  {
+   "id": "X16",
+   "args": [
+    "a.b.c"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "lib/mixed_case.ts  [candidate]\nlib/shape.cpp  [candidate]\nsrc/app.ts  [candidate]\nsrc/services/capture.ts  [candidate]\nlib/data.ts  [candidate]\n"
+  },
+  {
+   "id": "X17",
+   "args": [
+    "src\\util",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "src\\util",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/util/paths.ts",
+       "score": 1591,
+       "matchedOn": [
+        "candidate:src",
+        "candidate:util",
+        "path:src",
+        "path:util"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts",
+       "matchType": "file",
+       "primaryReason": "path",
+       "reasons": [
+        "seed-path",
+        "full-coverage",
+        "prefix-path"
+       ],
+       "matchedTokens": [
+        "src",
+        "util"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2
+      },
+      {
+       "file": "src/app.ts",
+       "score": 1208,
+       "matchedOn": [
+        "candidate:src",
+        "candidate:util",
+        "path:src",
+        "import:util"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "path",
+       "reasons": [
+        "seed-path",
+        "seed-import",
+        "full-coverage",
+        "path-token",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "src",
+        "util"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2
+      },
+      {
+       "file": "src/services/capture.ts",
+       "score": 1208,
+       "matchedOn": [
+        "candidate:src",
+        "candidate:util",
+        "path:src",
+        "import:util"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "path",
+       "reasons": [
+        "seed-path",
+        "seed-import",
+        "full-coverage",
+        "path-token",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "src",
+        "util"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X18",
+   "args": [
+    "src\\util"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/util/paths.ts  [path 2/2]\nsrc/app.ts  [path 2/2]\nsrc/services/capture.ts  [path 2/2]\n"
+  },
+  {
+   "id": "X19",
+   "args": [
+    "12345",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"12345\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X20",
+   "args": [
+    "12345"
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"12345\".\n"
+  },
+  {
+   "id": "X21",
+   "args": [
+    "capture",
+    "--kinds",
+    " , ",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X22",
+   "args": [
+    "capture",
+    "--kinds",
+    " , "
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
+  },
+  {
+   "id": "X23",
+   "args": [
+    "capture",
+    "--kind",
+    "Function",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 2
+    }
+   }
+  },
+  {
+   "id": "X24",
+   "args": [
+    "capture",
+    "--kind",
+    "Function"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
+  },
+  {
+   "id": "X25",
+   "args": [
+    "capture",
+    "--kinds",
+    "function,class",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X26",
+   "args": [
+    "capture",
+    "--kinds",
+    "function,class"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
+  },
+  {
+   "id": "X27",
+   "args": [
+    "capture",
+    "--from",
+    "../..",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "from": "../..",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X28",
+   "args": [
+    "capture",
+    "--from",
+    "../.."
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
+  },
+  {
+   "id": "X29",
+   "args": [
+    "capture",
+    "--max",
+    "-1",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": "Invalid --max value: -1"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X30",
+   "args": [
+    "capture",
+    "--max",
+    "-1"
+   ],
+   "exit": 2,
+   "stderr": "",
+   "stdout": "Invalid --max value: -1\n"
+  },
+  {
+   "id": "X31",
+   "args": [
+    "capture",
+    "--max",
+    "2.9",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     }
+    ],
+    "stats": {
+     "resultCount": 2
+    }
+   }
+  },
+  {
+   "id": "X32",
+   "args": [
+    "capture",
+    "--max",
+    "2.9"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\n"
+  },
+  {
+   "id": "X33",
+   "args": [
+    "capture",
+    "--max",
+    "abc",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 2,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "usage",
+     "message": "Invalid --max value: abc"
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X34",
+   "args": [
+    "capture",
+    "--max",
+    "abc"
+   ],
+   "exit": 2,
+   "stderr": "",
+   "stdout": "Invalid --max value: abc\n"
+  },
+  {
+   "id": "X35",
+   "args": [
+    "capture",
+    "--files-only",
+    "--exact",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 4,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "no_match",
+     "message": "No query results for \"capture\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X36",
+   "args": [
+    "capture",
+    "--files-only",
+    "--exact"
+   ],
+   "exit": 4,
+   "stderr": "",
+   "stdout": "No query results for \"capture\".\n"
+  },
+  {
+   "id": "X37",
+   "args": [
+    "capture",
+    "--no-embed=false",
+    "--explain",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "explain": true,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/app.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:capture",
+        "import:capture"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X38",
+   "args": [
+    "capture",
+    "--no-embed=false",
+    "--explain"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "query \"capture\" (lexical)\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\nsrc/app.ts  [import 1/1]\n  matched: capture; reasons: seed-import, import-token\n"
+  },
+  {
+   "id": "X39",
+   "args": [
+    "capture",
+    "--explain",
+    "--symbols-only",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "capture",
+     "explain": true,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      },
+      {
+       "file": "src/services/capture.ts",
+       "line": 7,
+       "kind": "function",
+       "symbol": "captureFrame",
+       "signature": "function captureFrame()",
+       "score": 1435,
+       "matchedOn": [
+        "name:capture",
+        "signature:capture",
+        "path:capture"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol captureFrame",
+       "matchType": "symbol",
+       "primaryReason": "prefix",
+       "reasons": [
+        "prefix-name",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "capture"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1435
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol captureFrame"
+     }
+    ],
+    "stats": {
+     "resultCount": 2
+    }
+   }
+  },
+  {
+   "id": "X40",
+   "args": [
+    "capture",
+    "--explain",
+    "--symbols-only"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "query \"capture\" (lexical)\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\n"
+  },
+  {
+   "id": "X41",
+   "args": [
+    "recording",
+    "--max=",
+    "--explain",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"recording\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X42",
+   "args": [
+    "recording",
+    "--max=",
+    "--explain"
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"recording\".\n"
+  },
+  {
+   "id": "X43",
+   "args": [
+    "widget shape resize draw",
+    "--explain",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "widget shape resize draw",
+     "explain": true,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "lib/shape.cpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "Widget::resize",
+       "signature": "void Widget::resize(int w)",
+       "score": 1610,
+       "matchedOn": [
+        "name:widget",
+        "name:resize",
+        "signature:widget",
+        "signature:resize",
+        "path:shape"
+       ],
+       "suggestedCommand": "ace inspect lib/shape.cpp --symbol Widget::resize",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token"
+       ],
+       "matchedTokens": [
+        "widget",
+        "shape",
+        "resize"
+       ],
+       "matchedSemanticTokens": 3,
+       "totalSemanticTokens": 4,
+       "lexicalScore": 1610
+      },
+      {
+       "file": "lib/widget.hpp",
+       "line": 2,
+       "kind": "function",
+       "symbol": "drawWidget",
+       "signature": "void drawWidget(Widget w)",
+       "score": 1390,
+       "matchedOn": [
+        "name:widget",
+        "name:draw",
+        "signature:widget",
+        "signature:draw",
+        "path:widget"
+       ],
+       "suggestedCommand": "ace inspect lib/widget.hpp --symbol drawWidget",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token"
+       ],
+       "matchedTokens": [
+        "widget",
+        "draw"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 4,
+       "lexicalScore": 1390
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/shape.cpp --symbol Widget::resize"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/widget.hpp --symbol drawWidget"
+     }
+    ],
+    "stats": {
+     "resultCount": 2
+    }
+   }
+  },
+  {
+   "id": "X44",
+   "args": [
+    "widget shape resize draw",
+    "--explain"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "query \"widget shape resize draw\" (lexical)\nlib/shape.cpp:2  function Widget::resize  [name 3/4]\n  matched: widget, shape, resize; reasons: name-token, path-token, signature-token\nlib/widget.hpp:2  function drawWidget  [name 2/4]\n  matched: widget, draw; reasons: name-token, path-token, signature-token\n"
+  },
+  {
+   "id": "X45",
+   "args": [
+    "paths.ts",
+    "--explain",
+    "--max",
+    "10",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "paths.ts",
+     "explain": true,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/util/paths.ts",
+       "score": 1843,
+       "matchedOn": [
+        "candidate:paths",
+        "path:paths"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts",
+       "matchType": "file",
+       "primaryReason": "exact",
+       "reasons": [
+        "seed-path",
+        "exact-basename"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 2,
+       "kind": "function",
+       "symbol": "canonicalRoot",
+       "signature": "function canonicalRoot(path: string): string",
+       "score": 365,
+       "matchedOn": [
+        "path:paths"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol canonicalRoot",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 365
+      },
+      {
+       "file": "src/util/paths.ts",
+       "line": 3,
+       "kind": "constant",
+       "symbol": "rootA",
+       "signature": "const rootA = 1",
+       "score": 365,
+       "matchedOn": [
+        "path:paths"
+       ],
+       "suggestedCommand": "ace inspect src/util/paths.ts --symbol rootA",
+       "matchType": "symbol",
+       "primaryReason": "path",
+       "reasons": [
+        "path-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 365
+      },
+      {
+       "file": "src/app.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:paths",
+        "import:paths"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      },
+      {
+       "file": "src/services/capture.ts",
+       "score": 290,
+       "matchedOn": [
+        "candidate:paths",
+        "import:paths"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "paths"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol canonicalRoot"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/util/paths.ts --symbol rootA"
+     }
+    ],
+    "stats": {
+     "resultCount": 5
+    }
+   }
+  },
+  {
+   "id": "X46",
+   "args": [
+    "paths.ts",
+    "--explain",
+    "--max",
+    "10"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "query \"paths.ts\" (lexical)\nsrc/util/paths.ts  [exact 1/1]\n  matched: paths; reasons: seed-path, exact-basename\nsrc/util/paths.ts:2  function canonicalRoot  [path 1/1]\n  matched: paths; reasons: path-token, exported\nsrc/util/paths.ts:3  constant rootA  [path 1/1]\n  matched: paths; reasons: path-token, exported\nsrc/app.ts  [import 1/1]\n  matched: paths; reasons: seed-import, import-token\nsrc/services/capture.ts  [import 1/1]\n  matched: paths; reasons: seed-import, import-token\n"
+  },
+  {
+   "id": "X47",
+   "args": [
+    "user",
+    "--exact",
+    "--files-only",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 4,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "no_match",
+     "message": "No query results for \"user\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X48",
+   "args": [
+    "user",
+    "--exact",
+    "--files-only"
+   ],
+   "exit": 4,
+   "stderr": "",
+   "stdout": "No query results for \"user\".\n"
+  },
+  {
+   "id": "X49",
+   "args": [
+    "token",
+    "--kinds",
+    "constant",
+    "--files-only",
+    "--explain",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "token",
+     "explain": true,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "auth.ts",
+       "score": 260,
+       "matchedOn": [
+        "candidate:token"
+       ],
+       "suggestedCommand": "ace inspect auth.ts",
+       "matchType": "file",
+       "primaryReason": "candidate",
+       "reasons": [
+        "seed-fts"
+       ],
+       "matchedTokens": [
+        "token"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect auth.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 1
+    }
+   }
+  },
+  {
+   "id": "X50",
+   "args": [
+    "token",
+    "--kinds",
+    "constant",
+    "--files-only",
+    "--explain"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "query \"token\" (lexical)\nauth.ts  [candidate 1/1]\n  matched: token; reasons: seed-fts\n"
+  },
+  {
+   "id": "X51",
+   "args": [
+    "parse the command line arguments and print usage help for every option when the user passes an unknown flag or forgets a required value then exit with a non zero status code so scripts can detect the failure",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "parse the command line arguments and print usage help for every option when the user passes an unknown flag or forgets a required value then exit with a non zero status code so scripts can detect the failure",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/app.ts",
+       "score": 500,
+       "matchedOn": [
+        "candidate:non",
+        "candidate:can",
+        "import:non",
+        "import:can"
+       ],
+       "suggestedCommand": "ace inspect src/app.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "non",
+        "can"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 27
+      },
+      {
+       "file": "src/services/capture.ts",
+       "score": 500,
+       "matchedOn": [
+        "candidate:non",
+        "candidate:can",
+        "import:non",
+        "import:can"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts",
+       "matchType": "file",
+       "primaryReason": "import",
+       "reasons": [
+        "seed-import",
+        "import-token"
+       ],
+       "matchedTokens": [
+        "non",
+        "can"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 27
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/app.ts"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 2
+    }
+   }
+  },
+  {
+   "id": "X52",
+   "args": [
+    "parse the command line arguments and print usage help for every option when the user passes an unknown flag or forgets a required value then exit with a non zero status code so scripts can detect the failure"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "src/app.ts  [import 2/27]\nsrc/services/capture.ts  [import 2/27]\n"
+  },
+  {
+   "id": "X53",
+   "args": [
+    "\"quoted\"",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 3,
+   "stderr": "",
+   "stdout": {
+    "ok": false,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": null,
+    "error": {
+     "code": "not_found",
+     "message": "No query results for \"\"quoted\"\"."
+    },
+    "warnings": [],
+    "suggestions": [],
+    "stats": {}
+   }
+  },
+  {
+   "id": "X54",
+   "args": [
+    "\"quoted\""
+   ],
+   "exit": 3,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "No query results for \"\"quoted\"\".\n"
+  },
+  {
+   "id": "X55",
+   "args": [
+    "json",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "json",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "lib/settings.json",
+       "score": 738,
+       "matchedOn": [
+        "candidate:json",
+        "path:json"
+       ],
+       "suggestedCommand": "ace inspect lib/settings.json",
+       "matchType": "file",
+       "primaryReason": "path",
+       "reasons": [
+        "seed-path",
+        "path-token"
+       ],
+       "matchedTokens": [
+        "json"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/settings.json"
+     }
+    ],
+    "stats": {
+     "resultCount": 1
+    }
+   }
+  },
+  {
+   "id": "X56",
+   "args": [
+    "json"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "lib/settings.json  [path 1/1]\n"
+  },
+  {
+   "id": "X57",
+   "args": [
+    "x",
+    "--explain",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "x",
+     "explain": true,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "lib/qux.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "zQux",
+       "signature": "const zQux = 1",
+       "score": 1195,
+       "matchedOn": [
+        "name:x",
+        "signature:x",
+        "path:x"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol zQux",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "x"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1195
+      },
+      {
+       "file": "lib/qux.ts",
+       "line": 1,
+       "kind": "constant",
+       "symbol": "aQux",
+       "signature": "const aQux = 2",
+       "score": 1195,
+       "matchedOn": [
+        "name:x",
+        "signature:x",
+        "path:x"
+       ],
+       "suggestedCommand": "ace inspect lib/qux.ts --symbol aQux",
+       "matchType": "symbol",
+       "primaryReason": "name",
+       "reasons": [
+        "name-token",
+        "path-token",
+        "signature-token",
+        "exported"
+       ],
+       "matchedTokens": [
+        "x"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1,
+       "lexicalScore": 1195
+      },
+      {
+       "file": "lib/mixed_case.ts",
+       "score": 738,
+       "matchedOn": [
+        "candidate:x",
+        "path:x"
+       ],
+       "suggestedCommand": "ace inspect lib/mixed_case.ts",
+       "matchType": "file",
+       "primaryReason": "path",
+       "reasons": [
+        "seed-path",
+        "path-token"
+       ],
+       "matchedTokens": [
+        "x"
+       ],
+       "matchedSemanticTokens": 1,
+       "totalSemanticTokens": 1
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/qux.ts --symbol zQux"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/qux.ts --symbol aQux"
+     },
+     {
+      "label": "follow-up",
+      "command": "ace inspect lib/mixed_case.ts"
+     }
+    ],
+    "stats": {
+     "resultCount": 3
+    }
+   }
+  },
+  {
+   "id": "X58",
+   "args": [
+    "x",
+    "--explain"
+   ],
+   "exit": 0,
+   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stdout": "query \"x\" (lexical)\nlib/qux.ts:1  constant zQux  [name 1/1]\n  matched: x; reasons: name-token, path-token, signature-token, exported\nlib/qux.ts:1  constant aQux  [name 1/1]\n  matched: x; reasons: name-token, path-token, signature-token, exported\nlib/mixed_case.ts  [path 1/1]\n  matched: x; reasons: seed-path, path-token\n"
+  },
+  {
+   "id": "X59",
+   "args": [
+    "CaptureService",
+    "--exact",
+    "--from",
+    "src",
+    "--json",
+    "--quiet"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": {
+    "ok": true,
+    "command": "query",
+    "root": "/tmp/q1",
+    "data": {
+     "query": "CaptureService",
+     "from": "src",
+     "explain": false,
+     "mode": "lexical",
+     "results": [
+      {
+       "file": "src/services/capture.ts",
+       "line": 3,
+       "kind": "class",
+       "symbol": "CaptureService",
+       "signature": "class CaptureService",
+       "score": 2487,
+       "matchedOn": [
+        "name:capture",
+        "name:service",
+        "signature:capture",
+        "signature:service",
+        "path:capture",
+        "path:service"
+       ],
+       "suggestedCommand": "ace inspect src/services/capture.ts --symbol CaptureService",
+       "matchType": "symbol",
+       "primaryReason": "exact",
+       "reasons": [
+        "full-coverage",
+        "exact-name",
+        "path-token",
+        "signature-token",
+        "exported",
+        "path-bias"
+       ],
+       "matchedTokens": [
+        "capture",
+        "service"
+       ],
+       "matchedSemanticTokens": 2,
+       "totalSemanticTokens": 2,
+       "lexicalScore": 2487
+      }
+     ]
+    },
+    "warnings": [],
+    "suggestions": [
+     {
+      "label": "follow-up",
+      "command": "ace inspect src/services/capture.ts --symbol CaptureService"
+     }
+    ],
+    "stats": {
+     "resultCount": 1
+    }
+   }
+  },
+  {
+   "id": "X60",
+   "args": [
+    "CaptureService",
+    "--exact",
+    "--from",
+    "src"
+   ],
+   "exit": 0,
+   "stderr": "",
+   "stdout": "src/services/capture.ts:3  class CaptureService  [exact 2/2]\n"
+  }
+ ]
+}

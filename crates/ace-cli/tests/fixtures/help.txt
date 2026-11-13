@@ -1,0 +1,82 @@
+ace — Adaptive Context Engine
+
+Efficient codebase retrieval for AI coding agents.
+Uses tree-sitter AST parsing to serve code at multiple detail levels.
+
+Commands:
+  ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
+      Read a file at the specified detail level (default: L1 signatures).
+
+  ace locate <path-fragment> [--max N] [--exact] [--from path]
+      Find indexed files by relative path, basename, or path segment.
+
+  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path]
+      Search for symbols by name, docs, signature, and path.
+
+  ace refs <symbol> [--exact] [--from path]
+      Find name-based candidate definitions, exports, imports, in-body usages, and member
+      accesses (obj.method()). Bindings are not resolved; --exact matches names
+      case-insensitively, including a qualified name's last segment.
+
+  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
+      Find likely files and symbols from a natural-language query.
+      Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;
+      --no-embed forces lexical-only, --embed-only uses dense vectors only, --exact is lexical.
+
+  ace embed [--model name] [--device name] [--dtype q8|fp16|fp32] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--quiet]
+      Compute embeddings for every indexed symbol (incremental; --force recomputes all).
+      Model precedence: --model, then "embedModel" in .ace.json, then ACE_EMBED_MODEL.
+      Device precedence: --device, then "embedDevice" in .ace.json, then ACE_EMBED_DEVICE.
+      Dtype precedence: --dtype, then "embedDtype" in .ace.json, then ACE_EMBED_DTYPE.
+      Batch "auto" benchmarks 1, 64, 128, and 256; --profile prints phase timings.
+
+  ace benchmark [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N]
+      Benchmark embedding backends, precisions, and batch sizes without changing stored vectors.
+
+  ace ls [dir] [--tree]
+      List indexed files and their symbols in a directory.
+      Use --tree for a recursive view of all subdirectories.
+
+  ace stats
+      Show codebase statistics and token savings.
+
+  ace cache list [--json]
+      List cached indexes, sizes, last use, and root existence.
+  ace cache prune [--older-than <N>d]
+      Remove indexes unused for 30 days (default) and missing roots.
+  ace cache clear [--root <path> | --all]
+      Remove the current root's cached index, or every cached index.
+
+  ace reindex
+      Force a full reindex and save cache.
+
+Options:
+  --json         Render a machine-readable envelope on stdout
+  --quiet        Suppress indexing logs on stderr
+  --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
+
+Flag syntax:
+  Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
+  --model, --device, --dtype, --batch-size, --write-batch-size, --sample-size, --older-than)
+  require a value: either "--flag value" or "--flag=value".
+  Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
+  --files-only, --no-embed, --embed-only, --force, --profile, --all) never consume the next argument as a
+  value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
+
+Environment:
+  ACE_INDEX_DIR    Override the index cache base directory
+  ACE_ROOT         Project root directory (used when --root is not set)
+  ACE_EMBED_MODEL  Default embedding model for "ace embed"
+  ACE_EMBED_DEVICE Default inference device (auto, cpu, gpu, webgpu, cuda, dml, coreml)
+  ACE_EMBED_DTYPE  Default model precision (q8, fp16, fp32)
+  ACE_EMBED_BATCH_SIZE        Inference batch size or "auto" (default 1)
+  ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
+  ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
+
+Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
+
+Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default
+~/.cache/ace/indexes).
+ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
+.ace.json keeps .ace.db at the root.
+Relative paths are resolved from the project root. Only changed files are re-parsed.

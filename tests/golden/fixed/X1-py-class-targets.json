@@ -1,0 +1,216 @@
+{
+  "path": "input.py",
+  "source": "class K:\n    a, (b, *c) = 1, (2, 3)\n    MAX = MIN = 0\n    self_x = obj.attr = 1\nif x:\n    pass\nelif y:\n    class Inner: pass\ntype Pair[T] = tuple[T, T]\n",
+  "macroRules": [],
+  "deviations": [
+    "X1-py"
+  ],
+  "expected": {
+    "symbols": [
+      {
+        "name": "K",
+        "kind": "class",
+        "lineStart": 1,
+        "lineEnd": 4,
+        "signature": "class K",
+        "tokens": 23,
+        "signatureTokens": 2,
+        "children": [
+          "a",
+          "b",
+          "c",
+          "MAX",
+          "MIN",
+          "self_x"
+        ],
+        "exported": false
+      },
+      {
+        "name": "a",
+        "kind": "property",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "a, (b, *c) = 1, (2, 3)",
+        "tokens": 7,
+        "signatureTokens": 7,
+        "children": [],
+        "exported": false,
+        "parent": "K"
+      },
+      {
+        "name": "b",
+        "kind": "property",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "a, (b, *c) = 1, (2, 3)",
+        "tokens": 7,
+        "signatureTokens": 7,
+        "children": [],
+        "exported": false,
+        "parent": "K"
+      },
+      {
+        "name": "c",
+        "kind": "property",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "a, (b, *c) = 1, (2, 3)",
+        "tokens": 7,
+        "signatureTokens": 7,
+        "children": [],
+        "exported": false,
+        "parent": "K"
+      },
+      {
+        "name": "MAX",
+        "kind": "constant",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "MAX = MIN = 0",
+        "tokens": 4,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false,
+        "parent": "K"
+      },
+      {
+        "name": "MIN",
+        "kind": "constant",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "MAX = MIN = 0",
+        "tokens": 4,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false,
+        "parent": "K"
+      },
+      {
+        "name": "self_x",
+        "kind": "property",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "self_x = obj.attr = 1",
+        "tokens": 6,
+        "signatureTokens": 6,
+        "children": [],
+        "exported": false,
+        "parent": "K"
+      },
+      {
+        "name": "Inner",
+        "kind": "class",
+        "lineStart": 8,
+        "lineEnd": 8,
+        "signature": "class Inner",
+        "tokens": 5,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "Pair",
+        "kind": "type",
+        "lineStart": 9,
+        "lineEnd": 9,
+        "signature": "type Pair[T] = tuple[T, T]",
+        "tokens": 8,
+        "signatureTokens": 8,
+        "children": [],
+        "exported": false
+      }
+    ],
+    "imports": [],
+    "references": [
+      {
+        "kind": "usage",
+        "name": "a",
+        "line": 2,
+        "column": 5,
+        "contextSymbol": "c"
+      },
+      {
+        "kind": "usage",
+        "name": "b",
+        "line": 2,
+        "column": 9,
+        "contextSymbol": "c"
+      },
+      {
+        "kind": "usage",
+        "name": "c",
+        "line": 2,
+        "column": 13,
+        "contextSymbol": "c"
+      },
+      {
+        "kind": "usage",
+        "name": "MAX",
+        "line": 3,
+        "column": 5,
+        "contextSymbol": "MIN"
+      },
+      {
+        "kind": "usage",
+        "name": "MIN",
+        "line": 3,
+        "column": 11,
+        "contextSymbol": "MIN"
+      },
+      {
+        "kind": "usage",
+        "name": "self_x",
+        "line": 4,
+        "column": 5,
+        "contextSymbol": "self_x"
+      },
+      {
+        "kind": "usage",
+        "name": "obj",
+        "line": 4,
+        "column": 14,
+        "contextSymbol": "self_x"
+      },
+      {
+        "kind": "member",
+        "name": "attr",
+        "line": 4,
+        "column": 18,
+        "contextSymbol": "self_x"
+      },
+      {
+        "kind": "usage",
+        "name": "x",
+        "line": 5,
+        "column": 4
+      },
+      {
+        "kind": "usage",
+        "name": "y",
+        "line": 7,
+        "column": 6
+      },
+      {
+        "kind": "usage",
+        "name": "Pair",
+        "line": 9,
+        "column": 6,
+        "contextSymbol": "Pair"
+      },
+      {
+        "kind": "usage",
+        "name": "tuple",
+        "line": 9,
+        "column": 16,
+        "contextSymbol": "Pair"
+      },
+      {
+        "kind": "usage",
+        "name": "T",
+        "line": 9,
+        "column": 25,
+        "contextSymbol": "Pair"
+      }
+    ]
+  }
+}

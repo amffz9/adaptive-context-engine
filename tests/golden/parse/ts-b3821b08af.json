@@ -1,0 +1,30 @@
+{
+ "path": "input.ts",
+ "source": "/** red green blue */\nexport function initialVector() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "initialVector",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/** red green blue */",
+    "signature": "function initialVector()",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "initialVector",
+    "line": 2,
+    "column": 1
+   }
+  ]
+ }
+}

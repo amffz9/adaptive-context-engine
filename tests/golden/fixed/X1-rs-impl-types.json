@@ -1,0 +1,185 @@
+{
+  "path": "input.rs",
+  "source": "impl<T> Display for Vec<T> { fn fmt(&self) {} }\nimpl Clone for &Thing { fn clone(&self) {} }\nimpl fmt::Debug for io::Error { fn dbg(&self) {} }\nimpl Plain { fn new() {} }\n",
+  "macroRules": [],
+  "deviations": [
+    "X1-rs"
+  ],
+  "expected": {
+    "symbols": [
+      {
+        "name": "Vec",
+        "kind": "impl",
+        "lineStart": 1,
+        "lineEnd": 1,
+        "signature": "impl<T> Display for Vec<T>",
+        "tokens": 14,
+        "signatureTokens": 8,
+        "children": [
+          "fmt"
+        ],
+        "exported": false
+      },
+      {
+        "name": "fmt",
+        "kind": "function",
+        "lineStart": 1,
+        "lineEnd": 1,
+        "signature": "fn fmt(&self)",
+        "tokens": 5,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false,
+        "parent": "Vec"
+      },
+      {
+        "name": "Thing",
+        "kind": "impl",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "impl Clone for &Thing",
+        "tokens": 13,
+        "signatureTokens": 6,
+        "children": [
+          "clone"
+        ],
+        "exported": false
+      },
+      {
+        "name": "clone",
+        "kind": "function",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "fn clone(&self)",
+        "tokens": 6,
+        "signatureTokens": 5,
+        "children": [],
+        "exported": false,
+        "parent": "Thing"
+      },
+      {
+        "name": "Error",
+        "kind": "impl",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "impl fmt::Debug for io::Error",
+        "tokens": 15,
+        "signatureTokens": 9,
+        "children": [
+          "dbg"
+        ],
+        "exported": false
+      },
+      {
+        "name": "dbg",
+        "kind": "function",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "fn dbg(&self)",
+        "tokens": 5,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false,
+        "parent": "Error"
+      },
+      {
+        "name": "Plain",
+        "kind": "impl",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "impl Plain",
+        "tokens": 8,
+        "signatureTokens": 3,
+        "children": [
+          "new"
+        ],
+        "exported": false
+      },
+      {
+        "name": "new",
+        "kind": "function",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "fn new()",
+        "tokens": 4,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "Plain"
+      }
+    ],
+    "imports": [],
+    "references": [
+      {
+        "kind": "usage",
+        "name": "Display",
+        "line": 1,
+        "column": 9,
+        "contextSymbol": "fmt"
+      },
+      {
+        "kind": "usage",
+        "name": "Vec",
+        "line": 1,
+        "column": 21,
+        "contextSymbol": "fmt"
+      },
+      {
+        "kind": "usage",
+        "name": "T",
+        "line": 1,
+        "column": 25,
+        "contextSymbol": "fmt"
+      },
+      {
+        "kind": "usage",
+        "name": "Clone",
+        "line": 2,
+        "column": 6,
+        "contextSymbol": "clone"
+      },
+      {
+        "kind": "usage",
+        "name": "Thing",
+        "line": 2,
+        "column": 17,
+        "contextSymbol": "clone"
+      },
+      {
+        "kind": "usage",
+        "name": "fmt",
+        "line": 3,
+        "column": 6,
+        "contextSymbol": "dbg"
+      },
+      {
+        "kind": "usage",
+        "name": "Debug",
+        "line": 3,
+        "column": 11,
+        "contextSymbol": "dbg"
+      },
+      {
+        "kind": "usage",
+        "name": "io",
+        "line": 3,
+        "column": 21,
+        "contextSymbol": "dbg"
+      },
+      {
+        "kind": "usage",
+        "name": "Error",
+        "line": 3,
+        "column": 25,
+        "contextSymbol": "dbg"
+      },
+      {
+        "kind": "usage",
+        "name": "Plain",
+        "line": 4,
+        "column": 6,
+        "contextSymbol": "new"
+      }
+    ]
+  }
+}

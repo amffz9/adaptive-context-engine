@@ -1,0 +1,44 @@
+{
+ "path": "input.py",
+ "source": "class Outer:\n    def inner(self):\n        pass",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "class Outer",
+    "tokens": 14,
+    "signatureTokens": 4,
+    "children": [
+     "inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "inner",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 3,
+    "signature": "def inner(self)",
+    "tokens": 9,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 2,
+    "column": 15,
+    "contextSymbol": "inner"
+   }
+  ]
+ }
+}

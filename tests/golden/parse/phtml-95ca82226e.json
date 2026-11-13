@@ -1,0 +1,22 @@
+{
+ "path": "input.phtml",
+ "source": "<?php function kept() {} ?>\n<?= broken(",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "kept",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function kept()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

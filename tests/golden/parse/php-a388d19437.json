@@ -1,0 +1,36 @@
+{
+ "path": "input.php",
+ "source": "<?php\nclass Picker\n{\n    public static function Select(): string { return ''; }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Picker",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 5,
+    "signature": "class Picker",
+    "tokens": 22,
+    "signatureTokens": 4,
+    "children": [
+     "Select"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Select",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "public static function Select(): string",
+    "tokens": 16,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Picker"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

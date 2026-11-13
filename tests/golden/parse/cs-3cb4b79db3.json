@@ -1,0 +1,84 @@
+{
+ "path": "input.cs",
+ "source": "public class Widget {\n  public Widget(string name) {\n    Name = name;\n  }\n\n  public string Name { get; }\n\n  public void Mount() {}\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 9,
+    "signature": "public class Widget",
+    "tokens": 38,
+    "signatureTokens": 6,
+    "children": [
+     "Widget",
+     "Name",
+     "Mount"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Widget",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 4,
+    "signature": "public Widget(string name)",
+    "tokens": 14,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Name",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "public string Name { get; }",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Mount",
+    "kind": "method",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "public void Mount()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 2,
+    "column": 10,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "Name",
+    "line": 3,
+    "column": 5,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 3,
+    "column": 12,
+    "contextSymbol": "Widget"
+   }
+  ]
+ }
+}

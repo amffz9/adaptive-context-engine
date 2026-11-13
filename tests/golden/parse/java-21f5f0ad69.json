@@ -1,0 +1,44 @@
+{
+ "path": "input.java",
+ "source": "class Ω { void open(){ helper(); } }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Ω",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Ω",
+    "tokens": 11,
+    "signatureTokens": 2,
+    "children": [
+     "open"
+    ],
+    "exported": false
+   },
+   {
+    "name": "open",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void open()",
+    "tokens": 7,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Ω"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 1,
+    "column": 24,
+    "contextSymbol": "open"
+   }
+  ]
+ }
+}

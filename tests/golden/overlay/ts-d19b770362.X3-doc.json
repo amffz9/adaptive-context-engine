@@ -1,0 +1,47 @@
+{
+ "deviations": [
+  "X3-doc"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "TOKEN_CACHE",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "const TOKEN_CACHE = 1",
+    "tokens": 5,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "refreshTokenFlow",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "docComment": "/** refresh token flow */",
+    "signature": "function refreshTokenFlow()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "TOKEN_CACHE",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "refreshTokenFlow",
+    "line": 3,
+    "column": 1
+   }
+  ]
+ }
+}

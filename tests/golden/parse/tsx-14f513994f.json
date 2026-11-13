@@ -1,0 +1,30 @@
+{
+ "path": "input.tsx",
+ "source": "\nfunction Sample(){ return <div/>; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Sample",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function Sample()",
+    "tokens": 10,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "div",
+    "line": 2,
+    "column": 28,
+    "contextSymbol": "Sample"
+   }
+  ]
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "path": "input.js",
+ "source": "function helper() {\n  return 1;\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "function helper()",
+    "tokens": 10,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

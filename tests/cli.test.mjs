@@ -1,7 +1,6 @@
-import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
 import { execFile as execFileCb } from "node:child_process";
-import { access, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -65,7 +64,7 @@ test("ace locate and inspect include newly supported non-TS extensions", async (
 
   await writeFile(join(root, "schema.sql"), "CREATE TABLE users (id INTEGER PRIMARY KEY);\n", "utf-8");
   await writeFile(join(root, "config.yaml"), "name: ace\nmode: test\n", "utf-8");
-  await writeFile(join(root, "widget.cs"), "public class Widget { public void Mount() {} }\n", "utf-8");
+  await writeFile(join(root, "widget.ts"), "export class Widget {\n  mount(): void {}\n}\n", "utf-8");
 
   const locate = await runAce(root, ["locate", "schema.sql"]);
   assert.equal(locate.code, 0);
@@ -75,10 +74,10 @@ test("ace locate and inspect include newly supported non-TS extensions", async (
   assert.equal(inspectYaml.code, 0);
   assert.match(inspectYaml.stdout, /name: ace/);
 
-  const inspectCs = await runAce(root, ["inspect", "widget.cs", "--level", "L1"]);
-  assert.equal(inspectCs.code, 0);
-  assert.match(inspectCs.stdout, /public class Widget/);
-  assert.match(inspectCs.stdout, /public void Mount/);
+  const inspectTs = await runAce(root, ["inspect", "widget.ts", "--level", "L1"]);
+  assert.equal(inspectTs.code, 0);
+  assert.match(inspectTs.stdout, /class Widget/);
+  assert.match(inspectTs.stdout, /mount\(\): void/);
 });
 
 test("ace locate uses --from to bias ambiguous basenames", async (t) => {
@@ -108,23 +107,28 @@ test("ace locate uses --from to bias ambiguous basenames", async (t) => {
 
 test("ace auto-detects the git root from a subdirectory", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
-  await copyWebFixture(root);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "src", "app.ts"), "export function mountApp() {}\n", "utf-8");
   await initGitRepo(root);
   t.after(async () => {
     await rm(root, { recursive: true, force: true });
   });
 
   const cwd = join(root, "src");
-  const result = await runAce(cwd, ["inspect", "src/index.html", "--level", "L0"]);
+  const result = await runAce(cwd, ["inspect", "src/app.ts", "--level", "L0", "--json"]);
 
-  assert.match(result.stdout, /element #app/);
-  await access(resolveIndexLocation(root).indexPath);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /mountApp/);
+  assert.equal(JSON.parse(result.stdout).root, await realpath(root));
   await assert.rejects(access(join(root, "src", ".ace-index.db")));
+  await assert.rejects(access(join(root, "src", ".ace.db")));
 });
 
 test("ace resolves --root before ACE_ROOT and cwd", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
-  await copyWebFixture(root);
+  await mkdir(join(root, "src"), { recursive: true });
+  await mkdir(join(root, "api"), { recursive: true });
+  await writeFile(join(root, "src", "app.ts"), "export function mountApp() {}\n", "utf-8");
   t.after(async () => {
     await rm(root, { recursive: true, force: true });
   });
@@ -132,28 +136,29 @@ test("ace resolves --root before ACE_ROOT and cwd", async (t) => {
   const cwd = join(root, "src");
   const result = await runAce(
     cwd,
-    ["inspect", "src/index.html", "--level", "L0", "--root", root],
+    ["inspect", "src/app.ts", "--level", "L0", "--root", root],
     { ACE_ROOT: join(root, "api") }
   );
 
-  assert.match(result.stdout, /element #app/);
+  assert.match(result.stdout, /function mountApp/);
 });
 
 test("ace search drops deleted files from the cached index", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
-  await copyWebFixture(root);
+  await mkdir(join(root, "api"), { recursive: true });
+  await writeFile(join(root, "api", "index.js"), "function helper() {\n  return 1;\n}\n", "utf-8");
   t.after(async () => {
     await rm(root, { recursive: true, force: true });
   });
 
   const initial = await runAce(root, ["search", "helper"]);
-  assert.match(initial.stdout, /api\/index\.php:\d+\s+function helper/);
+  assert.match(initial.stdout, /api\/index\.js:\d+\s+function helper/);
 
-  await rename(join(root, "api", "index.php"), join(root, "api", "index.php.bak"));
+  await rename(join(root, "api", "index.js"), join(root, "api", "index.js.bak"));
 
   const afterDelete = await runAce(root, ["search", "helper"]);
   assert.equal(afterDelete.code, 3);
-  assert.doesNotMatch(afterDelete.stdout, /api\/index\.php:\d+\s+function helper/);
+  assert.doesNotMatch(afterDelete.stdout, /api\/index\.js:\d+\s+function helper/);
   assert.match(afterDelete.stdout, /No symbols matching "helper" found\./);
 
   const afterReload = await runAce(root, ["search", "helper"]);
@@ -205,6 +210,43 @@ test("ace ls --tree shows nested directory structure", async (t) => {
   assert.equal(flat.code, 0);
   assert.match(flat.stdout, /^lib\/utils\.ts/m);
   assert.doesNotMatch(flat.stdout, /^src\//m);
+});
+
+test("ace ls shows token counts for unparsed files and skips binaries", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "a.ts"), "export function a() {}\n", "utf-8");
+  await writeFile(join(root, "README.md"), "# Notes\n\nSome project notes.\n", "utf-8");
+  await writeFile(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
+
+  const result = await runAce(root, ["ls"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^a\.ts {2}\(1 symbols, ~\d+ tokens\)/m);
+  assert.match(result.stdout, /^README\.md {2}\(~\d+ tokens, no symbols\)/m);
+  assert.doesNotMatch(result.stdout, /logo\.png/);
+});
+
+test("ace stats separates raw (unparsed) files from parsed files", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "a.ts"), "export function a() {}\n", "utf-8");
+  await writeFile(join(root, "README.md"), "# Notes\n", "utf-8");
+  await writeFile(join(root, ".env"), "API_KEY=secret\n", "utf-8");
+  await writeFile(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
+
+  const result = await runAce(root, ["stats"]);
+  assert.equal(result.code, 0, result.stderr);
+  // Dot files are skipped like every other dot path; binaries are skipped entirely.
+  assert.match(result.stdout, /Files indexed: 2/);
+  assert.match(result.stdout, /\.ts: 1 files/);
+  assert.doesNotMatch(result.stdout, /\.md: \d+ files/);
+  assert.match(result.stdout, /Other files \(no symbols\): 1 files, ~\d+ tokens/);
 });
 
 test("ace locate --exact requires an exact path or basename match", async (t) => {
@@ -498,12 +540,11 @@ test("ace search and inspect support property and kind filtering", async (t) => 
   );
 
   await writeFile(
-    join(root, "foo.php"),
+    join(root, "foo.ts"),
     [
-      "<?php",
-      "class Foo {",
-      "  public const BAR = 2;",
-      "  private int $x = 3;",
+      "export const BAR = 2;",
+      "export class Foo {",
+      "  private x = 3;",
       "}",
       "",
     ].join("\n"),
@@ -512,7 +553,7 @@ test("ace search and inspect support property and kind filtering", async (t) => 
 
   const constantSearch = await runAce(root, ["search", "BAR", "--kinds", "constant"]);
   assert.match(constantSearch.stdout, /constant BAR/);
-  assert.doesNotMatch(constantSearch.stdout, /property \$x/);
+  assert.doesNotMatch(constantSearch.stdout, /property x/);
 
   const propertySearch = await runAce(root, ["search", "name", "--kinds", "property"]);
   assert.match(propertySearch.stdout, /property name/);

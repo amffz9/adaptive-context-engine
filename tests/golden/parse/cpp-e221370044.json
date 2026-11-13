@@ -1,0 +1,52 @@
+{
+ "path": "input.cpp",
+ "source": "// Adds two numbers together.\nint add(int a, int b) {\n  return a + b;\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "add",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 4,
+    "docComment": "// Adds two numbers together.",
+    "signature": "int add(int a, int b)",
+    "tokens": 12,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 2,
+    "column": 13,
+    "contextSymbol": "add"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 2,
+    "column": 20,
+    "contextSymbol": "add"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 3,
+    "column": 10,
+    "contextSymbol": "add"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 3,
+    "column": 14,
+    "contextSymbol": "add"
+   }
+  ]
+ }
+}

@@ -1,0 +1,83 @@
+{
+ "path": "input.h",
+ "source": "//------------------------------------------------------------\n// Adds two numbers.\n//------------------------------------------------------------\nint add(int a, int b);\n\nint x; ///< The x coordinate.\n\n#define FOO 1\nint y;\n\n//------------------------------------------------------------\nint z;\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "add",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "docComment": "// Adds two numbers.",
+    "signature": "int add(int a, int b)",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "x",
+    "kind": "variable",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "docComment": "The x coordinate.",
+    "signature": "int x",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "FOO",
+    "kind": "macro",
+    "lineStart": 8,
+    "lineEnd": 9,
+    "signature": "#define FOO 1",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "y",
+    "kind": "variable",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "int y",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "z",
+    "kind": "variable",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "int z",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 4,
+    "column": 13,
+    "contextSymbol": "add"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 4,
+    "column": 20,
+    "contextSymbol": "add"
+   }
+  ]
+ }
+}

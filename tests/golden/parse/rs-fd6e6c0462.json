@@ -1,0 +1,22 @@
+{
+ "path": "input.rs",
+ "source": "\nfn sample() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "sample",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "fn sample()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

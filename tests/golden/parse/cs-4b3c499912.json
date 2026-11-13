@@ -1,0 +1,71 @@
+{
+ "path": "input.cs",
+ "source": "class W { Other field; void F(Input x){ Body(); } }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "W",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class W",
+    "tokens": 15,
+    "signatureTokens": 2,
+    "children": [
+     "<anonymous>",
+     "F"
+    ],
+    "exported": false
+   },
+   {
+    "name": "<anonymous>",
+    "kind": "property",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "Other field",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   },
+   {
+    "name": "F",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "void F(Input x)",
+    "tokens": 8,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Other",
+    "line": 1,
+    "column": 11,
+    "contextSymbol": "F"
+   },
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 1,
+    "column": 31,
+    "contextSymbol": "F"
+   },
+   {
+    "kind": "usage",
+    "name": "Body",
+    "line": 1,
+    "column": 41,
+    "contextSymbol": "F"
+   }
+  ]
+ }
+}

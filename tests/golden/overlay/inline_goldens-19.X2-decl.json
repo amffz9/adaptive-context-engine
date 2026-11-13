@@ -1,0 +1,142 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Repo",
+    "kind": "interface",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "interface Repo",
+    "tokens": 17,
+    "signatureTokens": 4,
+    "children": [
+     "find"
+    ],
+    "exported": false
+   },
+   {
+    "name": "find",
+    "kind": "method",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "public function find(int $id): ?object;",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Repo"
+   },
+   {
+    "name": "Dto",
+    "kind": "class",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "readonly class Dto",
+    "tokens": 21,
+    "signatureTokens": 6,
+    "children": [
+     "__construct"
+    ],
+    "exported": false
+   },
+   {
+    "name": "__construct",
+    "kind": "method",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "public function __construct(public string $a)",
+    "tokens": 14,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false,
+    "parent": "Dto"
+   }
+  ],
+  "imports": [
+   {
+    "source": "Vendor\\Pkg\\Alpha",
+    "names": [
+     "Alpha"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "Alpha",
+      "localName": "Alpha",
+      "line": 4,
+      "column": 5,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "Vendor\\Pkg\\Beta\\Gamma",
+    "names": [
+     "Gamma",
+     "G"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "Gamma",
+      "localName": "G",
+      "line": 5,
+      "column": 10,
+      "localLine": 5,
+      "localColumn": 19,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "Vendor\\Pkg\\",
+    "names": [
+     ""
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "",
+      "localName": "",
+      "line": 5,
+      "column": 21,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Alpha",
+    "line": 4,
+    "column": 5,
+    "source": "Vendor\\Pkg\\Alpha"
+   },
+   {
+    "kind": "import",
+    "name": "Gamma",
+    "line": 5,
+    "column": 10,
+    "source": "Vendor\\Pkg\\Beta\\Gamma"
+   },
+   {
+    "kind": "import",
+    "name": "G",
+    "line": 5,
+    "column": 19,
+    "source": "Vendor\\Pkg\\Beta\\Gamma"
+   },
+   {
+    "kind": "import",
+    "name": "",
+    "line": 5,
+    "column": 21,
+    "source": "Vendor\\Pkg\\"
+   }
+  ]
+ }
+}

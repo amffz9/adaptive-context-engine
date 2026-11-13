@@ -1,0 +1,16 @@
+[package]
+name = "ace-core"
+description = "ACE domain types, text measures and the embedding model registry. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

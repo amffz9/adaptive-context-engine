@@ -1,0 +1,48 @@
+{
+ "path": "input.cpp",
+ "source": "int mount(); int main() { return Widget::mount(); }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "mount",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "int mount()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "main",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "int main()",
+    "tokens": 11,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 1,
+    "column": 34,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "member",
+    "name": "mount",
+    "line": 1,
+    "column": 42,
+    "contextSymbol": "main"
+   }
+  ]
+ }
+}

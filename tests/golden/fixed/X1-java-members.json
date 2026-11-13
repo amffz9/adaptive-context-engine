@@ -1,0 +1,189 @@
+{
+  "path": "input.java",
+  "source": "record Point(int x, int y) { int sum() { return x+y; } }\n@interface Marker { String value(); }\nenum Color { RED, GREEN; void f() {} }\ninterface Shape { double area(); default int n() { return 1; } }\n",
+  "macroRules": [],
+  "deviations": [
+    "X1-java"
+  ],
+  "expected": {
+    "symbols": [
+      {
+        "name": "Point",
+        "kind": "class",
+        "lineStart": 1,
+        "lineEnd": 1,
+        "signature": "record Point(int x, int y)",
+        "tokens": 16,
+        "signatureTokens": 8,
+        "children": [
+          "sum"
+        ],
+        "exported": false
+      },
+      {
+        "name": "sum",
+        "kind": "method",
+        "lineStart": 1,
+        "lineEnd": 1,
+        "signature": "int sum()",
+        "tokens": 8,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "Point"
+      },
+      {
+        "name": "Marker",
+        "kind": "interface",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "@interface Marker",
+        "tokens": 11,
+        "signatureTokens": 5,
+        "children": [
+          "value"
+        ],
+        "exported": false
+      },
+      {
+        "name": "value",
+        "kind": "method",
+        "lineStart": 2,
+        "lineEnd": 2,
+        "signature": "String value();",
+        "tokens": 5,
+        "signatureTokens": 5,
+        "children": [],
+        "exported": false,
+        "parent": "Marker"
+      },
+      {
+        "name": "Color",
+        "kind": "enum",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "enum Color",
+        "tokens": 11,
+        "signatureTokens": 3,
+        "children": [
+          "RED",
+          "GREEN",
+          "f"
+        ],
+        "exported": false
+      },
+      {
+        "name": "RED",
+        "kind": "constant",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "RED",
+        "tokens": 1,
+        "signatureTokens": 1,
+        "children": [],
+        "exported": false,
+        "parent": "Color"
+      },
+      {
+        "name": "GREEN",
+        "kind": "constant",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "GREEN",
+        "tokens": 2,
+        "signatureTokens": 2,
+        "children": [],
+        "exported": false,
+        "parent": "Color"
+      },
+      {
+        "name": "f",
+        "kind": "method",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "void f()",
+        "tokens": 4,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "Color"
+      },
+      {
+        "name": "Shape",
+        "kind": "interface",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "interface Shape",
+        "tokens": 19,
+        "signatureTokens": 5,
+        "children": [
+          "area",
+          "n"
+        ],
+        "exported": false
+      },
+      {
+        "name": "area",
+        "kind": "method",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "double area();",
+        "tokens": 4,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false,
+        "parent": "Shape"
+      },
+      {
+        "name": "n",
+        "kind": "method",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "default int n()",
+        "tokens": 9,
+        "signatureTokens": 5,
+        "children": [],
+        "exported": false,
+        "parent": "Shape"
+      }
+    ],
+    "imports": [],
+    "references": [
+      {
+        "kind": "usage",
+        "name": "x",
+        "line": 1,
+        "column": 49,
+        "contextSymbol": "sum"
+      },
+      {
+        "kind": "usage",
+        "name": "y",
+        "line": 1,
+        "column": 51,
+        "contextSymbol": "sum"
+      },
+      {
+        "kind": "usage",
+        "name": "Marker",
+        "line": 2,
+        "column": 12,
+        "contextSymbol": "value"
+      },
+      {
+        "kind": "usage",
+        "name": "String",
+        "line": 2,
+        "column": 21,
+        "contextSymbol": "value"
+      },
+      {
+        "kind": "usage",
+        "name": "value",
+        "line": 2,
+        "column": 28,
+        "contextSymbol": "value"
+      }
+    ]
+  }
+}

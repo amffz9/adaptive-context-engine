@@ -1,0 +1,140 @@
+{
+ "path": "input.php",
+ "source": "<?php\nuse A\\{B, C,};\nenum Suit { case Hearts; case Spades; }\nclass K extends Base implements I { function f(Typ $t) { return X::y(); } }\n",
+ "macroRules": [],
+ "deviations": [
+  "X2-php"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Suit",
+    "kind": "enum",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "enum Suit",
+    "tokens": 12,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "K",
+    "kind": "class",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "class K extends Base implements I",
+    "tokens": 22,
+    "signatureTokens": 10,
+    "children": [
+     "f"
+    ],
+    "exported": false
+   },
+   {
+    "name": "f",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "function f(Typ $t)",
+    "tokens": 11,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "K"
+   }
+  ],
+  "imports": [
+   {
+    "source": "A\\B",
+    "names": [
+     "B"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "B",
+      "localName": "B",
+      "line": 2,
+      "column": 8,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "A\\C",
+    "names": [
+     "C"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "C",
+      "localName": "C",
+      "line": 2,
+      "column": 11,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "B",
+    "line": 2,
+    "column": 8,
+    "source": "A\\B"
+   },
+   {
+    "kind": "import",
+    "name": "C",
+    "line": 2,
+    "column": 11,
+    "source": "A\\C"
+   },
+   {
+    "kind": "usage",
+    "name": "Base",
+    "line": 4,
+    "column": 17,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "I",
+    "line": 4,
+    "column": 33,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "Typ",
+    "line": 4,
+    "column": 48,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "$t",
+    "line": 4,
+    "column": 52,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "X",
+    "line": 4,
+    "column": 65,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "member",
+    "name": "y",
+    "line": 4,
+    "column": 68,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

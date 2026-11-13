@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function renderHome() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "renderHome",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function renderHome()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "renderHome",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

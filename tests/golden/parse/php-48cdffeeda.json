@@ -1,0 +1,47 @@
+{
+ "path": "input.php",
+ "source": "<?php\nnamespace App\\Models;\n\nclass Asset\n{\n    public static function search(): array { return []; }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "App\\Models",
+    "kind": "namespace",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "namespace App\\Models;",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Asset",
+    "kind": "class",
+    "lineStart": 4,
+    "lineEnd": 7,
+    "signature": "class Asset",
+    "tokens": 21,
+    "signatureTokens": 4,
+    "children": [
+     "search"
+    ],
+    "exported": false
+   },
+   {
+    "name": "search",
+    "kind": "method",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "public static function search(): array",
+    "tokens": 16,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Asset"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

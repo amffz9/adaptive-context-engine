@@ -1,0 +1,488 @@
+{
+ "path": "input.kt",
+ "source": "package com.example\n\nimport java.util.List\nimport kotlin.collections.*\nimport kotlin.math.PI as Pi\n\n/**\n * A widget in the UI tree.\n */\nclass Widget(val name: String) : Drawable {\n    companion object {\n        const val MAX_SIZE = 100\n    }\n\n    val size: Int = 5\n\n    constructor() : this(\"default\")\n\n    fun draw() {\n        println(name)\n    }\n}\n\ninterface Drawable {\n    val defaultSize: Int\n\n    fun draw()\n\n    fun reset() {\n        // no-op\n    }\n}\n\nobject Singleton {\n    fun ping() {}\n}\n\nenum class Color {\n    RED, GREEN, BLUE;\n\n    fun isPrimary(): Boolean = true\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 10,
+    "lineEnd": 22,
+    "docComment": "/**\n * A widget in the UI tree.\n */",
+    "signature": "class Widget(val name: String) : Drawable",
+    "tokens": 61,
+    "signatureTokens": 12,
+    "children": [
+     "Companion",
+     "size",
+     "Widget",
+     "draw"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Companion",
+    "kind": "class",
+    "lineStart": 11,
+    "lineEnd": 13,
+    "signature": "companion object",
+    "tokens": 17,
+    "signatureTokens": 5,
+    "children": [
+     "MAX_SIZE"
+    ],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "MAX_SIZE",
+    "kind": "constant",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "const val MAX_SIZE = 100",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Companion"
+   },
+   {
+    "name": "size",
+    "kind": "property",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "val size: Int = 5",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Widget",
+    "kind": "method",
+    "lineStart": 17,
+    "lineEnd": 17,
+    "signature": "constructor() : this(\"default\")",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 19,
+    "lineEnd": 21,
+    "signature": "fun draw()",
+    "tokens": 12,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Drawable",
+    "kind": "interface",
+    "lineStart": 24,
+    "lineEnd": 32,
+    "signature": "interface Drawable",
+    "tokens": 30,
+    "signatureTokens": 6,
+    "children": [
+     "defaultSize",
+     "draw",
+     "reset"
+    ],
+    "exported": false
+   },
+   {
+    "name": "defaultSize",
+    "kind": "property",
+    "lineStart": 25,
+    "lineEnd": 25,
+    "signature": "val defaultSize: Int",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Drawable"
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "fun draw()",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Drawable"
+   },
+   {
+    "name": "reset",
+    "kind": "method",
+    "lineStart": 29,
+    "lineEnd": 31,
+    "signature": "fun reset()",
+    "tokens": 11,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Drawable"
+   },
+   {
+    "name": "Singleton",
+    "kind": "class",
+    "lineStart": 34,
+    "lineEnd": 36,
+    "signature": "object Singleton",
+    "tokens": 11,
+    "signatureTokens": 5,
+    "children": [
+     "ping"
+    ],
+    "exported": false
+   },
+   {
+    "name": "ping",
+    "kind": "method",
+    "lineStart": 35,
+    "lineEnd": 35,
+    "signature": "fun ping() {}",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Singleton"
+   },
+   {
+    "name": "Color",
+    "kind": "enum",
+    "lineStart": 38,
+    "lineEnd": 42,
+    "signature": "enum class Color",
+    "tokens": 23,
+    "signatureTokens": 5,
+    "children": [
+     "RED",
+     "GREEN",
+     "BLUE",
+     "isPrimary"
+    ],
+    "exported": false
+   },
+   {
+    "name": "RED",
+    "kind": "constant",
+    "lineStart": 39,
+    "lineEnd": 39,
+    "signature": "RED",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "GREEN",
+    "kind": "constant",
+    "lineStart": 39,
+    "lineEnd": 39,
+    "signature": "GREEN",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "BLUE",
+    "kind": "constant",
+    "lineStart": 39,
+    "lineEnd": 39,
+    "signature": "BLUE",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "isPrimary",
+    "kind": "method",
+    "lineStart": 41,
+    "lineEnd": 41,
+    "signature": "fun isPrimary(): Boolean = true",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   }
+  ],
+  "imports": [
+   {
+    "source": "java.util.List",
+    "names": [
+     "List"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "List",
+      "localName": "List",
+      "line": 3,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "kotlin.collections",
+    "names": [
+     "*"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 4,
+      "column": 27,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "kotlin.math.PI",
+    "names": [
+     "Pi"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "PI",
+      "localName": "Pi",
+      "line": 5,
+      "column": 8,
+      "localLine": 5,
+      "localColumn": 26,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "com",
+    "line": 1,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "example",
+    "line": 1,
+    "column": 13
+   },
+   {
+    "kind": "import",
+    "name": "List",
+    "line": 3,
+    "column": 8,
+    "source": "java.util.List"
+   },
+   {
+    "kind": "usage",
+    "name": "java",
+    "line": 3,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "util",
+    "line": 3,
+    "column": 13
+   },
+   {
+    "kind": "usage",
+    "name": "List",
+    "line": 3,
+    "column": 18
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 27,
+    "source": "kotlin.collections"
+   },
+   {
+    "kind": "usage",
+    "name": "kotlin",
+    "line": 4,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "collections",
+    "line": 4,
+    "column": 15
+   },
+   {
+    "kind": "import",
+    "name": "PI",
+    "line": 5,
+    "column": 8,
+    "source": "kotlin.math.PI"
+   },
+   {
+    "kind": "import",
+    "name": "Pi",
+    "line": 5,
+    "column": 26,
+    "source": "kotlin.math.PI"
+   },
+   {
+    "kind": "usage",
+    "name": "kotlin",
+    "line": 5,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "math",
+    "line": 5,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "PI",
+    "line": 5,
+    "column": 20
+   },
+   {
+    "kind": "usage",
+    "name": "Pi",
+    "line": 5,
+    "column": 26
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 10,
+    "column": 18,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 10,
+    "column": 24,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "Drawable",
+    "line": 10,
+    "column": 34,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "MAX_SIZE",
+    "line": 12,
+    "column": 19,
+    "contextSymbol": "MAX_SIZE"
+   },
+   {
+    "kind": "usage",
+    "name": "size",
+    "line": 15,
+    "column": 9,
+    "contextSymbol": "size"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 15,
+    "column": 15,
+    "contextSymbol": "size"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 20,
+    "column": 9,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 20,
+    "column": 17,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "defaultSize",
+    "line": 25,
+    "column": 9,
+    "contextSymbol": "defaultSize"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 25,
+    "column": 22,
+    "contextSymbol": "defaultSize"
+   },
+   {
+    "kind": "usage",
+    "name": "Singleton",
+    "line": 34,
+    "column": 8,
+    "contextSymbol": "Singleton"
+   },
+   {
+    "kind": "usage",
+    "name": "RED",
+    "line": 39,
+    "column": 5,
+    "contextSymbol": "BLUE"
+   },
+   {
+    "kind": "usage",
+    "name": "GREEN",
+    "line": 39,
+    "column": 10,
+    "contextSymbol": "BLUE"
+   },
+   {
+    "kind": "usage",
+    "name": "BLUE",
+    "line": 39,
+    "column": 17,
+    "contextSymbol": "BLUE"
+   },
+   {
+    "kind": "usage",
+    "name": "Boolean",
+    "line": 41,
+    "column": 22,
+    "contextSymbol": "isPrimary"
+   },
+   {
+    "kind": "usage",
+    "name": "true",
+    "line": 41,
+    "column": 32,
+    "contextSymbol": "isPrimary"
+   }
+  ]
+ }
+}

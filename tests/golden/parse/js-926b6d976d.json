@@ -1,0 +1,30 @@
+{
+ "path": "input.js",
+ "source": "/** List each asset class. */\nexport function assetList() { return []; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "assetList",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/** List each asset class. */",
+    "signature": "function assetList()",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "assetList",
+    "line": 2,
+    "column": 1
+   }
+  ]
+ }
+}

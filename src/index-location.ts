@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, mkdirSync, writeFileSync, renam
 import { homedir } from "os";
 import { resolve, join, dirname, win32 } from "path";
 import Database from "better-sqlite3";
+import { compareCodePoints } from "./util.js";
 
 export class IndexLocationUsageError extends Error {}
 export interface LocationOptions {
@@ -124,7 +125,7 @@ export function listCachedIndexes(options: LocationOptions = {}): CacheEntry[] {
       entries.push({ ...metadata, indexPath, sizeBytes, rootExists: existsSync(metadata.root) });
     } catch { /* unrelated or incomplete directory */ }
   }
-  return entries.sort((a, b) => a.root.localeCompare(b.root));
+  return entries.sort((a, b) => compareCodePoints(a.root, b.root));
 }
 export function removeCachedIndexes(entries: CacheEntry[]): void {
   for (const entry of entries) rmSync(dirname(entry.indexPath), { recursive: true, force: true });

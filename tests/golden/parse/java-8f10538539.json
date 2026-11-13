@@ -1,0 +1,460 @@
+{
+ "path": "input.java",
+ "source": "package com.example;\n\nimport java.util.List;\nimport java.util.*;\nimport static java.lang.Math.PI;\n\n/**\n * A widget in the UI tree.\n */\npublic class Widget implements Drawable {\n    public static final int MAX_SIZE = 100;\n    private String name;\n\n    public Widget(String name) {\n        this.name = name;\n    }\n\n    public void draw() {\n        System.out.println(name);\n    }\n\n    public String getName() {\n        return name;\n    }\n\n    static class Inner {\n        void tick() {}\n    }\n}\n\ninterface Drawable {\n    int DEFAULT_SIZE = 10;\n\n    void draw();\n\n    default void reset() {\n        // no-op\n    }\n}\n\nenum Color {\n    RED, GREEN, BLUE;\n\n    static Color fromName(String name) {\n        return valueOf(name);\n    }\n}\n\nrecord Point(int x, int y) {\n    Point {\n        if (x < 0) {\n            throw new IllegalArgumentException();\n        }\n    }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 10,
+    "lineEnd": 29,
+    "docComment": "/**\n * A widget in the UI tree.\n */",
+    "signature": "public class Widget implements Drawable",
+    "tokens": 102,
+    "signatureTokens": 12,
+    "children": [
+     "MAX_SIZE",
+     "name",
+     "Widget",
+     "draw",
+     "getName",
+     "Inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "MAX_SIZE",
+    "kind": "constant",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "public static final int MAX_SIZE = 100",
+    "tokens": 4,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "name",
+    "kind": "property",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "private String name",
+    "tokens": 2,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Widget",
+    "kind": "method",
+    "lineStart": 14,
+    "lineEnd": 16,
+    "signature": "public Widget(String name)",
+    "tokens": 18,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 18,
+    "lineEnd": 20,
+    "signature": "public void draw()",
+    "tokens": 18,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "getName",
+    "kind": "method",
+    "lineStart": 22,
+    "lineEnd": 24,
+    "signature": "public String getName()",
+    "tokens": 15,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "Inner",
+    "kind": "class",
+    "lineStart": 26,
+    "lineEnd": 28,
+    "signature": "static class Inner",
+    "tokens": 14,
+    "signatureTokens": 6,
+    "children": [
+     "tick"
+    ],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "tick",
+    "kind": "method",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "void tick()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Inner"
+   },
+   {
+    "name": "Drawable",
+    "kind": "interface",
+    "lineStart": 31,
+    "lineEnd": 39,
+    "signature": "interface Drawable",
+    "tokens": 34,
+    "signatureTokens": 6,
+    "children": [
+     "DEFAULT_SIZE",
+     "draw",
+     "reset"
+    ],
+    "exported": false
+   },
+   {
+    "name": "DEFAULT_SIZE",
+    "kind": "constant",
+    "lineStart": 32,
+    "lineEnd": 32,
+    "signature": "int DEFAULT_SIZE = 10",
+    "tokens": 5,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Drawable"
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "void draw();",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Drawable"
+   },
+   {
+    "name": "reset",
+    "kind": "method",
+    "lineStart": 36,
+    "lineEnd": 38,
+    "signature": "default void reset()",
+    "tokens": 13,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Drawable"
+   },
+   {
+    "name": "Color",
+    "kind": "enum",
+    "lineStart": 41,
+    "lineEnd": 47,
+    "signature": "enum Color",
+    "tokens": 33,
+    "signatureTokens": 3,
+    "children": [
+     "RED",
+     "GREEN",
+     "BLUE",
+     "fromName"
+    ],
+    "exported": false
+   },
+   {
+    "name": "RED",
+    "kind": "constant",
+    "lineStart": 42,
+    "lineEnd": 42,
+    "signature": "RED",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "GREEN",
+    "kind": "constant",
+    "lineStart": 42,
+    "lineEnd": 42,
+    "signature": "GREEN",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "BLUE",
+    "kind": "constant",
+    "lineStart": 42,
+    "lineEnd": 42,
+    "signature": "BLUE",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "fromName",
+    "kind": "method",
+    "lineStart": 44,
+    "lineEnd": 46,
+    "signature": "static Color fromName(String name)",
+    "tokens": 21,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Color"
+   },
+   {
+    "name": "Point",
+    "kind": "class",
+    "lineStart": 49,
+    "lineEnd": 55,
+    "signature": "record Point(int x, int y)",
+    "tokens": 37,
+    "signatureTokens": 8,
+    "children": [
+     "Point"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Point",
+    "kind": "method",
+    "lineStart": 50,
+    "lineEnd": 54,
+    "signature": "Point",
+    "tokens": 27,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "Point"
+   }
+  ],
+  "imports": [
+   {
+    "source": "java.util.List",
+    "names": [
+     "List"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "List",
+      "localName": "List",
+      "line": 3,
+      "column": 18,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "java.util",
+    "names": [
+     "*"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 4,
+      "column": 18,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "java.lang.Math.PI",
+    "names": [
+     "PI"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "PI",
+      "localName": "PI",
+      "line": 5,
+      "column": 30,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "List",
+    "line": 3,
+    "column": 18,
+    "source": "java.util.List"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 18,
+    "source": "java.util"
+   },
+   {
+    "kind": "import",
+    "name": "PI",
+    "line": 5,
+    "column": 30,
+    "source": "java.lang.Math.PI"
+   },
+   {
+    "kind": "usage",
+    "name": "Drawable",
+    "line": 10,
+    "column": 32,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 12,
+    "column": 13,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 14,
+    "column": 12,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 14,
+    "column": 19,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 15,
+    "column": 14,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 15,
+    "column": 21,
+    "contextSymbol": "Widget"
+   },
+   {
+    "kind": "usage",
+    "name": "System",
+    "line": 19,
+    "column": 9,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "out",
+    "line": 19,
+    "column": 16,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 19,
+    "column": 20,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 19,
+    "column": 28,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 22,
+    "column": 12,
+    "contextSymbol": "getName"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 23,
+    "column": 16,
+    "contextSymbol": "getName"
+   },
+   {
+    "kind": "usage",
+    "name": "Color",
+    "line": 44,
+    "column": 12,
+    "contextSymbol": "fromName"
+   },
+   {
+    "kind": "usage",
+    "name": "String",
+    "line": 44,
+    "column": 27,
+    "contextSymbol": "fromName"
+   },
+   {
+    "kind": "usage",
+    "name": "valueOf",
+    "line": 45,
+    "column": 16,
+    "contextSymbol": "fromName"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 45,
+    "column": 24,
+    "contextSymbol": "fromName"
+   },
+   {
+    "kind": "usage",
+    "name": "Point",
+    "line": 50,
+    "column": 5,
+    "contextSymbol": "Point"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 51,
+    "column": 13,
+    "contextSymbol": "Point"
+   },
+   {
+    "kind": "usage",
+    "name": "IllegalArgumentException",
+    "line": 52,
+    "column": 23,
+    "contextSymbol": "Point"
+   }
+  ]
+ }
+}

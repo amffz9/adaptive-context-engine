@@ -1,0 +1,61 @@
+{
+ "path": "input.kt",
+ "source": "package broken\n\nclass Fine {\n    fun ok() = 1\n}\n\nfun broken(\nclass Next { val x = }\ninterface Last { fun z() }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Fine",
+    "kind": "class",
+    "lineStart": 3,
+    "lineEnd": 5,
+    "signature": "class Fine",
+    "tokens": 9,
+    "signatureTokens": 3,
+    "children": [
+     "ok"
+    ],
+    "exported": false
+   },
+   {
+    "name": "ok",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "fun ok() = 1",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Fine"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "broken",
+    "line": 1,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "broken",
+    "line": 7,
+    "column": 5
+   },
+   {
+    "kind": "usage",
+    "name": "class",
+    "line": 8,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "Next",
+    "line": 8,
+    "column": 7
+   }
+  ]
+ }
+}

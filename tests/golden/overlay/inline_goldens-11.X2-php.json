@@ -1,0 +1,182 @@
+{
+ "deviations": [
+  "X2-php"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Greets",
+    "kind": "trait",
+    "lineStart": 2,
+    "lineEnd": 6,
+    "signature": "trait Greets",
+    "tokens": 54,
+    "signatureTokens": 4,
+    "children": [
+     "$greeting",
+     "name",
+     "greet"
+    ],
+    "exported": false
+   },
+   {
+    "name": "$greeting",
+    "kind": "property",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "public string $greeting = 'hi'",
+    "tokens": 5,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Greets"
+   },
+   {
+    "name": "name",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "abstract protected function name(): string;",
+    "tokens": 13,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false,
+    "parent": "Greets"
+   },
+   {
+    "name": "greet",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "public function greet(): string",
+    "tokens": 24,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Greets"
+   },
+   {
+    "name": "Shape",
+    "kind": "interface",
+    "lineStart": 7,
+    "lineEnd": 10,
+    "signature": "interface Shape extends Countable, JsonSerializable",
+    "tokens": 32,
+    "signatureTokens": 15,
+    "children": [
+     "SIDES",
+     "area"
+    ],
+    "exported": false
+   },
+   {
+    "name": "SIDES",
+    "kind": "constant",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "const SIDES = 0",
+    "tokens": 3,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "public function area(): float;",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "Base",
+    "kind": "class",
+    "lineStart": 11,
+    "lineEnd": 13,
+    "signature": "abstract class Base implements Shape",
+    "tokens": 24,
+    "signatureTokens": 11,
+    "children": [
+     "area"
+    ],
+    "exported": false
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "abstract public function area(): float;",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Base"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$greeting",
+    "line": 3,
+    "column": 19,
+    "contextSymbol": "$greeting"
+   },
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 5,
+    "column": 46,
+    "contextSymbol": "greet"
+   },
+   {
+    "kind": "member",
+    "name": "greeting",
+    "line": 5,
+    "column": 53,
+    "contextSymbol": "greet"
+   },
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 5,
+    "column": 70,
+    "contextSymbol": "greet"
+   },
+   {
+    "kind": "member",
+    "name": "name",
+    "line": 5,
+    "column": 77,
+    "contextSymbol": "greet"
+   },
+   {
+    "kind": "usage",
+    "name": "Countable",
+    "line": 7,
+    "column": 25,
+    "contextSymbol": "Shape"
+   },
+   {
+    "kind": "usage",
+    "name": "JsonSerializable",
+    "line": 7,
+    "column": 36,
+    "contextSymbol": "Shape"
+   },
+   {
+    "kind": "usage",
+    "name": "Shape",
+    "line": 11,
+    "column": 32,
+    "contextSymbol": "Base"
+   }
+  ]
+ }
+}

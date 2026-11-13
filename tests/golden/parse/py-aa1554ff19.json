@@ -1,0 +1,58 @@
+{
+ "path": "input.py",
+ "source": "class W:\n    def go(self):\n        self.draw()\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "W",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "class W",
+    "tokens": 14,
+    "signatureTokens": 2,
+    "children": [
+     "go"
+    ],
+    "exported": false
+   },
+   {
+    "name": "go",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 3,
+    "signature": "def go(self)",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 2,
+    "column": 12,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 3,
+    "column": 9,
+    "contextSymbol": "go"
+   },
+   {
+    "kind": "member",
+    "name": "draw",
+    "line": 3,
+    "column": 14,
+    "contextSymbol": "go"
+   }
+  ]
+ }
+}

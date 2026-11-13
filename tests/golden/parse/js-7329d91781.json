@@ -1,0 +1,38 @@
+{
+ "path": "input.js",
+ "source": "Widget.prototype.draw = function () {};\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "Widget.prototype.draw = function ()",
+    "tokens": 11,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 1,
+    "column": 1,
+    "contextSymbol": "draw"
+   },
+   {
+    "kind": "member",
+    "name": "draw",
+    "line": 1,
+    "column": 18,
+    "contextSymbol": "draw"
+   }
+  ]
+ }
+}

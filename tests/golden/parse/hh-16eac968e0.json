@@ -1,0 +1,22 @@
+{
+ "path": "input.hh",
+ "source": "\nstruct Sample {};",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Sample",
+    "kind": "struct",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "struct Sample",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

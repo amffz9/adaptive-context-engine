@@ -1,0 +1,6 @@
+{
+ "path": "input.bak",
+ "source": "function helper() {\n  return 1;\n}\n",
+ "macroRules": [],
+ "expected": null
+}

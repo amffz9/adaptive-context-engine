@@ -1,0 +1,29 @@
+{
+ "path": "input.rs",
+ "source": "use std::collections::HashMap;",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "std",
+    "line": 1,
+    "column": 5
+   },
+   {
+    "kind": "usage",
+    "name": "collections",
+    "line": 1,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "HashMap",
+    "line": 1,
+    "column": 23
+   }
+  ]
+ }
+}

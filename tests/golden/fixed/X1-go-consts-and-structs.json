@@ -1,0 +1,209 @@
+{
+  "path": "input.go",
+  "source": "package p\nconst (\n\tRed = iota\n\tGreen\n)\nconst One, Two = 1, 2\ntype (\n\tPoint struct {\n\t\tX, Y int\n\t\t*List[T]\n\t}\n\tName = string\n)\ntype Alone = int\n",
+  "macroRules": [],
+  "deviations": [
+    "X1-go"
+  ],
+  "expected": {
+    "symbols": [
+      {
+        "name": "Red",
+        "kind": "constant",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "const Red = iota",
+        "tokens": 3,
+        "signatureTokens": 5,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "Green",
+        "kind": "constant",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "const Green",
+        "tokens": 2,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "One",
+        "kind": "constant",
+        "lineStart": 6,
+        "lineEnd": 6,
+        "signature": "const One, Two = 1, 2",
+        "tokens": 5,
+        "signatureTokens": 6,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "Two",
+        "kind": "constant",
+        "lineStart": 6,
+        "lineEnd": 6,
+        "signature": "const One, Two = 1, 2",
+        "tokens": 5,
+        "signatureTokens": 6,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "Point",
+        "kind": "type",
+        "lineStart": 8,
+        "lineEnd": 11,
+        "signature": "type Point struct",
+        "tokens": 12,
+        "signatureTokens": 5,
+        "children": [
+          "X",
+          "Y",
+          "List"
+        ],
+        "exported": false
+      },
+      {
+        "name": "X",
+        "kind": "property",
+        "lineStart": 9,
+        "lineEnd": 9,
+        "signature": "X, Y int",
+        "tokens": 3,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "Point"
+      },
+      {
+        "name": "Y",
+        "kind": "property",
+        "lineStart": 9,
+        "lineEnd": 9,
+        "signature": "X, Y int",
+        "tokens": 3,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "Point"
+      },
+      {
+        "name": "List",
+        "kind": "property",
+        "lineStart": 10,
+        "lineEnd": 10,
+        "signature": "*List[T]",
+        "tokens": 3,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "Point"
+      },
+      {
+        "name": "Name",
+        "kind": "type",
+        "lineStart": 12,
+        "lineEnd": 12,
+        "signature": "type Name = string",
+        "tokens": 4,
+        "signatureTokens": 6,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "Alone",
+        "kind": "type",
+        "lineStart": 14,
+        "lineEnd": 14,
+        "signature": "type Alone = int",
+        "tokens": 5,
+        "signatureTokens": 5,
+        "children": [],
+        "exported": false
+      }
+    ],
+    "imports": [],
+    "references": [
+      {
+        "kind": "usage",
+        "name": "Red",
+        "line": 3,
+        "column": 2,
+        "contextSymbol": "Red"
+      },
+      {
+        "kind": "usage",
+        "name": "Green",
+        "line": 4,
+        "column": 2,
+        "contextSymbol": "Green"
+      },
+      {
+        "kind": "usage",
+        "name": "One",
+        "line": 6,
+        "column": 7,
+        "contextSymbol": "Two"
+      },
+      {
+        "kind": "usage",
+        "name": "Two",
+        "line": 6,
+        "column": 12,
+        "contextSymbol": "Two"
+      },
+      {
+        "kind": "usage",
+        "name": "int",
+        "line": 9,
+        "column": 8,
+        "contextSymbol": "Y"
+      },
+      {
+        "kind": "usage",
+        "name": "List",
+        "line": 10,
+        "column": 4,
+        "contextSymbol": "List"
+      },
+      {
+        "kind": "usage",
+        "name": "T",
+        "line": 10,
+        "column": 9,
+        "contextSymbol": "List"
+      },
+      {
+        "kind": "usage",
+        "name": "Name",
+        "line": 12,
+        "column": 2,
+        "contextSymbol": "Name"
+      },
+      {
+        "kind": "usage",
+        "name": "string",
+        "line": 12,
+        "column": 9,
+        "contextSymbol": "Name"
+      },
+      {
+        "kind": "usage",
+        "name": "Alone",
+        "line": 14,
+        "column": 6,
+        "contextSymbol": "Alone"
+      },
+      {
+        "kind": "usage",
+        "name": "int",
+        "line": 14,
+        "column": 14,
+        "contextSymbol": "Alone"
+      }
+    ]
+  }
+}

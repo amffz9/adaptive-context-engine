@@ -1,0 +1,59 @@
+{
+ "path": "input.ts",
+ "source": "import { type, type as renamed } from \"./runtime.js\";\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./runtime.js",
+    "names": [
+     "type",
+     "renamed"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "type",
+      "localName": "type",
+      "line": 1,
+      "column": 10,
+      "kind": "named"
+     },
+     {
+      "importedName": "type",
+      "localName": "renamed",
+      "line": 1,
+      "column": 16,
+      "localLine": 1,
+      "localColumn": 24,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "type",
+    "line": 1,
+    "column": 10,
+    "source": "./runtime.js"
+   },
+   {
+    "kind": "import",
+    "name": "type",
+    "line": 1,
+    "column": 16,
+    "source": "./runtime.js"
+   },
+   {
+    "kind": "import",
+    "name": "renamed",
+    "line": 1,
+    "column": 24,
+    "source": "./runtime.js"
+   }
+  ]
+ }
+}

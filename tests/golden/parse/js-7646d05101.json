@@ -1,0 +1,59 @@
+{
+ "path": "input.js",
+ "source": "export { value as \"a-b\" } from \"./source.js\";\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./source.js",
+    "names": [
+     "value",
+     "a-b"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "value",
+      "localName": "a-b",
+      "line": 1,
+      "column": 10,
+      "localLine": 1,
+      "localColumn": 19,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "value",
+    "line": 1,
+    "column": 10,
+    "source": "./source.js"
+   },
+   {
+    "kind": "import",
+    "name": "a-b",
+    "line": 1,
+    "column": 19,
+    "source": "./source.js"
+   },
+   {
+    "kind": "export",
+    "name": "value",
+    "line": 1,
+    "column": 1,
+    "source": "./source.js"
+   },
+   {
+    "kind": "export",
+    "name": "a-b",
+    "line": 1,
+    "column": 1,
+    "source": "./source.js"
+   }
+  ]
+ }
+}

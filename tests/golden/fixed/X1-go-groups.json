@@ -1,0 +1,209 @@
+{
+  "path": "input.go",
+  "source": "package p\nvar (\n  A = 1\n  B = 2\n)\ntype (\n  X int\n  Y = string\n)\nvar M, N int\ntype S struct { sync.Mutex; a, b int }\n",
+  "macroRules": [],
+  "deviations": [
+    "X1-go"
+  ],
+  "expected": {
+    "symbols": [
+      {
+        "name": "A",
+        "kind": "variable",
+        "lineStart": 3,
+        "lineEnd": 3,
+        "signature": "var A = 1",
+        "tokens": 2,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "B",
+        "kind": "variable",
+        "lineStart": 4,
+        "lineEnd": 4,
+        "signature": "var B = 2",
+        "tokens": 2,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "X",
+        "kind": "type",
+        "lineStart": 7,
+        "lineEnd": 7,
+        "signature": "type X int",
+        "tokens": 2,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "Y",
+        "kind": "type",
+        "lineStart": 8,
+        "lineEnd": 8,
+        "signature": "type Y = string",
+        "tokens": 3,
+        "signatureTokens": 5,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "M",
+        "kind": "variable",
+        "lineStart": 10,
+        "lineEnd": 10,
+        "signature": "var M, N int",
+        "tokens": 3,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "N",
+        "kind": "variable",
+        "lineStart": 10,
+        "lineEnd": 10,
+        "signature": "var M, N int",
+        "tokens": 3,
+        "signatureTokens": 4,
+        "children": [],
+        "exported": false
+      },
+      {
+        "name": "S",
+        "kind": "type",
+        "lineStart": 11,
+        "lineEnd": 11,
+        "signature": "type S struct { sync.Mutex; a, b int }",
+        "tokens": 11,
+        "signatureTokens": 11,
+        "children": [
+          "Mutex",
+          "a",
+          "b"
+        ],
+        "exported": false
+      },
+      {
+        "name": "Mutex",
+        "kind": "property",
+        "lineStart": 11,
+        "lineEnd": 11,
+        "signature": "sync.Mutex",
+        "tokens": 3,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "S"
+      },
+      {
+        "name": "a",
+        "kind": "property",
+        "lineStart": 11,
+        "lineEnd": 11,
+        "signature": "a, b int",
+        "tokens": 3,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "S"
+      },
+      {
+        "name": "b",
+        "kind": "property",
+        "lineStart": 11,
+        "lineEnd": 11,
+        "signature": "a, b int",
+        "tokens": 3,
+        "signatureTokens": 3,
+        "children": [],
+        "exported": false,
+        "parent": "S"
+      }
+    ],
+    "imports": [],
+    "references": [
+      {
+        "kind": "usage",
+        "name": "A",
+        "line": 3,
+        "column": 3,
+        "contextSymbol": "A"
+      },
+      {
+        "kind": "usage",
+        "name": "B",
+        "line": 4,
+        "column": 3,
+        "contextSymbol": "B"
+      },
+      {
+        "kind": "usage",
+        "name": "int",
+        "line": 7,
+        "column": 5,
+        "contextSymbol": "X"
+      },
+      {
+        "kind": "usage",
+        "name": "Y",
+        "line": 8,
+        "column": 3,
+        "contextSymbol": "Y"
+      },
+      {
+        "kind": "usage",
+        "name": "string",
+        "line": 8,
+        "column": 7,
+        "contextSymbol": "Y"
+      },
+      {
+        "kind": "usage",
+        "name": "M",
+        "line": 10,
+        "column": 5,
+        "contextSymbol": "N"
+      },
+      {
+        "kind": "usage",
+        "name": "N",
+        "line": 10,
+        "column": 8,
+        "contextSymbol": "N"
+      },
+      {
+        "kind": "usage",
+        "name": "int",
+        "line": 10,
+        "column": 10,
+        "contextSymbol": "N"
+      },
+      {
+        "kind": "usage",
+        "name": "sync",
+        "line": 11,
+        "column": 17,
+        "contextSymbol": "b"
+      },
+      {
+        "kind": "usage",
+        "name": "Mutex",
+        "line": 11,
+        "column": 22,
+        "contextSymbol": "b"
+      },
+      {
+        "kind": "usage",
+        "name": "int",
+        "line": 11,
+        "column": 34,
+        "contextSymbol": "b"
+      }
+    ]
+  }
+}

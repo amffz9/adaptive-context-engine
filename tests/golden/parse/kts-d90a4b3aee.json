@@ -1,0 +1,275 @@
+{
+ "path": "input.kts",
+ "source": "// build script\nimport org.gradle.api.Plugin\nimport org.gradle.api.Project as GradleProject\n\n/**\n * Configures the build.\n */\nclass Plug : Plugin<GradleProject> {\n    override fun apply(target: GradleProject) {\n        target.tasks.register(\"hello\") {\n            doLast { println(\"hi from ${target.name}\") }\n        }\n    }\n}\n\nval greeting = \"hello\" // trailing doc\nfun helper(x: Int) = x + 1\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Plug",
+    "kind": "class",
+    "lineStart": 8,
+    "lineEnd": 14,
+    "docComment": "/**\n * Configures the build.\n */",
+    "signature": "class Plug : Plugin<GradleProject>",
+    "tokens": 58,
+    "signatureTokens": 10,
+    "children": [
+     "apply"
+    ],
+    "exported": false
+   },
+   {
+    "name": "apply",
+    "kind": "method",
+    "lineStart": 9,
+    "lineEnd": 13,
+    "signature": "override fun apply(target: GradleProject)",
+    "tokens": 45,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Plug"
+   },
+   {
+    "name": "greeting",
+    "kind": "property",
+    "lineStart": 16,
+    "lineEnd": 16,
+    "signature": "val greeting = \"hello\"",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 17,
+    "lineEnd": 17,
+    "signature": "fun helper(x: Int) = x + 1",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "org.gradle.api.Plugin",
+    "names": [
+     "Plugin"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "Plugin",
+      "localName": "Plugin",
+      "line": 2,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "org.gradle.api.Project",
+    "names": [
+     "GradleProject"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "Project",
+      "localName": "GradleProject",
+      "line": 3,
+      "column": 8,
+      "localLine": 3,
+      "localColumn": 34,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "Plugin",
+    "line": 2,
+    "column": 8,
+    "source": "org.gradle.api.Plugin"
+   },
+   {
+    "kind": "usage",
+    "name": "org",
+    "line": 2,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "gradle",
+    "line": 2,
+    "column": 12
+   },
+   {
+    "kind": "usage",
+    "name": "api",
+    "line": 2,
+    "column": 19
+   },
+   {
+    "kind": "usage",
+    "name": "Plugin",
+    "line": 2,
+    "column": 23
+   },
+   {
+    "kind": "import",
+    "name": "Project",
+    "line": 3,
+    "column": 8,
+    "source": "org.gradle.api.Project"
+   },
+   {
+    "kind": "import",
+    "name": "GradleProject",
+    "line": 3,
+    "column": 34,
+    "source": "org.gradle.api.Project"
+   },
+   {
+    "kind": "usage",
+    "name": "org",
+    "line": 3,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "gradle",
+    "line": 3,
+    "column": 12
+   },
+   {
+    "kind": "usage",
+    "name": "api",
+    "line": 3,
+    "column": 19
+   },
+   {
+    "kind": "usage",
+    "name": "Project",
+    "line": 3,
+    "column": 23
+   },
+   {
+    "kind": "usage",
+    "name": "GradleProject",
+    "line": 3,
+    "column": 34
+   },
+   {
+    "kind": "usage",
+    "name": "Plugin",
+    "line": 8,
+    "column": 14,
+    "contextSymbol": "Plug"
+   },
+   {
+    "kind": "usage",
+    "name": "GradleProject",
+    "line": 8,
+    "column": 21,
+    "contextSymbol": "Plug"
+   },
+   {
+    "kind": "usage",
+    "name": "target",
+    "line": 9,
+    "column": 24,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "GradleProject",
+    "line": 9,
+    "column": 32,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "target",
+    "line": 10,
+    "column": 9,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "tasks",
+    "line": 10,
+    "column": 16,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "register",
+    "line": 10,
+    "column": 22,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "doLast",
+    "line": 11,
+    "column": 13,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "println",
+    "line": 11,
+    "column": 22,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "target",
+    "line": 11,
+    "column": 41,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 11,
+    "column": 48,
+    "contextSymbol": "apply"
+   },
+   {
+    "kind": "usage",
+    "name": "greeting",
+    "line": 16,
+    "column": 5,
+    "contextSymbol": "greeting"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 17,
+    "column": 12,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "Int",
+    "line": 17,
+    "column": 15,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 17,
+    "column": 22,
+    "contextSymbol": "helper"
+   }
+  ]
+ }
+}

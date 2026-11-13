@@ -1,0 +1,360 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "result",
+    "kind": "variable",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "result = [",
+    "tokens": 12,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "gen",
+    "kind": "variable",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "gen = (",
+    "tokens": 8,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "global_var",
+    "kind": "variable",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "global_var = None",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "uses_global",
+    "kind": "function",
+    "lineStart": 12,
+    "lineEnd": 14,
+    "signature": "def uses_global()",
+    "tokens": 18,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "a.b.c",
+    "names": [
+     "a.b.c",
+     "a"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "a.b.c",
+      "localName": "a",
+      "line": 1,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "x",
+    "names": [
+     "x"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "x",
+      "localName": "x",
+      "line": 2,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "y",
+    "names": [
+     "y",
+     "z"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "y",
+      "localName": "z",
+      "line": 2,
+      "column": 11,
+      "localLine": 2,
+      "localColumn": 16,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "m",
+    "names": [
+     "one",
+     "two",
+     "dos",
+     "three"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "one",
+      "localName": "one",
+      "line": 3,
+      "column": 16,
+      "kind": "other"
+     },
+     {
+      "importedName": "two",
+      "localName": "dos",
+      "line": 4,
+      "column": 5,
+      "localLine": 4,
+      "localColumn": 12,
+      "kind": "other"
+     },
+     {
+      "importedName": "three",
+      "localName": "three",
+      "line": 5,
+      "column": 5,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "a.b.c",
+    "line": 1,
+    "column": 8,
+    "source": "a.b.c"
+   },
+   {
+    "kind": "import",
+    "name": "a",
+    "line": 1,
+    "column": 8,
+    "source": "a.b.c"
+   },
+   {
+    "kind": "import",
+    "name": "x",
+    "line": 2,
+    "column": 8,
+    "source": "x"
+   },
+   {
+    "kind": "import",
+    "name": "y",
+    "line": 2,
+    "column": 11,
+    "source": "y"
+   },
+   {
+    "kind": "import",
+    "name": "z",
+    "line": 2,
+    "column": 16,
+    "source": "y"
+   },
+   {
+    "kind": "import",
+    "name": "one",
+    "line": 3,
+    "column": 16,
+    "source": "m"
+   },
+   {
+    "kind": "import",
+    "name": "two",
+    "line": 4,
+    "column": 5,
+    "source": "m"
+   },
+   {
+    "kind": "import",
+    "name": "dos",
+    "line": 4,
+    "column": 12,
+    "source": "m"
+   },
+   {
+    "kind": "import",
+    "name": "three",
+    "line": 5,
+    "column": 5,
+    "source": "m"
+   },
+   {
+    "kind": "usage",
+    "name": "print",
+    "line": 6,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 6,
+    "column": 7
+   },
+   {
+    "kind": "member",
+    "name": "b",
+    "line": 6,
+    "column": 9
+   },
+   {
+    "kind": "member",
+    "name": "c",
+    "line": 6,
+    "column": 11
+   },
+   {
+    "kind": "member",
+    "name": "d",
+    "line": 6,
+    "column": 13
+   },
+   {
+    "kind": "usage",
+    "name": "z",
+    "line": 6,
+    "column": 16
+   },
+   {
+    "kind": "member",
+    "name": "attr",
+    "line": 6,
+    "column": 18
+   },
+   {
+    "kind": "usage",
+    "name": "dos",
+    "line": 6,
+    "column": 24
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 7,
+    "column": 11,
+    "contextSymbol": "result"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 7,
+    "column": 17,
+    "contextSymbol": "result"
+   },
+   {
+    "kind": "usage",
+    "name": "range",
+    "line": 7,
+    "column": 22,
+    "contextSymbol": "result"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 7,
+    "column": 35,
+    "contextSymbol": "result"
+   },
+   {
+    "kind": "usage",
+    "name": "j",
+    "line": 8,
+    "column": 8,
+    "contextSymbol": "gen"
+   },
+   {
+    "kind": "usage",
+    "name": "j",
+    "line": 8,
+    "column": 14,
+    "contextSymbol": "gen"
+   },
+   {
+    "kind": "usage",
+    "name": "result",
+    "line": 8,
+    "column": 19,
+    "contextSymbol": "gen"
+   },
+   {
+    "kind": "usage",
+    "name": "open",
+    "line": 9,
+    "column": 6
+   },
+   {
+    "kind": "usage",
+    "name": "fh",
+    "line": 9,
+    "column": 19
+   },
+   {
+    "kind": "usage",
+    "name": "open",
+    "line": 9,
+    "column": 23
+   },
+   {
+    "kind": "usage",
+    "name": "gh",
+    "line": 9,
+    "column": 36
+   },
+   {
+    "kind": "usage",
+    "name": "data",
+    "line": 10,
+    "column": 5
+   },
+   {
+    "kind": "usage",
+    "name": "fh",
+    "line": 10,
+    "column": 12
+   },
+   {
+    "kind": "member",
+    "name": "read",
+    "line": 10,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "global_var",
+    "line": 13,
+    "column": 12,
+    "contextSymbol": "uses_global"
+   },
+   {
+    "kind": "usage",
+    "name": "nonlocal_test",
+    "line": 14,
+    "column": 5,
+    "contextSymbol": "uses_global"
+   }
+  ]
+ }
+}

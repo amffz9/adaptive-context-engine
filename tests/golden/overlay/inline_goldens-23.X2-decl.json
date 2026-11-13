@@ -1,0 +1,214 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Model",
+    "kind": "class",
+    "lineStart": 4,
+    "lineEnd": 11,
+    "signature": "class Model(Base, metaclass=Meta)",
+    "tokens": 48,
+    "signatureTokens": 10,
+    "children": [
+     "name",
+     "count",
+     "__slots__",
+     "__init__"
+    ],
+    "exported": false
+   },
+   {
+    "name": "name",
+    "kind": "property",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "name: str = \"x\"",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "Model"
+   },
+   {
+    "name": "count",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "count = 0",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "Model"
+   },
+   {
+    "name": "__slots__",
+    "kind": "property",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "__slots__ = (\"a\",)",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Model"
+   },
+   {
+    "name": "__init__",
+    "kind": "method",
+    "lineStart": 9,
+    "lineEnd": 11,
+    "signature": "def __init__(self, a)",
+    "tokens": 20,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Model"
+   },
+   {
+    "name": "generic",
+    "kind": "function",
+    "lineStart": 13,
+    "lineEnd": 14,
+    "signature": "def generic[T: (int, str), *Ts, **P](x: T) -> T",
+    "tokens": 18,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "decorator",
+    "line": 2,
+    "column": 2
+   },
+   {
+    "kind": "usage",
+    "name": "other",
+    "line": 3,
+    "column": 2
+   },
+   {
+    "kind": "member",
+    "name": "decorator",
+    "line": 3,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "Base",
+    "line": 4,
+    "column": 13,
+    "contextSymbol": "Model"
+   },
+   {
+    "kind": "usage",
+    "name": "Meta",
+    "line": 4,
+    "column": 29,
+    "contextSymbol": "Model"
+   },
+   {
+    "kind": "usage",
+    "name": "str",
+    "line": 5,
+    "column": 11,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "self",
+    "line": 10,
+    "column": 9,
+    "contextSymbol": "__init__"
+   },
+   {
+    "kind": "member",
+    "name": "a",
+    "line": 10,
+    "column": 14,
+    "contextSymbol": "__init__"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 10,
+    "column": 18,
+    "contextSymbol": "__init__"
+   },
+   {
+    "kind": "usage",
+    "name": "super",
+    "line": 11,
+    "column": 9,
+    "contextSymbol": "__init__"
+   },
+   {
+    "kind": "member",
+    "name": "__init__",
+    "line": 11,
+    "column": 17,
+    "contextSymbol": "__init__"
+   },
+   {
+    "kind": "usage",
+    "name": "Ts",
+    "line": 13,
+    "column": 29,
+    "contextSymbol": "generic"
+   },
+   {
+    "kind": "usage",
+    "name": "P",
+    "line": 13,
+    "column": 35,
+    "contextSymbol": "generic"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 13,
+    "column": 41,
+    "contextSymbol": "generic"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 13,
+    "column": 47,
+    "contextSymbol": "generic"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 14,
+    "column": 12,
+    "contextSymbol": "generic"
+   },
+   {
+    "kind": "usage",
+    "name": "Alias",
+    "line": 16,
+    "column": 6
+   },
+   {
+    "kind": "usage",
+    "name": "dict",
+    "line": 16,
+    "column": 17
+   },
+   {
+    "kind": "usage",
+    "name": "int",
+    "line": 16,
+    "column": 25
+   }
+  ]
+ }
+}

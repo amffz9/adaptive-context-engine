@@ -6,7 +6,7 @@ import { resolve, relative, isAbsolute, dirname, basename, sep } from "path";
 import { discoverSourceFiles, fileLooksBinary, isDiscoverablePath, isGeneratedFileName, looksBinary, looksMinified } from "./file-discovery.js";
 import type { FileIndex, SymbolInfo, SymbolKind, ImportInfo, ReferenceInfo } from "./types.js";
 import type { FileCandidate, FileIdentity, QueryCandidate, ReferenceCandidate, SearchCandidate } from "./contracts.js";
-import { hashContent, estimateTokens, getExtension } from "./util.js";
+import { compareCodePoints, hashContent, estimateTokens, getExtension } from "./util.js";
 import { parseFile, supportedExtensions } from "./parser.js";
 import {
   bitsToBuffer,
@@ -17,6 +17,8 @@ import {
   float32ToBuffer,
   hashText,
   quantizeBits,
+  EMBED_BATCH_SIZE,
+  type EmbedDtype,
   type Embedder,
 } from "./embeddings.js";
 import {
@@ -43,7 +45,7 @@ const REFERENCE_EXTRACTOR_VERSION = 4;
 // Bump when symbol extraction changes. Unlike the reference refresh, this
 // reparses every file in full: symbol ids change, and vectors relink from
 // vector_cache wherever a symbol's embed text is unchanged.
-const SYMBOL_EXTRACTOR_VERSION = 4;
+const SYMBOL_EXTRACTOR_VERSION = 5;
 const extensionTokens = new Set(supportedExtensions().map((extension) => extension.toLowerCase()));
 
 // ── Schema ────────────────────────────────────────────────────────
@@ -62,7 +64,8 @@ CREATE TABLE IF NOT EXISTS files (
   totalTokens  INTEGER NOT NULL,
   lastIndexed  REAL NOT NULL,
   mtimeMs      REAL NOT NULL DEFAULT 0,
-  size         INTEGER NOT NULL DEFAULT 0
+  size         INTEGER NOT NULL DEFAULT 0,
+  parsed       INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_files_relPath ON files(relativePath);
 
@@ -489,6 +492,7 @@ interface FileRow {
   lastIndexed: number;
   mtimeMs: number;
   size: number;
+  parsed: number;
 }
 
 interface SymbolRow {
@@ -529,7 +533,8 @@ interface RefRow {
 
 // ── Dense embedding types ─────────────────────────────────────────
 
-const DEFAULT_EMBED_BATCH_SIZE = 32;
+const DEFAULT_EMBED_BATCH_SIZE = EMBED_BATCH_SIZE;
+const DEFAULT_VECTOR_WRITE_BATCH_SIZE = 4096;
 /** Stay well under SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999 on old builds). */
 const SQL_IN_CHUNK = 500;
 /** Bound filesystem concurrency so large repositories avoid serial I/O without flooding the OS. */
@@ -573,6 +578,7 @@ export interface IndexStoreOutput {
 
 export interface EmbeddingStatus {
   model: string | null;
+  dtype: EmbedDtype | null;
   dim: number | null;
   /** symbol_vectors rows for the current model that still point at a live symbol. */
   embedded: number;
@@ -583,7 +589,35 @@ export interface EmbeddingStatus {
 export interface EmbedProjectOptions {
   force?: boolean;
   onProgress?: (done: number, total: number) => void;
-  batchSize?: number;
+  batchSize?: number | "auto";
+  writeBatchSize?: number;
+}
+
+export interface BatchTrial {
+  batchSize: number;
+  elapsedMs: number;
+  symbolsPerSecond: number;
+  error?: string;
+}
+
+export function selectAutoBatchSize(trials: BatchTrial[], tolerance = 0.03): number | undefined {
+  const successful = trials.filter((trial) => !trial.error);
+  if (successful.length === 0) return undefined;
+  const fastest = Math.max(...successful.map((trial) => trial.symbolsPerSecond));
+  return Math.min(
+    ...successful
+      .filter((trial) => trial.symbolsPerSecond >= fastest * (1 - tolerance))
+      .map((trial) => trial.batchSize)
+  );
+}
+
+export interface EmbedProjectTimings {
+  prepareMs: number;
+  cacheMs: number;
+  tuneMs: number;
+  inferenceMs: number;
+  postProcessMs: number;
+  writeMs: number;
 }
 
 export interface EmbedProjectResult {
@@ -593,6 +627,10 @@ export interface EmbedProjectResult {
   reused: number;
   /** Symbols that had no vector at the start of the run. */
   total: number;
+  batchSize: number;
+  writeBatchSize: number;
+  batchTrials: BatchTrial[];
+  timings: EmbedProjectTimings;
 }
 
 export interface DenseCandidate {
@@ -681,6 +719,7 @@ export class IndexStore {
   private requestedRoot: string;
   private extractionRefreshPending = false;
   private symbolRefreshPending = false;
+  // `model` is the vector_cache key, which includes a non-q8 dtype.
   private vectorRelinkConfig: { model: string; dim: number; maxChars: number } | null | undefined;
 
   // Prepared statements (initialized lazily after schema is ready)
@@ -847,12 +886,18 @@ export class IndexStore {
     const symbolColumns = columns("symbols");
     const refColumns = columns("refs");
     const importColumns = columns("imports");
+    const fileColumns = columns("files");
 
     const addSymbolBaseName = !symbolColumns.has("baseName");
     const addRefBaseName = !refColumns.has("baseName");
     const addImportBindings = !importColumns.has("bindings");
-    if (!addSymbolBaseName && !addRefBaseName && !addImportBindings) return;
+    const addFileParsed = !fileColumns.has("parsed");
+    if (!addSymbolBaseName && !addRefBaseName && !addImportBindings && !addFileParsed) return;
     this.db.transaction(() => {
+      if (addFileParsed) {
+        // Before raw-file indexing, every stored file was parsed.
+        this.db.exec("ALTER TABLE files ADD COLUMN parsed INTEGER NOT NULL DEFAULT 1");
+      }
       if (addSymbolBaseName) {
         this.db.exec("ALTER TABLE symbols ADD COLUMN baseName TEXT NOT NULL DEFAULT ''");
       }
@@ -921,7 +966,7 @@ export class IndexStore {
       getImportsByFileId: this.db.prepare("SELECT * FROM imports WHERE fileId = ?"),
       getRefsByFileId: this.db.prepare("SELECT * FROM refs WHERE fileId = ?"),
       insertFile: this.db.prepare(
-        "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed, mtimeMs, size) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed, mtimeMs, size, parsed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       ),
       updateFileTouch: this.db.prepare(
         "UPDATE files SET lastIndexed = ?, mtimeMs = ?, size = ? WHERE id = ?"
@@ -986,6 +1031,7 @@ export class IndexStore {
       imports,
       references,
       lastIndexed: row.lastIndexed,
+      parsed: row.parsed === 1,
     };
   }
 
@@ -1023,7 +1069,7 @@ export class IndexStore {
     const headerPaths = (
       knownPaths?.filter((filePath) => headerExtensions.has(getExtension(filePath))) ??
       await discoverSourceFiles(this.projectRoot, IndexStore.cFamilyExtensions)
-    ).map((filePath) => resolve(filePath)).sort((a, b) => a.localeCompare(b));
+    ).map((filePath) => resolve(filePath)).sort((a, b) => compareCodePoints(a, b));
 
     const storedSnapshotText = this.db
       .prepare("SELECT value FROM meta WHERE key = 'macroSourceSnapshot'")
@@ -1120,7 +1166,8 @@ export class IndexStore {
     // recompute macro rules on every full validation. The header snapshot keeps
     // this cheap: unchanged headers are not re-read.
     this.macroRules = null;
-    const discoveredPaths = await discoverSourceFiles(this.projectRoot, supportedExtensions());
+    // Every file is discovered: unsupported types are indexed for their token count.
+    const discoveredPaths = await discoverSourceFiles(this.projectRoot, null);
     const paths: string[] = [];
     const currentPaths = new Set<string>();
     const failures: string[] = [];
@@ -1231,7 +1278,6 @@ export class IndexStore {
    */
   async refreshPaths(filePaths: string[]): Promise<{ indexed: number } | null> {
     if (this.extractionRefreshPending || this.symbolRefreshPending) return null;
-    const extensions = supportedExtensions();
     let indexed = 0;
     for (const filePath of filePaths) {
       const absPath = resolve(filePath);
@@ -1244,7 +1290,7 @@ export class IndexStore {
       }
       if (current?.isDirectory()) return null;
       if (!current && this.hasIndexedFilesUnder(absPath)) return null;
-      if (!isDiscoverablePath(this.projectRoot, absPath, extensions)) continue;
+      if (!isDiscoverablePath(this.projectRoot, absPath, null)) continue;
       if (IndexStore.cFamilyExtensions.includes(getExtension(absPath))) return null;
       const snapshot = current?.isFile() ? { mtimeMs: current.mtimeMs, size: current.size } : null;
       if (await this.indexFile(absPath, snapshot)) indexed++;
@@ -1329,11 +1375,13 @@ export class IndexStore {
     if (existing && existing.fileHash === hash && !this.symbolRefreshPending) {
       if (this.extractionRefreshPending) {
         const parsed = await parseFile(content, absPath, { macroRules });
-        if (!parsed) throw new Error(`Unable to refresh extracted references for ${absPath}`);
+        if (!parsed && extensionTokens.has(getExtension(absPath))) {
+          throw new Error(`Unable to refresh extracted references for ${absPath}`);
+        }
         this.db.transaction(() => {
           this.db.prepare("DELETE FROM imports WHERE fileId = ?").run(existing.id);
           this.db.prepare("DELETE FROM refs WHERE fileId = ?").run(existing.id);
-          for (const imp of parsed.imports) {
+          for (const imp of parsed?.imports ?? []) {
             this.stmts.insertImport.run(
               existing.id,
               imp.source,
@@ -1342,7 +1390,7 @@ export class IndexStore {
               imp.line
             );
           }
-          for (const ref of parsed.references) {
+          for (const ref of parsed?.references ?? []) {
             this.stmts.insertRef.run(
               existing.id,
               ref.kind,
@@ -1363,16 +1411,14 @@ export class IndexStore {
     }
 
     const parsed = await parseFile(content, absPath, { macroRules });
-    if (!parsed) {
-      if (this.extractionRefreshPending) {
-        throw new Error(`Unable to refresh extracted references for ${absPath}`);
-      }
-      if (existing) {
-        this.stmts.deleteFileById.run(existing.id);
-        this.invalidateCaches();
-      }
-      return false;
+    if (!parsed && this.extractionRefreshPending && extensionTokens.has(getExtension(absPath))) {
+      throw new Error(`Unable to refresh extracted references for ${absPath}`);
     }
+    // Files ace can't parse are still indexed, for their token count only.
+    const isParsed = parsed !== null;
+    const symbols = parsed?.symbols ?? [];
+    const imports = parsed?.imports ?? [];
+    const references = parsed?.references ?? [];
 
     const relPath = relative(this.projectRoot, absPath).split(sep).join("/");
     const totalTokens = estimateTokens(content);
@@ -1389,11 +1435,12 @@ export class IndexStore {
         totalTokens,
         Date.now(),
         fileStat.mtimeMs,
-        fileStat.size
+        fileStat.size,
+        isParsed ? 1 : 0
       );
       const fileId = result.lastInsertRowid;
 
-      for (const sym of parsed.symbols) {
+      for (const sym of symbols) {
         const inserted = this.stmts.insertSymbol.run(
           fileId,
           sym.name,
@@ -1416,7 +1463,7 @@ export class IndexStore {
         );
       }
 
-      for (const imp of parsed.imports) {
+      for (const imp of imports) {
         this.stmts.insertImport.run(
           fileId,
           imp.source,
@@ -1426,7 +1473,7 @@ export class IndexStore {
         );
       }
 
-      for (const ref of parsed.references) {
+      for (const ref of references) {
         this.stmts.insertRef.run(
           fileId,
           ref.kind,
@@ -1502,6 +1549,7 @@ export class IndexStore {
       imports: importsByFile.get(row.id) ?? [],
       references: includeReferences ? refsByFile.get(row.id) ?? [] : [],
       lastIndexed: row.lastIndexed,
+      parsed: row.parsed === 1,
     }));
   }
 
@@ -1569,7 +1617,7 @@ export class IndexStore {
       if (a.symbol.name.length !== b.symbol.name.length) {
         return a.symbol.name.length - b.symbol.name.length;
       }
-      const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
+      const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       return a.symbol.lineStart - b.symbol.lineStart;
     });
@@ -1726,7 +1774,7 @@ export class IndexStore {
 
     results.sort((a, b) => {
       if (b.seedScore !== a.seedScore) return b.seedScore - a.seedScore;
-      return a.file.relativePath.localeCompare(b.file.relativePath);
+      return compareCodePoints(a.file.relativePath, b.file.relativePath);
     });
 
     return results;
@@ -1781,7 +1829,7 @@ export class IndexStore {
       if (a.file.relativePath.length !== b.file.relativePath.length) {
         return a.file.relativePath.length - b.file.relativePath.length;
       }
-      return a.file.relativePath.localeCompare(b.file.relativePath);
+      return compareCodePoints(a.file.relativePath, b.file.relativePath);
     });
 
     return results;
@@ -1873,14 +1921,22 @@ export class IndexStore {
     }
 
     const sortReferences = (a: ReferenceCandidate, b: ReferenceCandidate): number => {
-      const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
+      const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       if (a.line !== b.line) return a.line - b.line;
-      return a.column - b.column;
+      if (a.column !== b.column) return a.column - b.column;
+      // Ties used to follow SQL row order (name-matched rows, then source-only rows), which
+      // depends on the query plan and on re-indexing. Order by content instead.
+      return (
+        compareCodePoints(a.kind, b.kind) ||
+        compareCodePoints(a.name, b.name) ||
+        compareCodePoints(a.source ?? "", b.source ?? "") ||
+        compareCodePoints(a.contextSymbol ?? "", b.contextSymbol ?? "")
+      );
     };
 
     definitions.sort((a, b) => {
-      const pathCmp = a.file.relativePath.localeCompare(b.file.relativePath);
+      const pathCmp = compareCodePoints(a.file.relativePath, b.file.relativePath);
       if (pathCmp !== 0) return pathCmp;
       return a.symbol.lineStart - b.symbol.lineStart;
     });
@@ -1901,6 +1957,7 @@ export class IndexStore {
     totalTokens: number;
     symbols: string[];
     depth: number;
+    parsed: boolean;
   }> {
     const absDir = resolve(dirPath);
     const results: Array<{
@@ -1909,6 +1966,7 @@ export class IndexStore {
       totalTokens: number;
       symbols: string[];
       depth: number;
+      parsed: boolean;
     }> = [];
 
     // Use relative path prefix for SQL filtering
@@ -1942,10 +2000,11 @@ export class IndexStore {
         totalTokens: row.totalTokens,
         symbols,
         depth,
+        parsed: row.parsed === 1,
       });
     }
 
-    results.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+    results.sort((a, b) => compareCodePoints(a.relativePath, b.relativePath));
     return results;
   }
 
@@ -1969,21 +2028,29 @@ export class IndexStore {
     fullReadTokens: number;
     signatureTokens: number;
     languages: Array<{ extension: string; files: number }>;
+    parsedFiles: number;
+    rawFiles: number;
+    rawFileTokens: number;
   } {
     const totals = this.db.prepare(
       `SELECT
          (SELECT COUNT(*) FROM files) AS indexedFiles,
          (SELECT COUNT(*) FROM symbols) AS totalSymbols,
          COALESCE((SELECT SUM(totalTokens) FROM files), 0) AS fullReadTokens,
-         COALESCE((SELECT SUM(signatureTokens) FROM symbols), 0) AS signatureTokens`
+         COALESCE((SELECT SUM(signatureTokens) FROM symbols), 0) AS signatureTokens,
+         (SELECT COUNT(*) FROM files WHERE parsed = 0) AS rawFiles,
+         COALESCE((SELECT SUM(totalTokens) FROM files WHERE parsed = 0), 0) AS rawFileTokens`
     ).get() as {
       indexedFiles: number;
       totalSymbols: number;
       fullReadTokens: number;
       signatureTokens: number;
+      rawFiles: number;
+      rawFileTokens: number;
     };
     const counts = new Map<string, number>();
-    for (const row of this.db.prepare("SELECT relativePath FROM files").all() as Array<{ relativePath: string }>) {
+    // Languages count parsed files only; raw files are summarized separately.
+    for (const row of this.db.prepare("SELECT relativePath FROM files WHERE parsed = 1").all() as Array<{ relativePath: string }>) {
       const name = row.relativePath.split("/").at(-1) ?? row.relativePath;
       const dot = name.lastIndexOf(".");
       const extension = dot >= 0 && dot < name.length - 1 ? name.slice(dot + 1) : "?";
@@ -1991,8 +2058,9 @@ export class IndexStore {
     }
     return {
       ...totals,
+      parsedFiles: totals.indexedFiles - totals.rawFiles,
       languages: [...counts.entries()]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .sort((a, b) => b[1] - a[1] || compareCodePoints(a[0], b[0]))
         .map(([extension, files]) => ({ extension, files })),
     };
   }
@@ -2010,17 +2078,24 @@ export class IndexStore {
     this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value);
   }
 
-  private currentEmbedModel(): { model: string | null; dim: number | null } {
+  private currentEmbedModel(): {
+    model: string | null;
+    dtype: EmbedDtype | null;
+    dim: number | null;
+  } {
     const model = this.getMeta("embedModel");
+    const dtypeRaw = this.getMeta("embedDtype");
+    // Indexes created before dtype selection existed contain q8 vectors.
+    const dtype = model === null ? null : (dtypeRaw ?? "q8") as EmbedDtype;
     const dimRaw = this.getMeta("embedDim");
     const dim = dimRaw === null ? null : Number(dimRaw);
-    return { model, dim: dim !== null && Number.isFinite(dim) ? dim : null };
+    return { model, dtype, dim: dim !== null && Number.isFinite(dim) ? dim : null };
   }
 
   /** Reattach a recreated symbol row to an unchanged cached embedding. */
   private relinkCachedVector(symbolId: number, symbol: SymbolInfo, relativePath: string): void {
     if (this.vectorRelinkConfig === undefined) {
-      const { model, dim } = this.currentEmbedModel();
+      const { model, dtype, dim } = this.currentEmbedModel();
       // Indexes embedded before embedMaxChars was recorded used the model's
       // configured limit, so fall back to it rather than dropping every link.
       const maxCharsRaw = this.getMeta("embedMaxChars");
@@ -2029,7 +2104,7 @@ export class IndexStore {
         : (model !== null ? EMBED_MODELS[model]?.maxChars ?? null : null);
       this.vectorRelinkConfig =
         model !== null && dim !== null && maxChars !== null && Number.isFinite(maxChars)
-          ? { model, dim, maxChars }
+          ? { model: this.vectorCacheModel(model, dtype ?? "q8"), dim, maxChars }
           : null;
     }
     if (!this.vectorRelinkConfig) return;
@@ -2053,10 +2128,10 @@ export class IndexStore {
   }
 
   getEmbeddingStatus(): EmbeddingStatus {
-    const { model, dim } = this.currentEmbedModel();
+    const { model, dtype, dim } = this.currentEmbedModel();
     const total = this.totalSymbols;
     if (model === null || dim === null) {
-      return { model, dim, embedded: 0, total };
+      return { model, dtype, dim, embedded: 0, total };
     }
     // symbol_vectors only ever holds rows for the current model/dim
     // (ensureEmbedModel clears it on any switch), so no vector_cache join.
@@ -2067,7 +2142,7 @@ export class IndexStore {
            JOIN symbols s ON s.id = sv.symbolId`
       )
       .get() as { cnt: number };
-    return { model, dim, embedded: row.cnt, total };
+    return { model, dtype, dim, embedded: row.cnt, total };
   }
 
   /**
@@ -2075,24 +2150,65 @@ export class IndexStore {
    * invalidates every symbol->vector mapping (the cached vectors for other
    * models stay on disk but are never read).
    */
-  ensureEmbedModel(model: string, dim: number): void {
+  ensureEmbedModel(model: string, dim: number, dtype: EmbedDtype = "q8"): void {
     const current = this.currentEmbedModel();
-    if (current.model === model && current.dim === dim) return;
+    if (current.model === model && current.dim === dim && current.dtype === dtype) return;
     this.db.transaction(() => {
       this.db.exec("DELETE FROM symbol_vectors");
       this.setMeta("embedModel", model);
+      this.setMeta("embedDtype", dtype);
       this.setMeta("embedDim", String(dim));
     })();
     this.invalidateCaches();
   }
 
-  /** Drop every stored vector for `model` (used by `embed --force`). */
-  clearVectors(model: string): void {
+  private vectorCacheModel(model: string, dtype: EmbedDtype): string {
+    // Preserve compatibility with q8 cache rows written by older ACE versions.
+    return dtype === "q8" ? model : `${model}#dtype=${dtype}`;
+  }
+
+  /** Drop every stored vector for a model/dtype pair (used by `embed --force`). */
+  clearVectors(model: string, dtype: EmbedDtype = "q8"): void {
+    const cacheModel = this.vectorCacheModel(model, dtype);
     this.db.transaction(() => {
       this.db.exec("DELETE FROM symbol_vectors");
-      this.db.prepare("DELETE FROM vector_cache WHERE model = ?").run(model);
+      this.db.prepare("DELETE FROM vector_cache WHERE model = ?").run(cacheModel);
     })();
     this.invalidateCaches();
+  }
+
+  /** Build an evenly distributed, length-bucketed symbol-text sample for benchmarks. */
+  getEmbeddingSample(limit: number, maxChars: number): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.name, s.kind, s.signature, s.docComment, f.relativePath
+           FROM symbols s
+           JOIN files f ON f.id = s.fileId
+          ORDER BY s.id`
+      )
+      .all() as Array<{
+      name: string;
+      kind: string;
+      signature: string;
+      docComment: string | null;
+      relativePath: string;
+    }>;
+    if (rows.length === 0) return [];
+    const count = Math.min(Math.max(1, Math.floor(limit)), rows.length);
+    const sample = Array.from({ length: count }, (_, index) => {
+      const row = rows[Math.floor((index * rows.length) / count)];
+      return buildEmbedText(
+        {
+          kind: row.kind,
+          name: row.name,
+          signature: row.signature,
+          docComment: row.docComment,
+          relativePath: row.relativePath,
+        },
+        maxChars
+      );
+    });
+    return sample.sort((a, b) => a.length - b.length);
   }
 
   /**
@@ -2102,12 +2218,25 @@ export class IndexStore {
    */
   async embedProject(embedder: Embedder, opts: EmbedProjectOptions = {}): Promise<EmbedProjectResult> {
     const { model, dim } = embedder;
-    const batchSize = Math.max(1, opts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE);
+    const dtype = embedder.dtype ?? "q8";
+    const requestedBatchSize = opts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE;
+    const writeBatchSize = Math.max(1, opts.writeBatchSize ?? DEFAULT_VECTOR_WRITE_BATCH_SIZE);
+    const cacheModel = this.vectorCacheModel(model, dtype);
+    const timings: EmbedProjectTimings = {
+      prepareMs: 0,
+      cacheMs: 0,
+      tuneMs: 0,
+      inferenceMs: 0,
+      postProcessMs: 0,
+      writeMs: 0,
+    };
+    const batchTrials: BatchTrial[] = [];
+    const prepareStart = performance.now();
 
-    this.ensureEmbedModel(model, dim);
+    this.ensureEmbedModel(model, dim, dtype);
     this.setMeta("embedMaxChars", String(embedder.maxChars));
-    this.vectorRelinkConfig = { model, dim, maxChars: embedder.maxChars };
-    if (opts.force) this.clearVectors(model);
+    this.vectorRelinkConfig = { model: cacheModel, dim, maxChars: embedder.maxChars };
+    if (opts.force) this.clearVectors(model, dtype);
 
     const pending = this.db
       .prepare(
@@ -2133,7 +2262,16 @@ export class IndexStore {
     };
     if (total === 0) {
       report(0);
-      return { embedded: 0, reused: 0, total };
+      timings.prepareMs = performance.now() - prepareStart;
+      return {
+        embedded: 0,
+        reused: 0,
+        total,
+        batchSize: requestedBatchSize === "auto" ? DEFAULT_EMBED_BATCH_SIZE : requestedBatchSize,
+        writeBatchSize,
+        batchTrials,
+        timings,
+      };
     }
 
     const cacheBits = this.db
@@ -2164,14 +2302,16 @@ export class IndexStore {
       if (group) group.symbolIds.push(row.id);
       else byHash.set(hash, { text, symbolIds: [row.id] });
     }
+    timings.prepareMs = performance.now() - prepareStart;
 
     // Phase 1: everything already in the cache is just a mapping insert.
     let reused = 0;
     let done = 0;
     const toEmbed: Array<{ hash: string; text: string; symbolIds: number[] }> = [];
+    const cacheStart = performance.now();
     this.db.transaction(() => {
       for (const [hash, group] of byHash) {
-        const bits = cacheBits.get(model, hash, dim) as Buffer | undefined;
+        const bits = cacheBits.get(cacheModel, hash, dim) as Buffer | undefined;
         if (bits) {
           for (const symbolId of group.symbolIds) insertSymbolVector.run(symbolId, hash, bits);
           reused += group.symbolIds.length;
@@ -2181,10 +2321,10 @@ export class IndexStore {
         }
       }
     })();
+    timings.cacheMs = performance.now() - cacheStart;
     if (reused > 0) this.invalidateCaches();
     report(done);
 
-    // Phase 2: embed the rest in batches, one transaction per batch.
     // Another process may rewrite a symbol while its text is being embedded, and
     // symbol ids can be reused, so only attach a vector to a symbol whose current
     // text still hashes the same. A skipped symbol stays pending for the next run.
@@ -2198,6 +2338,68 @@ export class IndexStore {
       const row = currentSymbol.get(symbolId) as Parameters<typeof buildEmbedText>[0] | undefined;
       return !!row && hashText(buildEmbedText(row, embedder.maxChars)) === hash;
     };
+
+    // Similar-length inputs minimize padding inside each transformer batch.
+    toEmbed.sort((a, b) => a.text.length - b.text.length || a.hash.localeCompare(b.hash));
+
+    const metricsBefore = embedder.getMetrics?.() ?? { inferenceMs: 0, postProcessMs: 0 };
+    let batchSize =
+      requestedBatchSize === "auto"
+        ? DEFAULT_EMBED_BATCH_SIZE
+        : Math.max(1, Math.floor(requestedBatchSize));
+
+    if (requestedBatchSize === "auto" && toEmbed.length > 0) {
+      const tuneStart = performance.now();
+      const sampleSize = Math.min(1024, toEmbed.length);
+      const sample = Array.from({ length: sampleSize }, (_, index) => {
+        const sourceIndex = Math.floor((index * toEmbed.length) / sampleSize);
+        return toEmbed[sourceIndex].text;
+      });
+      const warmupSize = Math.min(8, sample.length);
+      if (warmupSize > 0) {
+        const warmup = Array.from({ length: warmupSize }, (_, index) =>
+          sample[Math.floor((index * sample.length) / warmupSize)]
+        );
+        await embedder.embedDocs(warmup);
+      }
+
+      const candidates = [1, 64, 128, 256].filter((size) => size <= sample.length);
+      if (candidates.length === 0) candidates.push(sample.length);
+      for (const candidate of candidates) {
+        const started = performance.now();
+        try {
+          for (let offset = 0; offset < sample.length; offset += candidate) {
+            await embedder.embedDocs(sample.slice(offset, offset + candidate));
+          }
+          const elapsedMs = Math.max(0.01, performance.now() - started);
+          batchTrials.push({
+            batchSize: candidate,
+            elapsedMs,
+            symbolsPerSecond: (sample.length * 1000) / elapsedMs,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          batchTrials.push({
+            batchSize: candidate,
+            elapsedMs: performance.now() - started,
+            symbolsPerSecond: 0,
+            error: message,
+          });
+          if (/out of memory|allocation|resource exhausted|E_OUTOFMEMORY/i.test(message)) break;
+          throw error;
+        }
+      }
+      const successful = batchTrials.filter((trial) => !trial.error);
+      if (successful.length > 0) {
+        // Prefer the smallest near-optimal batch: tiny benchmark differences
+        // are noisy, while smaller batches use less memory and fail less often.
+        batchSize = selectAutoBatchSize(successful) as number;
+      }
+      timings.tuneMs = performance.now() - tuneStart;
+    }
+
+    // Phase 2: infer in length-bucketed batches. Database writes are accumulated
+    // independently so GPU batch tuning does not force tiny SQLite transactions.
     let embedded = 0;
     const writeBatch = this.db.transaction(
       (batch: typeof toEmbed, vectors: Float32Array[]) => {
@@ -2210,7 +2412,7 @@ export class IndexStore {
             );
           }
           const bits = bitsToBuffer(quantizeBits(vec));
-          insertCache.run(model, entry.hash, dim, bits, float32ToBuffer(vec));
+          insertCache.run(cacheModel, entry.hash, dim, bits, float32ToBuffer(vec));
           // First symbol counts as embedded; duplicates of the same text reuse it.
           let first = true;
           for (const symbolId of entry.symbolIds) {
@@ -2225,18 +2427,56 @@ export class IndexStore {
       }
     );
 
-    for (let start = 0; start < toEmbed.length; start += batchSize) {
+    let pendingWriteEntries: typeof toEmbed = [];
+    let pendingWriteVectors: Float32Array[] = [];
+    const flushWrites = () => {
+      if (pendingWriteEntries.length === 0) return;
+      const writeStart = performance.now();
+      writeBatch(pendingWriteEntries, pendingWriteVectors);
+      this.invalidateCaches();
+      timings.writeMs += performance.now() - writeStart;
+      pendingWriteEntries = [];
+      pendingWriteVectors = [];
+      report(done);
+    };
+
+    let start = 0;
+    while (start < toEmbed.length) {
       const batch = toEmbed.slice(start, start + batchSize);
-      const vectors = await embedder.embedDocs(batch.map((entry) => entry.text));
+      let vectors: Float32Array[];
+      try {
+        vectors = await embedder.embedDocs(batch.map((entry) => entry.text));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (batchSize > 1 && /out of memory|allocation|resource exhausted|E_OUTOFMEMORY/i.test(message)) {
+          batchSize = Math.max(1, Math.floor(batchSize / 2));
+          continue;
+        }
+        throw error;
+      }
       if (vectors.length !== batch.length) {
         throw new Error(`Embedder returned ${vectors.length} vectors for ${batch.length} texts`);
       }
-      writeBatch(batch, vectors);
-      this.invalidateCaches();
-      report(done);
+      pendingWriteEntries.push(...batch);
+      pendingWriteVectors.push(...vectors);
+      start += batch.length;
+      if (pendingWriteEntries.length >= writeBatchSize) flushWrites();
     }
+    flushWrites();
 
-    return { embedded, reused, total };
+    const metricsAfter = embedder.getMetrics?.() ?? { inferenceMs: 0, postProcessMs: 0 };
+    timings.inferenceMs = metricsAfter.inferenceMs - metricsBefore.inferenceMs;
+    timings.postProcessMs = metricsAfter.postProcessMs - metricsBefore.postProcessMs;
+
+    return {
+      embedded,
+      reused,
+      total,
+      batchSize,
+      writeBatchSize,
+      batchTrials,
+      timings,
+    };
   }
 
   /**
@@ -2246,7 +2486,7 @@ export class IndexStore {
    */
   denseCandidates(queryVec: Float32Array, k: number): DenseCandidate[] {
     if (k <= 0) return [];
-    const { model, dim } = this.currentEmbedModel();
+    const { model, dtype, dim } = this.currentEmbedModel();
     if (model === null || dim === null) return [];
     if (queryVec.length !== dim) {
       throw new Error(`Query vector is ${queryVec.length}-dim; index is ${dim}-dim`);
@@ -2334,7 +2574,7 @@ export class IndexStore {
             WHERE sv.symbolId IN (${placeholders})`
         )
         .raw(true)
-        .all(model, dim, ...chunk) as Array<[number, number, Buffer]>;
+        .all(this.vectorCacheModel(model, dtype ?? "q8"), dim, ...chunk) as Array<[number, number, Buffer]>;
       for (const [symbolId, fileId, vec] of vecRows) {
         scored.push({ symbolId, fileId, similarity: dot(queryVec, bufferToFloat32(vec)) });
       }

@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function replacementOnly() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "replacementOnly",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function replacementOnly()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "replacementOnly",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "path": "input.py",
+ "source": "def g(a, b=1):\n    return h(key=a)\nx = 1\n",
+ "macroRules": [],
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "g",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 2,
+    "signature": "def g(a, b=1)",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "x",
+    "kind": "variable",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "x = 1",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "h",
+    "line": 2,
+    "column": 12,
+    "contextSymbol": "g"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 2,
+    "column": 18,
+    "contextSymbol": "g"
+   }
+  ]
+ }
+}

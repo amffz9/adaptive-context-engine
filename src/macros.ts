@@ -8,6 +8,7 @@
 // stripped; anything with a real body is left alone.
 
 import { readFileSync } from "fs";
+import { compareCodePoints } from "./util.js";
 import { resolve } from "path";
 
 export type MacroMode = "empty" | "empty-call" | "identity";
@@ -129,7 +130,7 @@ export function mergeMacroRules(...lists: MacroRule[][]): MacroRule[] {
     }
     for (const name of fromThisList) settled.add(name);
   }
-  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+  return Array.from(byName.values()).sort((a, b) => compareCodePoints(a.name, b.name));
 }
 
 // Stable identity for cache invalidation.

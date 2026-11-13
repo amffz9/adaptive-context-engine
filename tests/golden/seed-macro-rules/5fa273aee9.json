@@ -1,0 +1,9 @@
+{
+ "source": "#define Cpp11(x) x\n",
+ "expected": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ]
+}

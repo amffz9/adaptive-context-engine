@@ -1,0 +1,37 @@
+{
+ "path": "input.go",
+ "source": "package m\nfunc f() { pkg.Fn() }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "func f()",
+    "tokens": 6,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "pkg",
+    "line": 2,
+    "column": 12,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "member",
+    "name": "Fn",
+    "line": 2,
+    "column": 16,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

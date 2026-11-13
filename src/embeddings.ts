@@ -1,6 +1,6 @@
 // Dense (vector) embeddings for semantic search. The storage layer codes
 // against `Embedder` / `EmbedderOptions` / `EmbedderFactory`; the
-// transformers.js (ONNX, CPU) loader lives here too, behind an injectable
+// transformers.js (ONNX) loader lives here too, behind an injectable
 // pipeline function so tests can spy on it without loading a model.
 
 import { createHash } from "node:crypto";
@@ -10,6 +10,8 @@ import path from "node:path";
 export interface Embedder {
   /** Model identifier (e.g. "Snowflake/snowflake-arctic-embed-xs"). */
   readonly model: string;
+  /** Numeric precision used by the ONNX model. Part of vector-cache identity. */
+  readonly dtype: EmbedDtype;
   /** Vector dimensionality stored for this model (after any truncation). */
   readonly dim: number;
   /** Maximum composed symbol text length accepted by this model configuration. */
@@ -18,8 +20,17 @@ export interface Embedder {
   embedDocs(texts: string[]): Promise<Float32Array[]>;
   /** Embed a single query (query prefix applied internally). Returns a normalized vector. */
   embedQuery(text: string): Promise<Float32Array>;
+  /** Cumulative timing for work performed by this embedder instance. */
+  getMetrics(): EmbedderMetrics;
   /** Release native/model resources held by this embedder. Safe to call once it is idle. */
   dispose(): Promise<void>;
+}
+
+export interface EmbedderMetrics {
+  /** Tokenization plus ONNX execution time. */
+  inferenceMs: number;
+  /** Tensor splitting, truncation, and normalization time. */
+  postProcessMs: number;
 }
 
 export interface EmbedderOptions {
@@ -29,6 +40,10 @@ export interface EmbedderOptions {
   env?: NodeJS.ProcessEnv;
   /** Explicit cache directory, taking precedence over env and the default. */
   modelCacheDir?: string;
+  /** ONNX execution device. Defaults to CPU for predictable compatibility. */
+  device?: EmbedDevice;
+  /** ONNX model precision. Defaults to q8. */
+  dtype?: EmbedDtype;
 }
 
 export type EmbedderFactory = (model: string, options: EmbedderOptions) => Promise<Embedder>;
@@ -55,6 +70,14 @@ export interface EmbedModelConfig {
 const BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
 
 export const DEFAULT_EMBED_MODEL = "Snowflake/snowflake-arctic-embed-xs";
+
+export const EMBED_DEVICES = ["auto", "cpu", "gpu", "webgpu", "cuda", "dml", "coreml"] as const;
+export type EmbedDevice = (typeof EMBED_DEVICES)[number];
+export const DEFAULT_EMBED_DEVICE: EmbedDevice = "cpu";
+
+export const EMBED_DTYPES = ["q8", "fp16", "fp32"] as const;
+export type EmbedDtype = (typeof EMBED_DTYPES)[number];
+export const DEFAULT_EMBED_DTYPE: EmbedDtype = "q8";
 
 export const EMBED_MODELS: Record<string, EmbedModelConfig> = {
   "Snowflake/snowflake-arctic-embed-xs": {
@@ -102,6 +125,32 @@ export function resolveEmbedModel(name?: string, env: NodeJS.ProcessEnv = proces
     );
   }
   return resolved;
+}
+
+/** Resolve the inference device: explicit argument > ACE_EMBED_DEVICE env > CPU. */
+export function resolveEmbedDevice(name?: string, env: NodeJS.ProcessEnv = process.env): EmbedDevice {
+  const resolved =
+    name?.trim().toLowerCase() ||
+    env.ACE_EMBED_DEVICE?.trim().toLowerCase() ||
+    DEFAULT_EMBED_DEVICE;
+  if (!(EMBED_DEVICES as readonly string[]).includes(resolved)) {
+    throw new Error(
+      `Unknown embedding device "${resolved}". Supported: ${EMBED_DEVICES.join(", ")}`
+    );
+  }
+  return resolved as EmbedDevice;
+}
+
+/** Resolve model precision: explicit argument > ACE_EMBED_DTYPE env > q8. */
+export function resolveEmbedDtype(name?: string, env: NodeJS.ProcessEnv = process.env): EmbedDtype {
+  const resolved =
+    name?.trim().toLowerCase() ||
+    env.ACE_EMBED_DTYPE?.trim().toLowerCase() ||
+    DEFAULT_EMBED_DTYPE;
+  if (!(EMBED_DTYPES as readonly string[]).includes(resolved)) {
+    throw new Error(`Unknown embedding dtype "${resolved}". Supported: ${EMBED_DTYPES.join(", ")}`);
+  }
+  return resolved as EmbedDtype;
 }
 
 export function getEmbedModelConfig(name: string): EmbedModelConfig {
@@ -225,7 +274,7 @@ export type DisposablePipelineRun = PipelineRun & { dispose?: () => void | Promi
 export type PipelineFn = (
   task: "feature-extraction",
   model: string,
-  options: { dtype: string }
+  options: { dtype: EmbedDtype; device: EmbedDevice }
 ) => Promise<DisposablePipelineRun>;
 
 export interface TransformersEnv {
@@ -275,6 +324,9 @@ export async function createEmbedderWithPipeline(
 ): Promise<Embedder> {
   const name = resolveEmbedModel(model, options.env);
   const config = getEmbedModelConfig(name);
+  const device = resolveEmbedDevice(options.device, options.env);
+  const dtype = resolveEmbedDtype(options.dtype, options.env);
+  const metrics: EmbedderMetrics = { inferenceMs: 0, postProcessMs: 0 };
 
   envObj.cacheDir = options.modelCacheDir ?? defaultModelCacheDir(options.env);
   envObj.allowRemoteModels = options.allowDownload;
@@ -282,7 +334,7 @@ export async function createEmbedderWithPipeline(
 
   let run: DisposablePipelineRun;
   try {
-    run = await pipelineFn("feature-extraction", config.sourceModel ?? name, { dtype: "q8" });
+    run = await pipelineFn("feature-extraction", config.sourceModel ?? name, { dtype, device });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     const hint = options.allowDownload
@@ -298,25 +350,30 @@ export async function createEmbedderWithPipeline(
 
   async function embedBatch(texts: string[]): Promise<Float32Array[]> {
     if (texts.length === 0) return [];
+    const inferenceStart = performance.now();
     const output = await run(texts, runOptions);
-    return splitTensor(output, texts.length).map((v) => postProcess(v, config));
+    metrics.inferenceMs += performance.now() - inferenceStart;
+    const postStart = performance.now();
+    const vectors = splitTensor(output, texts.length).map((v) => postProcess(v, config));
+    metrics.postProcessMs += performance.now() - postStart;
+    return vectors;
   }
 
   return {
     model: name,
+    dtype,
     dim: storeDim,
     maxChars: config.maxChars,
     async embedDocs(texts) {
       const prepared = texts.map((t) => truncateText(config.docPrefix + t, config.maxChars));
-      const out: Float32Array[] = [];
-      for (let i = 0; i < prepared.length; i += EMBED_BATCH_SIZE) {
-        out.push(...(await embedBatch(prepared.slice(i, i + EMBED_BATCH_SIZE))));
-      }
-      return out;
+      return embedBatch(prepared);
     },
     async embedQuery(text) {
       const [vec] = await embedBatch([truncateText(config.queryPrefix + text, config.maxChars)]);
       return vec;
+    },
+    getMetrics() {
+      return { ...metrics };
     },
     async dispose() {
       await run.dispose?.();
@@ -367,6 +424,7 @@ export function createFakeEmbedder(dim = 8): Embedder {
   }
   return {
     model: "fake",
+    dtype: DEFAULT_EMBED_DTYPE,
     dim,
     maxChars: 800,
     async embedDocs(texts) {
@@ -374,6 +432,9 @@ export function createFakeEmbedder(dim = 8): Embedder {
     },
     async embedQuery(text) {
       return embedOne(text);
+    },
+    getMetrics() {
+      return { inferenceMs: 0, postProcessMs: 0 };
     },
     async dispose() {
       // The fake owns no native resources, but follows the same lifecycle contract.

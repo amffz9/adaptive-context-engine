@@ -1,0 +1,30 @@
+{
+ "path": "input.go",
+ "source": "package p\nfunc run(){\n  helper()\n}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "run",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 4,
+    "signature": "func run()",
+    "tokens": 7,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 3,
+    "column": 3,
+    "contextSymbol": "run"
+   }
+  ]
+ }
+}

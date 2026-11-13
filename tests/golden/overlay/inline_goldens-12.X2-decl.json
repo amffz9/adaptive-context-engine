@@ -1,0 +1,84 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Status",
+    "kind": "enum",
+    "lineStart": 2,
+    "lineEnd": 10,
+    "signature": "enum Status: int implements HasLabel",
+    "tokens": 94,
+    "signatureTokens": 11,
+    "children": [
+     "DEFAULT",
+     "label",
+     "fromLabel"
+    ],
+    "exported": false
+   },
+   {
+    "name": "DEFAULT",
+    "kind": "constant",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "const DEFAULT = self::Active",
+    "tokens": 7,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Status"
+   },
+   {
+    "name": "label",
+    "kind": "method",
+    "lineStart": 6,
+    "lineEnd": 8,
+    "signature": "public function label(): string",
+    "tokens": 34,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "Status"
+   },
+   {
+    "name": "fromLabel",
+    "kind": "method",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "public static function fromLabel(string $l): self",
+    "tokens": 24,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false,
+    "parent": "Status"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$this",
+    "line": 7,
+    "column": 22,
+    "contextSymbol": "label"
+   },
+   {
+    "kind": "member",
+    "name": "from",
+    "line": 9,
+    "column": 70,
+    "contextSymbol": "fromLabel"
+   },
+   {
+    "kind": "usage",
+    "name": "$l",
+    "line": 9,
+    "column": 81,
+    "contextSymbol": "fromLabel"
+   }
+  ]
+ }
+}

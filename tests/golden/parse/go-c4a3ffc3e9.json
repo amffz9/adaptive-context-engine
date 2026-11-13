@@ -1,0 +1,22 @@
+{
+ "path": "input.go",
+ "source": "package p\nfunc Run() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Run",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "func Run()",
+    "tokens": 4,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

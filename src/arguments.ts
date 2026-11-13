@@ -17,12 +17,13 @@ export const ROUTED_COMMANDS = new Set([
 const BOOLEAN_FLAGS = new Set([
   "json", "quiet", "exact", "tree", "explain", "symbols-only",
   "files-only", "no-embed", "embed-only", "force", "all", "no-daemon",
-  "foreground",
+  "foreground", "profile",
 ]);
 
 const VALUE_FLAGS = new Set([
   "max", "level", "root", "from", "kinds", "kind", "symbols", "symbol",
-  "model", "older-than",
+  "model", "older-than", "device", "dtype", "batch-size", "write-batch-size",
+  "sample-size",
 ]);
 
 export function parseArgs(argv: string[]): AceArgs {

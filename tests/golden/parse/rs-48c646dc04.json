@@ -1,0 +1,36 @@
+{
+ "path": "input.rs",
+ "source": "mod outer { pub fn inner() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "outer",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "mod outer",
+    "tokens": 9,
+    "signatureTokens": 3,
+    "children": [
+     "inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "inner",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "pub fn inner()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "outer"
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

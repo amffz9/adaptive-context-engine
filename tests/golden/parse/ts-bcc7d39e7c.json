@@ -1,0 +1,30 @@
+{
+ "path": "input.ts",
+ "source": "/** zebra quokka wombat platypus */\nexport function addedAfterCacheWarm() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "addedAfterCacheWarm",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/** zebra quokka wombat platypus */",
+    "signature": "function addedAfterCacheWarm()",
+    "tokens": 10,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "addedAfterCacheWarm",
+    "line": 2,
+    "column": 1
+   }
+  ]
+ }
+}

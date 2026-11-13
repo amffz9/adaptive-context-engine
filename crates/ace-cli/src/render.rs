@@ -1,0 +1,905 @@
+//! JSON and text renderers for envelopes. Packet P8.
+//! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
+
+use ace_core::envelope::{Envelope, whole_float};
+use ace_core::text::{js_to_fixed, js_trim_end};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Component, Path};
+
+/// 2-space pretty JSON plus a newline.
+///
+/// Numbers that are whole print as integers, as `JSON.stringify` does (a float `3.0` would
+/// otherwise print as `3.0`).
+pub fn render_json(envelope: &Envelope) -> String {
+    ace_core::envelope::to_pretty_json(envelope)
+}
+
+/// Text output for a command's envelope, trimmed and newline-terminated.
+///
+/// A failed envelope prints its message unchanged (the oracle returns it before trimming).
+pub fn render_text(envelope: &Envelope) -> String {
+    if !envelope.ok {
+        let message = envelope
+            .error
+            .as_ref()
+            .map_or("Unknown error.", |error| error.message.as_str());
+        return format!("{message}\n");
+    }
+    let data = &envelope.data;
+    let body = match envelope.command.as_str() {
+        "inspect" => field(data, "content"),
+        "locate" => render_locate(data),
+        "search" => render_search(data),
+        "refs" => render_refs(data),
+        "query" => render_query(data),
+        "ls" => render_ls(data, &envelope.root),
+        "stats" => render_stats(data),
+        "reindex" => ace_engine::maintenance::render_reindex_text(data),
+        "cache" => cache_text(envelope),
+        "embed" => render_embed(data),
+        "benchmark" => render_benchmark(data),
+        _ => String::new(),
+    };
+    format!("{}\n", js_trim_end(&body))
+}
+
+/// `cache` text plus one line per envelope warning (deviation `M23`: a repo-local `cache clear`
+/// says why it removed nothing). Under `ACE_COMPAT` the `cache` envelope has no warnings, so the
+/// text is the oracle's.
+fn cache_text(envelope: &Envelope) -> String {
+    let mut text = ace_engine::maintenance::render_cache_text(&envelope.data);
+    for warning in &envelope.warnings {
+        text.push('\n');
+        text.push_str(warning);
+    }
+    text
+}
+
+/// A JSON value as JavaScript would print it inside a template literal.
+fn js_str(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::String(text) => text.clone(),
+        Value::Number(number) => {
+            whole_float(number).map_or_else(|| number.to_string(), |n| n.to_string())
+        }
+        Value::Array(_) | Value::Object(_) => value.to_string(),
+    }
+}
+
+/// A field as JavaScript would print it; an absent field prints `undefined`.
+fn field(value: &Value, key: &str) -> String {
+    match value.get(key) {
+        Some(inner) => js_str(inner),
+        None => "undefined".to_string(),
+    }
+}
+
+/// JavaScript truthiness of an optional string field.
+fn truthy_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn render_search(data: &Value) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if !data
+        .get("nameMatched")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        lines.push(format!(
+            "No symbol named \"{}\". Partial matches:",
+            field(data, "query")
+        ));
+    }
+    for result in array(data, "results") {
+        let export = if result.get("exported").and_then(Value::as_bool) == Some(true) {
+            "export "
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "{}:{}  {}{} {}",
+            field(result, "file"),
+            field(result, "lineStart"),
+            export,
+            field(result, "kind"),
+            field(result, "name")
+        ));
+        lines.push(format!("  {}", field(result, "signature")));
+    }
+    lines.join("\n")
+}
+
+fn render_locate(data: &Value) -> String {
+    array(data, "results")
+        .iter()
+        .map(|result| field(result, "file"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_refs(data: &Value) -> String {
+    let mut lines: Vec<String> = vec![
+        "Name-based reference candidates (binding identity is not resolved).".to_string(),
+        String::new(),
+    ];
+    let definitions = array(data, "definitions");
+    if !definitions.is_empty() {
+        lines.push("Definitions:".to_string());
+        for definition in definitions {
+            lines.push(format!(
+                "  {}:{}  {} {}",
+                field(definition, "file"),
+                field(definition, "lineStart"),
+                field(definition, "kind"),
+                field(definition, "name")
+            ));
+            lines.push(format!("  {}", field(definition, "signature")));
+        }
+    }
+    for (label, key) in [
+        ("Exports", "exports"),
+        ("Imports", "imports"),
+        ("Usages", "usages"),
+        ("Member references", "members"),
+    ] {
+        let entries = array(data, key);
+        if entries.is_empty() {
+            continue;
+        }
+        lines.push(format!("{label}:"));
+        for entry in entries {
+            let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("");
+            let suffix = if let Some(context) =
+                truthy_str(entry, "contextSymbol").filter(|_| kind == "usage" || kind == "member")
+            {
+                format!(" used in {context}")
+            } else if let Some(source) = truthy_str(entry, "source") {
+                format!(" from \"{source}\"")
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "  {}:{}  {} {}{}",
+                field(entry, "file"),
+                field(entry, "line"),
+                field(entry, "kind"),
+                field(entry, "name"),
+                suffix
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// `renderEmbed` (contract `embeddings.md` section 6.3): the seconds use `toFixed(1)`, so 250 ms
+/// prints `0.3s` (round half up on the exact double), not Rust's `{:.1}`.
+fn render_embed(data: &Value) -> String {
+    let elapsed = data.get("elapsedMs").and_then(Value::as_f64).unwrap_or(0.0);
+    let summary = format!(
+        "Embedded {} symbols ({} reused from cache) with {} [{}, dim {}, device {}, batch {}] in {}s",
+        field(data, "embedded"),
+        field(data, "reused"),
+        field(data, "model"),
+        field(data, "dtype"),
+        field(data, "dim"),
+        field(data, "device"),
+        field(data, "batchSize"),
+        js_to_fixed(elapsed / 1000.0, 1)
+    );
+    if data.get("profile").and_then(Value::as_bool) != Some(true) {
+        return summary;
+    }
+    let ms = |key: &str| {
+        let value = data
+            .get("timings")
+            .and_then(|t| t.get(key))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        js_to_fixed(value, 1)
+    };
+    let timing = format!(
+        "Timing (ms): model {}, prepare {}, cache {},\n  tokenize+infer {}, post-process {}, SQLite {}, tune {}",
+        ms("modelLoadMs"),
+        ms("prepareMs"),
+        ms("cacheMs"),
+        ms("inferenceMs"),
+        ms("postProcessMs"),
+        ms("writeMs"),
+        ms("tuneMs"),
+    );
+    let trials = data
+        .get("batchTrials")
+        .and_then(Value::as_array)
+        .filter(|trials| !trials.is_empty());
+    let trials = match trials {
+        None => String::new(),
+        Some(trials) => {
+            let parts: Vec<String> = trials
+                .iter()
+                .map(|trial| {
+                    let size = field(trial, "batchSize");
+                    if trial.get("error").is_some() {
+                        format!("{size}=failed")
+                    } else {
+                        let rate = trial
+                            .get("symbolsPerSecond")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0);
+                        format!("{size}={} sym/s", js_to_fixed(rate, 0))
+                    }
+                })
+                .collect();
+            format!("\nBatch trials: {}", parts.join(", "))
+        }
+    };
+    format!("{summary}\n{timing}{trials}")
+}
+
+/// `renderBenchmark`: a table of every device, dtype and batch size, then the fastest.
+fn render_benchmark(data: &Value) -> String {
+    let mut lines = vec![
+        format!(
+            "Embedding benchmark: {} ({} symbols)",
+            field(data, "model"),
+            field(data, "sampleSize")
+        ),
+        "Device   Dtype  Batch  Load ms  Run ms  Symbols/s".to_string(),
+    ];
+    let num = |row: &Value, key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    for row in data
+        .get("results")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let head = format!(
+            "{:<8} {:<6} {:>5}",
+            field(row, "device"),
+            field(row, "dtype"),
+            field(row, "batchSize")
+        );
+        lines.push(match row.get("error").and_then(Value::as_str) {
+            Some(error) => format!("{head}  FAILED: {error}"),
+            None => format!(
+                "{head}  {:>7}  {:>6}  {:>9}",
+                js_to_fixed(num(row, "modelLoadMs"), 0),
+                js_to_fixed(num(row, "elapsedMs"), 0),
+                js_to_fixed(num(row, "symbolsPerSecond"), 0)
+            ),
+        });
+    }
+    if let Some(best) = data.get("recommended") {
+        lines.push(format!(
+            "Recommended: --device {} --dtype {} --batch-size {} ({} symbols/s)",
+            field(best, "device"),
+            field(best, "dtype"),
+            field(best, "batchSize"),
+            js_to_fixed(num(best, "symbolsPerSecond"), 0)
+        ));
+    }
+    lines.join("\n")
+}
+
+/// `renderQuery`: an optional `query "<q>" (<mode>)` header, then per result a head line with the
+/// primary-reason label and coverage, and under `--explain` a line of matched tokens and reasons.
+fn render_query(data: &Value) -> String {
+    let explain = data.get("explain").and_then(Value::as_bool) == Some(true);
+    let mut lines: Vec<String> = Vec::new();
+    if explain && truthy_str(data, "mode").is_some() {
+        lines.push(format!(
+            "query \"{}\" ({})",
+            field(data, "query"),
+            field(data, "mode")
+        ));
+    }
+    let strings = |value: &Value, key: &str| -> Vec<String> {
+        array(value, key).iter().map(js_str).collect()
+    };
+    for result in array(data, "results") {
+        let head = if truthy_str(result, "symbol").is_some() {
+            format!(
+                "{}:{}  {} {}",
+                field(result, "file"),
+                field(result, "line"),
+                field(result, "kind"),
+                field(result, "symbol")
+            )
+        } else {
+            field(result, "file")
+        };
+        let reason = match truthy_str(result, "primaryReason") {
+            Some("signature") => "sig",
+            Some("reference") => "ref",
+            Some(other) => other,
+            None => "",
+        };
+        let total = result
+            .get("totalSemanticTokens")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let coverage = match result.get("matchedSemanticTokens") {
+            Some(matched) if total != 0.0 => {
+                format!(
+                    " {}/{}",
+                    js_str(matched),
+                    field(result, "totalSemanticTokens")
+                )
+            }
+            _ => String::new(),
+        };
+        if reason.is_empty() {
+            lines.push(head);
+        } else {
+            lines.push(format!("{head}  [{reason}{coverage}]"));
+        }
+        if explain {
+            let mut parts: Vec<String> = Vec::new();
+            let matched = strings(result, "matchedTokens");
+            if !matched.is_empty() {
+                parts.push(format!("matched: {}", matched.join(", ")));
+            }
+            let reasons = strings(result, "reasons");
+            if !reasons.is_empty() {
+                parts.push(format!("reasons: {}", reasons.join(", ")));
+            }
+            if let Some(rank) = result.get("lexicalRank") {
+                parts.push(format!("lexical rank: {}", js_str(rank)));
+            }
+            if let Some(rank) = result.get("denseRank") {
+                parts.push(format!("dense rank: {}", js_str(rank)));
+            }
+            if let Some(similarity) = result.get("denseSimilarity").and_then(Value::as_f64) {
+                parts.push(format!("dense sim: {}", js_to_fixed(similarity, 2)));
+            }
+            if !parts.is_empty() {
+                lines.push(format!("  {}", parts.join("; ")));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// `path.relative(root, dir)` for absolute paths, with `/` separators.
+fn relative_path(root: &str, dir: &str) -> String {
+    fn parts(path: &str) -> Vec<String> {
+        Path::new(path)
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                Component::ParentDir => Some("..".to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+    let from = parts(root);
+    let to = parts(dir);
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<&str> = vec![".."; from.len() - common];
+    out.extend(to[common..].iter().map(String::as_str));
+    out.join("/")
+}
+
+fn render_ls(data: &Value, root: &str) -> String {
+    let files = array(data, "files");
+    let tree = data.get("tree").and_then(Value::as_bool) == Some(true);
+    let mut lines: Vec<String> = Vec::new();
+    let summary = |file: &Value| {
+        format!(
+            "({} symbols, ~{} tokens)",
+            field(file, "symbolCount"),
+            field(file, "totalTokens")
+        )
+    };
+
+    if !tree {
+        for file in files {
+            lines.push(format!(
+                "{}  {}",
+                field(file, "relativePath"),
+                summary(file)
+            ));
+            let symbols: Vec<String> = array(file, "symbols").iter().map(js_str).collect();
+            if !symbols.is_empty() {
+                lines.push(format!("  {}", symbols.join(", ")));
+            }
+        }
+        return lines.join("\n");
+    }
+
+    let dir = data.get("dir").and_then(Value::as_str).unwrap_or("");
+    let relative_dir = relative_path(root, dir);
+    let prefix = if relative_dir.is_empty() {
+        String::new()
+    } else {
+        format!("{relative_dir}/")
+    };
+    let mut seen: HashSet<String> = HashSet::new();
+    for file in files {
+        let relative = file
+            .get("relativePath")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let local = if prefix.is_empty() {
+            relative
+        } else {
+            relative.strip_prefix(prefix.as_str()).unwrap_or(relative)
+        };
+        let parts: Vec<&str> = local.split('/').collect();
+        let file_name = parts.last().copied().unwrap_or("");
+        let dir_parts = &parts[..parts.len() - 1];
+        let dir_path = dir_parts.join("/");
+        if !dir_path.is_empty() {
+            for depth in 1..=dir_parts.len() {
+                let ancestor = dir_parts[..depth].join("/");
+                if seen.insert(ancestor) {
+                    lines.push(format!(
+                        "{}{}/",
+                        "  ".repeat(depth - 1),
+                        dir_parts[depth - 1]
+                    ));
+                }
+            }
+        }
+        let indent = if dir_path.is_empty() {
+            String::new()
+        } else {
+            "  ".repeat(parts.len() - 1)
+        };
+        lines.push(format!("{indent}{file_name}  {}", summary(file)));
+    }
+    lines.join("\n")
+}
+
+fn render_stats(data: &Value) -> String {
+    let vectors = data.get("vectors").filter(|value| !value.is_null());
+    let embedded = vectors
+        .and_then(|v| v.get("embedded"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let has_model = vectors
+        .and_then(|v| v.get("model"))
+        .is_some_and(|model| !model.is_null());
+    let vector_line = match vectors {
+        Some(vectors) if has_model && embedded > 0.0 => format!(
+            "Vectors: {}/{} symbols ({}, {}, dim {})",
+            field(vectors, "embedded"),
+            field(vectors, "total"),
+            field(vectors, "model"),
+            vectors.get("dtype").and_then(Value::as_str).unwrap_or("q8"),
+            field(vectors, "dim")
+        ),
+        _ => "Vectors: none (run \"ace embed\")".to_string(),
+    };
+    let mut lines = vec![
+        format!("Project: {}", field(data, "project")),
+        format!("Files indexed: {}", field(data, "indexedFiles")),
+        format!("Total symbols: {}", field(data, "totalSymbols")),
+        vector_line,
+        "Token estimates:".to_string(),
+        format!(
+            "  Full reads (L3): ~{} tokens",
+            field(data, "fullReadTokens")
+        ),
+        format!(
+            "  Signatures (L1): ~{} tokens",
+            field(data, "signatureTokens")
+        ),
+        format!("  Savings at L1:   ~{}%", field(data, "savingsPct")),
+        "Languages:".to_string(),
+    ];
+    for language in array(data, "languages") {
+        lines.push(format!(
+            "  .{}: {} files",
+            field(language, "extension"),
+            field(language, "files")
+        ));
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ace_core::envelope::{CliError, ErrorCode, SCHEMA_VERSION};
+    use serde_json::json;
+
+    fn envelope(command: &str, root: &str, data: Value) -> Envelope {
+        Envelope {
+            ok: true,
+            command: command.into(),
+            root: root.into(),
+            data,
+            error: None,
+            warnings: vec![],
+            suggestions: vec![],
+            stats: json!({}),
+            schema_version: SCHEMA_VERSION,
+        }
+    }
+
+    #[test]
+    fn json_is_two_space_pretty_with_a_newline() {
+        let text = render_json(&envelope("stats", "/r", json!({"a": [1, 2], "b": {}})));
+        assert_eq!(
+            text,
+            "{\n  \"ok\": true,\n  \"command\": \"stats\",\n  \"root\": \"/r\",\n  \"data\": {\n    \"a\": [\n      1,\n      2\n    ],\n    \"b\": {}\n  },\n  \"warnings\": [],\n  \"suggestions\": [],\n  \"stats\": {},\n  \"schemaVersion\": 1\n}\n"
+        );
+    }
+
+    #[test]
+    fn whole_floats_print_as_integers() {
+        let text = render_json(&envelope(
+            "stats",
+            "/r",
+            json!({"savingsPct": 75.0, "score": 0.5, "n": 3}),
+        ));
+        assert!(text.contains("\"savingsPct\": 75,"), "{text}");
+        assert!(text.contains("\"score\": 0.5,"), "{text}");
+        assert!(text.contains("\"n\": 3\n"), "{text}");
+    }
+
+    #[test]
+    fn error_envelope_renders_message_in_text_and_error_in_json() {
+        let error = CliError::new(ErrorCode::NotFound, "File not found: x");
+        let envelope = Envelope {
+            ok: false,
+            command: "inspect".into(),
+            root: "/r".into(),
+            data: Value::Null,
+            error: Some(error.to_body()),
+            warnings: vec![],
+            suggestions: vec![],
+            stats: json!({}),
+            schema_version: SCHEMA_VERSION,
+        };
+        assert_eq!(render_text(&envelope), "File not found: x\n");
+        let json = render_json(&envelope);
+        assert!(json.contains("\"data\": null,"));
+        assert!(json.contains("\"code\": \"not_found\""));
+    }
+
+    #[test]
+    fn inspect_prints_content_trimmed() {
+        let envelope = envelope(
+            "inspect",
+            "/r",
+            json!({"file": "a.ts", "level": "L1", "content": "line 1\nline 2  \n\n\u{FEFF}"}),
+        );
+        assert_eq!(render_text(&envelope), "line 1\nline 2\n");
+    }
+
+    #[test]
+    fn search_text_with_and_without_name_matches() {
+        let results = json!([
+            {"file": "a.ts", "lineStart": 3, "kind": "function", "name": "foo", "signature": "function foo(): void", "exported": true},
+            {"file": "b/c.ts", "lineStart": 10, "kind": "method", "name": "bar", "signature": "bar()", "exported": false}
+        ]);
+        let matched = envelope(
+            "search",
+            "/r",
+            json!({"query": "foo", "nameMatched": true, "results": results}),
+        );
+        assert_eq!(
+            render_text(&matched),
+            "a.ts:3  export function foo\n  function foo(): void\nb/c.ts:10  method bar\n  bar()\n"
+        );
+        let partial = envelope(
+            "search",
+            "/r",
+            json!({"query": "zed", "nameMatched": false, "results": results}),
+        );
+        assert!(
+            render_text(&partial).starts_with("No symbol named \"zed\". Partial matches:\na.ts:3")
+        );
+    }
+
+    #[test]
+    fn locate_lists_paths() {
+        let envelope = envelope(
+            "locate",
+            "/r",
+            json!({"query": "x", "results": [{"file": "src/a.ts"}, {"file": "src/b.ts"}]}),
+        );
+        assert_eq!(render_text(&envelope), "src/a.ts\nsrc/b.ts\n");
+    }
+
+    #[test]
+    fn refs_text_groups_and_suffixes() {
+        let data = json!({
+            "symbol": "foo",
+            "definitions": [
+                {"file": "a.ts", "lineStart": 1, "kind": "function", "name": "foo", "signature": "function foo()"}
+            ],
+            "exports": [{"file": "a.ts", "line": 1, "kind": "export", "name": "foo"}],
+            "imports": [{"file": "b.ts", "line": 1, "kind": "import", "name": "foo", "source": "./a"}],
+            "usages": [
+                {"file": "b.ts", "line": 4, "kind": "usage", "name": "foo", "contextSymbol": "run"},
+                {"file": "b.ts", "line": 5, "kind": "usage", "name": "foo", "contextSymbol": "", "source": "./z"},
+                {"file": "b.ts", "line": 6, "kind": "usage", "name": "foo"}
+            ],
+            "members": [{"file": "c.ts", "line": 2, "kind": "member", "name": "foo", "contextSymbol": "go"}]
+        });
+        assert_eq!(
+            render_text(&envelope("refs", "/r", data)),
+            "Name-based reference candidates (binding identity is not resolved).\n\
+\n\
+Definitions:\n\
+\x20 a.ts:1  function foo\n\
+\x20 function foo()\n\
+Exports:\n\
+\x20 a.ts:1  export foo\n\
+Imports:\n\
+\x20 b.ts:1  import foo from \"./a\"\n\
+Usages:\n\
+\x20 b.ts:4  usage foo used in run\n\
+\x20 b.ts:5  usage foo from \"./z\"\n\
+\x20 b.ts:6  usage foo\n\
+Member references:\n\
+\x20 c.ts:2  member foo used in go\n"
+        );
+    }
+
+    #[test]
+    fn refs_without_definitions_or_members_skips_those_blocks() {
+        let data = json!({
+            "definitions": [], "exports": [], "imports": [],
+            "usages": [{"file": "b.ts", "line": 6, "kind": "usage", "name": "foo"}]
+        });
+        assert_eq!(
+            render_text(&envelope("refs", "/r", data)),
+            "Name-based reference candidates (binding identity is not resolved).\n\nUsages:\n  b.ts:6  usage foo\n"
+        );
+    }
+
+    #[test]
+    fn ls_flat_lists_symbols() {
+        let data = json!({
+            "dir": "/r/src", "tree": false,
+            "files": [
+                {"relativePath": "src/a.ts", "symbolCount": 2, "totalTokens": 40, "symbols": ["function a (exported)", "class B"], "depth": 0},
+                {"relativePath": "src/z.ts", "symbolCount": 0, "totalTokens": 3, "symbols": [], "depth": 0}
+            ]
+        });
+        assert_eq!(
+            render_text(&envelope("ls", "/r", data)),
+            "src/a.ts  (2 symbols, ~40 tokens)\n  function a (exported), class B\nsrc/z.ts  (0 symbols, ~3 tokens)\n"
+        );
+    }
+
+    #[test]
+    fn ls_tree_is_relative_to_the_listed_directory() {
+        let files = json!([
+            {"relativePath": "src/a.ts", "symbolCount": 1, "totalTokens": 5, "symbols": [], "depth": 0},
+            {"relativePath": "src/x/y/b.ts", "symbolCount": 2, "totalTokens": 6, "symbols": [], "depth": 2},
+            {"relativePath": "src/x/y/c.ts", "symbolCount": 3, "totalTokens": 7, "symbols": [], "depth": 2},
+            {"relativePath": "src/x/d.ts", "symbolCount": 4, "totalTokens": 8, "symbols": [], "depth": 1}
+        ]);
+        let data = json!({"dir": "/r/src", "tree": true, "files": files});
+        assert_eq!(
+            render_text(&envelope("ls", "/r", data)),
+            "a.ts  (1 symbols, ~5 tokens)\nx/\n  y/\n    b.ts  (2 symbols, ~6 tokens)\n    c.ts  (3 symbols, ~7 tokens)\n  d.ts  (4 symbols, ~8 tokens)\n"
+        );
+        let from_root = json!({"dir": "/r", "tree": true, "files": files});
+        assert_eq!(
+            render_text(&envelope("ls", "/r", from_root))
+                .lines()
+                .take(3)
+                .collect::<Vec<_>>(),
+            ["src/", "  a.ts  (1 symbols, ~5 tokens)", "  x/"]
+        );
+    }
+
+    #[test]
+    fn relative_paths_follow_node() {
+        assert_eq!(relative_path("/r", "/r"), "");
+        assert_eq!(relative_path("/r", "/r/a/b"), "a/b");
+        assert_eq!(relative_path("/r/a", "/r/b"), "../b");
+        assert_eq!(relative_path("/r/a", "/r"), "..");
+    }
+
+    #[test]
+    fn stats_text_without_vectors() {
+        let data = json!({
+            "project": "demo", "indexedFiles": 3, "totalSymbols": 12,
+            "fullReadTokens": 400, "signatureTokens": 100, "savingsPct": 75.0,
+            "languages": [{"extension": "ts", "files": 2}, {"extension": "py", "files": 1}],
+            "vectors": {"model": null, "dim": null, "embedded": 0, "total": 12}
+        });
+        assert_eq!(
+            render_text(&envelope("stats", "/r", data)),
+            "Project: demo\nFiles indexed: 3\nTotal symbols: 12\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~400 tokens\n  Signatures (L1): ~100 tokens\n  Savings at L1:   ~75%\nLanguages:\n  .ts: 2 files\n  .py: 1 files\n"
+        );
+    }
+
+    #[test]
+    fn stats_text_with_vectors() {
+        let data = json!({
+            "project": "demo", "indexedFiles": 1, "totalSymbols": 4,
+            "fullReadTokens": 10, "signatureTokens": 5, "savingsPct": 50,
+            "languages": [],
+            "vectors": {"model": "m", "dim": 16, "embedded": 3, "total": 4}
+        });
+        let text = render_text(&envelope("stats", "/r", data));
+        assert!(text.contains("Vectors: 3/4 symbols (m, q8, dim 16)\n"));
+        assert!(text.ends_with("Languages:\n"));
+    }
+
+    #[test]
+    fn query_text_heads_labels_coverage_and_explain_lines() {
+        let results = json!([
+            {"file": "src/util/paths.ts", "score": 1136, "matchType": "file", "primaryReason": "path",
+             "reasons": ["seed-path", "full-coverage", "path-token"], "matchedTokens": ["util", "paths"],
+             "matchedSemanticTokens": 2, "totalSemanticTokens": 2},
+            {"file": "lib/tuner.ts", "line": 3, "kind": "function", "symbol": "go", "matchType": "symbol",
+             "primaryReason": "signature", "reasons": ["signature-token"], "matchedTokens": ["bitrate"],
+             "matchedSemanticTokens": 1, "totalSemanticTokens": 1},
+            {"file": "lib/x.ts", "matchType": "file", "primaryReason": "candidate", "reasons": ["seed-fts"],
+             "matchedTokens": [], "matchedSemanticTokens": 1, "totalSemanticTokens": 0}
+        ]);
+        let plain = envelope(
+            "query",
+            "/r",
+            json!({"query": "q", "explain": false, "mode": "lexical", "results": results}),
+        );
+        assert_eq!(
+            render_text(&plain),
+            "src/util/paths.ts  [path 2/2]\nlib/tuner.ts:3  function go  [sig 1/1]\nlib/x.ts  [candidate]\n"
+        );
+        let explained = envelope(
+            "query",
+            "/r",
+            json!({"query": "q", "explain": true, "mode": "lexical", "results": results}),
+        );
+        assert_eq!(
+            render_text(&explained),
+            "query \"q\" (lexical)\nsrc/util/paths.ts  [path 2/2]\n  matched: util, paths; reasons: seed-path, full-coverage, path-token\nlib/tuner.ts:3  function go  [sig 1/1]\n  matched: bitrate; reasons: signature-token\nlib/x.ts  [candidate]\n  reasons: seed-fts\n"
+        );
+    }
+
+    #[test]
+    fn embed_text_uses_to_fixed_seconds() {
+        let data = |elapsed: f64| {
+            json!({"model": "fake", "dtype": "q8", "device": "cpu", "batchSize": 1, "dim": 16, "embedded": 39, "reused": 0, "total": 39,
+                   "elapsedMs": elapsed})
+        };
+        // E01.
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data(2.0))),
+            "Embedded 39 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 1] in 0.0s\n"
+        );
+        // `toFixed` rounds half up on the exact double: 250 ms is `0.3s` (`{:.1}` gives `0.2s`).
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data(250.0))),
+            "Embedded 39 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 1] in 0.3s\n"
+        );
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data(12_345.0))),
+            "Embedded 39 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 1] in 12.3s\n"
+        );
+    }
+
+    #[test]
+    fn embed_profile_and_benchmark_text() {
+        let data = json!({"model": "m", "dtype": "fp16", "device": "dml", "batchSize": 64,
+            "dim": 384, "embedded": 10, "reused": 0, "total": 10, "elapsedMs": 1000.0,
+            "profile": true,
+            "timings": {"modelLoadMs": 5.0, "prepareMs": 1.0, "cacheMs": 2.0, "tuneMs": 3.0,
+                        "inferenceMs": 4.0, "postProcessMs": 0.5, "writeMs": 6.0},
+            "batchTrials": [{"batchSize": 1, "symbolsPerSecond": 10.4},
+                            {"batchSize": 64, "error": "boom", "symbolsPerSecond": 0}]});
+        assert_eq!(
+            render_text(&envelope("embed", "/r", data)),
+            "Embedded 10 symbols (0 reused from cache) with m [fp16, dim 384, device dml, batch 64] in 1.0s\nTiming (ms): model 5.0, prepare 1.0, cache 2.0,\n  tokenize+infer 4.0, post-process 0.5, SQLite 6.0, tune 3.0\nBatch trials: 1=10 sym/s, 64=failed\n"
+        );
+        let bench = json!({"model": "m", "sampleSize": 8, "results": [
+            {"device": "cpu", "dtype": "q8", "batchSize": 1, "modelLoadMs": 10.0, "elapsedMs": 20.0, "symbolsPerSecond": 400.0},
+            {"device": "dml", "dtype": "q8", "batchSize": 8, "error": "nope"}],
+            "recommended": {"device": "cpu", "dtype": "q8", "batchSize": 1, "symbolsPerSecond": 400.0}});
+        let text = render_text(&envelope("benchmark", "/r", bench));
+        assert!(text.contains("Device   Dtype  Batch  Load ms  Run ms  Symbols/s\n"));
+        assert!(text.contains("dml      q8         8  FAILED: nope\n"));
+        assert!(
+            text.ends_with("Recommended: --device cpu --dtype q8 --batch-size 1 (400 symbols/s)\n")
+        );
+    }
+
+    #[test]
+    fn query_explain_prints_ranks_and_dense_sim_with_to_fixed() {
+        // D07 (the first two lines) and H15's file line; `0.125` checks round half up.
+        let results = json!([
+            {"file": "src/services/capture.ts", "line": 4, "kind": "method", "symbol": "start",
+             "score": 299.9112260633847, "matchType": "symbol", "primaryReason": "dense",
+             "reasons": ["dense"], "matchedTokens": [], "matchedSemanticTokens": 0,
+             "totalSemanticTokens": 1, "denseRank": 1, "denseSimilarity": 0.29991122606338466},
+            {"file": "src/app.ts", "score": 13.1, "matchType": "file", "primaryReason": "import",
+             "reasons": ["seed-dense", "seed-import", "import-token"], "matchedTokens": ["capture"],
+             "matchedSemanticTokens": 1, "totalSemanticTokens": 1, "lexicalScore": 900,
+             "lexicalRank": 2},
+            {"file": "a.ts", "line": 1, "kind": "function", "symbol": "f", "matchType": "symbol",
+             "primaryReason": "dense", "reasons": ["dense"], "matchedTokens": [],
+             "matchedSemanticTokens": 0, "totalSemanticTokens": 1, "denseRank": 3,
+             "denseSimilarity": 0.125},
+            {"file": "b.ts", "line": 2, "kind": "function", "symbol": "g", "matchType": "symbol",
+             "primaryReason": "dense", "reasons": ["dense"], "matchedTokens": [],
+             "matchedSemanticTokens": 0, "totalSemanticTokens": 1, "denseRank": 4,
+             "denseSimilarity": -0.001}
+        ]);
+        let data =
+            json!({"query": "capture", "explain": true, "mode": "dense", "results": results});
+        assert_eq!(
+            render_text(&envelope("query", "/r", data)),
+            "query \"capture\" (dense)\n\
+             src/services/capture.ts:4  method start  [dense 0/1]\n\
+             \x20 reasons: dense; dense rank: 1; dense sim: 0.30\n\
+             src/app.ts  [import 1/1]\n\
+             \x20 matched: capture; reasons: seed-dense, seed-import, import-token; lexical rank: 2\n\
+             a.ts:1  function f  [dense 0/1]\n\
+             \x20 reasons: dense; dense rank: 3; dense sim: 0.13\n\
+             b.ts:2  function g  [dense 0/1]\n\
+             \x20 reasons: dense; dense rank: 4; dense sim: -0.00\n"
+        );
+    }
+
+    #[test]
+    fn reindex_and_cache_text() {
+        assert_eq!(
+            render_text(&envelope(
+                "reindex",
+                "/r",
+                json!({"indexed": 2, "elapsedMs": 4})
+            )),
+            "Reindexed 2 files in 4ms. Cache saved.\n"
+        );
+        assert_eq!(
+            render_text(&envelope(
+                "cache",
+                "/r",
+                json!({"action": "list", "indexes": [], "removed": []})
+            )),
+            "\n"
+        );
+        assert_eq!(
+            render_text(&envelope(
+                "cache",
+                "/r",
+                json!({"action": "clear", "indexes": [], "removed": ["/i/a/ace.db"]})
+            )),
+            "Removed 1 cached index(es).\n"
+        );
+    }
+
+    #[test]
+    fn cache_text_appends_envelope_warnings() {
+        let mut repo_local = envelope(
+            "cache",
+            "/r",
+            json!({"action": "clear", "indexes": [], "removed": []}),
+        );
+        repo_local.warnings = vec![
+            "Repo-local index /r/.ace.db is not managed by ace cache; delete it to rebuild.".into(),
+        ];
+        assert_eq!(
+            render_text(&repo_local),
+            "Removed 0 cached index(es).\nRepo-local index /r/.ace.db is not managed by ace cache; delete it to rebuild.\n"
+        );
+    }
+
+    #[test]
+    fn unknown_commands_render_a_bare_newline() {
+        assert_eq!(render_text(&envelope("debug", "/r", json!({}))), "\n");
+    }
+}

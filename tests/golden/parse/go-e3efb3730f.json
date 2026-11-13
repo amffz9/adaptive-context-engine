@@ -1,0 +1,104 @@
+{
+ "path": "input.go",
+ "source": "package p\nimport (\n  \"fmt\"\n  alias \"example/pkg\"\n  _ \"example/side\"\n  . \"example/dot\"\n)\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "fmt",
+    "names": [
+     "fmt"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "fmt",
+      "localName": "fmt",
+      "line": 3,
+      "column": 4,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "example/pkg",
+    "names": [
+     "alias"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "alias",
+      "localName": "alias",
+      "line": 4,
+      "column": 3,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "example/side",
+    "names": [
+     "_"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "_",
+      "localName": "_",
+      "line": 5,
+      "column": 3,
+      "kind": "other"
+     }
+    ]
+   },
+   {
+    "source": "example/dot",
+    "names": [
+     "."
+    ],
+    "line": 6,
+    "bindings": [
+     {
+      "importedName": ".",
+      "localName": ".",
+      "line": 6,
+      "column": 3,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "fmt",
+    "line": 3,
+    "column": 4,
+    "source": "fmt"
+   },
+   {
+    "kind": "import",
+    "name": "alias",
+    "line": 4,
+    "column": 3,
+    "source": "example/pkg"
+   },
+   {
+    "kind": "import",
+    "name": "_",
+    "line": 5,
+    "column": 3,
+    "source": "example/side"
+   },
+   {
+    "kind": "import",
+    "name": ".",
+    "line": 6,
+    "column": 3,
+    "source": "example/dot"
+   }
+  ]
+ }
+}

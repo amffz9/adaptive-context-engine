@@ -1,0 +1,46 @@
+{
+ "path": "input.ts",
+ "source": "export function alphaOne() {}\nexport function alphaFinal() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "alphaOne",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function alphaOne()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "alphaFinal",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function alphaFinal()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "alphaOne",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "alphaFinal",
+    "line": 2,
+    "column": 1
+   }
+  ]
+ }
+}

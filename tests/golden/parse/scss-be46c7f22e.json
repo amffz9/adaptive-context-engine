@@ -1,0 +1,59 @@
+{
+ "path": "input.scss",
+ "source": "@function tone($x) { @return $x; }\n.card { color: tone(1); }\n.#{$name}-#{tone(2)} {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "tone",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "@function tone($x)",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".card",
+    "kind": "selector",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": ".card",
+    "tokens": 8,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".#{$name}-#{tone(2)}",
+    "kind": "selector",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": ".#{$name}-#{tone(2)}",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "tone",
+    "line": 2,
+    "column": 16,
+    "contextSymbol": ".card"
+   },
+   {
+    "kind": "usage",
+    "name": "tone",
+    "line": 3,
+    "column": 13,
+    "contextSymbol": ".#{$name}-#{tone(2)}"
+   }
+  ]
+ }
+}

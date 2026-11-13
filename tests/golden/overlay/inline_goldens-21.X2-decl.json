@@ -1,0 +1,143 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "fetch",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 5,
+    "signature": "async def fetch(url: str, *, timeout: float = 1.0, **kw) -> bytes",
+    "tokens": 55,
+    "signatureTokens": 19,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "square",
+    "kind": "variable",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "square = lambda x",
+    "tokens": 7,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "handlers",
+    "kind": "variable",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "handlers = {\"a\": lambda: None}",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "str",
+    "line": 1,
+    "column": 22,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "float",
+    "line": 1,
+    "column": 39,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "bytes",
+    "line": 1,
+    "column": 61,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "session",
+    "line": 2,
+    "column": 16,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "member",
+    "name": "get",
+    "line": 2,
+    "column": 24,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "url",
+    "line": 2,
+    "column": 28,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "resp",
+    "line": 2,
+    "column": 36,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "chunk",
+    "line": 3,
+    "column": 19,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "resp",
+    "line": 3,
+    "column": 28,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "chunk",
+    "line": 4,
+    "column": 19,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "asyncio",
+    "line": 5,
+    "column": 11,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "member",
+    "name": "sleep",
+    "line": 5,
+    "column": 19,
+    "contextSymbol": "fetch"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 7,
+    "column": 20,
+    "contextSymbol": "square"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 7,
+    "column": 24,
+    "contextSymbol": "square"
+   }
+  ]
+ }
+}

@@ -1,0 +1,69 @@
+{
+ "path": "input.ts",
+ "source": "namespace Geometry { export class Point {} export function area() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Geometry",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace Geometry",
+    "tokens": 20,
+    "signatureTokens": 6,
+    "children": [
+     "Point",
+     "area"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Point",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class Point",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true,
+    "parent": "Geometry"
+   },
+   {
+    "name": "area",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function area()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true,
+    "parent": "Geometry"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Geometry",
+    "line": 1,
+    "column": 11,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "export",
+    "name": "*",
+    "line": 1,
+    "column": 22
+   },
+   {
+    "kind": "export",
+    "name": "area",
+    "line": 1,
+    "column": 44
+   }
+  ]
+ }
+}

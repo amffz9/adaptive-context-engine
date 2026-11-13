@@ -1,0 +1,44 @@
+{
+ "path": "input.rs",
+ "source": "fn f(x: Vec<u8>) { x.len(); }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "fn f(x: Vec<u8>)",
+    "tokens": 9,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Vec",
+    "line": 1,
+    "column": 9,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 1,
+    "column": 20,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "member",
+    "name": "len",
+    "line": 1,
+    "column": 22,
+    "contextSymbol": "f"
+   }
+  ]
+ }
+}

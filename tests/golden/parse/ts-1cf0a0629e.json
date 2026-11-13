@@ -1,0 +1,42 @@
+{
+ "path": "input.ts",
+ "source": "export { foo } from \"./foo\"\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./foo",
+    "names": [
+     "foo"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "foo",
+      "localName": "foo",
+      "line": 1,
+      "column": 10,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "foo",
+    "line": 1,
+    "column": 10,
+    "source": "./foo"
+   },
+   {
+    "kind": "export",
+    "name": "foo",
+    "line": 1,
+    "column": 1,
+    "source": "./foo"
+   }
+  ]
+ }
+}

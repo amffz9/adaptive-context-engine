@@ -1,0 +1,44 @@
+{
+ "path": "input.java",
+ "source": "class X { void run(){\n  helper();\n} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "X",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "class X",
+    "tokens": 11,
+    "signatureTokens": 2,
+    "children": [
+     "run"
+    ],
+    "exported": false
+   },
+   {
+    "name": "run",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "void run()",
+    "tokens": 8,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "X"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 2,
+    "column": 3,
+    "contextSymbol": "run"
+   }
+  ]
+ }
+}

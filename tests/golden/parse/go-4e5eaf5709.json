@@ -1,0 +1,35 @@
+{
+ "path": "input.go",
+ "source": "package x\nimport f \"fmt\"\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "fmt",
+    "names": [
+     "f"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "f",
+      "localName": "f",
+      "line": 2,
+      "column": 8,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "f",
+    "line": 2,
+    "column": 8,
+    "source": "fmt"
+   }
+  ]
+ }
+}

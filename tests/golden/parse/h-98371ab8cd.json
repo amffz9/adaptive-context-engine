@@ -1,0 +1,35 @@
+{
+ "path": "input.h",
+ "source": "#define Cpp11(x) x\n",
+ "macroRules": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Cpp11",
+    "kind": "macro",
+    "lineStart": 1,
+    "lineEnd": 2,
+    "signature": "#define Cpp11(x) x",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 1,
+    "column": 15,
+    "contextSymbol": "Cpp11"
+   }
+  ]
+ }
+}

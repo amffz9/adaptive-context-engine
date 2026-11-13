@@ -1,0 +1,10 @@
+{
+ "path": "input.yaml",
+ "source": "name: ace\nfeatures:\n  - query\n  - inspect\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

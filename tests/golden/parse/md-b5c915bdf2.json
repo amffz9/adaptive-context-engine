@@ -1,0 +1,6 @@
+{
+ "path": "input.md",
+ "source": "# Notes\n\nSome project notes.\n",
+ "macroRules": [],
+ "expected": null
+}

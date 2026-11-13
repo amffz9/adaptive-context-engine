@@ -1,0 +1,71 @@
+{
+ "path": "input.php",
+ "source": "<?php\n\n/** Paginate a query. */\nfunction pm_paginate($query, $bindings, $tiebreaker_column) { return []; }\n\n/** Mark the query row as tracked. */\nfunction markRow($queryRow, $trackId) { return 1; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "pm_paginate",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "docComment": "/** Paginate a query. */",
+    "signature": "function pm_paginate($query, $bindings, $tiebreaker_column)",
+    "tokens": 22,
+    "signatureTokens": 17,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "markRow",
+    "kind": "function",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "docComment": "/** Mark the query row as tracked. */",
+    "signature": "function markRow($queryRow, $trackId)",
+    "tokens": 15,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$query",
+    "line": 4,
+    "column": 22,
+    "contextSymbol": "pm_paginate"
+   },
+   {
+    "kind": "usage",
+    "name": "$bindings",
+    "line": 4,
+    "column": 30,
+    "contextSymbol": "pm_paginate"
+   },
+   {
+    "kind": "usage",
+    "name": "$tiebreaker_column",
+    "line": 4,
+    "column": 41,
+    "contextSymbol": "pm_paginate"
+   },
+   {
+    "kind": "usage",
+    "name": "$queryRow",
+    "line": 7,
+    "column": 18,
+    "contextSymbol": "markRow"
+   },
+   {
+    "kind": "usage",
+    "name": "$trackId",
+    "line": 7,
+    "column": 29,
+    "contextSymbol": "markRow"
+   }
+  ]
+ }
+}

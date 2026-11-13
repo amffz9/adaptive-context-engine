@@ -1,0 +1,50 @@
+{
+ "path": "input.ts",
+ "source": "namespace Outer { export function inner() {} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "namespace Outer",
+    "tokens": 14,
+    "signatureTokens": 5,
+    "children": [
+     "inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "inner",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function inner()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true,
+    "parent": "Outer"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Outer",
+    "line": 1,
+    "column": 11,
+    "contextSymbol": "inner"
+   },
+   {
+    "kind": "export",
+    "name": "inner",
+    "line": 1,
+    "column": 19
+   }
+  ]
+ }
+}

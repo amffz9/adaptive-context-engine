@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function parse() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "parse",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function parse()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "parse",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

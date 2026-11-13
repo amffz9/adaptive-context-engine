@@ -1,0 +1,1586 @@
+//! One function per command: typed request in, envelope out. Packet P9.
+//! Contract: `plans/rust-port/contracts/indexer-commands.md`.
+//! Oracle: `src/engine.ts` (command bodies 397-726, `runAce` 1095-1180), `src/retrieval.ts`
+//! (`inspectData`), `src/index-store.ts` (`searchFilesDetailed`, `findReferencesDetailed`,
+//! `listDirectory`, `getStatsSummary`).
+
+use crate::embed::{self, EmbedSettings};
+use crate::indexer::{
+    self, IndexHooks, IndexOptions, IndexSummary, node_relative, resolve_against,
+};
+use crate::location::{self, Env};
+use crate::query;
+use crate::ranking::{self, RankOptions};
+use ace_core::deviation::{self, Deviation};
+use ace_core::embedding::{
+    BatchSize, DEFAULT_EMBED_BATCH_SIZE, EmbedDevice, EmbedDtype, resolve_embed_model,
+};
+use ace_core::envelope::QueryMode;
+use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
+use ace_core::extensions::extension_of;
+use ace_core::relevance::build_query_terms;
+use ace_core::relevance::tokenize_text;
+use ace_core::request::{
+    BenchmarkRequest, Command, EmbedRequest, InspectRequest, LsRequest, QueryRequest,
+    QueryTextRequest, RefsRequest, Request,
+};
+use ace_core::text::{compare_code_points, js_round, js_trim};
+use ace_core::{RetrievalLevel, SymbolKind};
+use ace_embed::{DefaultLoader, EmbedError, Embedder, EmbedderLoader, LoadRequest};
+use ace_store::vectors::{DenseHit, nearest};
+use ace_store::{Store, StoreError};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+
+/// Everything a command reads from the process environment, so tests can pass their own.
+#[derive(Debug, Clone, Default)]
+pub struct RunEnv {
+    pub env: Env,
+    pub index: IndexOptions,
+    /// Embedder settings (`ACE_EMBEDDER`, `ACE_EMBED_MODEL`, `ACE_MODEL_CACHE`, `ACE_THREADS`).
+    pub embed: EmbedSettings,
+}
+
+impl RunEnv {
+    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, `GIT_*`, `ACE_THREADS`,
+    /// `ACE_TRACE_STAGES` and the embedder settings from the process environment (`cwd` resolves
+    /// a relative `ACE_MODEL_CACHE` or `HOME`).
+    pub fn from_process(cwd: &Path) -> Self {
+        let var = |name: &str| std::env::var(name).ok();
+        RunEnv {
+            env: Env {
+                ace_root: var("ACE_ROOT"),
+                ace_index_dir: var("ACE_INDEX_DIR"),
+                xdg_cache_home: var("XDG_CACHE_HOME"),
+                home: var("HOME"),
+                any_git_var: std::env::vars_os()
+                    .any(|(key, _)| key.to_string_lossy().starts_with("GIT_")),
+            },
+            index: IndexOptions::from_env(),
+            embed: EmbedSettings::from_process(cwd),
+        }
+    }
+}
+
+/// The opened index for one resolved root.
+#[derive(Debug)]
+pub struct Context {
+    pub root: PathBuf,
+    pub store: Store,
+    pub init: IndexSummary,
+}
+
+fn internal(message: impl Into<String>) -> CliError {
+    CliError::new(ErrorCode::Internal, message)
+}
+
+fn usage(message: impl Into<String>) -> CliError {
+    CliError::new(ErrorCode::Usage, message)
+}
+
+fn store_error(error: StoreError) -> CliError {
+    internal(error.to_string())
+}
+
+fn not_found_or_no_match(exact: bool, message: String) -> CliError {
+    CliError::new(
+        if exact {
+            ErrorCode::NoMatch
+        } else {
+            ErrorCode::NotFound
+        },
+        message,
+    )
+}
+
+/// Runs one parsed request against the index for the resolved root (process environment, the
+/// default embedder loader).
+pub fn run(
+    request: &Request,
+    cwd: &Path,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    run_with(
+        request,
+        cwd,
+        &RunEnv::from_process(cwd),
+        &DefaultLoader,
+        hooks,
+    )
+}
+
+/// Resolves the root, opens its index and (except for `inspect`) brings it up to date.
+pub fn open_context(
+    request: &Request,
+    cwd: &Path,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+    initialize: bool,
+) -> Result<Context, CliError> {
+    let root = location::resolve_root(cwd, &env.env, request.global.root.as_deref())?;
+    hooks.root(&root);
+    let index = location::locate_index(&root, cwd, &env.env)?;
+    let mut store = Store::open(&index.db_path).map_err(store_error)?;
+    let init = if initialize {
+        let summary = indexer::index_project_with(&root, &mut store, hooks, &env.index)?;
+        if summary.indexed > 0 {
+            hooks.indexed(&summary);
+        }
+        summary
+    } else {
+        IndexSummary::default()
+    };
+    Ok(Context { root, store, init })
+}
+
+/// [`run`] with an explicit environment and embedder loader (`embed` and `query` load through it).
+pub fn run_with(
+    request: &Request,
+    cwd: &Path,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    let initialize = !matches!(request.command, Command::Inspect(_));
+    match &request.command {
+        Command::Help { .. } => Err(internal("help is handled by the front end")),
+        Command::DumpIndex => Err(internal("debug dump-index is handled by dump_index")),
+        Command::Reindex => crate::maintenance::cmd_reindex(
+            &crate::maintenance::ReindexRequest {
+                root: request.global.root.clone(),
+            },
+            cwd,
+            env,
+            hooks,
+        ),
+        Command::Cache(cache) => {
+            crate::maintenance::run_cache(cache, cwd, &env.env, location::now_ms(), hooks)
+        }
+        command => {
+            let mut context = open_context(request, cwd, env, hooks, initialize)?;
+            match command {
+                Command::Inspect(inspect) => cmd_inspect(&mut context, inspect, env, hooks),
+                Command::Locate(query) => cmd_locate(&context, query),
+                Command::Search(query) => cmd_search(&context, query),
+                Command::Refs(refs) => cmd_refs(&context, refs),
+                Command::Query(query) => cmd_query(&context, query, env, loader, hooks),
+                Command::Embed(embed) => cmd_embed(&mut context, embed, env, loader, hooks),
+                Command::Benchmark(bench) => cmd_benchmark(&context, bench, env, loader),
+                Command::Ls(ls) => cmd_ls(&context, ls),
+                Command::Stats => cmd_stats(&context),
+                Command::Help { .. }
+                | Command::DumpIndex
+                | Command::Reindex
+                | Command::Cache(_) => Err(internal("unreachable command")),
+            }
+        }
+    }
+}
+
+fn envelope(
+    context: &Context,
+    command: &str,
+    data: Value,
+    suggestions: Vec<Suggestion>,
+    stats: Value,
+) -> Envelope {
+    Envelope {
+        ok: true,
+        command: command.to_string(),
+        root: context.root.to_string_lossy().into_owned(),
+        data,
+        error: None,
+        warnings: Vec::new(),
+        suggestions,
+        stats,
+        schema_version: SCHEMA_VERSION,
+    }
+}
+
+/// `parseKindFlags` (second half): validates the kind names the front end already split, trimmed
+/// and lower-cased (`--kinds` is split on `,`; `--kind` is not).
+fn parse_kinds(names: &[String]) -> Result<Vec<SymbolKind>, CliError> {
+    let mut kinds = Vec::new();
+    for name in names {
+        match SymbolKind::parse(name) {
+            Some(kind) => kinds.push(kind),
+            None => {
+                let valid: Vec<&str> = SymbolKind::ALL.iter().map(|k| k.as_str()).collect();
+                return Err(usage(format!(
+                    "Invalid --kinds value: {name}. Valid kinds: {}",
+                    valid.join(", ")
+                )));
+            }
+        }
+    }
+    Ok(kinds)
+}
+
+/// `Number.parseInt(raw, 10)`: leading whitespace, an optional sign, then digits.
+fn parse_int(raw: &str) -> Option<i64> {
+    let text = js_trim(raw);
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let end = digits
+        .bytes()
+        .position(|byte| !byte.is_ascii_digit())
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let value: i64 = digits[..end].parse().unwrap_or(i64::MAX);
+    Some(if negative { -value } else { value })
+}
+
+/// `parseMax`: absent or empty is `fallback` (20 for search and locate, 5 for query); otherwise
+/// a positive integer.
+///
+/// Deviation `A50`: absent is `fallback`; otherwise the trimmed value must be all ASCII digits
+/// and positive (`--max=`, `3x`, `+3` are usage errors).
+fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
+    if !deviation::active(Deviation::A50) {
+        return oracle_parse_max(raw, fallback);
+    }
+    let Some(raw) = raw else {
+        return Ok(fallback);
+    };
+    let text = js_trim(raw);
+    if !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text.bytes().any(|byte| byte != b'0')
+    {
+        return Ok(text.parse().unwrap_or(usize::MAX));
+    }
+    if oracle_parse_max(Some(raw), fallback).is_ok() {
+        deviation::fired(Deviation::A50);
+    }
+    Err(usage(format!("Invalid --max value: {raw}")))
+}
+
+/// The oracle's `parseMax` (`Number.parseInt` prefix rules, empty is absent).
+fn oracle_parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
+    let Some(raw) = raw.filter(|text| !text.is_empty()) else {
+        return Ok(fallback);
+    };
+    match parse_int(raw) {
+        Some(value) if value > 0 => Ok(usize::try_from(value).unwrap_or(usize::MAX)),
+        _ => Err(usage(format!("Invalid --max value: {raw}"))),
+    }
+}
+
+/// `resolveFrom`: `relative(root, resolve(root, from))`, absent when empty.
+fn resolve_from(root: &Path, from: Option<&str>) -> Option<String> {
+    let from = from.filter(|text| !text.is_empty())?;
+    Some(node_relative(root, &resolve_against(root, from)))
+}
+
+fn insert_from(map: &mut Map<String, Value>, from: &Option<String>) {
+    if let Some(from) = from {
+        map.insert("from".into(), Value::String(from.clone()));
+    }
+}
+
+fn required<'a>(value: &'a Option<String>, message: &str) -> Result<&'a str, CliError> {
+    value
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| usage(message))
+}
+
+// ── search ───────────────────────────────────────────────────────
+
+const SEARCH_USAGE: &str = "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path] [--json] [--quiet]";
+
+fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
+    let query = required(&request.query, SEARCH_USAGE)?;
+    let exact = request.exact;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let kinds = parse_kinds(&request.kinds)?;
+    let options = RankOptions {
+        exact,
+        kinds,
+        from: from.clone(),
+        max: usize::MAX,
+    };
+    let store = &context.store;
+    let mut load = |text: &str| store.search_candidates(text, &tokenize_text(text));
+    let mut results =
+        ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
+    results.truncate(parse_max(request.max.as_deref(), 20)?);
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            exact,
+            format!("No symbols matching \"{query}\" found."),
+        ));
+    }
+    let matches: Vec<Value> = results
+        .iter()
+        .map(|result| {
+            json!({
+                "file": result.relative_path,
+                "lineStart": result.symbol.line_start,
+                "lineEnd": result.symbol.line_end,
+                "kind": result.symbol.kind.as_str(),
+                "name": result.symbol.name,
+                "signature": result.symbol.signature,
+                "exported": result.symbol.exported,
+                "score": result.score,
+                "reasons": result.reasons,
+                "tokens": result.symbol.tokens,
+                "nameMatch": result.name_match,
+            })
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("query".into(), Value::String(query.to_string()));
+    data.insert("exact".into(), Value::Bool(exact));
+    insert_from(&mut data, &from);
+    data.insert(
+        "nameMatched".into(),
+        Value::Bool(results.iter().any(|result| result.name_match)),
+    );
+    data.insert("results".into(), Value::Array(matches));
+    let suggestions = results
+        .iter()
+        .take(3)
+        .map(|result| Suggestion {
+            label: format!("inspect {}", result.symbol.name),
+            command: format!(
+                "ace inspect {} --symbol {}",
+                result.relative_path, result.symbol.name
+            ),
+        })
+        .collect();
+    Ok(envelope(
+        context,
+        "search",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": results.len()}),
+    ))
+}
+
+// ── locate ───────────────────────────────────────────────────────
+
+const LOCATE_USAGE: &str =
+    "Usage: ace locate <path-fragment> [--max N] [--exact] [--from path] [--json] [--quiet]";
+
+fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
+    let query = required(&request.query, LOCATE_USAGE)?;
+    let exact = request.exact;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let store = &context.store;
+    let paths = store
+        .locate_candidates(query, &ranking::path_query_tokens(query))
+        .map_err(store_error)?;
+    let mut all_error: Option<StoreError> = None;
+    let mut all_paths = || match store.all_files() {
+        Ok(rows) => rows.into_iter().map(|row| row.relative_path).collect(),
+        Err(error) => {
+            all_error = Some(error);
+            Vec::new()
+        }
+    };
+    let options = RankOptions {
+        exact,
+        kinds: Vec::new(),
+        from: from.clone(),
+        max: usize::MAX,
+    };
+    let mut results = ranking::rank_files_with_fallback(&paths, &mut all_paths, query, &options);
+    if let Some(error) = all_error {
+        return Err(store_error(error));
+    }
+    results.truncate(parse_max(request.max.as_deref(), 20)?);
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            exact,
+            format!("No indexed files matching \"{query}\" found."),
+        ));
+    }
+    let rows: Vec<Value> = results
+        .iter()
+        .map(|result| {
+            json!({
+                "file": result.relative_path,
+                "score": result.score,
+                "matchedOn": result.reasons,
+                "suggestedCommand": format!("ace inspect {}", result.relative_path),
+            })
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("query".into(), Value::String(query.to_string()));
+    data.insert("exact".into(), Value::Bool(exact));
+    insert_from(&mut data, &from);
+    data.insert("results".into(), Value::Array(rows));
+    let suggestions = results
+        .iter()
+        .take(3)
+        .map(|result| Suggestion {
+            label: format!("inspect {}", result.relative_path),
+            command: format!("ace inspect {}", result.relative_path),
+        })
+        .collect();
+    Ok(envelope(
+        context,
+        "locate",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": results.len()}),
+    ))
+}
+
+// ── refs ─────────────────────────────────────────────────────────
+
+const REFS_USAGE: &str = "Usage: ace refs <symbol> [--exact] [--from path] [--json] [--quiet]";
+
+fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
+    let symbol = required(&request.symbol, REFS_USAGE)?;
+    let exact = request.exact;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let candidates = context
+        .store
+        .reference_candidates(symbol, exact)
+        .map_err(store_error)?;
+    let symbols: Vec<(String, ace_core::SymbolInfo)> = candidates
+        .symbols
+        .into_iter()
+        .map(|hit| (hit.relative_path, hit.symbol))
+        .collect();
+    let references: Vec<(i64, String, ace_core::ReferenceInfo)> = candidates
+        .references
+        .into_iter()
+        .map(|hit| (hit.row_id, hit.relative_path, hit.reference))
+        .collect();
+    let options = RankOptions {
+        exact,
+        kinds: Vec::new(),
+        from: from.clone(),
+        max: usize::MAX,
+    };
+    let grouped = ranking::rank_references(&symbols, &references, symbol, &options);
+    let total = grouped.definitions.len()
+        + grouped.exports.len()
+        + grouped.imports.len()
+        + grouped.usages.len()
+        + grouped.members.len();
+    if total == 0 {
+        return Err(not_found_or_no_match(
+            exact,
+            format!("No definitions or references found for \"{symbol}\"."),
+        ));
+    }
+    let entries = |group: &[ranking::RefEntry]| -> Value {
+        Value::Array(
+            group
+                .iter()
+                .map(|entry| {
+                    let mut map = Map::new();
+                    map.insert("file".into(), Value::String(entry.relative_path.clone()));
+                    map.insert("line".into(), json!(entry.reference.line));
+                    map.insert("column".into(), json!(entry.reference.column));
+                    map.insert(
+                        "kind".into(),
+                        serde_json::to_value(entry.reference.kind).unwrap_or(Value::Null),
+                    );
+                    map.insert("name".into(), Value::String(entry.reference.name.clone()));
+                    if let Some(source) = &entry.reference.source {
+                        map.insert("source".into(), Value::String(source.clone()));
+                    }
+                    if let Some(context_symbol) = &entry.reference.context_symbol {
+                        map.insert(
+                            "contextSymbol".into(),
+                            Value::String(context_symbol.clone()),
+                        );
+                    }
+                    map.insert("score".into(), json!(entry.score));
+                    Value::Object(map)
+                })
+                .collect(),
+        )
+    };
+    let definitions: Vec<Value> = grouped
+        .definitions
+        .iter()
+        .map(|entry| {
+            json!({
+                "file": entry.relative_path,
+                "lineStart": entry.symbol.line_start,
+                "lineEnd": entry.symbol.line_end,
+                "kind": entry.symbol.kind.as_str(),
+                "name": entry.symbol.name,
+                "signature": entry.symbol.signature,
+                "exported": entry.symbol.exported,
+            })
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("symbol".into(), Value::String(symbol.to_string()));
+    data.insert("exact".into(), Value::Bool(exact));
+    insert_from(&mut data, &from);
+    data.insert(
+        "matchSemantics".into(),
+        json!({
+            "kind": "name-based-candidates",
+            "bindingResolution": false,
+            "caseSensitive": false,
+            "qualifiedNameMatching": "full-or-last-segment",
+        }),
+    );
+    data.insert("definitions".into(), Value::Array(definitions));
+    data.insert("exports".into(), entries(&grouped.exports));
+    data.insert("imports".into(), entries(&grouped.imports));
+    data.insert("usages".into(), entries(&grouped.usages));
+    data.insert("members".into(), entries(&grouped.members));
+    let suggestions = grouped
+        .definitions
+        .iter()
+        .take(3)
+        .map(|entry| Suggestion {
+            label: format!("inspect {}", entry.symbol.name),
+            command: format!(
+                "ace inspect {} --symbol {}",
+                entry.relative_path, entry.symbol.name
+            ),
+        })
+        .collect();
+    Ok(envelope(
+        context,
+        "refs",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": total}),
+    ))
+}
+
+// ── query ────────────────────────────────────────────────────────
+
+const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain] [--json] [--quiet]";
+
+/// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
+const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
+
+/// Written to stderr (unless `--quiet`) when vectors exist but the model cannot be loaded.
+const MODEL_UNAVAILABLE_NOTICE: &str =
+    "ace: embedding model unavailable, using lexical search (run \"ace embed\")";
+
+/// Loads the index's model without downloading and embeds the query verbatim.
+fn embed_query_text(
+    model: &str,
+    dtype: EmbedDtype,
+    device: EmbedDevice,
+    query: &str,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+) -> Result<Vec<f32>, EmbedError> {
+    let mut embedder = loader.load(&LoadRequest {
+        model,
+        fake: env.embed.fake,
+        allow_download: false,
+        cache_dir: &env.embed.cache_dir,
+        threads: env.embed.threads,
+        device,
+        dtype,
+        on_download: None,
+    })?;
+    embedder.embed_query(query)
+}
+
+/// The query gate (`embeddings.md` 7.1): the mode and the dense hits, or the `--embed-only`
+/// failures; notices go through `hooks`.
+#[allow(clippy::too_many_arguments)]
+fn dense_gate(
+    root: &Path,
+    store: &Store,
+    request: &QueryTextRequest,
+    query: &str,
+    max: usize,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<(QueryMode, Vec<DenseHit>), CliError> {
+    if request.no_embed || request.exact {
+        return Ok((QueryMode::Lexical, Vec::new()));
+    }
+    let status = store.embedding_status().map_err(store_error)?;
+    let has_vectors = status.model.is_some()
+        && status.total > 0
+        && status.embedded as f64 / status.total as f64 >= 0.5;
+    let Some(model) = status.model.clone().filter(|_| has_vectors) else {
+        if request.embed_only {
+            return Err(CliError::new(
+                ErrorCode::EmbedUnavailable,
+                if status.model.is_none() {
+                    "No embeddings in the index. Run \"ace embed\" first.".to_string()
+                } else {
+                    format!(
+                        "Only {}/{} symbols are embedded. Run \"ace embed\" to finish.",
+                        status.embedded, status.total
+                    )
+                },
+            ));
+        }
+        hooks.notice(EMBED_NOTICE);
+        return Ok((QueryMode::Lexical, Vec::new()));
+    };
+    // The query is embedded at the precision the index was embedded with; the device follows
+    // `--device`, `.ace.json` `embedDevice`, `ACE_EMBED_DEVICE`.
+    let dtype = status
+        .dtype
+        .as_deref()
+        .and_then(ace_core::embedding::parse_embed_dtype)
+        .unwrap_or_default();
+    let device = embed::resolve_device(root, request.device.as_deref(), &env.embed)?;
+    let query_vector = match embed_query_text(&model, dtype, device, query, env, loader) {
+        Ok(vector) => vector,
+        Err(error) => {
+            let unavailable = match &error {
+                EmbedError::Unavailable { .. } => {
+                    embed::embed_unavailable_error(&error, &env.embed.cache_dir)
+                }
+                // Deviation `E-D1`: a stored model outside the registry (e.g. `fake` queried
+                // without `ACE_EMBEDDER=fake`) is unavailable, not an internal error (the
+                // oracle's defect D1, runs M01 and M02).
+                EmbedError::UnknownModel(name) if deviation::active(Deviation::ED1) => {
+                    deviation::fired(Deviation::ED1);
+                    CliError::new(
+                        ErrorCode::EmbedUnavailable,
+                        format!(
+                            "{} {name} could not be loaded (run \"ace embed\" to embed the index \
+                             with a supported model): {}",
+                            ace_embed::EMBED_MODEL_UNAVAILABLE,
+                            error.message()
+                        ),
+                    )
+                }
+                _ => return Err(internal(error.message())),
+            };
+            if request.embed_only {
+                return Err(unavailable);
+            }
+            hooks.notice(MODEL_UNAVAILABLE_NOTICE);
+            return Ok((QueryMode::Lexical, Vec::new()));
+        }
+    };
+    let dense = match store.load_vector_matrix().map_err(store_error)? {
+        Some(matrix) => {
+            if query_vector.len() != matrix.dim {
+                return Err(internal(format!(
+                    "Query vector is {}-dim; index is {}-dim",
+                    query_vector.len(),
+                    matrix.dim
+                )));
+            }
+            nearest(&matrix, &query_vector, max.saturating_mul(4).max(200))
+        }
+        None => Vec::new(),
+    };
+    let mode = if request.embed_only {
+        QueryMode::Dense
+    } else {
+        QueryMode::Hybrid
+    };
+    Ok((mode, dense))
+}
+
+/// `cmdQuery` (`engine.ts:738-855`, contracts `query.md` and `embeddings.md` 7-8). Validation
+/// order is the oracle's.
+fn cmd_query(
+    context: &Context,
+    request: &QueryTextRequest,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    let query = required(&request.query, QUERY_USAGE)?;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let kinds = parse_kinds(&request.kinds)?;
+    if request.symbols_only && request.files_only {
+        return Err(usage(
+            "Use either --symbols-only or --files-only, not both.",
+        ));
+    }
+    if request.no_embed && request.embed_only {
+        return Err(usage("Use either --no-embed or --embed-only, not both."));
+    }
+    if request.embed_only && request.exact {
+        return Err(usage(
+            "--exact is a lexical match; it cannot be combined with --embed-only.",
+        ));
+    }
+    // `--max=` is explicit (no score cutoff) although its value falls back to 5 (oracle); under
+    // `A50` it is a usage error, so explicit always means a valid `--max` was given.
+    let max_explicit = request.max.is_some();
+    let max = parse_max(request.max.as_deref(), 5)?;
+    let store = &context.store;
+    let (mode, dense) = dense_gate(
+        &context.root,
+        store,
+        request,
+        query,
+        max,
+        env,
+        loader,
+        hooks,
+    )?;
+
+    let terms = build_query_terms(query);
+    let candidates = query::seed_candidates(store, &terms, max, &dense).map_err(store_error)?;
+    let results = query::run_query(
+        &candidates,
+        &query::QueryOptions {
+            query,
+            from: from.as_deref(),
+            max,
+            exact: request.exact,
+            kinds: &kinds,
+            symbols_only: request.symbols_only,
+            files_only: request.files_only,
+            apply_score_cutoff: !max_explicit,
+            mode,
+            dense: &dense,
+        },
+    );
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            request.exact,
+            format!("No query results for \"{query}\"."),
+        ));
+    }
+
+    let suggestions = results
+        .iter()
+        .take(3)
+        .map(|result| Suggestion {
+            label: "follow-up".to_string(),
+            command: result.suggested_command.clone(),
+        })
+        .collect();
+    let count = results.len();
+    let mut data = Map::new();
+    data.insert("query".into(), Value::String(query.to_string()));
+    insert_from(&mut data, &from);
+    data.insert("explain".into(), Value::Bool(request.explain));
+    data.insert("mode".into(), Value::String(mode.as_str().to_string()));
+    data.insert(
+        "results".into(),
+        serde_json::to_value(&results).map_err(|error| internal(error.to_string()))?,
+    );
+    Ok(envelope(
+        context,
+        "query",
+        Value::Object(data),
+        suggestions,
+        json!({"resultCount": count}),
+    ))
+}
+
+// ── embed ────────────────────────────────────────────────────────
+
+const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json] [--quiet]";
+
+const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N] [--json] [--quiet]";
+
+/// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
+/// embedder (downloads allowed) and embeds every pending symbol.
+fn cmd_embed(
+    context: &mut Context,
+    request: &EmbedRequest,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    if !request.positionals.is_empty() {
+        return Err(usage(EMBED_USAGE));
+    }
+    // `--model` (even empty) > `.ace.json` `embedModel` > `ACE_EMBED_MODEL` > default. The
+    // config is read (and validated) under the fake too, which then ignores every name.
+    let requested = match &request.model {
+        Some(model) => Some(model.clone()),
+        None => embed::load_embed_model_config(&context.root)?,
+    };
+    // Device, precision and batch sizes: flag > `.ace.json` > `ACE_EMBED_*` > default.
+    let choices = embed::resolve_choices(
+        &context.root,
+        request.device.as_deref(),
+        request.dtype.as_deref(),
+        request.batch_size.as_deref(),
+        request.write_batch_size.as_deref(),
+        &env.embed,
+    )?;
+    let model = if env.embed.fake {
+        ace_core::embedding::FAKE_MODEL
+    } else {
+        resolve_embed_model(requested.as_deref(), env.embed.env_model.as_deref())
+            .map_err(usage)?
+            .name
+    };
+
+    let start = std::time::Instant::now();
+    // Deviation `E-download`: one stderr line per downloaded file, through the command's hooks.
+    let hooks_cell = std::cell::RefCell::new(&mut *hooks);
+    let announce = |line: &str| {
+        if deviation::active(Deviation::EDownload) {
+            deviation::fired(Deviation::EDownload);
+            hooks_cell.borrow_mut().notice(line);
+        }
+    };
+    let loaded = loader.load(&LoadRequest {
+        model,
+        fake: env.embed.fake,
+        allow_download: true,
+        cache_dir: &env.embed.cache_dir,
+        threads: env.embed.threads,
+        device: choices.device,
+        dtype: choices.dtype,
+        on_download: Some(&announce),
+    });
+    let mut embedder: Box<dyn Embedder> =
+        loaded.map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))?;
+    let model_load_ms = start.elapsed().as_millis() as u64;
+    let options = embed::EmbedOptions {
+        batch: choices
+            .batch
+            .unwrap_or(BatchSize::Fixed(DEFAULT_EMBED_BATCH_SIZE)),
+        write_batch: choices.write_batch,
+        sort_by_length: true,
+    };
+    let report = embed::embed_project_with(
+        &mut context.store,
+        embedder.as_mut(),
+        request.force,
+        &options,
+        hooks,
+    )?;
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    let symbols = context.store.embedding_status().map_err(store_error)?.total;
+    let trials: Vec<Value> = report
+        .trials
+        .iter()
+        .map(|trial| {
+            let mut object = Map::new();
+            object.insert("batchSize".into(), json!(trial.batch_size));
+            object.insert("elapsedMs".into(), json!(trial.elapsed_ms));
+            object.insert("symbolsPerSecond".into(), json!(trial.symbols_per_second));
+            if let Some(error) = &trial.error {
+                object.insert("error".into(), json!(error));
+            }
+            Value::Object(object)
+        })
+        .collect();
+    let t = report.timings;
+    Ok(envelope(
+        context,
+        "embed",
+        json!({
+            "model": embedder.model(),
+            "device": choices.device.name(),
+            "dtype": embedder.dtype().name(),
+            "dim": embedder.dimension(),
+            "embedded": report.outcome.embedded,
+            "reused": report.outcome.reused,
+            "total": report.outcome.total,
+            "batchSize": report.batch_size,
+            "writeBatchSize": report.write_batch_size,
+            "batchTrials": trials,
+            "profile": request.profile,
+            "timings": {
+                "modelLoadMs": model_load_ms,
+                "prepareMs": t.prepare_ms,
+                "cacheMs": t.cache_ms,
+                "tuneMs": t.tune_ms,
+                "inferenceMs": t.inference_ms,
+                "postProcessMs": t.post_process_ms,
+                "writeMs": t.write_ms,
+            },
+            "elapsedMs": elapsed_ms,
+        }),
+        Vec::new(),
+        json!({"indexedSymbols": symbols}),
+    ))
+}
+
+/// Splits `--device` / `--dtype` / `--batch-size` values on commas and whitespace (`getFlagList`).
+fn flag_list(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .flat_map(|value| {
+            value
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .map(js_trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn dedupe<T: PartialEq + Copy>(items: Vec<T>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    for item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// `getEmbeddingSample`: evenly spaced symbol texts, shortest first.
+fn embedding_sample(
+    store: &Store,
+    limit: usize,
+    max_chars: usize,
+) -> Result<Vec<String>, CliError> {
+    let rows = store.all_embed_symbols().map_err(store_error)?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = limit.max(1).min(rows.len());
+    let mut sample: Vec<String> = (0..count)
+        .map(|i| {
+            let row = &rows[i * rows.len() / count];
+            ace_core::embedding::build_embed_text(
+                &row.kind,
+                &row.name,
+                &row.signature,
+                row.doc_comment.as_deref(),
+                &row.relative_path,
+                max_chars,
+            )
+        })
+        .collect();
+    sample.sort_by_key(|text| text.encode_utf16().count());
+    Ok(sample)
+}
+
+/// `cmdBenchmark`: times every device x dtype x batch size on one sample, without touching the
+/// stored vectors. A combination that fails is a row with an `error`, not a command failure.
+fn cmd_benchmark(
+    context: &Context,
+    request: &BenchmarkRequest,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+) -> Result<Envelope, CliError> {
+    if !request.positionals.is_empty() {
+        return Err(usage(BENCHMARK_USAGE));
+    }
+    let requested = match &request.model {
+        Some(model) => Some(model.clone()),
+        None => embed::load_embed_string_config(&context.root, "embedModel")?,
+    };
+    let model = if env.embed.fake {
+        ace_core::embedding::FAKE_MODEL
+    } else {
+        resolve_embed_model(requested.as_deref(), env.embed.env_model.as_deref())
+            .map_err(usage)?
+            .name
+    };
+    let device_values = flag_list(&request.devices);
+    let dtype_values = flag_list(&request.dtypes);
+    let devices = if device_values.is_empty() {
+        vec![embed::resolve_device(&context.root, None, &env.embed)?]
+    } else {
+        device_values
+            .iter()
+            .map(|value| {
+                ace_core::embedding::resolve_embed_device(
+                    Some(value),
+                    env.embed.env_device.as_deref(),
+                )
+                .map_err(usage)
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let dtypes = if dtype_values.is_empty() {
+        vec![embed::resolve_dtype(&context.root, None, &env.embed)?]
+    } else {
+        dtype_values
+            .iter()
+            .map(|value| {
+                ace_core::embedding::resolve_embed_dtype(
+                    Some(value),
+                    env.embed.env_dtype.as_deref(),
+                )
+                .map_err(usage)
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let devices = dedupe(devices);
+    let dtypes = dedupe(dtypes);
+    let batch_values = flag_list(&request.batch_sizes);
+    let batch_values: Vec<String> = if batch_values.is_empty() {
+        ["1", "32", "64", "128", "256"].map(String::from).to_vec()
+    } else {
+        batch_values
+    };
+    let mut batch_sizes: Vec<usize> = Vec::new();
+    for value in &batch_values {
+        batch_sizes.push(
+            ace_core::embedding::parse_positive_integer(value, "Benchmark batch size")
+                .map_err(usage)?,
+        );
+    }
+    batch_sizes.sort_unstable();
+    batch_sizes.dedup();
+    let sample_size = match &request.sample_size {
+        Some(value) => ace_core::embedding::parse_positive_integer(value, "Benchmark sample size")
+            .map_err(usage)?,
+        None => 1024,
+    };
+    let max_chars = if env.embed.fake {
+        ace_core::embedding::FAKE_MAX_CHARS
+    } else {
+        resolve_embed_model(Some(model), None)
+            .map_err(usage)?
+            .max_chars
+    };
+    let largest = batch_sizes.last().copied().unwrap_or(1);
+    let sample = embedding_sample(&context.store, sample_size.max(largest), max_chars)?;
+    if sample.is_empty() {
+        return Err(CliError::new(
+            ErrorCode::NotFound,
+            "No indexed symbols are available to benchmark.",
+        ));
+    }
+
+    struct Row {
+        device: &'static str,
+        dtype: &'static str,
+        batch_size: usize,
+        load_ms: f64,
+        elapsed_ms: f64,
+        per_second: f64,
+        error: Option<String>,
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for device in &devices {
+        for dtype in &dtypes {
+            let load_start = std::time::Instant::now();
+            let loaded = loader.load(&LoadRequest {
+                model,
+                fake: env.embed.fake,
+                allow_download: true,
+                cache_dir: &env.embed.cache_dir,
+                threads: env.embed.threads,
+                device: *device,
+                dtype: *dtype,
+                on_download: None,
+            });
+            let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
+            let mut embedder = match loaded {
+                Ok(embedder) => embedder,
+                Err(error) => {
+                    for &batch_size in &batch_sizes {
+                        rows.push(Row {
+                            device: device.name(),
+                            dtype: dtype.name(),
+                            batch_size,
+                            load_ms,
+                            elapsed_ms: 0.0,
+                            per_second: 0.0,
+                            error: Some(error.message()),
+                        });
+                    }
+                    continue;
+                }
+            };
+            let warm = &sample[..sample.len().min(8)];
+            if let Err(error) = embedder.embed_documents(warm) {
+                for &batch_size in &batch_sizes {
+                    rows.push(Row {
+                        device: device.name(),
+                        dtype: dtype.name(),
+                        batch_size,
+                        load_ms,
+                        elapsed_ms: 0.0,
+                        per_second: 0.0,
+                        error: Some(error.message()),
+                    });
+                }
+                continue;
+            }
+            for &batch_size in &batch_sizes {
+                let started = std::time::Instant::now();
+                let run: Result<(), EmbedError> = sample
+                    .chunks(batch_size)
+                    .try_for_each(|chunk| embedder.embed_documents(chunk).map(|_| ()));
+                let wall = started.elapsed().as_secs_f64() * 1000.0;
+                rows.push(match run {
+                    Ok(()) => {
+                        let elapsed = wall.max(0.01);
+                        Row {
+                            device: device.name(),
+                            dtype: dtype.name(),
+                            batch_size,
+                            load_ms,
+                            elapsed_ms: elapsed,
+                            per_second: sample.len() as f64 * 1000.0 / elapsed,
+                            error: None,
+                        }
+                    }
+                    Err(error) => Row {
+                        device: device.name(),
+                        dtype: dtype.name(),
+                        batch_size,
+                        load_ms,
+                        elapsed_ms: wall,
+                        per_second: 0.0,
+                        error: Some(error.message()),
+                    },
+                });
+            }
+        }
+    }
+    let best = rows
+        .iter()
+        .filter(|row| row.error.is_none())
+        .fold(None::<&Row>, |winner, row| match winner {
+            Some(w) if w.per_second >= row.per_second => Some(w),
+            _ => Some(row),
+        });
+    let results: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let mut object = Map::new();
+            object.insert("device".into(), json!(row.device));
+            object.insert("dtype".into(), json!(row.dtype));
+            object.insert("batchSize".into(), json!(row.batch_size));
+            object.insert("modelLoadMs".into(), json!(row.load_ms));
+            object.insert("elapsedMs".into(), json!(row.elapsed_ms));
+            object.insert("symbolsPerSecond".into(), json!(row.per_second));
+            if let Some(error) = &row.error {
+                object.insert("error".into(), json!(error));
+            }
+            Value::Object(object)
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("model".into(), json!(model));
+    data.insert("sampleSize".into(), json!(sample.len()));
+    data.insert("results".into(), Value::Array(results));
+    if let Some(best) = best {
+        data.insert(
+            "recommended".into(),
+            json!({
+                "device": best.device,
+                "dtype": best.dtype,
+                "batchSize": best.batch_size,
+                "symbolsPerSecond": best.per_second,
+            }),
+        );
+    }
+    Ok(envelope(
+        context,
+        "benchmark",
+        Value::Object(data),
+        Vec::new(),
+        json!({}),
+    ))
+}
+
+// ── ls ───────────────────────────────────────────────────────────
+
+fn cmd_ls(context: &Context, request: &LsRequest) -> Result<Envelope, CliError> {
+    let dir = match request.dir.as_deref().filter(|text| !text.is_empty()) {
+        Some(dir) => resolve_against(&context.root, dir),
+        None => context.root.clone(),
+    };
+    let dir_text = dir.to_string_lossy().into_owned();
+    let prefix = node_relative(&context.root, &dir);
+    let base_parts = prefix.split('/').filter(|part| !part.is_empty()).count();
+    let rows = context.store.list_directory(&prefix).map_err(store_error)?;
+    let mut files = Vec::new();
+    for file in rows {
+        let parts = file
+            .relative_path
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .count();
+        let depth = parts as i64 - base_parts as i64 - 1;
+        if !request.tree && depth > 0 {
+            continue;
+        }
+        let symbols: Vec<String> = file
+            .symbols
+            .iter()
+            .map(|symbol| {
+                format!(
+                    "{} {}{}",
+                    symbol.kind.as_str(),
+                    symbol.name,
+                    if symbol.exported { " (exported)" } else { "" }
+                )
+            })
+            .collect();
+        files.push(json!({
+            "relativePath": file.relative_path,
+            "symbolCount": symbols.len(),
+            "totalTokens": file.total_tokens,
+            "symbols": symbols,
+            "depth": depth,
+        }));
+    }
+    if files.is_empty() {
+        return Err(CliError::new(
+            ErrorCode::NotFound,
+            format!("No indexed files in \"{dir_text}\"."),
+        ));
+    }
+    let count = files.len();
+    Ok(envelope(
+        context,
+        "ls",
+        json!({"dir": dir_text, "tree": request.tree, "files": files}),
+        Vec::new(),
+        json!({"resultCount": count}),
+    ))
+}
+
+// ── stats ────────────────────────────────────────────────────────
+
+fn language_key(relative_path: &str) -> String {
+    let name = relative_path.rsplit('/').next().unwrap_or(relative_path);
+    match name.rfind('.') {
+        Some(dot) if dot + 1 < name.len() => name[dot + 1..].to_string(),
+        _ => "?".to_string(),
+    }
+}
+
+fn cmd_stats(context: &Context) -> Result<Envelope, CliError> {
+    let stats = context.store.stats().map_err(store_error)?;
+    let vectors = context.store.embedding_status().map_err(store_error)?;
+    let savings_pct = if stats.total_tokens > 0 {
+        js_round((1.0 - stats.signature_tokens as f64 / stats.total_tokens as f64) * 100.0) as i64
+    } else {
+        0
+    };
+    let mut counts: Vec<(String, u64)> = Vec::new();
+    for path in &stats.relative_paths {
+        let key = language_key(path);
+        match counts.iter_mut().find(|(extension, _)| *extension == key) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((key, 1)),
+        }
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| compare_code_points(&a.0, &b.0)));
+    let languages: Vec<Value> = counts
+        .into_iter()
+        .map(|(extension, files)| json!({"extension": extension, "files": files}))
+        .collect();
+    let data = json!({
+        "project": context.root.to_string_lossy(),
+        "indexedFiles": stats.files,
+        "totalSymbols": stats.symbols,
+        "fullReadTokens": stats.total_tokens,
+        "signatureTokens": stats.signature_tokens,
+        "savingsPct": savings_pct,
+        "languages": languages,
+        "vectors": {
+            "model": vectors.model,
+            "dtype": vectors.dtype,
+            "dim": vectors.dim,
+            "embedded": vectors.embedded,
+            "total": vectors.total,
+        },
+    });
+    Ok(envelope(
+        context,
+        "stats",
+        data,
+        Vec::new(),
+        json!({
+            "indexedFiles": stats.files,
+            "indexedSymbols": stats.symbols,
+            "cacheElapsedMs": context.init.elapsed_ms,
+        }),
+    ))
+}
+
+// ── inspect ──────────────────────────────────────────────────────
+
+const INSPECT_USAGE: &str = "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property] [--json] [--quiet] [--root path]";
+
+fn cmd_inspect(
+    context: &mut Context,
+    request: &InspectRequest,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Envelope, CliError> {
+    let file = required(&request.file, INSPECT_USAGE)?;
+    let raw_level = request.level.as_deref().filter(|text| !text.is_empty());
+    let level = match raw_level.map(str::to_uppercase).as_deref() {
+        None | Some("L1") => RetrievalLevel::L1,
+        Some("L0") => RetrievalLevel::L0,
+        Some("L2") => RetrievalLevel::L2,
+        Some("L3") => RetrievalLevel::L3,
+        Some(_) => {
+            return Err(usage(format!(
+                "Invalid --level value: {}. Must be one of L0, L1, L2, L3.",
+                raw_level.unwrap_or("")
+            )));
+        }
+    };
+    let symbols: Vec<String> = request
+        .symbols
+        .iter()
+        .map(|symbol| js_trim(symbol).to_string())
+        .filter(|symbol| !symbol.is_empty())
+        .collect();
+    let kinds = parse_kinds(&request.kinds)?;
+
+    let resolved = resolve_against(&context.root, file);
+    let resolved_text = resolved.to_string_lossy().into_owned();
+    let metadata = std::fs::metadata(&resolved).map_err(|_| {
+        CliError::new(
+            ErrorCode::NotFound,
+            format!("File not found: {resolved_text}"),
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(CliError::new(
+            ErrorCode::NotFound,
+            format!("Not a file: {resolved_text}"),
+        ));
+    }
+    if !ace_lang::has_language(&extension_of(&resolved_text)) {
+        return Err(CliError::new(
+            ErrorCode::Unsupported,
+            format!("Unsupported file type: {resolved_text}"),
+        ));
+    }
+
+    // Everything past validation is reported as an internal error, as `cmdInspect` does.
+    let inspected = (|| -> Result<(String, Value, u32), CliError> {
+        let validated = indexer::validate_file(
+            &context.root,
+            &mut context.store,
+            &resolved,
+            hooks,
+            &env.index,
+        )?;
+        let indexed = context
+            .store
+            .file_by_path(&validated.relative_path)
+            .map_err(store_error)?
+            .ok_or_else(|| {
+                internal(format!(
+                    "File not found or unsupported language: {resolved_text}"
+                ))
+            })?;
+        let content =
+            crate::inspect_render::render(level, &indexed, &validated.source, &symbols, &kinds);
+        let tokens = crate::inspect_render::estimated_tokens(&content);
+        let level_name = match level {
+            RetrievalLevel::L0 => "L0",
+            RetrievalLevel::L1 => "L1",
+            RetrievalLevel::L2 => "L2",
+            RetrievalLevel::L3 => "L3",
+        };
+        let mut data = Map::new();
+        data.insert("file".into(), Value::String(indexed.relative_path.clone()));
+        data.insert("level".into(), Value::String(level_name.into()));
+        if !symbols.is_empty() {
+            data.insert("symbols".into(), json!(symbols));
+        }
+        if !kinds.is_empty() {
+            let names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+            data.insert("kinds".into(), json!(names));
+        }
+        data.insert("content".into(), Value::String(content));
+        Ok((indexed.relative_path, Value::Object(data), tokens))
+    })();
+    let (_, data, tokens) = inspected.map_err(|error| internal(error.message))?;
+    Ok(envelope(
+        context,
+        "inspect",
+        data,
+        Vec::new(),
+        json!({"estimatedTokens": tokens, "returnedTokens": tokens}),
+    ))
+}
+
+// ── debug dump-index ─────────────────────────────────────────────
+
+/// `ace debug dump-index`: brings the index up to date, then returns the `ace-index-dump/1` text
+/// of `scripts/dump-index.mjs` (header line, then one JSON line per file in code-point path order).
+pub fn dump_index(
+    request: &Request,
+    cwd: &Path,
+    env: &RunEnv,
+    hooks: &mut dyn IndexHooks,
+) -> Result<String, CliError> {
+    let context = open_context(request, cwd, env, hooks, true)?;
+    let mut lines: Vec<String> = Vec::new();
+    let mut failure: Option<String> = None;
+    context
+        .store
+        .for_each_file(&mut |file| {
+            let symbols: Vec<Value> = file
+                .symbols
+                .iter()
+                .map(|symbol| {
+                    json!({
+                        "name": symbol.name,
+                        "kind": symbol.kind.as_str(),
+                        "lineStart": symbol.line_start,
+                        "lineEnd": symbol.line_end,
+                        "docComment": symbol.doc_comment,
+                        "signature": symbol.signature,
+                        "tokens": symbol.tokens,
+                        "signatureTokens": symbol.signature_tokens,
+                        "children": symbol.children,
+                        "exported": symbol.exported,
+                        "parent": symbol.parent,
+                    })
+                })
+                .collect();
+            let imports: Vec<Value> = file
+                .imports
+                .iter()
+                .map(|import| {
+                    let bindings = match &import.bindings {
+                        Some(bindings) => serde_json::to_value(bindings).unwrap_or_else(|error| {
+                            failure = Some(error.to_string());
+                            Value::Null
+                        }),
+                        None => json!([]),
+                    };
+                    json!({
+                        "source": import.source,
+                        "names": import.names,
+                        "bindings": bindings,
+                        "line": import.line,
+                    })
+                })
+                .collect();
+            let refs: Vec<Value> = file
+                .references
+                .iter()
+                .map(|reference| {
+                    json!({
+                        "kind": serde_json::to_value(reference.kind).unwrap_or(Value::Null),
+                        "name": reference.name,
+                        "line": reference.line,
+                        "column": reference.column,
+                        "source": reference.source,
+                        "contextSymbol": reference.context_symbol,
+                    })
+                })
+                .collect();
+            lines.push(
+                json!({
+                    "path": file.relative_path,
+                    "tokens": file.total_tokens,
+                    "symbols": symbols,
+                    "imports": imports,
+                    "refs": refs,
+                })
+                .to_string(),
+            );
+        })
+        .map_err(store_error)?;
+    if let Some(message) = failure {
+        return Err(internal(message));
+    }
+    let mut out = json!({"format": "ace-index-dump/1", "files": lines.len()}).to_string();
+    out.push('\n');
+    for line in lines {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_follows_parse_int() {
+        deviation::scoped(deviation::ALL, max_follows_parse_int_oracle);
+    }
+
+    fn max_follows_parse_int_oracle() {
+        assert_eq!(parse_max(None, 20).ok(), Some(20));
+        assert_eq!(parse_max(Some(""), 20).ok(), Some(20));
+        assert_eq!(parse_max(Some(""), 5).ok(), Some(5));
+        assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
+        assert_eq!(parse_max(Some(" 7x"), 20).ok(), Some(7));
+        assert!(parse_max(Some("0"), 5).is_err());
+        assert!(parse_max(Some("-3"), 20).is_err());
+        assert_eq!(
+            parse_max(Some("abc"), 20).err().map(|e| e.message),
+            Some("Invalid --max value: abc".to_string())
+        );
+    }
+
+    /// Deviation `A50`: only all-digit positive values; `--max=` is an error, absent falls back.
+    #[test]
+    fn max_must_be_a_positive_integer_under_a50() {
+        let only = deviation::ALL & !Deviation::A50.bit();
+        deviation::scoped(only, || {
+            let message = |raw: &str| parse_max(Some(raw), 20).err().map(|e| e.message);
+            assert_eq!(parse_max(None, 20).ok(), Some(20));
+            assert_eq!(parse_max(None, 5).ok(), Some(5));
+            assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
+            assert_eq!(parse_max(Some(" 7 "), 20).ok(), Some(7));
+            assert_eq!(parse_max(Some("007"), 20).ok(), Some(7));
+            assert_eq!(
+                parse_max(Some("99999999999999999999999"), 20).ok(),
+                Some(usize::MAX)
+            );
+            assert_eq!(message(""), Some("Invalid --max value: ".to_string()));
+            assert_eq!(message("3x"), Some("Invalid --max value: 3x".to_string()));
+            assert_eq!(message(" 7x"), Some("Invalid --max value:  7x".to_string()));
+            assert_eq!(message("+3"), Some("Invalid --max value: +3".to_string()));
+            assert_eq!(message("0"), Some("Invalid --max value: 0".to_string()));
+            assert_eq!(message("-3"), Some("Invalid --max value: -3".to_string()));
+            assert_eq!(message("abc"), Some("Invalid --max value: abc".to_string()));
+        });
+        // Fires only where the oracle would have accepted the value.
+        let fires = |raw: &str| {
+            deviation::capture(|| deviation::scoped(only, || parse_max(Some(raw), 20)))
+                .1
+                .len()
+        };
+        assert_eq!(fires("3x"), 1);
+        assert_eq!(fires(""), 1);
+        assert_eq!(fires("+3"), 1);
+        assert_eq!(fires("abc"), 0);
+        assert_eq!(fires("0"), 0);
+        assert_eq!(fires("3"), 0);
+    }
+
+    #[test]
+    fn kinds_split_trim_lower_and_validate() {
+        let kinds = parse_kinds(&["class".into(), "method".into(), "enum".into()]).expect("valid");
+        assert_eq!(
+            kinds,
+            vec![SymbolKind::Class, SymbolKind::Method, SymbolKind::Enum]
+        );
+        let error = parse_kinds(&["class,method".into()]).expect_err("--kind is not split");
+        assert!(
+            error
+                .message
+                .starts_with("Invalid --kinds value: class,method.")
+        );
+        let error = parse_kinds(&["bogus".into()]).expect_err("invalid");
+        assert!(
+            error
+                .message
+                .starts_with("Invalid --kinds value: bogus. Valid kinds: function, class")
+        );
+    }
+
+    #[test]
+    fn language_keys_follow_the_oracle() {
+        assert_eq!(language_key("src/a.ts"), "ts");
+        assert_eq!(language_key("src/Makefile"), "?");
+        assert_eq!(language_key("x."), "?");
+        assert_eq!(language_key(".env"), "env");
+    }
+}

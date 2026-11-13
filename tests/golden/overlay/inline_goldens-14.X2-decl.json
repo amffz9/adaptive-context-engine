@@ -1,0 +1,98 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "helper",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "function helper($a, $b = [1, 2])",
+    "tokens": 24,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "OTHER",
+    "kind": "constant",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "const OTHER = 'x'",
+    "tokens": 4,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "polyfill",
+    "kind": "function",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "function polyfill()",
+    "tokens": 19,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "$config",
+    "line": 5,
+    "column": 43,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "$count",
+    "line": 5,
+    "column": 59,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "$a",
+    "line": 5,
+    "column": 78,
+    "contextSymbol": "helper"
+   },
+   {
+    "kind": "usage",
+    "name": "define",
+    "line": 6,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "$GLOBALS",
+    "line": 8,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "function_exists",
+    "line": 9,
+    "column": 6
+   },
+   {
+    "kind": "usage",
+    "name": "$baz",
+    "line": 10,
+    "column": 50,
+    "contextSymbol": "polyfill"
+   },
+   {
+    "kind": "member",
+    "name": "qux",
+    "line": 10,
+    "column": 62,
+    "contextSymbol": "polyfill"
+   }
+  ]
+ }
+}

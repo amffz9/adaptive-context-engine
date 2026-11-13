@@ -1,0 +1,22 @@
+{
+ "path": "input.go",
+ "source": "\npackage p\nfunc Sample() {}",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Sample",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "func Sample()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

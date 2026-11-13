@@ -1,0 +1,22 @@
+{
+ "path": "input.sh",
+ "source": "kept() { :; }\nbroken() {",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "kept",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "kept()",
+    "tokens": 4,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

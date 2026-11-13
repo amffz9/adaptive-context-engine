@@ -1,0 +1,22 @@
+{
+ "path": "input.py",
+ "source": "\ndef sample():\n    pass",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "sample",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 3,
+    "signature": "def sample()",
+    "tokens": 7,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

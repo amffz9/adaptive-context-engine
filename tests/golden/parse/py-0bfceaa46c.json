@@ -1,0 +1,45 @@
+{
+ "path": "input.py",
+ "source": "from pkg import thing as alias\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "pkg",
+    "names": [
+     "thing",
+     "alias"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "thing",
+      "localName": "alias",
+      "line": 1,
+      "column": 17,
+      "localLine": 1,
+      "localColumn": 26,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "thing",
+    "line": 1,
+    "column": 17,
+    "source": "pkg"
+   },
+   {
+    "kind": "import",
+    "name": "alias",
+    "line": 1,
+    "column": 26,
+    "source": "pkg"
+   }
+  ]
+ }
+}

@@ -1,0 +1,61 @@
+{
+ "path": "input.go",
+ "source": "package main\nimport \"fmt\"\nfunc hello() { fmt.Println(\"x\") }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "hello",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "func hello()",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "fmt",
+    "names": [
+     "fmt"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "fmt",
+      "localName": "fmt",
+      "line": 2,
+      "column": 9,
+      "kind": "other"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "fmt",
+    "line": 2,
+    "column": 9,
+    "source": "fmt"
+   },
+   {
+    "kind": "usage",
+    "name": "fmt",
+    "line": 3,
+    "column": 16,
+    "contextSymbol": "hello"
+   },
+   {
+    "kind": "member",
+    "name": "Println",
+    "line": 3,
+    "column": 20,
+    "contextSymbol": "hello"
+   }
+  ]
+ }
+}

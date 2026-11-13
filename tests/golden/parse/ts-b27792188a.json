@@ -1,0 +1,29 @@
+{
+ "path": "input.ts",
+ "source": "export function c() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "c",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function c()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "c",
+    "line": 1,
+    "column": 1
+   }
+  ]
+ }
+}

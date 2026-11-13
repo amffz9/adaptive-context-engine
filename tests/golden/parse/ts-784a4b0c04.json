@@ -1,0 +1,23 @@
+{
+ "path": "input.ts",
+ "source": "declare module \"some-pkg\" { export function f(): void; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "f",
+    "line": 1,
+    "column": 29
+   },
+   {
+    "kind": "usage",
+    "name": "f",
+    "line": 1,
+    "column": 45
+   }
+  ]
+ }
+}

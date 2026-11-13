@@ -1,0 +1,30 @@
+{
+ "path": "input.ts",
+ "source": "/** refresh token flow for API sessions */\nexport function refreshTokenFlow() {}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "refreshTokenFlow",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/** refresh token flow for API sessions */",
+    "signature": "function refreshTokenFlow()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "refreshTokenFlow",
+    "line": 2,
+    "column": 1
+   }
+  ]
+ }
+}

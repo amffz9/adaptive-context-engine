@@ -1,0 +1,113 @@
+{
+ "path": "input.js",
+ "source": "function Widget() {}\nWidget.prototype.mount = function mount(node) {\n  return node;\n};\nWidget.prototype.unmount = (node) => node;\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function Widget()",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [
+     "mount",
+     "unmount"
+    ],
+    "exported": false
+   },
+   {
+    "name": "mount",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 4,
+    "signature": "Widget.prototype.mount = function mount(node)",
+    "tokens": 19,
+    "signatureTokens": 13,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "unmount",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "Widget.prototype.unmount = (node)",
+    "tokens": 12,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 2,
+    "column": 1,
+    "contextSymbol": "mount"
+   },
+   {
+    "kind": "member",
+    "name": "mount",
+    "line": 2,
+    "column": 18,
+    "contextSymbol": "mount"
+   },
+   {
+    "kind": "usage",
+    "name": "mount",
+    "line": 2,
+    "column": 35,
+    "contextSymbol": "mount"
+   },
+   {
+    "kind": "usage",
+    "name": "node",
+    "line": 2,
+    "column": 41,
+    "contextSymbol": "mount"
+   },
+   {
+    "kind": "usage",
+    "name": "node",
+    "line": 3,
+    "column": 10,
+    "contextSymbol": "mount"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 5,
+    "column": 1,
+    "contextSymbol": "unmount"
+   },
+   {
+    "kind": "member",
+    "name": "unmount",
+    "line": 5,
+    "column": 18,
+    "contextSymbol": "unmount"
+   },
+   {
+    "kind": "usage",
+    "name": "node",
+    "line": 5,
+    "column": 29,
+    "contextSymbol": "unmount"
+   },
+   {
+    "kind": "usage",
+    "name": "node",
+    "line": 5,
+    "column": 38,
+    "contextSymbol": "unmount"
+   }
+  ]
+ }
+}

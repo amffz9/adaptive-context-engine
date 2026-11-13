@@ -1,0 +1,18 @@
+{
+ "source": "#define CPP_11(x) x\nenum Color CPP_11(: Int) { Red };\nHRESULT STDMETHODCALLTYPE Foo::bar(int STDMETHODCALLTYPE_NOT);\nvoid f() { NOTHROW(a, (b)) g(); }",
+ "rules": [
+  {
+   "name": "CPP_11",
+   "mode": "identity"
+  },
+  {
+   "name": "STDMETHODCALLTYPE",
+   "mode": "empty"
+  },
+  {
+   "name": "NOTHROW",
+   "mode": "empty-call"
+  }
+ ],
+ "expected": "#define CPP_11(x) x\nenum Color        : Int  { Red };\nHRESULT                   Foo::bar(int STDMETHODCALLTYPE_NOT);\nvoid f() {                 g(); }"
+}

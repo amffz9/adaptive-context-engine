@@ -1,0 +1,42 @@
+{
+ "path": "input.ts",
+ "source": "export function probeTarget(value: number) { return value; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "probeTarget",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function probeTarget(value: number)",
+    "tokens": 16,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "probeTarget",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "value",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 1,
+    "column": 53,
+    "contextSymbol": "probeTarget"
+   }
+  ]
+ }
+}

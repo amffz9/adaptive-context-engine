@@ -1,0 +1,10 @@
+{
+ "path": "input.sql",
+ "source": "CREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

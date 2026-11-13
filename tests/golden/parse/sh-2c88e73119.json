@@ -1,0 +1,22 @@
+{
+ "path": "input.sh",
+ "source": "\nsample() { :; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "sample",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "sample()",
+    "tokens": 5,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

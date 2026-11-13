@@ -1,0 +1,73 @@
+{
+ "path": "input.h",
+ "source": "#define Cpp11(x) x\nenum class Mode Cpp11(: int) { Off, On };\n",
+ "macroRules": [
+  {
+   "name": "Cpp11",
+   "mode": "identity"
+  }
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Cpp11",
+    "kind": "macro",
+    "lineStart": 1,
+    "lineEnd": 2,
+    "signature": "#define Cpp11(x) x",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Mode",
+    "kind": "enum",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "enum class Mode : int",
+    "tokens": 12,
+    "signatureTokens": 6,
+    "children": [
+     "Off",
+     "On"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Off",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "Off",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Mode"
+   },
+   {
+    "name": "On",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "On",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "Mode"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 1,
+    "column": 15,
+    "contextSymbol": "Cpp11"
+   }
+  ]
+ }
+}

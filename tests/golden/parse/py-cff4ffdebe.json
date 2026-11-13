@@ -1,0 +1,47 @@
+{
+ "path": "input.py",
+ "source": "class Outer:\n    class Inner:\n        pass\n\ndef top():\n    pass\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Outer",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "class Outer",
+    "tokens": 12,
+    "signatureTokens": 4,
+    "children": [
+     "Inner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Inner",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 3,
+    "signature": "class Inner",
+    "tokens": 8,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Outer"
+   },
+   {
+    "name": "top",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 6,
+    "signature": "def top()",
+    "tokens": 6,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

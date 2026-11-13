@@ -1,0 +1,22 @@
+{
+ "path": "input.scss",
+ "source": "\n@mixin sample { color: red; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "sample",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "@mixin sample",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

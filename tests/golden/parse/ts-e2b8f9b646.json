@@ -1,0 +1,57 @@
+{
+ "path": "input.ts",
+ "source": "class W { draw() {} go() { this.draw(); } }\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "W",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class W",
+    "tokens": 13,
+    "signatureTokens": 2,
+    "children": [
+     "draw",
+     "go"
+    ],
+    "exported": false
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "draw()",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   },
+   {
+    "name": "go",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "go()",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "W"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "member",
+    "name": "draw",
+    "line": 1,
+    "column": 33,
+    "contextSymbol": "go"
+   }
+  ]
+ }
+}

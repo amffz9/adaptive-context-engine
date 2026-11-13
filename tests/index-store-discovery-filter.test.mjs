@@ -31,7 +31,8 @@ test("nonfiles and broken symlinks do not block indexing or extractor migration"
   let store = new IndexStore(root);
   const initial = await store.indexProject();
   assert.equal(initial.indexed, 1);
-  assert.equal(initial.skipped, 2);
+  // Directories are never candidates; only the broken symlink is skipped.
+  assert.equal(initial.skipped, 1);
   assert.equal(store.fileCount, 1);
   store.close();
 
@@ -42,7 +43,7 @@ test("nonfiles and broken symlinks do not block indexing or extractor migration"
   store = new IndexStore(root);
   const migrated = await store.indexProject();
   assert.equal(migrated.indexed, 1);
-  assert.equal(migrated.skipped, 2);
+  assert.equal(migrated.skipped, 1);
   assert.equal(store.fileCount, 1);
   assert.equal(store.getMeta("referenceExtractorVersion"), "4");
   store.close();
@@ -50,7 +51,10 @@ test("nonfiles and broken symlinks do not block indexing or extractor migration"
 
 test("a leaf symlink that becomes broken is removed from the live index", async (t) => {
   const root = await fixture(t);
-  const target = join(root, "source.txt");
+  // Every non-ignored file is indexed (unsupported types for their token count), so the target
+  // lives in an ignored directory to keep the symlink the only candidate.
+  await mkdir(join(root, "node_modules"));
+  const target = join(root, "node_modules", "source.txt");
   await writeFile(target, "export function linked() { return 1; }\n");
   try {
     await symlink(target, join(root, "linked.ts"));

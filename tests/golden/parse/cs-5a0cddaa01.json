@@ -1,0 +1,41 @@
+{
+ "path": "input.cs",
+ "source": "record R(Input X); enum E { Red, Blue }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "R",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "record R(Input X);",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "E",
+    "kind": "enum",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "enum E",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Input",
+    "line": 1,
+    "column": 10,
+    "contextSymbol": "E"
+   }
+  ]
+ }
+}

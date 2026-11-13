@@ -1,0 +1,66 @@
+{
+ "path": "input.js",
+ "source": "import { helper } from \"./helper\";\nexport function main() {\n  return helper();\n}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "main",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 4,
+    "signature": "function main()",
+    "tokens": 11,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true
+   }
+  ],
+  "imports": [
+   {
+    "source": "./helper",
+    "names": [
+     "helper"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "helper",
+      "localName": "helper",
+      "line": 1,
+      "column": 10,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "helper",
+    "line": 1,
+    "column": 10,
+    "source": "./helper"
+   },
+   {
+    "kind": "export",
+    "name": "main",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "helper",
+    "line": 2,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 3,
+    "column": 10,
+    "contextSymbol": "main"
+   }
+  ]
+ }
+}

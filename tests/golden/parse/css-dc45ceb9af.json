@@ -1,0 +1,22 @@
+{
+ "path": "input.css",
+ "source": ".card { color: red; }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": ".card",
+    "kind": "selector",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": ".card",
+    "tokens": 6,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": []
+ }
+}

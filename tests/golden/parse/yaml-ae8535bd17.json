@@ -1,0 +1,10 @@
+{
+ "path": "input.yaml",
+ "source": "name: ace",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [],
+  "references": []
+ }
+}

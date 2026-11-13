@@ -1,0 +1,137 @@
+{
+ "deviations": [
+  "X2-decl"
+ ],
+ "expected": {
+  "symbols": [
+   {
+    "name": "$tQ",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector)",
+    "tokens": 44,
+    "signatureTokens": 32,
+    "children": [],
+    "exported": false,
+    "parent": "Document"
+   },
+   {
+    "name": "$tQ",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector)",
+    "tokens": 44,
+    "signatureTokens": 32,
+    "children": [],
+    "exported": false,
+    "parent": "HTMLElement"
+   },
+   {
+    "name": "templateQuery",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "Document.prototype.$tQ = HTMLElement.prototype.$tQ = HTMLElement.prototype.templateQuery = function (selector)",
+    "tokens": 44,
+    "signatureTokens": 32,
+    "children": [],
+    "exported": false,
+    "parent": "HTMLElement"
+   },
+   {
+    "name": "$empty",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 7,
+    "signature": "Element.prototype.$empty = function ()",
+    "tokens": 20,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Element"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Document",
+    "line": 1,
+    "column": 1,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "$tQ",
+    "line": 1,
+    "column": 20,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "HTMLElement",
+    "line": 1,
+    "column": 26,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "$tQ",
+    "line": 1,
+    "column": 48,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "HTMLElement",
+    "line": 1,
+    "column": 54,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "templateQuery",
+    "line": 1,
+    "column": 76,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "member",
+    "name": "querySelector",
+    "line": 2,
+    "column": 15,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "selector",
+    "line": 2,
+    "column": 29,
+    "contextSymbol": "templateQuery"
+   },
+   {
+    "kind": "usage",
+    "name": "Element",
+    "line": 5,
+    "column": 1,
+    "contextSymbol": "$empty"
+   },
+   {
+    "kind": "member",
+    "name": "$empty",
+    "line": 5,
+    "column": 19,
+    "contextSymbol": "$empty"
+   },
+   {
+    "kind": "member",
+    "name": "replaceChildren",
+    "line": 6,
+    "column": 8,
+    "contextSymbol": "$empty"
+   }
+  ]
+ }
+}

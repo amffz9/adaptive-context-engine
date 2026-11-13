@@ -1,0 +1,44 @@
+{
+ "path": "input.cs",
+ "source": "class X { void Run(){\n  Helper();\n} }",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "X",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "class X",
+    "tokens": 11,
+    "signatureTokens": 2,
+    "children": [
+     "Run"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Run",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 3,
+    "signature": "void Run()",
+    "tokens": 8,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "X"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Helper",
+    "line": 2,
+    "column": 3,
+    "contextSymbol": "Run"
+   }
+  ]
+ }
+}

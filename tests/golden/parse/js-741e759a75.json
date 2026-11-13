@@ -1,0 +1,206 @@
+{
+ "path": "input.js",
+ "source": "import defaultThing, { probeTarget as aliased, other } from \"./definition.js\";\nimport * as helpers from \"./helpers.js\";\nimport \"./setup.js\";\nexport { sourceName as publicName, stable } from \"./source.js\";",
+ "macroRules": null,
+ "expected": {
+  "symbols": [],
+  "imports": [
+   {
+    "source": "./definition.js",
+    "names": [
+     "default",
+     "defaultThing",
+     "probeTarget",
+     "aliased",
+     "other"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "default",
+      "localName": "defaultThing",
+      "line": 1,
+      "column": 8,
+      "kind": "default"
+     },
+     {
+      "importedName": "probeTarget",
+      "localName": "aliased",
+      "line": 1,
+      "column": 24,
+      "localLine": 1,
+      "localColumn": 39,
+      "kind": "named"
+     },
+     {
+      "importedName": "other",
+      "localName": "other",
+      "line": 1,
+      "column": 48,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "./helpers.js",
+    "names": [
+     "*",
+     "helpers"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "helpers",
+      "line": 2,
+      "column": 13,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "./setup.js",
+    "names": [
+     "*"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 3,
+      "column": 1,
+      "kind": "side-effect"
+     }
+    ]
+   },
+   {
+    "source": "./source.js",
+    "names": [
+     "sourceName",
+     "publicName",
+     "stable"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "sourceName",
+      "localName": "publicName",
+      "line": 4,
+      "column": 10,
+      "localLine": 4,
+      "localColumn": 24,
+      "kind": "named"
+     },
+     {
+      "importedName": "stable",
+      "localName": "stable",
+      "line": 4,
+      "column": 36,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "default",
+    "line": 1,
+    "column": 8,
+    "source": "./definition.js"
+   },
+   {
+    "kind": "import",
+    "name": "defaultThing",
+    "line": 1,
+    "column": 8,
+    "source": "./definition.js"
+   },
+   {
+    "kind": "import",
+    "name": "probeTarget",
+    "line": 1,
+    "column": 24,
+    "source": "./definition.js"
+   },
+   {
+    "kind": "import",
+    "name": "aliased",
+    "line": 1,
+    "column": 39,
+    "source": "./definition.js"
+   },
+   {
+    "kind": "import",
+    "name": "other",
+    "line": 1,
+    "column": 48,
+    "source": "./definition.js"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 13,
+    "source": "./helpers.js"
+   },
+   {
+    "kind": "import",
+    "name": "helpers",
+    "line": 2,
+    "column": 13,
+    "source": "./helpers.js"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 1,
+    "source": "./setup.js"
+   },
+   {
+    "kind": "import",
+    "name": "sourceName",
+    "line": 4,
+    "column": 10,
+    "source": "./source.js"
+   },
+   {
+    "kind": "import",
+    "name": "publicName",
+    "line": 4,
+    "column": 24,
+    "source": "./source.js"
+   },
+   {
+    "kind": "import",
+    "name": "stable",
+    "line": 4,
+    "column": 36,
+    "source": "./source.js"
+   },
+   {
+    "kind": "export",
+    "name": "sourceName",
+    "line": 4,
+    "column": 1,
+    "source": "./source.js"
+   },
+   {
+    "kind": "export",
+    "name": "publicName",
+    "line": 4,
+    "column": 1,
+    "source": "./source.js"
+   },
+   {
+    "kind": "export",
+    "name": "stable",
+    "line": 4,
+    "column": 1,
+    "source": "./source.js"
+   }
+  ]
+ }
+}
