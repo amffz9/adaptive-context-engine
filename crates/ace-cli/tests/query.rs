@@ -43,6 +43,9 @@ fn fixture() -> &'static Fixture {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
             std::fs::write(&path, text.as_str().expect("text")).expect("write");
         }
+        // The engine reports the canonical root (macOS `/var` -> `/private/var`, Windows short
+        // `RUNNER~1` names), which the recorded `/tmp/q1` replaces.
+        let root = ace_engine::platform::canonicalize(&root).expect("canonical root");
         let fixture = Fixture { root, index };
         let output = run(&fixture, &["stats", "--quiet"]);
         assert_eq!(output.0, Some(0), "indexing the fixture: {}", output.1);

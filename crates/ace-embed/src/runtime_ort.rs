@@ -10,7 +10,7 @@ use crate::pipeline::{HfEncoder, Pipeline, Runtime};
 use crate::{Embedder, LoadRequest};
 use ace_core::embedding::{EmbedDevice, EmbedModel};
 use ort::environment::Environment;
-use ort::ep::{self, ExecutionProviderDispatch};
+use ort::ep::ExecutionProviderDispatch;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{Tensor, TensorElementType};
@@ -36,11 +36,11 @@ impl std::fmt::Debug for OrtRuntime {
 fn gpu_providers() -> Vec<ExecutionProviderDispatch> {
     let mut providers: Vec<ExecutionProviderDispatch> = Vec::new();
     #[cfg(feature = "ort-cuda")]
-    providers.push(ep::CUDA::default().build());
+    providers.push(ort::ep::CUDA::default().build());
     #[cfg(windows)]
-    providers.push(ep::DirectML::default().build());
+    providers.push(ort::ep::DirectML::default().build());
     #[cfg(target_os = "macos")]
-    providers.push(ep::CoreML::default().build());
+    providers.push(ort::ep::CoreML::default().build());
     providers
 }
 
@@ -70,7 +70,7 @@ fn providers_for(device: EmbedDevice) -> Result<(Vec<ExecutionProviderDispatch>,
         EmbedDevice::Dml => {
             #[cfg(windows)]
             return Ok((
-                vec![ep::DirectML::default().build().error_on_failure()],
+                vec![ort::ep::DirectML::default().build().error_on_failure()],
                 true,
             ));
             #[cfg(not(windows))]
@@ -78,13 +78,19 @@ fn providers_for(device: EmbedDevice) -> Result<(Vec<ExecutionProviderDispatch>,
         }
         EmbedDevice::Cuda => {
             #[cfg(feature = "ort-cuda")]
-            return Ok((vec![ep::CUDA::default().build().error_on_failure()], true));
+            return Ok((
+                vec![ort::ep::CUDA::default().build().error_on_failure()],
+                true,
+            ));
             #[cfg(not(feature = "ort-cuda"))]
             unavailable("cuda", "build with the embed-ort-cuda feature")
         }
         EmbedDevice::Coreml => {
             #[cfg(target_os = "macos")]
-            return Ok((vec![ep::CoreML::default().build().error_on_failure()], true));
+            return Ok((
+                vec![ort::ep::CoreML::default().build().error_on_failure()],
+                true,
+            ));
             #[cfg(not(target_os = "macos"))]
             unavailable("coreml", "CoreML needs macOS")
         }

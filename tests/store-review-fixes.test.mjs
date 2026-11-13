@@ -1,6 +1,6 @@
 import { resolveIndexLocation } from "../dist/index-location.js";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -119,8 +119,11 @@ test("a symbol extractor upgrade relinks vectors embedded before embedMaxChars w
 });
 
 test("root aliases preserve file symlink identities across validation and removal", async (t) => {
-  const root = await project(t, { "source.txt": "export function linked() { return 1; }\n" });
-  await symlink("source.txt", join(root, "linked.ts"));
+  // Every non-ignored file is indexed, so the target sits in an ignored directory.
+  const root = await project(t);
+  await mkdir(join(root, "node_modules"));
+  await writeFile(join(root, "node_modules", "source.txt"), "export function linked() { return 1; }\n");
+  await symlink("node_modules/source.txt", join(root, "linked.ts"));
   const alias = `${root}-alias`;
   await symlink(root, alias);
   t.after(async () => rm(alias, { force: true }));
