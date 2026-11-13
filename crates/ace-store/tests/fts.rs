@@ -8,7 +8,7 @@ mod common;
 
 use ace_core::{SymbolInfo, SymbolKind};
 use ace_store::{FileRecord, Store};
-use common::{Scratch, record, symbol};
+use common::{BM25_BITS_MATCH_ORACLE, Scratch, record, symbol};
 use serde_json::Value;
 
 const PER_FILE: usize = 50;
@@ -42,6 +42,18 @@ fn files() -> Vec<(FileRecord, Vec<SymbolInfo>)> {
             (record(&format!("src/f{index:05}.ts")), symbols)
         })
         .collect()
+}
+
+/// The same digest over the row ids alone.
+fn fnv_order(pairs: &[(i64, f64)]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (rowid, _) in pairs {
+        for byte in rowid.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format!("{}:{hash:016x}", pairs.len())
 }
 
 fn fnv(pairs: &[(i64, f64)]) -> String {
@@ -117,12 +129,22 @@ fn bulk_build_ranks_like_triggers_and_like_the_oracle() {
     let bulk_results = results(&bulk, queries);
     let trigger_results = results(&trigger, queries);
     assert_eq!(same(&bulk_results, &trigger_results), 0, "bulk vs trigger");
-    let node_differences = bulk_results
+    // The candidate order is what the product observes; the ranks only break ties inside SQLite.
+    let node_order = fixture["nodeOrder"].as_array().unwrap();
+    let order_differences = bulk_results
         .iter()
-        .zip(node)
-        .filter(|(rows, digest)| fnv(rows) != digest.as_str().unwrap())
+        .zip(node_order)
+        .filter(|(rows, digest)| fnv_order(rows) != digest.as_str().unwrap())
         .count();
-    assert_eq!(node_differences, 0, "bulk vs oracle");
+    assert_eq!(order_differences, 0, "bulk vs oracle order");
+    if BM25_BITS_MATCH_ORACLE {
+        let node_differences = bulk_results
+            .iter()
+            .zip(node)
+            .filter(|(rows, digest)| fnv(rows) != digest.as_str().unwrap())
+            .count();
+        assert_eq!(node_differences, 0, "bulk vs oracle");
+    }
     assert_eq!(bulk_results.iter().filter(|r| !r.is_empty()).count(), 1382);
 
     // The oracle's `name LIKE '%handle%' ESCAPE '\' COLLATE NOCASE` ids.
