@@ -99,10 +99,14 @@ pub enum Deviation {
     /// Agent-trial finding (owner request, no design item): `ace inspect` L0 and L1 print the line
     /// each symbol starts on.
     I1,
+    /// Agent-trial finding (owner request): discovery honours `.gitignore` files (nested, with
+    /// negations), `.git/info/exclude` and the global ignore file like ripgrep; `ACE_NO_GITIGNORE=1`
+    /// or `"respectGitignore": false` in `.ace.json` opt out.
+    G1,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 30] = [
+pub const ALL_DEVIATIONS: [Deviation; 31] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -133,6 +137,7 @@ pub const ALL_DEVIATIONS: [Deviation; 30] = [
     Deviation::EDownload,
     Deviation::S1,
     Deviation::I1,
+    Deviation::G1,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -186,6 +191,7 @@ impl Deviation {
             Deviation::EDownload => "E-download",
             Deviation::S1 => "S1",
             Deviation::I1 => "I1",
+            Deviation::G1 => "G1",
         }
     }
 
@@ -221,7 +227,7 @@ impl Deviation {
             Deviation::ED1 => &[1],
             Deviation::EDownload => &[3],
             // Not design items: requested after the agent trial (`bench/agent-trial`).
-            Deviation::S1 | Deviation::I1 => &[],
+            Deviation::S1 | Deviation::I1 | Deviation::G1 => &[],
         }
     }
 
@@ -480,7 +486,9 @@ mod tests {
             assert_eq!(Deviation::from_id(d.id()), Some(d));
             assert_eq!(Deviation::from_id(&d.id().to_lowercase()), Some(d));
             assert_eq!(d.is_extraction(), d.id().starts_with('X'));
-            assert!(!d.items().is_empty() || matches!(d, Deviation::S1 | Deviation::I1));
+            assert!(
+                !d.items().is_empty() || matches!(d, Deviation::S1 | Deviation::I1 | Deviation::G1)
+            );
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
         assert_eq!(EXTRACTION.count_ones(), 13);

@@ -854,8 +854,19 @@ pub fn index_project_mode(
     let cached = first_rows.as_ref().map_or(0, Vec::len);
 
     let t = Instant::now();
+    let respect_ignore_files = discovery::respects_ignore_files(root);
+    if respect_ignore_files && discovery::inside_git_work_tree(root) {
+        // `G1`: ignore files may have hidden files the oracle would have indexed.
+        deviation::fired(Deviation::G1);
+    }
     let discovered = pool
-        .install(|| discovery::discover(root))
+        .install(|| {
+            if respect_ignore_files {
+                discovery::discover_respecting_ignore_files(root)
+            } else {
+                discovery::discover(root)
+            }
+        })
         .map_err(|error| internal(error.to_string()))?;
     trace.discover = millis(t);
 

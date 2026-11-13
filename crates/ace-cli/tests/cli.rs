@@ -482,3 +482,169 @@ Some project notes.
         "{stats_text}"
     );
 }
+
+/// Indexed relative paths, from `ls --tree --json`.
+fn indexed_paths(
+    project: &Project,
+    compat: Option<&str>,
+    extra_env: &[(&str, &std::path::Path)],
+) -> Vec<String> {
+    let mut command = project.command(compat, &["--quiet", "ls", "--tree", "--json"]);
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let output = command.output().expect("runs ace");
+    let value = json(&output);
+    value["data"]["files"]
+        .as_array()
+        .map(|files| {
+            files
+                .iter()
+                .map(|file| file["relativePath"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_at(project: &Project, relative: &str, text: &str) {
+    let path = project.dir.join("root").join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).expect("creates the directory");
+    std::fs::write(path, text).expect("writes");
+}
+
+/// Deviation `G1`: discovery honours `.gitignore` (nested, negations), `.git/info/exclude` and the
+/// global ignore file inside a Git work tree; the built-in skips stay; opt-outs and the oracle
+/// mode index everything; a changed ignore file is noticed on the next command.
+#[test]
+fn discovery_honours_ignore_files_g1() {
+    let project = Project::new("g1");
+    std::fs::create_dir_all(project.dir.join("root/.git/info")).expect("fake git dir");
+    write_at(
+        &project,
+        ".gitignore",
+        "out/\n*.log\n!keep.log\n/top-only.txt\n",
+    );
+    write_at(&project, ".git/info/exclude", "secret.txt\n");
+    write_at(&project, "out/bundle.ts", "export const a = 1;\n");
+    write_at(&project, "src/noise.log", "n\n");
+    write_at(&project, "keep.log", "k\n");
+    write_at(&project, "top-only.txt", "t\n");
+    write_at(&project, "src/top-only.txt", "t\n");
+    write_at(&project, "secret.txt", "s\n");
+    write_at(&project, "pkg/.gitignore", "*.gen.ts\n!important.gen.ts\n");
+    write_at(&project, "pkg/a.gen.ts", "export const g = 1;\n");
+    write_at(&project, "pkg/important.gen.ts", "export const i = 1;\n");
+    write_at(&project, "pkg/real.ts", "export const r = 1;\n");
+    write_at(&project, "node_modules/x/index.ts", "export const n = 1;\n");
+
+    let fixed = indexed_paths(&project, None, &[]);
+    assert_eq!(
+        fixed,
+        [
+            "keep.log",
+            "pkg/important.gen.ts",
+            "pkg/real.ts",
+            "src/capture.ts",
+            "src/top-only.txt"
+        ],
+        "{fixed:?}"
+    );
+
+    // The oracle and both opt-outs see every discoverable file.
+    let everything = indexed_paths(&project, Some("all"), &[]);
+    for expected in [
+        "out/bundle.ts",
+        "src/noise.log",
+        "top-only.txt",
+        "secret.txt",
+        "pkg/a.gen.ts",
+    ] {
+        assert!(
+            everything.iter().any(|path| path == expected),
+            "{expected} in {everything:?}"
+        );
+    }
+    assert!(
+        everything
+            .iter()
+            .all(|path| !path.starts_with("node_modules/"))
+    );
+    let mut command = project.command(None, &["--quiet", "ls", "--tree", "--json"]);
+    command.env("ACE_NO_GITIGNORE", "1");
+    let by_env = json(&command.output().expect("runs ace"))["data"]["files"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(by_env, everything.len());
+    write_at(&project, ".ace.json", "{\"respectGitignore\": false}\n");
+    assert_eq!(indexed_paths(&project, None, &[]), everything);
+    std::fs::remove_file(project.dir.join("root/.ace.json")).unwrap();
+    assert_eq!(indexed_paths(&project, None, &[]), fixed);
+
+    // A changed ignore file is noticed: no stale rows, no missing rows.
+    write_at(
+        &project,
+        ".gitignore",
+        "out/\n*.log\n!keep.log\n/top-only.txt\nsrc/\n",
+    );
+    let narrowed = indexed_paths(&project, None, &[]);
+    assert!(
+        narrowed.iter().all(|path| !path.starts_with("src/")),
+        "{narrowed:?}"
+    );
+    write_at(&project, ".gitignore", "*.log\n");
+    let widened = indexed_paths(&project, None, &[]);
+    assert!(
+        widened.iter().any(|path| path == "out/bundle.ts"),
+        "{widened:?}"
+    );
+    assert!(
+        widened.iter().any(|path| path == "src/capture.ts"),
+        "{widened:?}"
+    );
+    assert!(
+        !widened.iter().any(|path| path == "src/noise.log"),
+        "{widened:?}"
+    );
+
+    // The fire point names the deviation when rules applied, and not in oracle mode.
+    assert!(project.trace(None, &["stats"]).1.contains("\"G1\""));
+    assert!(!project.trace(Some("all"), &["stats"]).1.contains("\"G1\""));
+}
+
+/// `.gitignore` files only count inside a Git work tree (ripgrep's default), and the user's global
+/// ignore file (`$XDG_CONFIG_HOME/git/ignore`) is read like ripgrep reads it.
+#[test]
+fn ignore_files_need_a_git_work_tree_and_the_global_file_applies_g1() {
+    let project = Project::new("g1-git");
+    write_at(&project, ".gitignore", "*.gen.ts\n");
+    write_at(&project, "src/a.gen.ts", "export const g = 1;\n");
+    let outside_git = indexed_paths(&project, None, &[]);
+    assert!(
+        outside_git.iter().any(|path| path == "src/a.gen.ts"),
+        "{outside_git:?}"
+    );
+
+    std::fs::create_dir_all(project.dir.join("root/.git")).expect("fake git dir");
+    let in_git = indexed_paths(&project, None, &[]);
+    assert!(
+        !in_git.iter().any(|path| path == "src/a.gen.ts"),
+        "{in_git:?}"
+    );
+
+    let home = project.dir.join("home");
+    std::fs::create_dir_all(home.join("git")).expect("global config dir");
+    std::fs::write(home.join("git/ignore"), "capture.ts\n").expect("global ignore");
+    let global = indexed_paths(
+        &project,
+        None,
+        &[
+            ("XDG_CONFIG_HOME", home.as_path()),
+            ("HOME", project.dir.as_path()),
+        ],
+    );
+    assert!(
+        !global.iter().any(|path| path == "src/capture.ts"),
+        "{global:?}"
+    );
+}

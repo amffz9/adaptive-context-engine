@@ -481,6 +481,13 @@ the refresh flow.
   `NAME(=)` = expands to its argument). Changing the list reindexes the project.
   Unknown ALL_CAPS macros in front of a name are also stripped from the
   extracted symbol name when they break the parse.
+- Discovery honours `.gitignore` (nested files, negations), `.git/info/exclude`
+  and your global ignore file (`core.excludesFile`, else
+  `$XDG_CONFIG_HOME/git/ignore`) like ripgrep, inside a Git work tree, on top of
+  the built-in skips (dot paths, `node_modules`, `dist`, `build`, `vendor`,
+  `target`, `venv`, minified and bundled files). Set `ACE_NO_GITIGNORE=1`, or
+  `{ "respectGitignore": false }` in `.ace.json`, to index ignored files too.
+  Editing an ignore file takes effect on the next command. (Rust build only.)
 - `ace query` defaults to a short top cluster (up to 5 results) to save context tokens.
 - `ace query --max N` disables the automatic score-drop cutoff and returns up to `N` results.
 - `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, `--explain`,
