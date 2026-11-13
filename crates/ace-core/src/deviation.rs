@@ -58,7 +58,8 @@ pub enum Deviation {
     M29,
     /// Item 32: `(C cached)` counts files reused unchanged (packet PM).
     M32,
-    /// Item 38: Java records, annotation types, enum constants and bodies, interface members.
+    /// Item 38: Java annotation type elements (the rest of the original item became oracle
+    /// behaviour in `ebfa18c`).
     X1Java,
     /// Item 39: C# fields, events, records, indexers, operators, destructors.
     X1Cs,

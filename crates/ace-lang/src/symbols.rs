@@ -26,7 +26,7 @@ use crate::signatures::{
     strip_trailing_arrow, strip_trailing_brace, strip_trailing_semicolon,
 };
 use crate::tables::{
-    C_TYPE_SPECIFIER_TYPES, GUARDED_BLOCK_TYPES, GUARDED_DEFINITION_KINDS, JAVA_MEMBER_BODY_TYPES,
+    C_TYPE_SPECIFIER_TYPES, GUARDED_BLOCK_TYPES, GUARDED_DEFINITION_KINDS,
     RECURSIVE_CONTAINER_TYPES, WRAPPER_TYPES, fixed_symbol_kind_for, symbol_kind_for,
 };
 use crate::tree::{
@@ -408,7 +408,7 @@ fn extract_field_symbols(
             parent,
         )];
     }
-    if node.kind() != "field_declaration" {
+    if !matches!(node.kind(), "field_declaration" | "constant_declaration") {
         return Vec::new();
     }
     let declarators = declaration_elements(node, &["variable_declarator"]);
@@ -653,6 +653,14 @@ fn extract_declaration_symbols(
         "field_definition" | "public_field_definition" | "field_declaration" => {
             extract_field_symbols(ctx, node, exported, parent)
         }
+        // Java interface constants are implicitly `public static final`: force the kind.
+        "constant_declaration" => extract_field_symbols(ctx, node, exported, parent)
+            .into_iter()
+            .map(|symbol| SymbolInfo {
+                kind: SymbolKind::Constant,
+                ..symbol
+            })
+            .collect(),
         "const_item" => vec![create_symbol_info(
             ctx,
             get_node_name(ctx, node),
@@ -726,10 +734,8 @@ fn classify_kotlin_class_declaration(ctx: &Ctx, node: Node) -> SymbolKind {
     }
 }
 
-/// `getMemberContainer`. `kotlin` adds `interface` to the container kinds (the oracle does so for
-/// every grammar; the other grammars' interface bodies stay with `java_interface_body` and its
-/// deviation).
-fn member_container<'t>(node: Node<'t>, kind: SymbolKind, kotlin: bool) -> Option<Node<'t>> {
+/// `getMemberContainer`.
+fn member_container<'t>(node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
     if kind == SymbolKind::Type && node.kind() == "type_declaration" {
         let type_spec = find_child(node, &["type_spec"])?;
         let struct_type = find_child(type_spec, &["struct_type"])?;
@@ -744,8 +750,8 @@ fn member_container<'t>(node: Node<'t>, kind: SymbolKind, kotlin: bool) -> Optio
             | SymbolKind::Type
             | SymbolKind::Namespace
             | SymbolKind::Enum
-    ) && !(kotlin && kind == SymbolKind::Interface)
-    {
+            | SymbolKind::Interface
+    ) {
         return None;
     }
     field(node, "body")
@@ -763,18 +769,6 @@ fn member_container<'t>(node: Node<'t>, kind: SymbolKind, kotlin: bool) -> Optio
                 ],
             )
         })
-}
-
-/// Under `X1-java` (item 38): a Java interface's or annotation type's body, which the oracle's
-/// `getMemberContainer` does not return (`Interface` is not a container kind).
-fn java_interface_body<'t>(ctx: &Ctx, node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
-    if kind != SymbolKind::Interface
-        || ctx.grammar() != Grammar::Java
-        || !deviation::active(Deviation::X1Java)
-    {
-        return None;
-    }
-    field(node, "body").filter(|body| JAVA_MEMBER_BODY_TYPES.contains(&body.kind()))
 }
 
 /// The name a symbol kind added by a deviation takes (`fixed_symbol_kind_for`): C# indexers
@@ -1281,7 +1275,7 @@ pub(crate) fn extract_symbols(
                 continue;
             }
 
-            if let Some(body) = member_container(target, kind, ctx.grammar() == Grammar::Kotlin)
+            if let Some(body) = member_container(target, kind)
                 && name != "<anonymous>"
             {
                 symbols.extend(extract_symbols(
@@ -1291,28 +1285,7 @@ pub(crate) fn extract_symbols(
                     exported,
                     Some(kind),
                 ));
-            } else if let Some(body) = java_interface_body(ctx, target, kind)
-                && name != "<anonymous>"
-            {
-                let members = extract_symbols(ctx, body, Some(&name), exported, Some(kind));
-                if !members.is_empty() {
-                    deviation::fired(Deviation::X1Java);
-                }
-                symbols.extend(members);
             }
-            continue;
-        }
-
-        if target.kind() == "enum_body_declarations"
-            && ctx.grammar() == Grammar::Java
-            && deviation::active(Deviation::X1Java)
-        {
-            // Item 38: the members after an enum's constants.
-            let members = extract_symbols(ctx, target, parent_name, exported, container_kind);
-            if !members.is_empty() {
-                deviation::fired(Deviation::X1Java);
-            }
-            symbols.extend(members);
             continue;
         }
 

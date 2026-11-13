@@ -12,8 +12,22 @@
     "signature": "interface Repo",
     "tokens": 17,
     "signatureTokens": 4,
-    "children": [],
+    "children": [
+     "find"
+    ],
     "exported": false
+   },
+   {
+    "name": "find",
+    "kind": "method",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "public function find(int $id): ?object;",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "Repo"
    },
    {
     "name": "Dto",

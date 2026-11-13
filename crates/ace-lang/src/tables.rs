@@ -34,7 +34,6 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
         "mod_item" => Namespace,
         "method_declaration" => Method,
         "type_declaration" => Type,
-        "class_body_declaration" => Method,
         "class_specifier" => Class,
         "struct_specifier" => Struct,
         "union_specifier" => Struct,
@@ -49,6 +48,11 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
         "struct_declaration" => Struct,
         "namespace_declaration" => Namespace,
         "file_scoped_namespace_declaration" => Namespace,
+        // Java (shared with C#'s `record_declaration`).
+        "record_declaration" => Class,
+        "annotation_type_declaration" => Interface,
+        "compact_constructor_declaration" => Method,
+        "enum_constant" => Constant,
         // Kotlin (`class_declaration` is reclassified in `extract_symbols`).
         "object_declaration" => Class,
         "companion_object" => Class,
@@ -67,11 +71,7 @@ pub(crate) fn fixed_symbol_kind_for(
 ) -> Option<(SymbolKind, Deviation)> {
     use SymbolKind::*;
     Some(match (grammar, node_type) {
-        (Grammar::Java, "record_declaration") => (Class, Deviation::X1Java),
-        (Grammar::Java, "annotation_type_declaration") => (Interface, Deviation::X1Java),
         (Grammar::Java, "annotation_type_element_declaration") => (Method, Deviation::X1Java),
-        (Grammar::Java, "enum_constant") => (Constant, Deviation::X1Java),
-        (Grammar::CSharp, "record_declaration") => (Class, Deviation::X1Cs),
         (Grammar::CSharp, "indexer_declaration") => (Method, Deviation::X1Cs),
         (Grammar::CSharp, "operator_declaration") => (Method, Deviation::X1Cs),
         (Grammar::CSharp, "destructor_declaration") => (Method, Deviation::X1Cs),
@@ -82,16 +82,6 @@ pub(crate) fn fixed_symbol_kind_for(
         _ => return None,
     })
 }
-
-/// Java member bodies the oracle's `getMemberContainer` and recursion miss (item 38, `X1-java`):
-/// an interface's or annotation type's body is a member container, and an enum body's
-/// declarations section is recursed into.
-pub(crate) const JAVA_MEMBER_BODY_TYPES: &[&str] = &[
-    "interface_body",
-    "enum_body",
-    "enum_body_declarations",
-    "annotation_type_body",
-];
 
 /// `bodyFieldNames`.
 pub(crate) const BODY_FIELD_NAMES: &[&str] = &[
@@ -116,6 +106,7 @@ pub(crate) const WRAPPER_TYPES: &[&str] = &[
     "preproc_else",
     "preproc_elif",
     "linkage_specification",
+    "enum_body_declarations",
 ];
 
 /// `recursiveContainerTypes`.

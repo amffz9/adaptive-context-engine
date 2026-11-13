@@ -5,6 +5,17 @@
  "expected": {
   "symbols": [
    {
+    "name": "R",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "record R(Input x)",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
     "name": "E",
     "kind": "enum",
     "lineStart": 1,
@@ -12,8 +23,35 @@
     "signature": "enum E",
     "tokens": 6,
     "signatureTokens": 2,
-    "children": [],
+    "children": [
+     "Red",
+     "Blue"
+    ],
     "exported": false
+   },
+   {
+    "name": "Red",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "Red",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "E"
+   },
+   {
+    "name": "Blue",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "Blue",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "E"
    }
   ],
   "imports": [],
@@ -23,7 +61,7 @@
     "name": "Input",
     "line": 1,
     "column": 10,
-    "contextSymbol": "E"
+    "contextSymbol": "Blue"
    }
   ]
  }
