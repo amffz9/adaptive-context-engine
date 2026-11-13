@@ -196,10 +196,12 @@ change that response timeout. Connection and handshake attempts use a
 ### Flag syntax
 
 Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,
-`--symbols`, `--symbol`, `--model`) accept either `--flag value` or `--flag=value`.
+`--symbols`, `--symbol`, `--model`, `--device`, `--dtype`, `--batch-size`,
+`--write-batch-size`, `--sample-size`) accept either `--flag value` or `--flag=value`.
 
 Boolean flags (`--json`, `--quiet`, `--exact`, `--tree`, `--explain`,
-`--symbols-only`, `--files-only`, `--no-embed`, `--embed-only`, `--force`) never consume the next argument as a
+`--symbols-only`, `--files-only`, `--no-embed`, `--embed-only`, `--force`,
+`--profile`) never consume the next argument as a
 value — `ace ls --tree src` scopes `--tree` to `src` rather than treating
 `src` as the flag's value. Use `--flag=false` to disable a boolean flag
 that defaults on (e.g. `--tree=false`).
@@ -220,6 +222,9 @@ find symbols that share no tokens with the query.
 ace embed                 # embed every indexed symbol (incremental afterwards)
 ace embed --force         # recompute everything
 ace embed --model BAAI/bge-small-en-v1.5
+ace embed --device dml    # use DirectML GPU inference on Windows
+ace embed --device dml --batch-size auto --profile
+ace benchmark --device dml,webgpu --dtype q8,fp16 --batch-size 32,64,128,256
 ace query "retry backoff" --explain     # header shows (hybrid); lexical/dense ranks per hit
 ace query "retry backoff" --no-embed    # lexical only
 ace query "retry backoff" --embed-only  # dense only
@@ -234,8 +239,9 @@ lexical and prints `ace: run "ace embed" to enable semantic results` on stderr
 
 ### Models
 
-Models run locally on the CPU through `@huggingface/transformers` (ONNX, q8
-quantized). The default is `Snowflake/snowflake-arctic-embed-xs`.
+Models run locally through `@huggingface/transformers` (ONNX, q8 quantized).
+CPU is the default for compatibility; use `--device` to select a GPU backend.
+The default model is `Snowflake/snowflake-arctic-embed-xs`.
 
 | Model | Dims stored | Pooling | Doc prefix | Query prefix |
 | --- | --- | --- | --- | --- |
@@ -248,6 +254,56 @@ Model precedence: `ace embed --model <name>`, then `"embedModel"` in
 `.ace.json` at the project root (`{ "embedModel": "BAAI/bge-small-en-v1.5" }`),
 then the `ACE_EMBED_MODEL` environment variable, then the default. Switching
 models drops the old vectors and re-embeds on the next `ace embed`.
+
+Device precedence is `--device <name>`, then `"embedDevice"` in `.ace.json`,
+then `ACE_EMBED_DEVICE`, then `cpu`. Supported values are `auto`, `cpu`, `gpu`,
+`webgpu`, `cuda`, `dml`, and `coreml`. `dml` is the native Windows GPU backend;
+`cuda` is available with compatible Linux ONNX Runtime builds; `coreml` is for
+macOS; and `webgpu` is experimental. `auto` tries available providers in
+performance order with CPU fallback, while `gpu` requests GPU providers only.
+The same selection is used when `ace query` embeds query text, and can be
+overridden there with `--device` as well.
+
+For example, a project-level Windows configuration can contain:
+
+```json
+{
+  "embedModel": "Snowflake/snowflake-arctic-embed-xs",
+  "embedDevice": "dml",
+  "embedDtype": "q8",
+  "embedBatchSize": "auto",
+  "embedWriteBatchSize": 4096
+}
+```
+
+GPU execution is most useful for a large initial or forced embedding run.
+Incremental runs reuse cached vectors, and embedding one query is small enough
+that GPU startup and transfer overhead may erase the inference speedup.
+
+Precision precedence is `--dtype`, then `"embedDtype"` in `.ace.json`, then
+`ACE_EMBED_DTYPE`, then `q8`. Supported values are `q8`, `fp16`, and `fp32`.
+Precision is part of the vector-cache identity: switching dtype remaps every
+symbol to vectors generated at that precision, while preserving the other
+dtype's cache so switching back can reuse it safely.
+
+Inference batch precedence is `--batch-size`, then `"embedBatchSize"` in
+`.ace.json`, then `ACE_EMBED_BATCH_SIZE`, then `1` (on CPU, padding a batch to
+its longest text costs more than batching saves). Use `auto` to warm up the
+model, benchmark the same representative sample at 1, 64, 128, and 256, and select
+the smallest batch within 3% of the fastest result. Allocation failures automatically retry at half the
+selected size. ACE sorts pending texts by length before inference so each batch
+needs less padding. SQLite writes are buffered independently (default 4096
+vectors); configure them with `--write-batch-size`, `"embedWriteBatchSize"`, or
+`ACE_EMBED_WRITE_BATCH_SIZE` (default 4096).
+
+`--profile` adds model-load, preparation, cache, auto-tuning,
+tokenization/inference, post-processing, and SQLite timings to text output.
+These timings and auto-tuning trials are always included in JSON output.
+
+`ace benchmark` compares devices, dtypes, and batch sizes on a representative
+length-bucketed sample without changing stored vectors. Flags can be repeated
+or comma-separated. It defaults to batches 1, 32, 64, 128, and 256 over 1024
+symbols and prints the fastest successful combination.
 
 The BGE option transparently uses the `onnx-community/bge-small-en-v1.5-ONNX`
 artifact repository, which supplies the quantized Transformers.js weights.
@@ -320,9 +376,11 @@ Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, C#, C++, SQL, JSON, YAML.
+TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.
 
 SQL and YAML are currently supported for indexing and file inspection, but do not yet expose symbol extraction.
+
+Any other file type is still indexed for its token count (visible in `ace ls`/`ace stats`), just without symbol extraction.
 
 Adding more: install the tree-sitter grammar package and add its node
 types to `src/parser.ts`.

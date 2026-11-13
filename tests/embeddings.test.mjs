@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   DEFAULT_EMBED_MODEL,
+  DEFAULT_EMBED_DEVICE,
+  DEFAULT_EMBED_DTYPE,
   EMBED_MODELS,
   bitsToBuffer,
   bufferToBits,
@@ -18,6 +20,8 @@ import {
   hashText,
   quantizeBits,
   resolveEmbedModel,
+  resolveEmbedDevice,
+  resolveEmbedDtype,
 } from "../dist/embeddings.js";
 
 const norm = (v) => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
@@ -93,6 +97,36 @@ test("embedding model and cache resolution honor an explicit request environment
   assert.equal(disposed, 1);
 });
 
+test("resolveEmbedDevice precedence, normalization, and unknown device", () => {
+  const saved = process.env.ACE_EMBED_DEVICE;
+  try {
+    delete process.env.ACE_EMBED_DEVICE;
+    assert.equal(resolveEmbedDevice(), DEFAULT_EMBED_DEVICE);
+    process.env.ACE_EMBED_DEVICE = "webgpu";
+    assert.equal(resolveEmbedDevice(), "webgpu");
+    assert.equal(resolveEmbedDevice(" DML "), "dml");
+    assert.throws(() => resolveEmbedDevice("tpu"), /Unknown embedding device "tpu".*auto, cpu/);
+  } finally {
+    if (saved === undefined) delete process.env.ACE_EMBED_DEVICE;
+    else process.env.ACE_EMBED_DEVICE = saved;
+  }
+});
+
+test("resolveEmbedDtype precedence, normalization, and unknown dtype", () => {
+  const saved = process.env.ACE_EMBED_DTYPE;
+  try {
+    delete process.env.ACE_EMBED_DTYPE;
+    assert.equal(resolveEmbedDtype(), DEFAULT_EMBED_DTYPE);
+    process.env.ACE_EMBED_DTYPE = "fp16";
+    assert.equal(resolveEmbedDtype(), "fp16");
+    assert.equal(resolveEmbedDtype(" FP32 "), "fp32");
+    assert.throws(() => resolveEmbedDtype("int4"), /Unknown embedding dtype "int4".*q8, fp16/);
+  } finally {
+    if (saved === undefined) delete process.env.ACE_EMBED_DTYPE;
+    else process.env.ACE_EMBED_DTYPE = saved;
+  }
+});
+
 function makeSpy(dim, fill = (row, i) => (i === row ? 1 : 0.01)) {
   const calls = { pipeline: [], run: [] };
   const pipelineFn = async (task, model, opts) => {
@@ -113,7 +147,11 @@ test("spy pipeline: arctic-xs uses q8, cls pooling, and query prefix", async () 
   const embedder = await createEmbedderWithPipeline(pipelineFn, env, "Snowflake/snowflake-arctic-embed-xs", {
     allowDownload: false,
   });
-  assert.deepEqual(calls.pipeline, [["feature-extraction", "Snowflake/snowflake-arctic-embed-xs", { dtype: "q8" }]]);
+  assert.deepEqual(calls.pipeline, [[
+    "feature-extraction",
+    "Snowflake/snowflake-arctic-embed-xs",
+    { dtype: "q8", device: "cpu" },
+  ]]);
   assert.equal(env.allowRemoteModels, false);
   assert.equal(env.allowLocalModels, true);
   assert.ok(env.cacheDir.endsWith("models"));
@@ -126,13 +164,16 @@ test("spy pipeline: arctic-xs uses q8, cls pooling, and query prefix", async () 
 
   const docs = await embedder.embedDocs(["a", "b", "c"]);
   assert.equal(docs.length, 3);
-  // One text per model call: padding to the longest text in a batch costs more than batching saves.
-  assert.deepEqual(calls.run.slice(1, 4).map((c) => c.texts), [["a"], ["b"], ["c"]]);
+  // The store chooses batch sizes (default 1), so a caller's batch reaches ONNX intact.
+  assert.deepEqual(calls.run.slice(1, 2).map((c) => c.texts), [["a", "b", "c"]]);
   assert.deepEqual(calls.run[1].runOptions, { pooling: "cls", normalize: true });
   assert.ok(Math.abs(norm(docs[1]) - 1) < 1e-5);
 
   await embedder.embedDocs(Array.from({ length: 70 }, (_, i) => `d${i}`));
-  assert.deepEqual(calls.run.slice(4).map((c) => c.texts.length), Array(70).fill(1));
+  assert.deepEqual(calls.run.slice(2).map((c) => c.texts.length), [70]);
+  assert.equal(embedder.dtype, "q8");
+  assert.ok(embedder.getMetrics().inferenceMs >= 0);
+  assert.ok(embedder.getMetrics().postProcessMs >= 0);
 
   // maxChars truncation.
   await embedder.embedDocs(["x".repeat(2000)]);
@@ -161,15 +202,16 @@ test("BAAI uses its Transformers.js-compatible ONNX artifact repository", async 
     pipelineFn,
     {},
     "BAAI/bge-small-en-v1.5",
-    { allowDownload: false }
+    { allowDownload: false, device: "dml", dtype: "fp16" }
   );
 
   assert.equal(embedder.model, "BAAI/bge-small-en-v1.5");
   assert.deepEqual(calls.pipeline, [[
     "feature-extraction",
     "onnx-community/bge-small-en-v1.5-ONNX",
-    { dtype: "q8" },
+    { dtype: "fp16", device: "dml" },
   ]]);
+  assert.equal(embedder.dtype, "fp16");
 });
 
 test("pipeline failures are wrapped as embed_model_unavailable", async () => {

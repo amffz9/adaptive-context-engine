@@ -207,6 +207,43 @@ test("ace ls --tree shows nested directory structure", async (t) => {
   assert.doesNotMatch(flat.stdout, /^src\//m);
 });
 
+test("ace ls shows token counts for unparsed files and skips binaries", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "a.ts"), "export function a() {}\n", "utf-8");
+  await writeFile(join(root, "README.md"), "# Notes\n\nSome project notes.\n", "utf-8");
+  await writeFile(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
+
+  const result = await runAce(root, ["ls"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^a\.ts {2}\(1 symbols, ~\d+ tokens\)/m);
+  assert.match(result.stdout, /^README\.md {2}\(~\d+ tokens, no symbols\)/m);
+  assert.doesNotMatch(result.stdout, /logo\.png/);
+});
+
+test("ace stats separates raw (unparsed) files from parsed files", async (t) => {
+  const root = await mkdtemp(tempFixturePrefix());
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(join(root, "a.ts"), "export function a() {}\n", "utf-8");
+  await writeFile(join(root, "README.md"), "# Notes\n", "utf-8");
+  await writeFile(join(root, ".env"), "API_KEY=secret\n", "utf-8");
+  await writeFile(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
+
+  const result = await runAce(root, ["stats"]);
+  assert.equal(result.code, 0, result.stderr);
+  // Dot files are skipped like every other dot path; binaries are skipped entirely.
+  assert.match(result.stdout, /Files indexed: 2/);
+  assert.match(result.stdout, /\.ts: 1 files/);
+  assert.doesNotMatch(result.stdout, /\.md: \d+ files/);
+  assert.match(result.stdout, /Other files \(no symbols\): 1 files, ~\d+ tokens/);
+});
+
 test("ace locate --exact requires an exact path or basename match", async (t) => {
   const root = await mkdtemp(tempFixturePrefix());
   t.after(async () => {

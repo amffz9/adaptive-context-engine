@@ -23,3 +23,11 @@ export function getExtension(filePath: string): string {
   if (dot === -1) return "";
   return filePath.slice(dot + 1).toLowerCase();
 }
+
+// Null-byte sniff on a leading sample: cheap, catches real binary formats
+// (images, archives, compiled output), and unlike a strict UTF-8 decode
+// check it doesn't flag legitimately-non-UTF8 text as binary.
+export function isBinaryContent(buffer: Buffer, sniffBytes = 8192): boolean {
+  const sample = buffer.subarray(0, Math.min(buffer.length, sniffBytes));
+  return sample.includes(0);
+}

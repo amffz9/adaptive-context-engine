@@ -3,16 +3,17 @@ import { mkdtemp, readFile, rm, writeFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
-import { IndexStore } from "../dist/index-store.js";
+import { IndexStore, selectAutoBatchSize } from "../dist/index-store.js";
 import { createFakeEmbedder } from "../dist/embeddings.js";
 import { copyCppFixture, tempFixturePrefix } from "./helpers.mjs";
 
 /** Wrap a fake embedder so tests can count embedDocs calls and rename the model. */
-function spyEmbedder(dim, model = "fake") {
+function spyEmbedder(dim, model = "fake", dtype = "q8") {
   const inner = createFakeEmbedder(dim);
   const calls = [];
   return {
     model,
+    dtype,
     dim,
     maxChars: inner.maxChars,
     calls,
@@ -22,6 +23,9 @@ function spyEmbedder(dim, model = "fake") {
     },
     embedQuery(text) {
       return inner.embedQuery(text);
+    },
+    getMetrics() {
+      return { inferenceMs: 0, postProcessMs: 0 };
     },
   };
 }
@@ -79,7 +83,12 @@ test("embedProject embeds every symbol and reports status", async (t) => {
   assert.ok(first.embedded > 0);
   assert.ok(embedder.calls.length > 1, "batchSize 4 should produce several embedDocs calls");
   assert.ok(embedder.calls.every((batch) => batch.length <= 4));
+  const lengths = embedder.calls.flat().map((text) => text.length);
+  assert.deepEqual(lengths, lengths.slice().sort((a, b) => a - b), "batches should be length-bucketed");
   assert.deepEqual(progress.at(-1), [first.total, first.total]);
+  assert.equal(first.batchSize, 4);
+  assert.equal(first.writeBatchSize, 4096);
+  assert.equal(typeof first.timings.writeMs, "number");
 
   const after = store.getEmbeddingStatus();
   assert.equal(after.model, "fake");
@@ -89,7 +98,9 @@ test("embedProject embeds every symbol and reports status", async (t) => {
   // Second run: nothing left to embed and the embedder is not called.
   const callsBefore = embedder.calls.length;
   const second = await store.embedProject(embedder);
-  assert.deepEqual(second, { embedded: 0, reused: 0, total: 0 });
+  assert.equal(second.embedded, 0);
+  assert.equal(second.reused, 0);
+  assert.equal(second.total, 0);
   assert.equal(embedder.calls.length, callsBefore);
 });
 
@@ -146,6 +157,69 @@ test("switching model or dim clears symbol_vectors and does not reuse other-mode
 
   // Query vectors of the wrong dim are rejected rather than silently mis-scored.
   assert.throws(() => store.denseCandidates(new Float32Array(4), 3), /6-dim/);
+});
+
+test("switching dtype invalidates mappings but preserves each dtype cache", async (t) => {
+  const { store } = await makeProject(t);
+  const q8 = spyEmbedder(8, "same", "q8");
+  const first = await store.embedProject(q8);
+
+  const fp16 = spyEmbedder(8, "same", "fp16");
+  const switched = await store.embedProject(fp16);
+  assert.equal(switched.total, first.total);
+  assert.ok(textsEmbedded(fp16) > 0);
+  assert.equal(store.getEmbeddingStatus().dtype, "fp16");
+
+  q8.calls.length = 0;
+  const restored = await store.embedProject(q8);
+  assert.equal(restored.embedded, 0);
+  assert.equal(restored.reused, first.total);
+  assert.equal(q8.calls.length, 0);
+  assert.equal(store.getEmbeddingStatus().dtype, "q8");
+});
+
+test("auto batch tuning records trials and separates inference from write batch size", async (t) => {
+  const { store } = await makeProject(t);
+  const embedder = spyEmbedder(8);
+  const result = await store.embedProject(embedder, {
+    batchSize: "auto",
+    writeBatchSize: 7,
+  });
+
+  assert.ok(result.batchSize >= 1);
+  assert.equal(result.writeBatchSize, 7);
+  assert.ok(result.batchTrials.length >= 1);
+  assert.ok(result.batchTrials.every((trial) => trial.batchSize >= 1));
+  assert.equal(store.getEmbeddingStatus().embedded, store.getEmbeddingStatus().total);
+});
+
+test("auto batch selection prefers the smallest size within three percent of fastest", () => {
+  assert.equal(selectAutoBatchSize([
+    { batchSize: 64, elapsedMs: 1, symbolsPerSecond: 980 },
+    { batchSize: 128, elapsedMs: 1, symbolsPerSecond: 1000 },
+    { batchSize: 256, elapsedMs: 1, symbolsPerSecond: 900 },
+  ]), 64);
+  assert.equal(selectAutoBatchSize([
+    { batchSize: 64, elapsedMs: 1, symbolsPerSecond: 900 },
+    { batchSize: 128, elapsedMs: 1, symbolsPerSecond: 1000 },
+  ]), 128);
+  assert.equal(selectAutoBatchSize([
+    { batchSize: 64, elapsedMs: 1, symbolsPerSecond: 0, error: "OOM" },
+  ]), undefined);
+});
+
+test("inference allocation failures retry at half the batch size", async (t) => {
+  const { store } = await makeProject(t);
+  const embedder = spyEmbedder(8);
+  const original = embedder.embedDocs.bind(embedder);
+  embedder.embedDocs = async (texts) => {
+    if (texts.length > 4) throw new Error("out of memory");
+    return original(texts);
+  };
+
+  const result = await store.embedProject(embedder, { batchSize: 8 });
+  assert.equal(result.batchSize, 4);
+  assert.equal(store.getEmbeddingStatus().embedded, store.getEmbeddingStatus().total);
 });
 
 test("force clears the cache for the model and re-embeds everything", async (t) => {

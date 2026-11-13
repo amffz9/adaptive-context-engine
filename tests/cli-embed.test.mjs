@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { DEFAULT_EMBED_MODEL, createFakeEmbedder } from "../dist/embeddings.js";
@@ -23,7 +23,7 @@ test("ace embed (fake embedder) embeds every symbol and is incremental", async (
 
   const first = await runAce(root, ["embed", "--quiet"], FAKE);
   assert.equal(first.code, 0, first.stderr);
-  assert.match(first.stdout, /^Embedded \d+ symbols \(\d+ reused from cache\) with fake \[dim 16\] in \d+\.\d+s$/m);
+  assert.match(first.stdout, /^Embedded \d+ symbols \(\d+ reused from cache\) with fake \[q8, dim 16, device cpu, batch 1\] in \d+\.\d+s$/m);
   assert.equal(first.stderr, "");
 
   const json = await runAce(root, ["embed", "--json", "--quiet"], FAKE);
@@ -32,6 +32,11 @@ test("ace embed (fake embedder) embeds every symbol and is incremental", async (
   assert.equal(payload.ok, true);
   assert.equal(payload.command, "embed");
   assert.equal(payload.data.model, "fake");
+  assert.equal(payload.data.device, "cpu");
+  assert.equal(payload.data.dtype, "q8");
+  assert.equal(payload.data.batchSize, 1);
+  assert.equal(payload.data.writeBatchSize, 4096);
+  assert.equal(typeof payload.data.timings.inferenceMs, "number");
   assert.equal(payload.data.dim, 16);
   assert.equal(payload.data.embedded, 0);
   assert.equal(payload.data.reused, 0);
@@ -40,14 +45,99 @@ test("ace embed (fake embedder) embeds every symbol and is incremental", async (
 
   const stats = await runAce(root, ["stats", "--quiet"], FAKE);
   assert.equal(stats.code, 0, stats.stderr);
-  const match = stats.stdout.match(/^Vectors: (\d+)\/(\d+) symbols \(fake, dim 16\)$/m);
+  const match = stats.stdout.match(/^Vectors: (\d+)\/(\d+) symbols \(fake, q8, dim 16\)$/m);
   assert.ok(match, stats.stdout);
   assert.equal(match[1], match[2]);
   assert.ok(Number(match[1]) > 0);
 
-  const forced = await runAce(root, ["embed", "--force", "--json", "--quiet"], FAKE);
+  const forced = await runAce(root, ["embed", "--force", "--device=dml", "--json", "--quiet"], FAKE);
   const forcedPayload = JSON.parse(forced.stdout);
   assert.equal(forcedPayload.data.embedded, Number(match[1]));
+  assert.equal(forcedPayload.data.device, "dml");
+});
+
+test("ace embed resolves inference settings from flag, config, environment, then defaults", async (t) => {
+  const root = await cppRoot(t);
+
+  await writeFile(join(root, ".ace.json"), JSON.stringify({
+    embedDevice: "dml",
+    embedDtype: "fp16",
+    embedBatchSize: "auto",
+    embedWriteBatchSize: 7,
+  }), "utf-8");
+  const configured = await runAce(root, ["embed", "--json", "--quiet"], {
+    ...FAKE,
+    ACE_EMBED_DEVICE: "webgpu",
+    ACE_EMBED_DTYPE: "fp32",
+    ACE_EMBED_BATCH_SIZE: "3",
+  });
+  assert.equal(configured.code, 0, configured.stderr);
+  const configuredData = JSON.parse(configured.stdout).data;
+  assert.equal(configuredData.device, "dml");
+  assert.equal(configuredData.dtype, "fp16");
+  assert.equal(configuredData.writeBatchSize, 7);
+  assert.ok(configuredData.batchTrials.length > 0);
+
+  const explicit = await runAce(root, [
+    "embed", "--device", "auto", "--dtype", "fp32", "--batch-size", "4",
+    "--write-batch-size", "9", "--json", "--quiet",
+  ], FAKE);
+  assert.equal(explicit.code, 0, explicit.stderr);
+  const explicitData = JSON.parse(explicit.stdout).data;
+  assert.equal(explicitData.device, "auto");
+  assert.equal(explicitData.dtype, "fp32");
+  assert.equal(explicitData.batchSize, 4);
+  assert.equal(explicitData.writeBatchSize, 9);
+
+  await writeFile(join(root, ".ace.json"), "{}", "utf-8");
+  const fromEnv = await runAce(root, ["embed", "--json", "--quiet"], {
+    ...FAKE,
+    ACE_EMBED_DEVICE: "webgpu",
+    ACE_EMBED_DTYPE: "fp16",
+    ACE_EMBED_BATCH_SIZE: "5",
+    ACE_EMBED_WRITE_BATCH_SIZE: "11",
+  });
+  assert.equal(fromEnv.code, 0, fromEnv.stderr);
+  const envData = JSON.parse(fromEnv.stdout).data;
+  assert.equal(envData.device, "webgpu");
+  assert.equal(envData.dtype, "fp16");
+  assert.equal(envData.batchSize, 5);
+  assert.equal(envData.writeBatchSize, 11);
+
+  const invalid = await runAce(root, ["embed", "--device", "tpu", "--json", "--quiet"], FAKE);
+  assert.equal(invalid.code, 2);
+  assert.match(JSON.parse(invalid.stdout).error.message, /Unknown embedding device "tpu"/);
+
+  const invalidBatch = await runAce(root, ["embed", "--batch-size", "0", "--json"], FAKE);
+  assert.equal(invalidBatch.code, 2);
+  assert.match(JSON.parse(invalidBatch.stdout).error.message, /batch size must be an integer/i);
+
+  const profiled = await runAce(root, ["embed", "--force", "--batch-size", "4", "--profile", "--quiet"], FAKE);
+  assert.equal(profiled.code, 0, profiled.stderr);
+  assert.match(profiled.stdout, /Timing \(ms\): model/);
+  assert.match(profiled.stdout, /tokenize\+infer/);
+});
+
+test("ace benchmark compares devices, dtypes, and batch sizes without storing vectors", async (t) => {
+  const root = await cppRoot(t);
+  const benchmark = await runAce(root, [
+    "benchmark",
+    "--device", "cpu,dml",
+    "--dtype", "q8,fp16",
+    "--batch-size", "2,4",
+    "--sample-size", "8",
+    "--json",
+    "--quiet",
+  ], FAKE);
+  assert.equal(benchmark.code, 0, benchmark.stderr);
+  const data = JSON.parse(benchmark.stdout).data;
+  assert.equal(data.sampleSize, 8);
+  assert.equal(data.results.length, 8);
+  assert.ok(data.results.every((result) => result.symbolsPerSecond > 0));
+  assert.ok([2, 4].includes(data.recommended.batchSize));
+
+  const stats = await runAce(root, ["stats", "--json", "--quiet"], FAKE);
+  assert.equal(JSON.parse(stats.stdout).data.vectors.embedded, 0);
 });
 
 test("ace query is hybrid after ace embed and honours --no-embed / --embed-only", async (t) => {

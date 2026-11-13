@@ -73,6 +73,8 @@ export interface FileIndex {
   imports: ImportInfo[];
   references: ReferenceInfo[];
   lastIndexed: number;
+  /** False for files ace can't parse into symbols (unsupported type or binary-skipped). */
+  parsed: boolean;
 }
 
 export type RetrievalLevel = "L0" | "L1" | "L2" | "L3";

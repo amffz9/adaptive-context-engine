@@ -1,4 +1,4 @@
-import { execFile as execFileCb } from "child_process";
+import { execFile as execFileCb, fork } from "child_process";
 import { readFileSync, realpathSync, statSync } from "fs";
 import { stat } from "fs/promises";
 import { dirname, join, relative, resolve } from "path";
@@ -6,6 +6,7 @@ import { promisify } from "util";
 import {
   type AceCommand,
   type CommandEnvelope,
+  type EmbedBenchmarkData,
   type EmbedData,
   type ErrorCode,
   type StatsData,
@@ -24,7 +25,12 @@ import {
   createFakeEmbedder,
   createTransformersEmbedder,
   defaultModelCacheDir,
+  getEmbedModelConfig,
+  resolveEmbedDevice,
+  resolveEmbedDtype,
   resolveEmbedModel,
+  type EmbedDevice,
+  type EmbedDtype,
   type EmbedderFactory,
 } from "./embeddings.js";
 import { canonicalRoot, resolveIndexLocation, listCachedIndexes, removeCachedIndexes, clearAllCachedIndexes, IndexLocationUsageError } from "./index-location.js";
@@ -84,6 +90,7 @@ interface ExecutionContext extends RunAceOptions {
 }
 
 const commandAliases: Record<string, AceCommand> = {
+  benchmark: "benchmark",
   cache: "cache",
   embed: "embed",
   inspect: "inspect",
@@ -244,10 +251,13 @@ function resolveFrom(root: string, args: Args): string | undefined {
   return relative(root, resolveProjectPath(root, from));
 }
 
-// Reads the optional `embedModel` string from `<root>/.ace.json`. Sibling of
+// Reads an optional embedding setting from `<root>/.ace.json`. Sibling of
 // macros.ts `loadMacroConfig`; a missing or unparsable file yields undefined
 // (the macro loader reports invalid JSON on its own path).
-function loadEmbedModelConfig(projectRoot: string): string | undefined {
+function loadEmbedConfigValue(
+  projectRoot: string,
+  key: "embedModel" | "embedDevice" | "embedDtype" | "embedBatchSize" | "embedWriteBatchSize"
+): unknown {
   let raw: string;
   try {
     raw = readFileSync(resolve(projectRoot, ".ace.json"), "utf-8");
@@ -260,12 +270,94 @@ function loadEmbedModelConfig(projectRoot: string): string | undefined {
   } catch {
     return undefined;
   }
-  const value = (parsed as { embedModel?: unknown })?.embedModel;
+  const value = (parsed as Record<string, unknown>)?.[key];
   if (value === undefined || value === null) return undefined;
+  return value;
+}
+
+function loadEmbedStringConfigValue(
+  projectRoot: string,
+  key: "embedModel" | "embedDevice" | "embedDtype"
+): string | undefined {
+  const value = loadEmbedConfigValue(projectRoot, key);
+  if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim() === "") {
-    throw new CliError("usage", 2, ".ace.json: embedModel must be a non-empty string");
+    throw new CliError("usage", 2, `.ace.json: ${key} must be a non-empty string`);
   }
   return value.trim();
+}
+
+function resolveCliEmbedDevice(root: string, args: Args, env: NodeJS.ProcessEnv): EmbedDevice {
+  const requested =
+    getLastFlagValue(args, "device") ?? loadEmbedStringConfigValue(root, "embedDevice");
+  try {
+    return resolveEmbedDevice(requested, env);
+  } catch (error) {
+    throw new CliError("usage", 2, (error as Error).message);
+  }
+}
+
+function resolveCliEmbedDtype(root: string, args: Args, env: NodeJS.ProcessEnv): EmbedDtype {
+  const requested =
+    getLastFlagValue(args, "dtype") ?? loadEmbedStringConfigValue(root, "embedDtype");
+  try {
+    return resolveEmbedDtype(requested, env);
+  } catch (error) {
+    throw new CliError("usage", 2, (error as Error).message);
+  }
+}
+
+function parsePositiveInteger(value: unknown, label: string): number {
+  const parsed = typeof value === "number" ? value : Number(String(value));
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 4096) {
+    throw new CliError("usage", 2, `${label} must be an integer from 1 to 4096`);
+  }
+  return parsed;
+}
+
+function resolveCliBatchSize(root: string, args: Args, env: NodeJS.ProcessEnv): number | "auto" | undefined {
+  const raw =
+    getLastFlagValue(args, "batch-size") ??
+    loadEmbedConfigValue(root, "embedBatchSize") ??
+    env.ACE_EMBED_BATCH_SIZE;
+  // Unset keeps the store default: one text per model call.
+  if (raw === undefined) return undefined;
+  if (typeof raw === "string" && raw.trim().toLowerCase() === "auto") return "auto";
+  return parsePositiveInteger(raw, "Embedding batch size");
+}
+
+function resolveCliWriteBatchSize(root: string, args: Args, env: NodeJS.ProcessEnv): number {
+  const raw =
+    getLastFlagValue(args, "write-batch-size") ??
+    loadEmbedConfigValue(root, "embedWriteBatchSize") ??
+    env.ACE_EMBED_WRITE_BATCH_SIZE ??
+    4096;
+  return parsePositiveInteger(raw, "Embedding write batch size");
+}
+
+function getFlagList(args: Args, key: string): string[] {
+  return getFlagValues(args, key)
+    .flatMap((value) => value.split(/[,\s]+/))
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+// ONNX Runtime WebGPU can crash during native shutdown, so WebGPU work runs in
+// a child process that reports success over IPC before it exits.
+async function runWebGpuWorker(options: RunAceOptions): Promise<number> {
+  return new Promise((resolveWorker) => {
+    let succeeded = false;
+    const child = fork(options.argv[1], options.argv.slice(2), {
+      cwd: options.cwd,
+      env: { ...options.env, ACE_WEBGPU_WORKER: "1", ACE_NO_DAEMON: "1" },
+      stdio: ["inherit", "inherit", "inherit", "ipc"],
+    });
+    child.on("message", (message) => {
+      if ((message as { aceSuccess?: unknown })?.aceSuccess === true) succeeded = true;
+    });
+    child.on("error", () => resolveWorker(1));
+    child.on("exit", (code) => resolveWorker(succeeded ? 0 : (code ?? 1)));
+  });
 }
 
 function isEmbedModelUnavailable(error: unknown): error is Error {
@@ -664,8 +756,12 @@ async function cmdStats(
     signatureTokens: summary.signatureTokens,
     savingsPct,
     languages: summary.languages,
+    parsedFiles: summary.parsedFiles,
+    rawFiles: summary.rawFiles,
+    rawFileTokens: summary.rawFileTokens,
     vectors: {
       model: vectors.model,
+      dtype: vectors.dtype,
       dim: vectors.dim,
       embedded: vectors.embedded,
       total: vectors.total,
@@ -706,7 +802,7 @@ async function cmdQuery(
     throw new CliError(
       "usage",
       2,
-      "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain] [--json] [--quiet]"
+      "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain] [--json] [--quiet]"
     );
   }
 
@@ -759,7 +855,12 @@ async function cmdQuery(
       }
     } else {
       try {
-        const embedder = await context.embedderFactory(status.model as string, { allowDownload: false, env: context.env });
+        const embedder = await context.embedderFactory(status.model as string, {
+          allowDownload: false,
+          env: context.env,
+          device: resolveCliEmbedDevice(root, args, context.env),
+          dtype: status.dtype ?? "q8",
+        });
         const queryVec = await embedder.embedQuery(query);
         dense = store.denseCandidates(queryVec, Math.max(4 * max, 200));
         mode = embedOnly ? "dense" : "hybrid";
@@ -822,14 +923,23 @@ async function cmdEmbed(
   context: ExecutionContext
 ): Promise<CommandEnvelope<EmbedData>> {
   if (args.positional.length > 0) {
-    throw new CliError("usage", 2, "Usage: ace embed [--model name] [--force] [--json] [--quiet]");
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace embed [--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json] [--quiet]"
+    );
   }
   const quiet = hasFlag(args, "quiet");
   const force = hasFlag(args, "force");
+  const profile = hasFlag(args, "profile");
 
   // --model > .ace.json embedModel > ACE_EMBED_MODEL > default. The fake
   // embedder ignores the name entirely, so skip registry validation for it.
-  const requested = getLastFlagValue(args, "model") ?? loadEmbedModelConfig(root);
+  const requested = getLastFlagValue(args, "model") ?? loadEmbedStringConfigValue(root, "embedModel");
+  const device = resolveCliEmbedDevice(root, args, context.env);
+  const dtype = resolveCliEmbedDtype(root, args, context.env);
+  const batchSize = resolveCliBatchSize(root, args, context.env);
+  const writeBatchSize = resolveCliWriteBatchSize(root, args, context.env);
   let model: string;
   if (context.useFakeEmbedder) {
     model = "fake";
@@ -844,15 +954,18 @@ async function cmdEmbed(
   const start = Date.now();
   let embedder;
   try {
-    embedder = await context.embedderFactory(model, { allowDownload: true, env: context.env });
+    embedder = await context.embedderFactory(model, { allowDownload: true, env: context.env, device, dtype });
   } catch (error) {
     if (isEmbedModelUnavailable(error)) throw embedUnavailableError(error, context.env);
     throw error;
   }
+  const modelLoadMs = Date.now() - start;
 
   let lastReport = 0;
   const result = await store.embedProject(embedder, {
     force,
+    batchSize,
+    writeBatchSize,
     onProgress: (done, total) => {
       if (quiet) return;
       const now = Date.now();
@@ -867,15 +980,209 @@ async function cmdEmbed(
     "embed",
     {
       model: embedder.model,
+      device,
+      dtype: embedder.dtype,
       dim: embedder.dim,
       embedded: result.embedded,
       reused: result.reused,
       total: result.total,
+      batchSize: result.batchSize,
+      writeBatchSize: result.writeBatchSize,
+      batchTrials: result.batchTrials,
+      profile,
+      timings: {
+        modelLoadMs,
+        ...result.timings,
+      },
       elapsedMs: Date.now() - start,
     },
     [],
     { indexedSymbols: store.totalSymbols }
   );
+}
+
+async function cmdBenchmark(
+  store: IndexStore,
+  root: string,
+  args: Args,
+  context: ExecutionContext
+): Promise<CommandEnvelope<EmbedBenchmarkData>> {
+  if (args.positional.length > 0) {
+    throw new CliError(
+      "usage",
+      2,
+      "Usage: ace benchmark [--model name] [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N] [--json] [--quiet]"
+    );
+  }
+
+  const requestedModel =
+    getLastFlagValue(args, "model") ?? loadEmbedStringConfigValue(root, "embedModel");
+  let model: string;
+  try {
+    model = context.useFakeEmbedder ? "fake" : resolveEmbedModel(requestedModel, context.env);
+  } catch (error) {
+    throw new CliError("usage", 2, (error as Error).message);
+  }
+
+  const deviceValues = getFlagList(args, "device");
+  const dtypeValues = getFlagList(args, "dtype");
+  let devices: EmbedDevice[];
+  let dtypes: EmbedDtype[];
+  try {
+    devices = deviceValues.length > 0
+      ? deviceValues.map((value) => resolveEmbedDevice(value, context.env))
+      : [resolveCliEmbedDevice(root, args, context.env)];
+    dtypes = dtypeValues.length > 0
+      ? dtypeValues.map((value) => resolveEmbedDtype(value, context.env))
+      : [resolveCliEmbedDtype(root, args, context.env)];
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError("usage", 2, (error as Error).message);
+  }
+  devices = [...new Set(devices)];
+  dtypes = [...new Set(dtypes)];
+
+  const batchValues = getFlagList(args, "batch-size");
+  const batchSizes = [...new Set(
+    (batchValues.length > 0 ? batchValues : ["1", "32", "64", "128", "256"])
+      .map((value) => parsePositiveInteger(value, "Benchmark batch size"))
+  )].sort((a, b) => a - b);
+  const sampleSize = parsePositiveInteger(
+    getLastFlagValue(args, "sample-size") ?? 1024,
+    "Benchmark sample size"
+  );
+  const maxChars = context.useFakeEmbedder ? 800 : getEmbedModelConfig(model).maxChars;
+  const sample = store.getEmbeddingSample(Math.max(sampleSize, Math.max(...batchSizes)), maxChars);
+  if (sample.length === 0) {
+    throw new CliError("not_found", 3, "No indexed symbols are available to benchmark.");
+  }
+
+  const results: EmbedBenchmarkData["results"] = [];
+  for (const device of devices) {
+    for (const dtype of dtypes) {
+      if (device === "webgpu" && context.env.ACE_BENCHMARK_WORKER !== "1") {
+        const workerArgs = [
+          context.argv[1],
+          "benchmark",
+          "--root", root,
+          "--model", model,
+          "--device", device,
+          "--dtype", dtype,
+          "--batch-size", batchSizes.join(","),
+          "--sample-size", String(sampleSize),
+          "--json",
+          "--quiet",
+        ];
+        let stdout = "";
+        try {
+          const child = await execFile(process.execPath, workerArgs, {
+            cwd: context.cwd,
+            env: { ...context.env, ACE_BENCHMARK_WORKER: "1", ACE_NO_DAEMON: "1" },
+          });
+          stdout = child.stdout;
+        } catch (error) {
+          // Windows ONNX Runtime WebGPU can crash during native shutdown after
+          // it has emitted a complete result. Recover that valid payload.
+          stdout = (error as { stdout?: string }).stdout ?? "";
+        }
+        try {
+          const payload = JSON.parse(stdout) as CommandEnvelope<EmbedBenchmarkData>;
+          if (!payload.ok || !payload.data) throw new Error(payload.error?.message ?? "worker failed");
+          results.push(...payload.data.results);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          for (const batchSize of batchSizes) {
+            results.push({
+              device,
+              dtype,
+              batchSize,
+              modelLoadMs: 0,
+              elapsedMs: 0,
+              symbolsPerSecond: 0,
+              error: `WebGPU benchmark worker failed: ${message}`,
+            });
+          }
+        }
+        continue;
+      }
+
+      let embedder;
+      const loadStart = performance.now();
+      try {
+        embedder = await context.embedderFactory(model, { allowDownload: true, env: context.env, device, dtype });
+        const modelLoadMs = performance.now() - loadStart;
+        await embedder.embedDocs(sample.slice(0, Math.min(8, sample.length)));
+        for (const batchSize of batchSizes) {
+          const started = performance.now();
+          let processed = 0;
+          try {
+            for (let offset = 0; offset < sample.length; offset += batchSize) {
+              const batch = sample.slice(offset, offset + batchSize);
+              await embedder.embedDocs(batch);
+              processed += batch.length;
+            }
+            const elapsedMs = Math.max(0.01, performance.now() - started);
+            results.push({
+              device,
+              dtype,
+              batchSize,
+              modelLoadMs,
+              elapsedMs,
+              symbolsPerSecond: (processed * 1000) / elapsedMs,
+            });
+          } catch (error) {
+            results.push({
+              device,
+              dtype,
+              batchSize,
+              modelLoadMs,
+              elapsedMs: performance.now() - started,
+              symbolsPerSecond: 0,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const modelLoadMs = performance.now() - loadStart;
+        for (const batchSize of batchSizes) {
+          results.push({
+            device,
+            dtype,
+            batchSize,
+            modelLoadMs,
+            elapsedMs: 0,
+            symbolsPerSecond: 0,
+            error: message,
+          });
+        }
+      } finally {
+        // The WebGPU worker may terminate during native shutdown; avoid
+        // provoking the same failure earlier with explicit disposal.
+        if (device !== "webgpu") await embedder?.dispose();
+      }
+    }
+  }
+
+  const successful = results.filter((result) => !result.error);
+  const best = successful.length === 0
+    ? undefined
+    : successful.reduce((winner, result) =>
+        result.symbolsPerSecond > winner.symbolsPerSecond ? result : winner
+      );
+  return makeEnvelope(root, "benchmark", {
+    model,
+    sampleSize: sample.length,
+    results,
+    recommended: best
+      ? {
+          device: best.device,
+          dtype: best.dtype,
+          batchSize: best.batchSize,
+          symbolsPerSecond: best.symbolsPerSecond,
+        }
+      : undefined,
+  });
 }
 
 function cmdHelp(): string {
@@ -899,17 +1206,23 @@ Commands:
       accesses (obj.method()). Bindings are not resolved; --exact matches names
       case-insensitively, including a qualified name's last segment.
 
-  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain]
+  ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.
       Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;
       --no-embed forces lexical-only, --embed-only uses dense vectors only, --exact is lexical.
 
-  ace embed [--model name] [--force] [--quiet]
+  ace embed [--model name] [--device name] [--dtype q8|fp16|fp32] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--quiet]
       Compute embeddings for every indexed symbol (incremental; --force recomputes all).
       Model precedence: --model, then "embedModel" in .ace.json, then ACE_EMBED_MODEL.
+      Device precedence: --device, then "embedDevice" in .ace.json, then ACE_EMBED_DEVICE.
+      Dtype precedence: --dtype, then "embedDtype" in .ace.json, then ACE_EMBED_DTYPE.
+      Batch "auto" benchmarks 1, 64, 128, and 256; --profile prints phase timings.
+
+  ace benchmark [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N]
+      Benchmark embedding backends, precisions, and batch sizes without changing stored vectors.
 
   ace ls [dir] [--tree]
-      List indexed files and their symbols in a directory.
+      List indexed files and their symbols in a directory (other files show token counts only).
       Use --tree for a recursive view of all subdirectories.
 
   ace stats
@@ -932,15 +1245,20 @@ Options:
 
 Flag syntax:
   Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
-  --model, --older-than) require a value: either "--flag value" or "--flag=value".
+  --model, --device, --dtype, --batch-size, --write-batch-size, --sample-size, --older-than)
+  require a value: either "--flag value" or "--flag=value".
   Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
-  --files-only, --no-embed, --embed-only, --force, --all) never consume the next argument as a
+  --files-only, --no-embed, --embed-only, --force, --profile, --all) never consume the next argument as a
   value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
 
 Environment:
   ACE_INDEX_DIR    Override the index cache base directory
   ACE_ROOT         Project root directory (used when --root is not set)
   ACE_EMBED_MODEL  Default embedding model for "ace embed"
+  ACE_EMBED_DEVICE Default inference device (auto, cpu, gpu, webgpu, cuda, dml, coreml)
+  ACE_EMBED_DTYPE  Default model precision (q8, fp16, fp32)
+  ACE_EMBED_BATCH_SIZE        Inference batch size or "auto" (default 1)
+  ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
 
 Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
@@ -984,6 +1302,8 @@ async function runCommand(
       return cmdReindex(store, root);
     case "embed":
       return cmdEmbed(store, root, args, context);
+    case "benchmark":
+      return cmdBenchmark(store, root, args, context);
     default:
       throw new CliError("usage", 2, `Unknown command: ${args.command}\n\n${cmdHelp()}`);
   }
@@ -1037,7 +1357,9 @@ export async function runAce(options: RunAceOptions): Promise<number> {
     env,
     useFakeEmbedder,
     embedderFactory: options.runtime?.embedderFactory ??
-      (useFakeEmbedder ? async () => createFakeEmbedder(16) : createTransformersEmbedder),
+      (useFakeEmbedder
+        ? async (_model, embedOptions) => ({ ...createFakeEmbedder(16), dtype: embedOptions.dtype ?? "q8" })
+        : createTransformersEmbedder),
   };
   let store: IndexStore | null = null;
   let storeOwned = false;
@@ -1091,6 +1413,14 @@ export async function runAce(options: RunAceOptions): Promise<number> {
     const root = await findProjectRoot(args, options.cwd, env);
     resolvedRoot = root;
     const command = commandAliases[args.command] ?? args.command;
+    if (
+      !options.runtime &&
+      env.ACE_WEBGPU_WORKER !== "1" &&
+      (command === "embed" || command === "query") &&
+      resolveCliEmbedDevice(root, args, env) === "webgpu"
+    ) {
+      return await runWebGpuWorker(options);
+    }
     const storeInit = await getStore(root, quiet, command !== "inspect", context);
     store = storeInit.store;
     storeOwned = storeInit.owned;
@@ -1101,6 +1431,9 @@ export async function runAce(options: RunAceOptions): Promise<number> {
     const envelope = await runCommand(store, init, effectiveRoot, args, context);
     withFallbackDiagnostic(envelope, jsonMode, options.fallbackReason);
     options.stdout.write(`${jsonMode ? renderJson(envelope) : renderText(envelope)}\n`);
+    if (env.ACE_WEBGPU_WORKER === "1" && process.send) {
+      process.send({ aceSuccess: true }, () => process.disconnect?.());
+    }
     return 0;
   } catch (error) {
     const jsonMode = args ? hasFlag(args, "json") : options.argv.includes("--json");
