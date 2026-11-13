@@ -11,6 +11,7 @@
 //! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
 //! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
+use ace_core::body::FileBody;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
@@ -32,7 +33,7 @@ use crate::discovery::{self, FileStat};
 /// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "5";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "5";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "6";
 
 /// The reference extractor version recorded and compared for the current compatibility mode
 /// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).
@@ -408,6 +409,15 @@ fn is_c_family(extension: &str) -> bool {
     C_FAMILY_EXTENSIONS.contains(&extension)
 }
 
+/// Deviation `X4-body`: the words of the file's lines for the body index.
+fn body_text(content: &str, symbols: Option<&[SymbolInfo]>) -> Option<FileBody> {
+    if !deviation::active(Deviation::X4Body) {
+        return None;
+    }
+    deviation::fired(Deviation::X4Body);
+    Some(ace_core::body::file_body(content, symbols.unwrap_or(&[])))
+}
+
 fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -647,7 +657,7 @@ fn make_plan(
 enum Outcome {
     /// mtime and size unchanged: nothing read.
     Unchanged,
-    /// Binary, generated, minified or unparseable: no row (an existing one is removed).
+    /// Binary, generated or minified: no row (an existing one is removed).
     Drop,
     /// Known from the stored map to produce no row; nothing read.
     KnownDrop,
@@ -741,13 +751,15 @@ fn process_file(
     } else {
         &[]
     };
-    let extraction = deviation::within(deviations, &candidate.relative, || {
-        ace_lang::extract(&candidate.extension, &content, rules)
+    let (extraction, body) = deviation::within(deviations, &candidate.relative, || {
+        let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+        let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
+        (extraction, body)
     });
     times.parse_extract = millis(started);
-    let Some(extraction) = extraction else {
-        return (Outcome::Drop, times);
-    };
+    // A file no language extracts from is still indexed, for its token count only.
+    let parsed = extraction.is_some();
+    let extraction = extraction.unwrap_or_default();
     let record = FileRecord {
         file_path: candidate.absolute.clone(),
         relative_path: candidate.relative.clone(),
@@ -756,6 +768,8 @@ fn process_file(
         mtime_ms: candidate.mtime_ms,
         size: candidate.size,
         last_indexed: now_ms(),
+        parsed,
+        body,
     };
     (
         Outcome::Insert(Box::new(Extracted {
@@ -853,8 +867,19 @@ pub fn index_project_mode(
     let cached = first_rows.as_ref().map_or(0, Vec::len);
 
     let t = Instant::now();
+    let respect_ignore_files = discovery::respects_ignore_files(root);
+    if respect_ignore_files && discovery::inside_git_work_tree(root) {
+        // `G1`: ignore files may have hidden files the oracle would have indexed.
+        deviation::fired(Deviation::G1);
+    }
     let discovered = pool
-        .install(|| discovery::discover(root))
+        .install(|| {
+            if respect_ignore_files {
+                discovery::discover_respecting_ignore_files(root)
+            } else {
+                discovery::discover(root)
+            }
+        })
         .map_err(|error| internal(error.to_string()))?;
     trace.discover = millis(t);
 
@@ -1407,18 +1432,14 @@ fn index_supplied(
     } else {
         &[]
     };
-    let extraction = deviation::within(&deviation::context(), relative, || {
-        ace_lang::extract(extension, source, rules)
+    let (extraction, body) = deviation::within(&deviation::context(), relative, || {
+        let extraction = ace_lang::extract(extension, source, rules);
+        let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
+        (extraction, body)
     });
-    let Some(extraction) = extraction else {
-        if existing.is_some() {
-            let _lock = store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?;
-            store.delete_file(relative).map_err(store_error)?;
-        }
-        return Ok(false);
-    };
+    // A file no language extracts from is still indexed, for its token count only.
+    let parsed = extraction.is_some();
+    let extraction = extraction.unwrap_or_default();
     let record = FileRecord {
         file_path: absolute.to_string(),
         relative_path: relative.to_string(),
@@ -1427,6 +1448,8 @@ fn index_supplied(
         mtime_ms: stat.mtime_ms,
         size: stat.size,
         last_indexed: now_ms(),
+        parsed,
+        body,
     };
     let _lock = store
         .lock_writer(&mut || hooks.writer_wait())

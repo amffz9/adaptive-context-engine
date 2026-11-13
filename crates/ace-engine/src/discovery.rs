@@ -2,7 +2,6 @@
 //! Contract: `plans/rust-port/contracts/discovery-location.md`.
 //! Oracle: `src/file-discovery.ts` and the stat sweep in `src/index-store.ts` (`indexProject`).
 
-use ace_core::extensions::{RAW_TEXT_EXTENSIONS, SUPPORTED_EXTENSIONS};
 use ace_core::text::{compare_code_points, js_lower};
 use rayon::prelude::*;
 use std::io::ErrorKind;
@@ -40,21 +39,11 @@ const MINIFIED_SAMPLE_CHARS: usize = 64 * 1024;
 const MINIFIED_LONG_LINE_CHARS: usize = 2000;
 const MINIFIED_AVERAGE_LINE_CHARS: f64 = 500.0;
 
-/// The extensions `discover` accepts in this build: those with a language, plus raw text.
-pub fn candidate_extensions() -> Vec<&'static str> {
-    SUPPORTED_EXTENSIONS
-        .iter()
-        .chain(RAW_TEXT_EXTENSIONS.iter())
-        .copied()
-        .filter(|extension| {
-            RAW_TEXT_EXTENSIONS.contains(extension) || ace_lang::has_language(extension)
-        })
-        .collect()
-}
-
-/// Every candidate file under `root`, sorted by code point of the whole path.
+/// Every file under `root` that is not hidden, generated or inside an ignored directory, sorted by
+/// code point of the whole path. Unsupported types are candidates too: they are indexed for their
+/// token count only (oracle commit `ebfa18c`, `discoverSourceFiles(root, null)`).
 pub fn discover(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    discover_with(root, &candidate_extensions())
+    discover_filtered(root, None)
 }
 
 /// `discover` with an explicit candidate-extension set (lower-case, no dot; matched case-sensitively).
@@ -63,6 +52,125 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
     if extensions.is_empty() {
         return Ok(Vec::new());
     }
+    discover_filtered(root, Some(extensions))
+}
+
+/// `discover`, honouring the project's ignore files the way ripgrep does (deviation `G1`): nested
+/// `.gitignore` files with negations, `.git/info/exclude` and the user's global ignore file
+/// (`core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`), all only inside a Git work tree.
+/// The built-in skips (dot entries, `IGNORED_DIRECTORY_NAMES`, generated names) apply on top.
+/// Order is still by code point of the whole path.
+pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    use ignore::{WalkBuilder, WalkState};
+    use std::sync::Mutex;
+
+    let root = resolve_path(root);
+    // An absent root or a file as root finds nothing, as in `discover`.
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let found: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let failure: Mutex<Option<std::io::Error>> = Mutex::new(None);
+    let walker = WalkBuilder::new(&root)
+        .standard_filters(false)
+        .hidden(false)
+        .parents(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .require_git(true)
+        .follow_links(false)
+        .threads(rayon::current_num_threads())
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            if name.starts_with('.') {
+                return false;
+            }
+            let is_directory = entry.file_type().is_some_and(|kind| kind.is_dir());
+            !(is_directory && is_ignored_directory(&name))
+        })
+        .build_parallel();
+    walker.run(|| {
+        let found = &found;
+        let failure = &failure;
+        Box::new(move |entry| {
+            let entry = match entry {
+                Ok(entry) => entry,
+                // An unreadable ignore file or a bad pattern never stops indexing.
+                Err(ignore::Error::Partial(_)) => return WalkState::Continue,
+                Err(error) => {
+                    match error.io_error() {
+                        Some(io) if is_swallowed(io) => {}
+                        Some(io) => {
+                            let mut slot = failure.lock().unwrap_or_else(|e| e.into_inner());
+                            slot.get_or_insert_with(|| {
+                                std::io::Error::new(io.kind(), io.to_string())
+                            });
+                            return WalkState::Quit;
+                        }
+                        None => {}
+                    }
+                    return WalkState::Continue;
+                }
+            };
+            if entry.depth() == 0 {
+                return WalkState::Continue;
+            }
+            let is_directory = entry.file_type().is_some_and(|kind| kind.is_dir());
+            if !is_directory && !is_generated_name(&entry.file_name().to_string_lossy()) {
+                found
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(entry.into_path());
+            }
+            WalkState::Continue
+        })
+    });
+    if let Some(error) = failure.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        return Err(error);
+    }
+    let mut found = found.into_inner().unwrap_or_else(|e| e.into_inner());
+    found.sort_by_cached_key(|path| path.to_string_lossy().into_owned());
+    Ok(found)
+}
+
+/// Environment switch that turns ignore-file handling off (any value but empty, `0`, `false`).
+pub const NO_GITIGNORE_ENV: &str = "ACE_NO_GITIGNORE";
+
+/// Whether discovery should honour ignore files for `root`: deviation `G1` is active, and neither
+/// `ACE_NO_GITIGNORE` nor `"respectGitignore": false` in `<root>/.ace.json` opts out. Call on the
+/// command's thread (the deviation mask is thread-local).
+pub fn respects_ignore_files(root: &Path) -> bool {
+    if !ace_core::deviation::active(ace_core::deviation::Deviation::G1) {
+        return false;
+    }
+    let opted_out_by_env = std::env::var(NO_GITIGNORE_ENV)
+        .is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false"));
+    if opted_out_by_env {
+        return false;
+    }
+    let config = std::fs::read(root.join(".ace.json"))
+        .ok()
+        .and_then(|bytes| {
+            serde_json::from_str::<serde_json::Value>(&String::from_utf8_lossy(&bytes)).ok()
+        });
+    config
+        .as_ref()
+        .and_then(|value| value.get("respectGitignore"))
+        .is_none_or(|value| value.as_bool() != Some(false))
+}
+
+/// Whether `root` or one of its ancestors holds a `.git` entry, i.e. whether ignore files apply.
+pub fn inside_git_work_tree(root: &Path) -> bool {
+    resolve_path(root)
+        .ancestors()
+        .any(|directory| directory.join(".git").exists())
+}
+
+fn discover_filtered(root: &Path, extensions: Option<&[&str]>) -> std::io::Result<Vec<PathBuf>> {
     let mut pending = vec![resolve_path(root)];
     let mut found: Vec<PathBuf> = Vec::new();
 
@@ -94,7 +202,7 @@ fn is_swallowed(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
-fn list_directory(directory: &Path, extensions: &[&str]) -> std::io::Result<Listing> {
+fn list_directory(directory: &Path, extensions: Option<&[&str]>) -> std::io::Result<Listing> {
     let mut listing = Listing {
         directories: Vec::new(),
         files: Vec::new(),
@@ -127,8 +235,13 @@ fn list_directory(directory: &Path, extensions: &[&str]) -> std::io::Result<List
                 continue;
             }
             listing.directories.push(path.clone());
+            // Without an extension filter a directory is never a candidate file.
+            if extensions.is_none() {
+                continue;
+            }
         }
-        if has_supported_extension(&name, extensions) && !is_generated_name(&name) {
+        let wanted = extensions.is_none_or(|set| has_supported_extension(&name, set));
+        if wanted && !is_generated_name(&name) {
             listing.files.push(path);
         }
     }

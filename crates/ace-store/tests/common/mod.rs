@@ -47,6 +47,8 @@ pub fn record(relative_path: &str) -> FileRecord {
         mtime_ms: 1_700_000_000_123.5,
         size: 4096,
         last_indexed: 1_700_000_000_999,
+        parsed: true,
+        body: None,
     }
 }
 

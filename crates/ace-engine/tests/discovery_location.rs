@@ -7,8 +7,8 @@ mod os;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::ErrorCode;
 use ace_engine::discovery::{
-    FileStat, discover_with, is_discoverable_path, is_generated_name, looks_binary_bytes,
-    looks_binary_text, looks_minified, stat_sweep,
+    FileStat, discover, discover_respecting_ignore_files, discover_with, is_discoverable_path,
+    is_generated_name, looks_binary_bytes, looks_binary_text, looks_minified, stat_sweep,
 };
 use ace_engine::location::{
     Env, GitProbe, cache_directory, canonical_root, find_git_work_tree, locate_index, resolve_root,
@@ -76,6 +76,54 @@ fn paths_sort_by_code_point() {
     assert_eq!(
         relative(temp.path(), &found),
         ["aB.ts", "a\u{FF21}.ts", "a\u{1F600}.ts"]
+    );
+}
+
+#[test]
+fn discover_lists_every_file_whatever_its_extension() {
+    let temp = Temp::new("all-files");
+    temp.write("a.ts", "");
+    temp.write("README.md", "");
+    temp.write("Makefile", "");
+    temp.write("sub/data.bin", "");
+    temp.write("sub/app.min.js", "");
+    temp.write(".env", "");
+    temp.write("node_modules/x.js", "");
+    let found = discover(temp.path()).expect("discover");
+    assert_eq!(
+        relative(temp.path(), &found),
+        ["Makefile", "README.md", "a.ts", "sub/data.bin"]
+    );
+}
+
+#[test]
+fn ignore_aware_discovery_sorts_by_code_point_and_keeps_the_built_in_skips() {
+    let temp = Temp::new("ignore-walk");
+    temp.write(".git/HEAD", "");
+    temp.write(".gitignore", "skip/\n");
+    temp.write("a\u{FF21}.ts", "");
+    temp.write("a\u{1F600}.ts", "");
+    temp.write("aB.ts", "");
+    temp.write("a.ts", "");
+    temp.write("z/b.ts", "");
+    temp.write("skip/c.ts", "");
+    temp.write("node_modules/d.ts", "");
+    temp.write("x/app.min.js", "");
+    let found = discover_respecting_ignore_files(temp.path()).expect("discover");
+    assert_eq!(
+        relative(temp.path(), &found),
+        ["a.ts", "aB.ts", "a\u{FF21}.ts", "a\u{1F600}.ts", "z/b.ts"]
+    );
+    let missing = temp.path().join("gone");
+    assert!(
+        discover_respecting_ignore_files(&missing)
+            .expect("absent")
+            .is_empty()
+    );
+    assert!(
+        discover_respecting_ignore_files(&temp.path().join("a.ts"))
+            .expect("file root")
+            .is_empty()
     );
 }
 

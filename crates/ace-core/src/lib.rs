@@ -4,6 +4,7 @@
 //! and depends on nothing but `serde`. Field names serialise exactly as
 //! the Node build's `src/types.ts` does, so envelopes and index dumps compare equal.
 
+pub mod body;
 pub mod deviation;
 pub mod embedding;
 pub mod envelope;
@@ -186,6 +187,13 @@ pub struct FileIndex {
     pub imports: Vec<ImportInfo>,
     pub references: Vec<ReferenceInfo>,
     pub last_indexed: i64,
+    /// False for files ace indexed for their token count only (no language to extract from).
+    #[serde(default = "parsed_default")]
+    pub parsed: bool,
+}
+
+fn parsed_default() -> bool {
+    true
 }
 
 /// How much of a file `inspect` shows.

@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::relevance::last_qualified_segment;
 use ace_core::text::{js_lower, js_trim_end};
@@ -139,12 +140,37 @@ fn format_l0_symbol_name(symbol: &SymbolInfo, local: &HashSet<&str>, file: &File
     format!("{parent}{separator}{}", symbol.name)
 }
 
-fn children_suffix(symbol: &SymbolInfo) -> String {
-    if symbol.children.is_empty() {
-        String::new()
-    } else {
-        format!(" -> {{ {} }}", symbol.children.join(", "))
+/// `I1`: the `L<line> ` prefix of an L0 or L1 entry (the symbol's first line); empty under the
+/// oracle. Fires once per prefix written.
+fn line_prefix(symbol: &SymbolInfo) -> String {
+    if !deviation::active(Deviation::I1) {
+        return String::new();
     }
+    deviation::fired(Deviation::I1);
+    format!("L{} ", symbol.line_start)
+}
+
+/// `-> { a, b }`; under `I1` each member that has a symbol in the file carries its line:
+/// `-> { L12 a, L20 b }`.
+fn children_suffix(file: &FileIndex, symbol: &SymbolInfo) -> String {
+    if symbol.children.is_empty() {
+        return String::new();
+    }
+    let members: Vec<String> = symbol
+        .children
+        .iter()
+        .map(|name| {
+            let member = file
+                .symbols
+                .iter()
+                .find(|s| s.parent.as_deref() == Some(symbol.name.as_str()) && s.name == *name);
+            match member {
+                Some(member) => format!("{}{name}", line_prefix(member)),
+                None => name.clone(),
+            }
+        })
+        .collect();
+    format!(" -> {{ {} }}", members.join(", "))
 }
 
 fn exported_suffix(symbol: &SymbolInfo) -> &'static str {
@@ -168,12 +194,13 @@ fn format_l0(file: &FileIndex, kinds: &[SymbolKind]) -> String {
         if !kinds.is_empty() {
             for sym in filtered_symbols(file, &local, &[], kinds) {
                 let children = if !has_parent(sym) {
-                    children_suffix(sym)
+                    children_suffix(file, sym)
                 } else {
                     String::new()
                 };
                 lines.push(format!(
-                    "  {} {}{}{}",
+                    "  {}{} {}{}{}",
+                    line_prefix(sym),
                     sym.kind.as_str(),
                     format_l0_symbol_name(sym, &local, file),
                     exported_suffix(sym),
@@ -188,11 +215,12 @@ fn format_l0(file: &FileIndex, kinds: &[SymbolKind]) -> String {
                     continue;
                 }
                 lines.push(format!(
-                    "  {} {}{}{}",
+                    "  {}{} {}{}{}",
+                    line_prefix(sym),
                     sym.kind.as_str(),
                     format_l0_symbol_name(sym, &local, file),
                     exported_suffix(sym),
-                    children_suffix(sym)
+                    children_suffix(file, sym)
                 ));
             }
 
@@ -206,7 +234,8 @@ fn format_l0(file: &FileIndex, kinds: &[SymbolKind]) -> String {
                 lines.push("Symbols with owners not defined in this file:".to_string());
                 for sym in unresolved {
                     lines.push(format!(
-                        "  {} {}{}",
+                        "  {}{} {}{}",
+                        line_prefix(sym),
                         sym.kind.as_str(),
                         format_l0_symbol_name(sym, &local, file),
                         exported_suffix(sym)
@@ -236,7 +265,12 @@ fn render_children(
         if child.parent.as_deref() != Some(parent_name) {
             continue;
         }
-        lines.push(format!("{}{}", "  ".repeat(depth), child.signature));
+        lines.push(format!(
+            "{}{}{}",
+            "  ".repeat(depth),
+            line_prefix(child),
+            child.signature
+        ));
         if !child.children.is_empty() && !visited.contains(&child.name) {
             visited.insert(child.name.clone());
             render_children(file, &child.name, depth + 1, visited, lines);
@@ -256,7 +290,8 @@ fn format_l1(file: &FileIndex, symbols: &[String], kinds: &[SymbolKind]) -> Stri
 
     for sym in filtered_symbols(file, &local, symbols, kinds) {
         lines.push(format!(
-            "{}{}{}",
+            "{}{}{}{}",
+            line_prefix(sym),
             if sym.exported { "export " } else { "" },
             sym.signature,
             unresolved_owner_note(sym, &local)

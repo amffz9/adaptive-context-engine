@@ -590,6 +590,39 @@ pub fn rank_symbols_with<E>(
     Ok(results)
 }
 
+/// Deviation `S1`: how far below the top score a result may be and still follow an exact-name hit.
+///
+/// Chosen from the agent trial (`bench/agent-trial`, 97 tasks): among exact-name hits the scores
+/// differ by at most 45 (`exported` 25, path bias 20 per shared directory), while the nearest
+/// non-exact results score 95 or more below (`prefix-name` is 900 against 1000), so 50 keeps
+/// every exact variant and drops all token-only, substring and prefix matches. `--all` shows them.
+pub const EXACT_MARGIN: i64 = 50;
+
+/// Whether a result matched the query's whole name (`--exact`'s notion: the name, or the last
+/// segment of a qualified name, equal to the query ignoring case).
+fn is_exact_result(result: &SearchResult) -> bool {
+    result
+        .reasons
+        .iter()
+        .any(|reason| reason == "exact-name" || reason == "exact-qualified-segment")
+}
+
+/// Deviation `S1`: when some result matches the query's full name exactly, keeps those and the
+/// results scoring within [`EXACT_MARGIN`] of the top score; returns how many were dropped.
+/// `results` must be sorted (best first) and not yet truncated. Without an exact result nothing
+/// changes.
+pub fn trim_to_exact_matches(results: &mut Vec<SearchResult>) -> usize {
+    let Some(top) = results.first().map(|result| result.score) else {
+        return 0;
+    };
+    if !results.iter().any(is_exact_result) {
+        return 0;
+    }
+    let before = results.len();
+    results.retain(|result| is_exact_result(result) || top - result.score <= EXACT_MARGIN);
+    before - results.len()
+}
+
 /// Ranks candidate files' symbols; sorted, truncated to `options.max`. Both passes use the same
 /// `files` (see [`rank_symbols_with`] when the candidates differ per query).
 pub fn rank_symbols(files: &[FileIndex], query: &str, options: &RankOptions) -> Vec<SearchResult> {

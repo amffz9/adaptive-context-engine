@@ -36,6 +36,7 @@ fn candidate(path: &str, symbols: Vec<CandidateSymbol>) -> QueryCandidate {
         seed_score: 0,
         reasons: Vec::new(),
         matched_tokens: Vec::new(),
+        body_hits: Default::default(),
     }
 }
 
@@ -556,5 +557,42 @@ fn q1_fires_when_a_name_only_seed_gives_a_result() {
     let mut unseeded = candidates.clone();
     unseeded[0].reasons.clear();
     let (_, fires) = fixed_query(Deviation::Q1, &unseeded, &options("getUsers"));
+    assert!(fires.is_empty());
+}
+
+#[test]
+fn q8_keeps_entries_below_the_coverage_gate_after_the_ones_above_it() {
+    // Four semantic tokens need two matched; `tune` has two (in its doc), `bottomRows` one.
+    let candidates = vec![
+        candidate(
+            "lib/bottom.ts",
+            vec![sym(1, "bottomRows", SymbolKind::Function, 1, true)],
+        ),
+        candidate(
+            "lib/tuner.ts",
+            vec![with_doc(
+                sym(1, "tune", SymbolKind::Function, 1, false),
+                "the detector strips noise",
+            )],
+        ),
+    ];
+    let mut opts = options("detector strips bottom analysing");
+    opts.apply_score_cutoff = false;
+    let oracle = oracle_query(&candidates, &opts);
+    assert_eq!(
+        brief(&oracle)
+            .iter()
+            .map(|b| b.0.as_str())
+            .collect::<Vec<_>>(),
+        ["lib/tuner.ts:tune"]
+    );
+    let (results, fires) = fixed_query(Deviation::Q8, &candidates, &opts);
+    let names: Vec<String> = brief(&results).into_iter().map(|b| b.0).collect();
+    assert_eq!(names, ["lib/tuner.ts:tune", "lib/bottom.ts:bottomRows"]);
+    assert!(results[0].score > results[1].score * 3.0);
+    assert_eq!(fires, [Deviation::Q8]);
+    // Nothing below the gate selected: no fire.
+    opts.max = 1;
+    let (_, fires) = fixed_query(Deviation::Q8, &candidates, &opts);
     assert!(fires.is_empty());
 }

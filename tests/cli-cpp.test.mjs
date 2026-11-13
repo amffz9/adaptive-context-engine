@@ -46,8 +46,9 @@ test("ace refs --exact links C++ declarations to out-of-line definitions without
   const root = await cppRoot(t);
 
   const result = await runAce(root, ["refs", "draw", "--exact", "--quiet"]);
-  assert.match(result.stdout, /widget\.cpp:\d+\s+function Widget::draw/);
-  assert.match(result.stdout, /widget\.h:\d+\s+method draw/);
+  // Deviation C1 prints one `file:line  signature` line per definition (no kind word).
+  assert.match(result.stdout, /widget\.cpp:\d+\s+(function Widget::draw|.*\bWidget::draw\()/);
+  assert.match(result.stdout, /widget\.h:\d+\s+(method draw|.*\bdraw\()/);
   assert.doesNotMatch(result.stdout, /used in Widget::draw/);
   assert.match(result.stdout, /Member references:/);
   assert.match(result.stdout, /widget\.cpp:\d+\s+member draw used in fileLocal/);
@@ -60,7 +61,7 @@ test("ace search --exact does not report C++ forward declarations", async (t) =>
   const root = await cppRoot(t);
 
   const result = await runAce(root, ["search", "Widget", "--exact", "--kinds", "class", "--quiet"]);
-  const classLines = result.stdout.split("\n").filter((line) => /\bclass Widget$/.test(line));
+  const classLines = result.stdout.split("\n").filter((line) => /^\S+:\d+\s+.*\bclass Widget\b/.test(line));
   assert.equal(classLines.length, 1, result.stdout);
   assert.match(classLines[0], /widget\.h:\d+/);
 
@@ -121,7 +122,7 @@ test("changing an auto-seeded macro invalidates dependent cached files", async (
 
   const before = await runAce(root, ["search", "Other", "--exact", "--kinds", "enum", "--quiet"]);
   assert.equal(before.code, 0, before.stderr);
-  assert.match(before.stdout, /enum Other/);
+  assert.match(before.stdout, /enum (class )?Other/);
 
   // This body is no longer an empty/identity compatibility macro. The macro
   // snapshot must change and force consumer.h to be reparsed without stripping.

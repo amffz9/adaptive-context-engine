@@ -163,6 +163,9 @@ fn command_flags(command: &str) -> &'static [&'static str] {
     match command {
         "inspect" => &["level", "symbol", "symbols", "kinds", "kind"],
         "locate" => &["max", "exact", "from"],
+        "search" if deviation::active(Deviation::S1) => {
+            &["max", "kinds", "kind", "exact", "all", "from"]
+        }
         "search" => &["max", "kinds", "kind", "exact", "from"],
         "refs" => &["exact", "from"],
         "query" => &[
@@ -352,6 +355,7 @@ fn query_request(scanned: &Scanned) -> QueryRequest {
     QueryRequest {
         query: first_positional(scanned),
         exact: scanned.has("exact"),
+        all: scanned.has("all"),
         from: scanned.last_non_empty("from"),
         kinds: collect_kinds(scanned),
         max: if deviation::active(Deviation::A50) {

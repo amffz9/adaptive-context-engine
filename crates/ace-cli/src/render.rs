@@ -1,6 +1,7 @@
 //! JSON and text renderers for envelopes. Packet P8.
 //! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{Envelope, whole_float};
 use ace_core::text::{js_to_fixed, js_trim_end};
 use serde_json::Value;
@@ -30,7 +31,7 @@ pub fn render_text(envelope: &Envelope) -> String {
     let body = match envelope.command.as_str() {
         "inspect" => field(data, "content"),
         "locate" => render_locate(data),
-        "search" => render_search(data),
+        "search" => render_search(data, &envelope.stats),
         "refs" => render_refs(data),
         "query" => render_query(data),
         "ls" => render_ls(data, &envelope.root),
@@ -92,7 +93,7 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-fn render_search(data: &Value) -> String {
+fn render_search(data: &Value, stats: &Value) -> String {
     let mut lines: Vec<String> = Vec::new();
     if !data
         .get("nameMatched")
@@ -104,7 +105,13 @@ fn render_search(data: &Value) -> String {
             field(data, "query")
         ));
     }
+    let compact = deviation::active(Deviation::C1);
     for result in array(data, "results") {
+        if compact {
+            deviation::fired(Deviation::C1);
+            lines.push(compact_symbol_line(result, ""));
+            continue;
+        }
         let export = if result.get("exported").and_then(Value::as_bool) == Some(true) {
             "export "
         } else {
@@ -120,7 +127,45 @@ fn render_search(data: &Value) -> String {
         ));
         lines.push(format!("  {}", field(result, "signature")));
     }
+    // Deviation `S1`: only present when an exact-name hit hid weaker matches.
+    if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
+        lines.push(format!(
+            "({trimmed} weaker matches hidden because the name matched exactly; --all shows them)"
+        ));
+    }
     lines.join("\n")
+}
+
+/// Deviation `C1`: one line per symbol, `<indent><file>:<line>  [export ]<signature>`. The
+/// signature already names the symbol (and usually its kind: `function f(..)`, `class A`, `pub fn
+/// f(..)`), so the old kind/name line is dropped. `export ` is added for an exported symbol unless
+/// the signature already opens with a visibility word (`export`, `pub`, `public`). A signature that
+/// is empty or does not contain the symbol's name falls back to `<kind> <name>` plus the signature.
+fn compact_symbol_line(symbol: &Value, indent: &str) -> String {
+    let signature = field(symbol, "signature");
+    let signature = signature.trim();
+    let name = field(symbol, "name");
+    let bare = name.rsplit("::").next().unwrap_or(&name);
+    let describes = !signature.is_empty() && !bare.is_empty() && signature.contains(bare);
+    let body = if describes {
+        signature.to_string()
+    } else if signature.is_empty() {
+        format!("{} {}", field(symbol, "kind"), name)
+    } else {
+        format!("{} {}  {}", field(symbol, "kind"), name, signature)
+    };
+    let opens_with_visibility = ["export", "pub", "public"].iter().any(|word| {
+        body.strip_prefix(word)
+            .is_some_and(|rest| rest.starts_with([' ', '(']))
+    });
+    let export =
+        symbol.get("exported").and_then(Value::as_bool) == Some(true) && !opens_with_visibility;
+    format!(
+        "{indent}{}:{}  {}{body}",
+        field(symbol, "file"),
+        field(symbol, "lineStart"),
+        if export { "export " } else { "" }
+    )
 }
 
 fn render_locate(data: &Value) -> String {
@@ -139,7 +184,13 @@ fn render_refs(data: &Value) -> String {
     let definitions = array(data, "definitions");
     if !definitions.is_empty() {
         lines.push("Definitions:".to_string());
+        let compact = deviation::active(Deviation::C1);
         for definition in definitions {
+            if compact {
+                deviation::fired(Deviation::C1);
+                lines.push(compact_symbol_line(definition, "  "));
+                continue;
+            }
             lines.push(format!(
                 "  {}:{}  {} {}",
                 field(definition, "file"),
@@ -398,11 +449,15 @@ fn render_ls(data: &Value, root: &str) -> String {
     let tree = data.get("tree").and_then(Value::as_bool) == Some(true);
     let mut lines: Vec<String> = Vec::new();
     let summary = |file: &Value| {
-        format!(
-            "({} symbols, ~{} tokens)",
-            field(file, "symbolCount"),
-            field(file, "totalTokens")
-        )
+        if file.get("parsed").and_then(Value::as_bool) == Some(false) {
+            format!("(~{} tokens, no symbols)", field(file, "totalTokens"))
+        } else {
+            format!(
+                "({} symbols, ~{} tokens)",
+                field(file, "symbolCount"),
+                field(file, "totalTokens")
+            )
+        }
     };
 
     if !tree {
@@ -508,6 +563,11 @@ fn render_stats(data: &Value) -> String {
             field(language, "files")
         ));
     }
+    lines.push(format!(
+        "Other files (no symbols): {} files, ~{} tokens",
+        field(data, "rawFiles"),
+        field(data, "rawFileTokens")
+    ));
     lines.join("\n")
 }
 
@@ -593,10 +653,19 @@ mod tests {
             "/r",
             json!({"query": "foo", "nameMatched": true, "results": results}),
         );
-        assert_eq!(
-            render_text(&matched),
-            "a.ts:3  export function foo\n  function foo(): void\nb/c.ts:10  method bar\n  bar()\n"
-        );
+        // Oracle layout (deviation `C1` off): a kind/name line, then the signature.
+        deviation::scoped(deviation::ALL, || {
+            assert_eq!(
+                render_text(&matched),
+                "a.ts:3  export function foo\n  function foo(): void\nb/c.ts:10  method bar\n  bar()\n"
+            );
+        });
+        deviation::scoped(deviation::NONE, || {
+            assert_eq!(
+                render_text(&matched),
+                "a.ts:3  export function foo(): void\nb/c.ts:10  bar()\n"
+            );
+        });
         let partial = envelope(
             "search",
             "/r",
@@ -604,6 +673,63 @@ mod tests {
         );
         assert!(
             render_text(&partial).starts_with("No symbol named \"zed\". Partial matches:\na.ts:3")
+        );
+    }
+
+    #[test]
+    fn compact_symbol_lines_keep_the_export_marker_and_fall_back_without_the_name() {
+        let line = |symbol: Value| compact_symbol_line(&symbol, "");
+        // The marker is added when the signature does not already open with a visibility word.
+        assert_eq!(
+            line(
+                json!({"file": "a.ts", "lineStart": 3, "kind": "function", "name": "f", "signature": "function f(x: number): void", "exported": true})
+            ),
+            "a.ts:3  export function f(x: number): void"
+        );
+        assert_eq!(
+            line(
+                json!({"file": "a.rs", "lineStart": 4, "kind": "function", "name": "f", "signature": "pub fn f()", "exported": true})
+            ),
+            "a.rs:4  pub fn f()"
+        );
+        assert_eq!(
+            line(
+                json!({"file": "A.java", "lineStart": 5, "kind": "class", "name": "A", "signature": "public class A", "exported": true})
+            ),
+            "A.java:5  public class A"
+        );
+        assert_eq!(
+            line(
+                json!({"file": "a.py", "lineStart": 6, "kind": "function", "name": "f", "signature": "def f(x)", "exported": false})
+            ),
+            "a.py:6  def f(x)"
+        );
+        // A qualified name is found by its last segment.
+        assert_eq!(
+            line(
+                json!({"file": "w.cpp", "lineStart": 9, "kind": "function", "name": "Widget::draw", "signature": "void Widget::draw()", "exported": false})
+            ),
+            "w.cpp:9  void Widget::draw()"
+        );
+        // The signature does not name the symbol, or is empty: kind and name come back.
+        assert_eq!(
+            line(
+                json!({"file": "w.kt", "lineStart": 7, "kind": "method", "name": "Widget", "signature": "constructor() : this(\"d\")", "exported": false})
+            ),
+            "w.kt:7  method Widget  constructor() : this(\"d\")"
+        );
+        assert_eq!(
+            line(
+                json!({"file": "x.ts", "lineStart": 1, "kind": "variable", "name": "x", "signature": "", "exported": true})
+            ),
+            "x.ts:1  export variable x"
+        );
+        assert_eq!(
+            compact_symbol_line(
+                &json!({"file": "a.ts", "lineStart": 1, "kind": "function", "name": "f", "signature": "function f()"}),
+                "  "
+            ),
+            "  a.ts:1  function f()"
         );
     }
 
@@ -633,24 +759,20 @@ mod tests {
             ],
             "members": [{"file": "c.ts", "line": 2, "kind": "member", "name": "foo", "contextSymbol": "go"}]
         });
-        assert_eq!(
-            render_text(&envelope("refs", "/r", data)),
-            "Name-based reference candidates (binding identity is not resolved).\n\
-\n\
-Definitions:\n\
-\x20 a.ts:1  function foo\n\
-\x20 function foo()\n\
-Exports:\n\
-\x20 a.ts:1  export foo\n\
-Imports:\n\
-\x20 b.ts:1  import foo from \"./a\"\n\
-Usages:\n\
-\x20 b.ts:4  usage foo used in run\n\
-\x20 b.ts:5  usage foo from \"./z\"\n\
-\x20 b.ts:6  usage foo\n\
-Member references:\n\
-\x20 c.ts:2  member foo used in go\n"
-        );
+        // Fixtures `refs_oracle.txt` / `refs_compact.txt`: the same refs data rendered with `C1` off
+        // (kind/name line plus signature line) and on (one definition line); hand-written.
+        deviation::scoped(deviation::ALL, || {
+            assert_eq!(
+                render_text(&envelope("refs", "/r", data.clone())),
+                include_str!("../tests/fixtures/refs_oracle.txt"),
+            );
+        });
+        deviation::scoped(deviation::NONE, || {
+            assert_eq!(
+                render_text(&envelope("refs", "/r", data)),
+                include_str!("../tests/fixtures/refs_compact.txt"),
+            );
+        });
     }
 
     #[test]
@@ -717,11 +839,12 @@ Member references:\n\
             "project": "demo", "indexedFiles": 3, "totalSymbols": 12,
             "fullReadTokens": 400, "signatureTokens": 100, "savingsPct": 75.0,
             "languages": [{"extension": "ts", "files": 2}, {"extension": "py", "files": 1}],
+            "parsedFiles": 3, "rawFiles": 0, "rawFileTokens": 0,
             "vectors": {"model": null, "dim": null, "embedded": 0, "total": 12}
         });
         assert_eq!(
             render_text(&envelope("stats", "/r", data)),
-            "Project: demo\nFiles indexed: 3\nTotal symbols: 12\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~400 tokens\n  Signatures (L1): ~100 tokens\n  Savings at L1:   ~75%\nLanguages:\n  .ts: 2 files\n  .py: 1 files\n"
+            "Project: demo\nFiles indexed: 3\nTotal symbols: 12\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~400 tokens\n  Signatures (L1): ~100 tokens\n  Savings at L1:   ~75%\nLanguages:\n  .ts: 2 files\n  .py: 1 files\nOther files (no symbols): 0 files, ~0 tokens\n"
         );
     }
 
@@ -731,11 +854,24 @@ Member references:\n\
             "project": "demo", "indexedFiles": 1, "totalSymbols": 4,
             "fullReadTokens": 10, "signatureTokens": 5, "savingsPct": 50,
             "languages": [],
+            "parsedFiles": 0, "rawFiles": 1, "rawFileTokens": 7,
             "vectors": {"model": "m", "dim": 16, "embedded": 3, "total": 4}
         });
         let text = render_text(&envelope("stats", "/r", data));
         assert!(text.contains("Vectors: 3/4 symbols (m, q8, dim 16)\n"));
-        assert!(text.ends_with("Languages:\n"));
+        assert!(text.ends_with("Languages:\nOther files (no symbols): 1 files, ~7 tokens\n"));
+    }
+
+    #[test]
+    fn ls_shows_token_counts_only_for_unparsed_files() {
+        let data = json!({"dir": "/r", "tree": false, "files": [
+            {"relativePath": "a.ts", "symbolCount": 1, "totalTokens": 5, "symbols": [], "depth": 0, "parsed": true},
+            {"relativePath": "README.md", "symbolCount": 0, "totalTokens": 9, "symbols": [], "depth": 0, "parsed": false}
+        ]});
+        assert_eq!(
+            render_text(&envelope("ls", "/r", data)),
+            "a.ts  (1 symbols, ~5 tokens)\nREADME.md  (~9 tokens, no symbols)\n"
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ ace-embed.workspace = true
 serde_json.workspace = true
 regex.workspace = true
 rayon.workspace = true
+ignore.workspace = true
 xxhash-rust.workspace = true
 
 [target.'cfg(unix)'.dependencies]

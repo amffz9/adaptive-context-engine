@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS files (
   totalTokens  INTEGER NOT NULL,
   lastIndexed  INTEGER NOT NULL,
   mtimeMs      REAL NOT NULL DEFAULT 0,
-  size         INTEGER NOT NULL DEFAULT 0
+  size         INTEGER NOT NULL DEFAULT 0,
+  parsed       INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS symbols (
@@ -89,6 +90,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
 );
 ";
 
+/// Deviation `X4-body`: the words of each symbol's own lines (rowid = symbol id) and of the lines no
+/// symbol owns (rowid = -file id). Contentless: only the words are searchable, nothing is stored.
+/// Created apart from `TABLES` so indexes made before it existed gain it without a rebuild.
+pub(crate) const BODY_TABLE: &str = "
+CREATE VIRTUAL TABLE IF NOT EXISTS body_fts USING fts5(
+  body,
+  content='', contentless_delete=1
+);
+";
+
 pub(crate) const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS idx_files_relPath ON files(relativePath);
 CREATE INDEX IF NOT EXISTS idx_sym_fileId ON symbols(fileId);
@@ -124,12 +135,20 @@ CREATE TRIGGER IF NOT EXISTS sym_au AFTER UPDATE ON symbols BEGIN
   INSERT INTO symbols_fts(rowid, name, signature, docComment)
   VALUES (new.id, new.name, new.signature, new.docComment);
 END;
+CREATE TRIGGER IF NOT EXISTS body_sym_ad AFTER DELETE ON symbols BEGIN
+  DELETE FROM body_fts WHERE rowid = old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS body_file_ad AFTER DELETE ON files BEGIN
+  DELETE FROM body_fts WHERE rowid = -old.id;
+END;
 ";
 
 pub(crate) const DROP_TRIGGERS: &str = "
 DROP TRIGGER IF EXISTS sym_ai;
 DROP TRIGGER IF EXISTS sym_ad;
 DROP TRIGGER IF EXISTS sym_au;
+DROP TRIGGER IF EXISTS body_sym_ad;
+DROP TRIGGER IF EXISTS body_file_ad;
 ";
 
 /// Everything a schema mismatch removes (children before parents, as the oracle does), including
@@ -138,6 +157,9 @@ pub(crate) const DROP_ALL: &str = "
 DROP TRIGGER IF EXISTS sym_ai;
 DROP TRIGGER IF EXISTS sym_ad;
 DROP TRIGGER IF EXISTS sym_au;
+DROP TRIGGER IF EXISTS body_sym_ad;
+DROP TRIGGER IF EXISTS body_file_ad;
+DROP TABLE IF EXISTS body_fts;
 DROP TABLE IF EXISTS symbols_fts;
 DROP TABLE IF EXISTS symbol_vectors;
 DROP TABLE IF EXISTS vector_cache;

@@ -7,6 +7,7 @@ use ace_core::{FileIndex, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind};
 use ace_engine::ranking::{
     Intent, RankOptions, parse_search_intent, rank_files, rank_files_with_fallback,
     rank_references, rank_symbols, rank_symbols_with, score_file, score_symbol,
+    trim_to_exact_matches,
 };
 
 // ── Row builders ──────────────────────────────────────────────────
@@ -83,6 +84,7 @@ fn file(path: &str, symbols: &[Sym]) -> FileIndex {
         imports: vec![],
         references: vec![],
         last_indexed: 0,
+        parsed: true,
     }
 }
 
@@ -1507,4 +1509,49 @@ fn reference_options_max_and_kinds_are_ignored() {
         rank_references(&[], &refs, "draw", &options).usages.len(),
         2
     );
+}
+
+// ── S1: exact-name hits hide weak matches ─────────────────────────
+
+fn s1_files() -> Vec<FileIndex> {
+    vec![file(
+        "src/env.ts",
+        &[
+            s("CommandEnvelope", Interface, 1).exported(),
+            s("commandOutcome", Function, 2).sig("commandOutcome(x: CommandEnvelope): string"),
+            s("CommandEnvelopeBuilder", Class, 3),
+            s("maxPositionals", Function, 4).sig("maxPositionals(command: string): number"),
+            s("wrap", Function, 5).sig("wrap(): CommandEnvelope"),
+        ],
+    )]
+}
+
+#[test]
+fn s1_keeps_the_exact_hit_and_drops_token_and_prefix_matches() {
+    let mut results = rank_symbols(&s1_files(), "CommandEnvelope", &opts());
+    let full = results.len();
+    assert!(full >= 3, "{results:?}");
+    let dropped = trim_to_exact_matches(&mut results);
+    assert_eq!(dropped, full - 1);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].symbol.name, "CommandEnvelope");
+}
+
+#[test]
+fn s1_keeps_every_exact_variant_and_changes_nothing_without_one() {
+    let files = vec![
+        file("a/x.ts", &[s("run", Function, 1)]),
+        file("b/x.ts", &[s("Run", Function, 1).exported()]),
+        file("c/y.ts", &[s("runner", Function, 1)]),
+    ];
+    let mut results = rank_symbols(&files, "run", &opts());
+    trim_to_exact_matches(&mut results);
+    let names: Vec<&str> = results.iter().map(|r| r.symbol.name.as_str()).collect();
+    assert_eq!(names, ["Run", "run"]);
+
+    let mut none = rank_symbols(&files, "runn", &opts());
+    let before = none.clone();
+    assert_eq!(trim_to_exact_matches(&mut none), 0);
+    assert_eq!(none, before);
+    assert_eq!(trim_to_exact_matches(&mut Vec::new()), 0);
 }

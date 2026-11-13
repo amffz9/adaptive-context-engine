@@ -192,6 +192,13 @@ fn legacy_text(text: &str) -> String {
         "[--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json]",
         "[--model name] [--force] [--json]",
     );
+    // The stats text gained a raw-files line (oracle `ebfa18c`, after the recordings).
+    if out.contains("Other files (no symbols): ") {
+        out = out
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("Other files (no symbols): "))
+            .collect();
+    }
     for dim in ["dim 16", "dim 384", "dim 768"] {
         out = out.replace(
             &format!("[q8, {dim}, device cpu, batch 1]"),
@@ -214,6 +221,9 @@ fn legacy_json(value: &mut Value) {
                 "batchTrials",
                 "profile",
                 "timings",
+                "parsedFiles",
+                "rawFiles",
+                "rawFileTokens",
             ] {
                 map.remove(key);
             }
@@ -334,6 +344,8 @@ fn oracle_runs_replay_under_compat_all() {
         // The recordings wrote and reported 32 groups at a time; the CLI default is 4096.
         let mut vars = vars;
         vars.push(("ACE_EMBED_WRITE_BATCH_SIZE".to_string(), "32".to_string()));
+        // ... and called the model once per text; the Rust default is 16 texts per call.
+        vars.push(("ACE_EMBED_BATCH_SIZE".to_string(), "1".to_string()));
         let (code, stdout, stderr) = scratch.run(scenario, &args, &vars, Some("all"));
         let (stdout, stderr) = (legacy_text(&stdout), legacy_text(&stderr));
         let detail = scenario == "r";

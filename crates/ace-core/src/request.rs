@@ -29,6 +29,8 @@ pub struct InspectRequest {
 pub struct QueryRequest {
     pub query: Option<String>,
     pub exact: bool,
+    /// `search --all` (deviation `S1`): keep the weak matches an exact-name hit would hide.
+    pub all: bool,
     pub from: Option<String>,
     pub kinds: Vec<String>,
     /// Raw `--max`; the command validates it (default 20).

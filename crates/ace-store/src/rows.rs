@@ -77,6 +77,7 @@ pub(crate) struct FileRow {
     pub file_hash: String,
     pub total_tokens: u32,
     pub last_indexed: i64,
+    pub parsed: bool,
 }
 
 impl FileRow {
@@ -88,6 +89,7 @@ impl FileRow {
             file_hash: row.get(3)?,
             total_tokens: row.get(4)?,
             last_indexed: row.get(5)?,
+            parsed: row.get::<_, i64>(6)? == 1,
         })
     }
 
@@ -106,6 +108,7 @@ impl FileRow {
             imports,
             references,
             last_indexed: self.last_indexed,
+            parsed: self.parsed,
         }
     }
 }

@@ -2,8 +2,35 @@
 //! (`node dist/cli.js inspect <file> --level Lx --root <dir>`) on the fixtures reproduced below.
 
 use RetrievalLevel::{L0, L1, L2, L3};
+use ace_core::deviation::{self, Deviation};
 use ace_core::{FileIndex, ImportInfo, RetrievalLevel, SymbolInfo, SymbolKind};
-use ace_engine::inspect_render::{estimated_tokens, render};
+use ace_engine::inspect_render::{estimated_tokens, render as render_active};
+
+/// The recorded oracle expectations below run with every deviation off (`ACE_COMPAT=all`).
+fn render(
+    level: RetrievalLevel,
+    file: &FileIndex,
+    source: &str,
+    symbols: &[String],
+    kinds: &[SymbolKind],
+) -> String {
+    deviation::scoped(deviation::ALL, || {
+        render_active(level, file, source, symbols, kinds)
+    })
+}
+
+/// Only `I1` active: L0 and L1 entries carry the line the symbol starts on.
+fn render_i1(
+    level: RetrievalLevel,
+    file: &FileIndex,
+    source: &str,
+    symbols: &[String],
+    kinds: &[SymbolKind],
+) -> String {
+    deviation::scoped(deviation::ALL & !Deviation::I1.bit(), || {
+        render_active(level, file, source, symbols, kinds)
+    })
+}
 
 #[allow(clippy::too_many_arguments)]
 fn sym(
@@ -50,6 +77,7 @@ fn file(rel: &str, tokens: u32, symbols: Vec<SymbolInfo>, imports: &[&str]) -> F
             .collect(),
         references: vec![],
         last_indexed: 0,
+        parsed: true,
     }
 }
 
@@ -668,4 +696,60 @@ fn estimated_tokens_uses_utf16_length() {
     assert_eq!(estimated_tokens("abcdefg"), 2);
     // U+1F600 is two UTF-16 units: 7 units, ceil(7 / 3.5) = 2; four of them: 8 units, 3 tokens.
     assert_eq!(estimated_tokens("\u{1F600}\u{1F600}\u{1F600}\u{1F600}"), 3);
+}
+
+// ---- I1: line numbers at L0 and L1 ----
+
+#[test]
+fn i1_l0_entries_and_members_carry_their_line() {
+    assert_eq!(
+        render_i1(L0, &app_ts(), APP_TS, &[], &[]),
+        "app.ts  (~66 tokens, 4 symbols)
+
+Symbols:
+  L5 class Greeter [exported] -> { L6 name, L7 greet }
+  L12 function helper [exported]
+
+Imports: ./a, b"
+    );
+}
+
+#[test]
+fn i1_l1_top_level_and_nested_entries_carry_their_line() {
+    assert_eq!(
+        render_i1(L1, &app_ts(), APP_TS, &[], &[]),
+        "app.ts  (~66 tokens full)
+
+L5 export class Greeter
+  L6 name: string
+  L7 greet(who: string): string
+
+L12 export function helper(x: number): number"
+    );
+    assert_eq!(
+        render_i1(L1, &w_cpp(), W_CPP, &[], &[]),
+        "w.cpp  (~34 tokens full)
+
+L1 namespace ui
+  L2 class Widget
+    L4 void draw()
+
+L7 void Widget::draw()
+
+L10 void Other::go()"
+    );
+}
+
+#[test]
+fn i1_filtered_l1_is_flat_with_lines_and_l2_is_unchanged() {
+    assert_eq!(
+        render_i1(L1, &app_ts(), APP_TS, &names(&["helper"]), &[]),
+        "app.ts  (~66 tokens full)
+
+L12 export function helper(x: number): number"
+    );
+    assert_eq!(
+        render_i1(L2, &app_ts(), APP_TS, &names(&["helper"]), &[]),
+        render(L2, &app_ts(), APP_TS, &names(&["helper"]), &[])
+    );
 }

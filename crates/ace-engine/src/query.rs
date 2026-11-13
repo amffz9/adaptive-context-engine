@@ -19,6 +19,17 @@ use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+/// Deviation `X4-body`: body rows read per query token (best bm25 first).
+const BODY_ROWS_PER_TOKEN: usize = 2000;
+/// Deviation `X4-body`: what a token found only in a body earns a symbol, against 220 for a token
+/// found in its name, signature, doc or path. Two body-only tokens (220) still rank above any
+/// one-token backfill (at most about 180).
+const BODY_TOKEN_SYMBOL: i64 = 110;
+/// The same for a file entry (190 for a token found in the path or imports).
+const BODY_TOKEN_FILE: i64 = 95;
+/// Deviation `X4-body`: seed score of a file with a body hit.
+const BODY_SEED_SCORE: i64 = 30;
+
 /// Symbol results kept per file before the final ordering.
 const MAX_SYMBOLS_PER_FILE: usize = 2;
 
@@ -32,6 +43,9 @@ const W_FILE: f64 = 0.8;
 const DENSE_SCALE: f64 = 1000.0;
 /// Outside lexical mode a collapsed file match sits this far below its symbol.
 const COLLAPSE_EPSILON: f64 = 0.01;
+/// Deviation `Q8`: a backfill entry's score is divided by this. The best a one-token backfill
+/// can reach is about 1,800, so about 180 against the 380 a gated file match starts at.
+const BACKFILL_DIVISOR: f64 = 10.0;
 
 fn rrf(rank: Option<u32>, weight: f64) -> f64 {
     match rank {
@@ -50,6 +64,9 @@ pub struct QueryCandidate {
     pub reasons: Vec<&'static str>,
     /// Query tokens the seeds matched, in the order they were first matched.
     pub matched_tokens: Vec<String>,
+    /// Deviation `X4-body`: which semantic tokens (bit `i` is token `i`) occur in the body text of
+    /// a symbol (key: its id) or of the lines no symbol owns (key `0`).
+    pub body_hits: HashMap<i64, u64>,
 }
 
 /// Everything `run_query` needs besides the candidates (`QueryOptions`).
@@ -168,6 +185,37 @@ pub fn seed_candidates(
         }
     }
 
+    // Deviation `X4-body`: files whose body text has a query word, with the tokens per symbol.
+    // Only the semantic tokens (they are what scoring counts), at most 64 of them.
+    let mut body_hits: HashMap<i64, HashMap<i64, u64>> = HashMap::new();
+    if deviation::active(Deviation::X4Body) && !terms.semantic_tokens.is_empty() {
+        for (index, token) in terms.semantic_tokens.iter().take(64).enumerate() {
+            let query = format!("\"{}\"", token.replace('"', "\"\""));
+            // An FTS error yields no rows, as for the other full-text seeds.
+            let Ok(rowids) = store.body_matches(&query, BODY_ROWS_PER_TOKEN) else {
+                continue;
+            };
+            for (rowid, file_id) in rowids {
+                let key = rowid.max(0);
+                *body_hits
+                    .entry(file_id)
+                    .or_default()
+                    .entry(key)
+                    .or_insert(0) |= 1 << index;
+            }
+        }
+        // File ids in ascending order keep the seed order stable.
+        let mut ids: Vec<i64> = body_hits.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let seed = seeds.get(id);
+            if !seed.reasons.contains(&"seed-body") {
+                seed.score += BODY_SEED_SCORE;
+                seed.reason("seed-body");
+            }
+        }
+    }
+
     // Dense seeds (`embeddings.md` 7.2): the first hit of a file is a strong seed, later hits of
     // the same file add a little; in rank order.
     if !dense.is_empty() {
@@ -215,6 +263,20 @@ pub fn seed_candidates(
         }
     }
 
+    // Deviation `Q9`: files with a symbol whose name contains one query token are added too. The
+    // full-text seeds above only match whole words (`database` does not find `initDatabase`) while
+    // scoring matches substrings, so such a file was never scored. Same rules as `Q1`: no seed
+    // score, reason or token, and only when something seeded.
+    if !seeds.order.is_empty() && deviation::active(Deviation::Q9) {
+        let patterns: Vec<String> = tokens
+            .iter()
+            .map(|token| format!("%{}%", escape_like_pattern(token)))
+            .collect();
+        for id in store.file_ids_by_symbol_name_like_any(&patterns)? {
+            seeds.get(id);
+        }
+    }
+
     if seeds.order.is_empty() {
         return Ok(store
             .all_candidate_files()?
@@ -224,6 +286,7 @@ pub fn seed_candidates(
                 seed_score: 0,
                 reasons: Vec::new(),
                 matched_tokens: Vec::new(),
+                body_hits: HashMap::new(),
             })
             .collect());
     }
@@ -242,6 +305,7 @@ pub fn seed_candidates(
                 seed_score: seed.score,
                 reasons: seed.reasons,
                 matched_tokens: seed.matched_tokens,
+                body_hits: body_hits.remove(&id).unwrap_or_default(),
             });
         }
     }
@@ -265,6 +329,8 @@ enum Bucket {
     Doc,
     Path,
     Import,
+    /// Deviation `X4-body`: a body text word.
+    Body,
     /// The `dense` entry of `matchedOn` (no token).
     Dense,
 }
@@ -278,6 +344,7 @@ impl Bucket {
             Bucket::Doc => "doc",
             Bucket::Path => "path",
             Bucket::Import => "import",
+            Bucket::Body => "body",
             Bucket::Dense => "dense",
         }
     }
@@ -302,6 +369,11 @@ struct Entry {
     /// Indexes of the matched semantic tokens, in query order.
     matched_tokens: Vec<u32>,
     matched_count: usize,
+    /// Deviation `Q8`: below the coverage gate, kept only as backfill (score divided by
+    /// [`BACKFILL_DIVISOR`], so it ranks after everything that passes the gate).
+    backfill: bool,
+    /// Deviation `X4-body`: matched tokens found only in body text (counted in `matched_count`).
+    body_only: usize,
 }
 
 struct PreparedQuery<'a> {
@@ -336,6 +408,8 @@ struct Scratch {
     doc: String,
     hits: Vec<(Bucket, u32)>,
     matched: Vec<bool>,
+    /// Deviation `X4-body`: the body-text tokens of the symbol being scored (bit per token).
+    body_mask: u64,
 }
 
 fn add_bucket(
@@ -432,17 +506,29 @@ fn score_symbol(
             &mut scratch.matched,
         );
     }
+    let mut body_only = 0usize;
+    for index in 0..semantic.len().min(64) {
+        if scratch.body_mask >> index & 1 == 1 && !scratch.matched[index] {
+            scratch.matched[index] = true;
+            scratch.hits.push((Bucket::Body, index as u32));
+            body_only += 1;
+        }
+    }
 
     if options.exact && !exact_name && !exact_qualified {
         return None;
     }
     let matched_count = scratch.matched.iter().filter(|hit| **hit).count();
+    let mut backfill = false;
     if !options.exact && matched_count < query.minimum_semantic_hits {
-        return None;
+        if matched_count == 0 || !deviation::active(Deviation::Q8) {
+            return None;
+        }
+        backfill = true;
     }
 
     let mut reasons: Vec<&'static str> = Vec::new();
-    let mut score = matched_count as i64 * 220;
+    let mut score = (matched_count - body_only) as i64 * 220 + body_only as i64 * BODY_TOKEN_SYMBOL;
     if matched_count == semantic.len() && matched_count > 1 {
         score += 220;
         reasons.push("full-coverage");
@@ -472,6 +558,9 @@ fn score_symbol(
         score += 65;
         reasons.push("doc-token");
     }
+    if body_only > 0 {
+        reasons.push("body-token");
+    }
     if symbol.exported {
         score += 25;
         reasons.push("exported");
@@ -493,11 +582,16 @@ fn score_symbol(
         "signature"
     } else if path_hit {
         "path"
+    } else if body_only > 0 {
+        "body"
     } else {
         "candidate"
     };
 
-    let score = score as f64;
+    let mut score = score as f64;
+    if backfill {
+        score /= BACKFILL_DIVISOR;
+    }
     Some(Entry {
         candidate: candidate_index,
         symbol: Some(symbol_index),
@@ -512,6 +606,8 @@ fn score_symbol(
         reasons,
         matched_tokens: matched_indexes(&scratch.matched),
         matched_count,
+        backfill,
+        body_only,
     })
 }
 
@@ -565,17 +661,33 @@ fn score_file(
             &mut matched,
         );
     }
+    let mut body_only = 0usize;
+    if let Some(mask) = candidate.body_hits.get(&0) {
+        for (index, hit) in matched.iter_mut().enumerate().take(64) {
+            if mask >> index & 1 == 1 && !*hit {
+                *hit = true;
+                hits.push((Bucket::Body, index as u32));
+                body_only += 1;
+            }
+        }
+    }
 
     if options.exact && !exact_path && !exact_basename {
         return None;
     }
     let matched_count = matched.iter().filter(|hit| **hit).count() + extra_seed_tokens;
+    let mut backfill = false;
     if !options.exact && matched_count < query.minimum_semantic_hits {
-        return None;
+        if matched_count == 0 || !deviation::active(Deviation::Q8) {
+            return None;
+        }
+        backfill = true;
     }
 
     let mut reasons: Vec<&'static str> = candidate.reasons.clone();
-    let mut score = matched_count as i64 * 190 + candidate.seed_score.min(180);
+    let mut score = (matched_count - body_only) as i64 * 190
+        + body_only as i64 * BODY_TOKEN_FILE
+        + candidate.seed_score.min(180);
     if matched_count == semantic.len() && matched_count > 1 {
         score += 180;
         reasons.push("full-coverage");
@@ -613,6 +725,8 @@ fn score_file(
         "path"
     } else if import_hit {
         "import"
+    } else if body_only > 0 {
+        "body"
     } else {
         "candidate"
     };
@@ -621,7 +735,11 @@ fn score_file(
         candidate: candidate_index,
         symbol: None,
         match_type: MatchType::File,
-        score: score as f64,
+        score: if backfill {
+            score as f64 / BACKFILL_DIVISOR
+        } else {
+            score as f64
+        },
         lexical_score: None,
         lexical_rank: None,
         dense_rank: None,
@@ -631,6 +749,8 @@ fn score_file(
         reasons,
         matched_tokens: matched_indexes(&matched),
         matched_count,
+        backfill,
+        body_only,
     })
 }
 
@@ -660,6 +780,8 @@ fn dense_symbol(
         reasons: vec!["dense"],
         matched_tokens: Vec::new(),
         matched_count: 0,
+        backfill: false,
+        body_only: 0,
     })
 }
 
@@ -694,6 +816,8 @@ fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
         reasons,
         matched_tokens: symbol.matched_tokens.clone(),
         matched_count: symbol.matched_count,
+        backfill: symbol.backfill,
+        body_only: symbol.body_only,
     }
 }
 
@@ -722,11 +846,6 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     if skip_lexical && !candidates.is_empty() {
         deviation::fired(Deviation::Q2);
     }
-    let query = PreparedQuery {
-        terms: &terms,
-        normalized_path_query: normalize_path(js_trim(options.query)),
-        minimum_semantic_hits: required_semantic_hits(terms.semantic_tokens.len()),
-    };
     let prepared: Vec<PreparedCandidate> = candidates
         .iter()
         .map(|candidate| PreparedCandidate {
@@ -735,6 +854,11 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             bias: path_prefix_similarity(options.from, Some(&candidate.file.relative_path)),
         })
         .collect();
+    let query = PreparedQuery {
+        terms: &terms,
+        normalized_path_query: normalize_path(js_trim(options.query)),
+        minimum_semantic_hits: required_semantic_hits(terms.semantic_tokens.len()),
+    };
 
     let line_of = |entry: &Entry| -> u32 {
         match (entry.match_type, entry.symbol) {
@@ -792,6 +916,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     for (candidate_index, candidate) in candidates.iter().enumerate() {
         for (symbol_index, symbol) in candidate.file.symbols.iter().enumerate() {
             let hit = dense_by_id.get(&symbol.id).copied();
+            scratch.body_mask = candidate.body_hits.get(&symbol.id).copied().unwrap_or(0);
             let entry = if mode == QueryMode::Dense || skip_lexical {
                 None
             } else {
@@ -941,8 +1066,8 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
 
     // Deviation `Q1` fires when a file seeded only by symbol name gives a result: in a seeded
     // candidate list every other candidate has a seed reason.
-    let name_seeds =
-        deviation::active(Deviation::Q1) && candidates.iter().any(|c| !c.reasons.is_empty());
+    let name_seeds = (deviation::active(Deviation::Q1) || deviation::active(Deviation::Q9))
+        && candidates.iter().any(|c| !c.reasons.is_empty());
     let mut selected: Vec<&Entry> = Vec::new();
     let mut symbol_files: Vec<usize> = Vec::new();
     for entry in &all {
@@ -968,7 +1093,18 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             deviation::fired(Deviation::Q7);
         }
         if name_seeds && candidates[entry.candidate].reasons.is_empty() {
-            deviation::fired(Deviation::Q1);
+            if deviation::active(Deviation::Q1) {
+                deviation::fired(Deviation::Q1);
+            }
+            if deviation::active(Deviation::Q9) {
+                deviation::fired(Deviation::Q9);
+            }
+        }
+        if entry.backfill {
+            deviation::fired(Deviation::Q8);
+        }
+        if entry.body_only > 0 || candidates[entry.candidate].reasons == ["seed-body"] {
+            deviation::fired(Deviation::X4Body);
         }
         selected.push(entry);
         if entry.match_type == MatchType::Symbol {

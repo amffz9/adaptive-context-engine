@@ -28,6 +28,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 rayon = "1"
+ignore = "=0.4.34"
 rustix = { version = "1", features = ["process"] }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
