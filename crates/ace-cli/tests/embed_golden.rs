@@ -192,6 +192,13 @@ fn legacy_text(text: &str) -> String {
         "[--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json]",
         "[--model name] [--force] [--json]",
     );
+    // The stats text gained a raw-files line (oracle `ebfa18c`, after the recordings).
+    if out.contains("Other files (no symbols): ") {
+        out = out
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("Other files (no symbols): "))
+            .collect();
+    }
     for dim in ["dim 16", "dim 384", "dim 768"] {
         out = out.replace(
             &format!("[q8, {dim}, device cpu, batch 1]"),
@@ -214,6 +221,9 @@ fn legacy_json(value: &mut Value) {
                 "batchTrials",
                 "profile",
                 "timings",
+                "parsedFiles",
+                "rawFiles",
+                "rawFileTokens",
             ] {
                 map.remove(key);
             }
