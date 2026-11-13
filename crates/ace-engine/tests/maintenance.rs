@@ -203,6 +203,9 @@ fn iso(ms: i64) -> String {
 
 #[test]
 fn platform_defaults_and_override_precedence() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("defaults");
     let root = temp.mkdir("source");
     temp.write("source/main.ts", "export function alpha() { return 1; }\n");
@@ -776,7 +779,7 @@ fn listing_ties_order_by_directory_and_root_exists_accepts_files() {
     write_dir(
         &base,
         "00000000000000b0",
-        Some(&metadata_for(Path::new("/zzz/none"))),
+        Some(&metadata_for(&temp.path().join("zzz-none"))),
         &[("ace.db", "x")],
     );
     let entries = list_cached_indexes(&base, temp.path()).expect("list");
@@ -971,8 +974,8 @@ fn cache_clear_in_a_repo_local_root_warns_m23() {
     assert_eq!(
         envelope.warnings,
         [format!(
-            "Repo-local index {}/.ace.db is not managed by ace cache; delete it to rebuild.",
-            text(&root)
+            "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
+            text(&root.join(".ace.db"))
         )]
     );
     assert_eq!(

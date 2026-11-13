@@ -311,10 +311,14 @@ fn tree_state(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
             if metadata.is_dir() {
                 stack.push(entry.path());
             }
-            out.insert(
-                entry.path(),
-                (metadata.len(), metadata.modified().expect("mtime")),
-            );
+            // A directory's own mtime is not stable on every filesystem (NTFS refreshes it lazily
+            // as children change); entries appearing or vanishing are still caught as paths.
+            let state = if metadata.is_dir() {
+                (0, SystemTime::UNIX_EPOCH)
+            } else {
+                (metadata.len(), metadata.modified().expect("mtime"))
+            };
+            out.insert(entry.path(), state);
         }
     }
     out

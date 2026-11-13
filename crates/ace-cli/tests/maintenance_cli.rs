@@ -588,7 +588,7 @@ fn cache_clear_removes_the_current_root_only() {
     assert_eq!(value["data"]["indexes"], serde_json::json!([]));
     let removed = value["data"]["removed"].as_array().expect("removed");
     assert_eq!(removed.len(), 1);
-    assert!(removed[0].as_str().expect("path").ends_with("/ace.db"));
+    assert!(std::path::Path::new(removed[0].as_str().expect("path")).ends_with("ace.db"));
     assert_eq!(scratch.cache_dirs().len(), 1);
 
     let again = scratch.run(&["cache", "clear"]);
@@ -788,8 +788,8 @@ fn repo_local_cache_clear_warns_m23() {
     assert_eq!(
         value["warnings"],
         serde_json::json!([format!(
-            "Repo-local index {}/.ace.db is not managed by ace cache; delete it to rebuild.",
-            scratch.root_text()
+            "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
+            local.display()
         )])
     );
     assert!(local.exists());

@@ -266,6 +266,10 @@ fn strings(value: &Value) -> Vec<String> {
 
 #[test]
 fn oracle_runs_replay_under_compat_all() {
+    // The recorded stderr carries POSIX root paths (`/tmp/m3/...`).
+    if !ace_engine::platform::SEPARATOR_IS_SLASH {
+        return;
+    }
     let recorded = read_json("plans/rust-port/contracts/examples/embeddings/oracle-runs.json");
     let runs = recorded["runs"].as_array().expect("runs");
     let scratch = Scratch::new("replay");

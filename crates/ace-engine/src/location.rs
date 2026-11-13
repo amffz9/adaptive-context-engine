@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(crate::platform::home_for_uid(passwd, "42"), None);
         // The real database has an entry for the user running the tests (or none at all).
         if let Some(home) = password_database_home() {
-            assert!(home.starts_with('/'), "{home}");
+            assert!(std::path::Path::new(&home).is_absolute(), "{home}");
         }
     }
 

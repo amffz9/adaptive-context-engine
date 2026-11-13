@@ -55,12 +55,7 @@ impl Drop for Temp {
 fn relative(root: &Path, paths: &[PathBuf]) -> Vec<String> {
     paths
         .iter()
-        .map(|p| {
-            p.strip_prefix(root)
-                .expect("inside root")
-                .to_string_lossy()
-                .into_owned()
-        })
+        .map(|p| os::slash(p.strip_prefix(root).expect("inside root")))
         .collect()
 }
 
@@ -121,23 +116,25 @@ fn traversal_skips_ignored_directories_dot_entries_and_other_extensions() {
         temp.write(&format!("src/nested/{ignored}/ignored.ts"), "");
     }
     // Ignored names are exact and case-sensitive; and only directories are ignored.
-    temp.write("src/nested/DiSt/kept.ts", "");
+    if os::CASE_SENSITIVE_FS {
+        temp.write("src/nested/DiSt/kept.ts", "");
+    }
     temp.write("src/dist.ts", "");
     temp.write("src/nested/no_ext", "");
     temp.write("src/trailing.", "");
     let found = discover_with(temp.path(), &EXTENSIONS).expect("discover");
-    assert_eq!(
-        relative(temp.path(), &found),
-        [
-            "src/dist.ts",
-            "src/generated.ts",
-            "src/generated.ts/inside.js",
-            "src/main.ts",
-            "src/nested/DiSt/kept.ts",
-            "src/nested/handler.php",
-            "src/nested/worker.js",
-        ]
-    );
+    let mut expected = vec![
+        "src/dist.ts",
+        "src/generated.ts",
+        "src/generated.ts/inside.js",
+        "src/main.ts",
+        "src/nested/DiSt/kept.ts",
+        "src/nested/handler.php",
+        "src/nested/worker.js",
+    ];
+    // Where `DiSt` and `dist` are one directory, the ignored `dist` swallows it.
+    expected.retain(|path| os::CASE_SENSITIVE_FS || !path.contains("DiSt"));
+    assert_eq!(relative(temp.path(), &found), expected);
 }
 
 #[test]
@@ -410,6 +407,11 @@ fn minified_detection_follows_the_oracle() {
 
 // ---- root resolution ----
 
+/// A path as a JSON string literal (backslashes escaped).
+fn json_text(path: &Path) -> String {
+    serde_json::to_string(&path.to_string_lossy()).expect("json string")
+}
+
 fn env_default() -> Env {
     Env::default()
 }
@@ -419,20 +421,31 @@ fn root_flag_errors_use_the_oracle_messages() {
     let temp = Temp::new("rootflag");
     temp.write("file.txt", "");
     let cwd = temp.path();
-    let error = resolve_root(cwd, &env_default(), Some("/nope")).expect_err("missing");
+    let absent = cwd.join("absent-root");
+    let error = resolve_root(cwd, &env_default(), Some(absent.to_str().expect("utf-8")))
+        .expect_err("missing");
     assert_eq!(error.code, ErrorCode::Usage);
-    assert_eq!(error.message, "--root does not exist: /nope");
+    assert_eq!(
+        error.message,
+        format!("--root does not exist: {}", absent.display())
+    );
     let error = resolve_root(cwd, &env_default(), Some("file.txt")).expect_err("file");
     assert_eq!(error.code, ErrorCode::Usage);
     assert_eq!(
         error.message,
-        format!("--root is not a directory: {}/file.txt", cwd.display())
+        format!(
+            "--root is not a directory: {}",
+            cwd.join("file.txt").display()
+        )
     );
     let error =
         resolve_root(cwd, &env_default(), Some("a/../missing/./x")).expect_err("normalised");
     assert_eq!(
         error.message,
-        format!("--root does not exist: {}/missing/x", cwd.display())
+        format!(
+            "--root does not exist: {}",
+            cwd.join("missing").join("x").display()
+        )
     );
 }
 
@@ -449,7 +462,7 @@ fn ace_root_variable_is_labelled_and_empty_values_fall_through() {
     let error = resolve_root(cwd, &env, None).expect_err("missing");
     assert_eq!(
         error.message,
-        format!("ACE_ROOT does not exist: {}/nope", cwd.display())
+        format!("ACE_ROOT does not exist: {}", cwd.join("nope").display())
     );
     let env = Env {
         ace_root: Some("file.txt".into()),
@@ -458,7 +471,10 @@ fn ace_root_variable_is_labelled_and_empty_values_fall_through() {
     let error = resolve_root(cwd, &env, None).expect_err("file");
     assert_eq!(
         error.message,
-        format!("ACE_ROOT is not a directory: {}/file.txt", cwd.display())
+        format!(
+            "ACE_ROOT is not a directory: {}",
+            cwd.join("file.txt").display()
+        )
     );
     // The flag wins over the variable.
     let env = Env {
@@ -610,11 +626,17 @@ fn no_git_means_the_working_directory() {
 // SHA-256("/") = 8a5edab2 82632443 ...
 #[test]
 fn root_key_is_the_first_16_hex_digits_of_sha256() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     assert_eq!(root_key(Path::new("/")), "8a5edab282632443");
 }
 
 #[test]
 fn cache_directory_follows_env_xdg_and_home() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let cwd = Path::new("/work");
     let with_dir = |dir: &str| Env {
         ace_index_dir: Some(dir.into()),
@@ -687,8 +709,8 @@ fn ace_index_dir_places_ace_db_under_the_root_hash_and_creates_root_json() {
     assert!(text.ends_with("}\n"));
     assert!(
         text.starts_with(&format!(
-            "{{\n  \"root\": \"{}\",\n  \"createdAt\": \"",
-            root.display()
+            "{{\n  \"root\": {},\n  \"createdAt\": \"",
+            json_text(&root)
         )),
         "{text}"
     );
@@ -710,7 +732,7 @@ fn root_json_rewrite_rule() {
     };
     let location = locate_index(&root, temp.path(), &env).expect("locate");
     let path = location.db_path.parent().expect("dir").join("root.json");
-    let key = format!("{{\"root\":\"{}\"", root.display());
+    let key = format!("{{\"root\":{}", json_text(&root));
 
     // Within the hour and for the same root: untouched, even a hand-written file.
     let now = 1_794_314_096_789;
@@ -730,8 +752,8 @@ fn root_json_rewrite_rule() {
     assert_eq!(
         std::fs::read_to_string(&path).expect("read"),
         format!(
-            "{{\n  \"root\": \"{}\",\n  \"createdAt\": \"2020-01-01T00:00:00.000Z\",\n  \"lastUsedAt\": \"2026-11-10T12:34:56.789Z\"\n}}\n",
-            root.display()
+            "{{\n  \"root\": {},\n  \"createdAt\": \"2020-01-01T00:00:00.000Z\",\n  \"lastUsedAt\": \"2026-11-10T12:34:56.789Z\"\n}}\n",
+            json_text(&root)
         )
     );
 
@@ -798,8 +820,8 @@ fn root_json_for_another_root_gets_a_new_created_at_m29() {
     assert_eq!(
         std::fs::read_to_string(&path).expect("read"),
         format!(
-            "{{\n  \"root\": \"{}\",\n  \"createdAt\": \"2026-11-10T12:34:56.789Z\",\n  \"lastUsedAt\": \"2026-11-10T12:34:56.789Z\"\n}}\n",
-            root.display()
+            "{{\n  \"root\": {},\n  \"createdAt\": \"2026-11-10T12:34:56.789Z\",\n  \"lastUsedAt\": \"2026-11-10T12:34:56.789Z\"\n}}\n",
+            json_text(&root)
         )
     );
     assert_eq!(fires, [(Deviation::M29, "-".to_string())]);
@@ -811,8 +833,8 @@ fn root_json_for_another_root_gets_a_new_created_at_m29() {
 
     // Same root, stale `lastUsedAt`: `createdAt` kept, nothing fired.
     let same = format!(
-        "{{\"root\":\"{}\",\"createdAt\":\"2020-01-01T00:00:00.000Z\",\"lastUsedAt\":\"2026-11-10T11:00:00.000Z\"}}",
-        root.display()
+        "{{\"root\":{},\"createdAt\":\"2020-01-01T00:00:00.000Z\",\"lastUsedAt\":\"2026-11-10T11:00:00.000Z\"}}",
+        json_text(&root)
     );
     std::fs::write(&path, same).expect("write");
     let (result, fires) = touch();
@@ -825,6 +847,9 @@ fn root_json_for_another_root_gets_a_new_created_at_m29() {
 /// falls back to `$HOME/.cache`; an absolute one is still used.
 #[test]
 fn relative_xdg_cache_home_is_ignored_m25() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("xdg-m25");
     let only = deviation::ALL & !Deviation::M25.bit();
     let relative = Env {
@@ -959,7 +984,7 @@ fn other_index_dir_values_are_usage_errors_and_bad_json_is_ignored() {
     for (name, config) in [
         ("bad", "{not json"),
         ("arr", "[1]"),
-        ("nul", "null"),
+        ("json-null", "null"),
         ("none", "{\"ignoreMacros\": []}"),
     ] {
         temp.write(&format!("{name}/.ace.json"), config);

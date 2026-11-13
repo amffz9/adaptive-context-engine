@@ -144,6 +144,10 @@ fn query_falls_back_to_lexical_when_vectors_exist_but_the_model_cache_is_missing
     drop(context);
 
     let missing = scratch.root.join("missing-model-cache");
+    let model_config = DEFAULT_EMBED_MODEL
+        .split('/')
+        .fold(missing.clone(), |path, part| path.join(part))
+        .join("config.json");
     let missing = missing.to_string_lossy();
     let env = [("ACE_MODEL_CACHE", missing.as_ref())];
     let (code, noisy, stderr) = scratch.json(&["query", "draw", "--json"], &env);
@@ -169,7 +173,8 @@ fn query_falls_back_to_lexical_when_vectors_exist_but_the_model_cache_is_missing
     let message = dense_only["error"]["message"].as_str().unwrap();
     assert!(
         message.starts_with(&format!(
-            "embed_model_unavailable: {DEFAULT_EMBED_MODEL} could not be loaded (run with downloads enabled to fetch it): model file not found: {missing}/{DEFAULT_EMBED_MODEL}/config.json\nHint: "
+            "embed_model_unavailable: {DEFAULT_EMBED_MODEL} could not be loaded (run with downloads enabled to fetch it): model file not found: {}\nHint: ",
+            model_config.display()
         )),
         "{message}"
     );

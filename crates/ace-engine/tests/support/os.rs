@@ -7,6 +7,21 @@ use std::path::Path;
 /// True where symlinks, permission bits and POSIX path strings behave as the tests assume.
 pub const UNIX_SEMANTICS: bool = cfg!(unix);
 
+/// The path as text with `/` separators, as the engine prints paths relative to a root.
+#[allow(dead_code)] // each test crate uses a different subset of this module
+pub fn slash(path: impl AsRef<Path>) -> String {
+    let text = path.as_ref().to_string_lossy().into_owned();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text
+    }
+}
+
+/// True where `Dist` and `dist` name different directories.
+#[allow(dead_code)]
+pub const CASE_SENSITIVE_FS: bool = cfg!(unix);
+
 /// Creates a symbolic link `link` pointing at `target`.
 pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     #[cfg(unix)]
