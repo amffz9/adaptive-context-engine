@@ -27,7 +27,7 @@ impl Scratch {
         ));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).expect("mkdir base");
-        let base = base.canonicalize().expect("canonical base");
+        let base = ace_engine::platform::canonicalize(&base).expect("canonical base");
         let root = base.join("root");
         std::fs::create_dir_all(&root).expect("mkdir root");
         for (relative, text) in files {

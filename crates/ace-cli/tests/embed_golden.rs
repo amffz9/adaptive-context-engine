@@ -45,7 +45,7 @@ impl Scratch {
         ));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).expect("mkdir base");
-        let base = base.canonicalize().expect("canonical base");
+        let base = ace_engine::platform::canonicalize(&base).expect("canonical base");
         let fixture = read_json("plans/rust-port/contracts/examples/query/lexical-q1.json");
         for (relative, text) in fixture["fixture"].as_object().expect("fixture files") {
             write(

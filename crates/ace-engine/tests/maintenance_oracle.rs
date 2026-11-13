@@ -455,7 +455,7 @@ fn maintenance_commands_match_the_oracle() {
         .join(format!("m2a-oracle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("base");
-    let base = std::fs::canonicalize(&base).expect("canonical");
+    let base = ace_engine::platform::canonicalize(&base).expect("canonical");
     prepare_fixture(&base);
     let masks = Masks::new();
     let mut equal = 0;

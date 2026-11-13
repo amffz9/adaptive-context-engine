@@ -42,7 +42,7 @@ impl Temp {
         ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create temp dir");
-        Temp(std::fs::canonicalize(path).expect("canonicalize"))
+        Temp(ace_engine::platform::canonicalize(&path).expect("canonicalize"))
     }
     fn path(&self) -> &Path {
         &self.0

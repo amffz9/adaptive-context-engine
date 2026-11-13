@@ -138,6 +138,44 @@ pub fn password_database_home() -> Option<String> {
     home_for_uid(&String::from_utf8_lossy(&bytes), &uid)
 }
 
+/// True where the native path separator is `/`; paths the engine stores and prints relative to a
+/// root always use `/`, so elsewhere they are rebuilt component by component.
+pub const SEPARATOR_IS_SLASH: bool = std::path::MAIN_SEPARATOR == '/';
+
+/// `fs::canonicalize` with the Windows verbatim prefix removed (`\\?\C:\x` becomes `C:\x`,
+/// `\\?\UNC\h\s` becomes `\\h\s`), so a canonical path compares and prints like the path a user
+/// typed. Unix: exactly `fs::canonicalize`.
+pub fn canonicalize(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    Ok(strip_verbatim(std::fs::canonicalize(path)?))
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim(path: std::path::PathBuf) -> std::path::PathBuf {
+    path
+}
+
+#[cfg(windows)]
+fn strip_verbatim(path: std::path::PathBuf) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// The path as text with `/` separators (Windows: `\` becomes `/`).
+pub fn slash_text(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if SEPARATOR_IS_SLASH {
+        text
+    } else {
+        text.replace('\\', "/")
+    }
+}
+
 /// The home field (6th) of the first `passwd(5)` line whose uid field (3rd) is `uid`.
 pub fn home_for_uid(passwd: &str, uid: &str) -> Option<String> {
     passwd

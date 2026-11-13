@@ -366,6 +366,9 @@ pub(crate) fn node_relative(from: &Path, to: &Path) -> String {
 /// each component). Anything else (no such prefix, an empty or doubled separator) takes the
 /// component walk.
 fn discovered_relative(root: &Path, path: &Path, root_prefix: &[u8]) -> String {
+    if !crate::platform::SEPARATOR_IS_SLASH {
+        return node_relative(root, path);
+    }
     let bytes = path.as_os_str().as_encoded_bytes();
     if let Some(rest) = bytes.strip_prefix(root_prefix)
         && !rest.is_empty()
@@ -394,7 +397,7 @@ pub(crate) fn canonical_file_path(root: &Path, file: &Path) -> PathBuf {
         return absolute;
     }
     match (absolute.parent(), absolute.file_name()) {
-        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+        (Some(parent), Some(name)) => crate::platform::canonicalize(parent)
             .map(|dir| dir.join(name))
             .unwrap_or(absolute),
         _ => absolute,
@@ -1485,7 +1488,7 @@ mod tests {
         let root = base.join("root");
         std::fs::create_dir_all(&root).expect("mkdir");
         std::fs::write(root.join("a.ts"), "export function a() {}\n").expect("write");
-        let root = root.canonicalize().expect("canonical");
+        let root = crate::platform::canonicalize(&root).expect("canonical");
         let mut store = Store::open(&base.join("ace.db")).expect("open store");
         let options = IndexOptions {
             threads: 2,

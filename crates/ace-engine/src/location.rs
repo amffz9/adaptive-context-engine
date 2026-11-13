@@ -67,7 +67,7 @@ fn resolve_against(cwd: &Path, path: &str) -> PathBuf {
 /// `realpath` of the resolved root, or the resolved path when that fails (`canonicalRoot`).
 pub fn canonical_root(root: &Path) -> PathBuf {
     let absolute = resolve_path(root);
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+    crate::platform::canonicalize(&absolute).unwrap_or(absolute)
 }
 
 /// `ensureDirectory`: the resolved path must exist and be a directory.
@@ -91,7 +91,7 @@ pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
     if env.any_git_var {
         return GitProbe::Unknown;
     }
-    let Ok(mut directory) = std::fs::canonicalize(resolve_path(cwd)) else {
+    let Ok(mut directory) = crate::platform::canonicalize(&resolve_path(cwd)) else {
         return GitProbe::Unknown;
     };
     let Ok(start) = std::fs::metadata(&directory) else {

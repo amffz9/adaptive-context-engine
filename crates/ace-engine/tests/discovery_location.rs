@@ -31,7 +31,7 @@ impl Temp {
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
         std::fs::create_dir_all(&path).expect("create temp dir");
-        Temp(std::fs::canonicalize(path).expect("canonicalize temp dir"))
+        Temp(ace_engine::platform::canonicalize(&path).expect("canonicalize temp dir"))
     }
     fn path(&self) -> &Path {
         &self.0
