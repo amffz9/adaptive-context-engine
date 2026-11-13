@@ -601,7 +601,7 @@ fn a_vector_computed_for_text_that_changed_meanwhile_is_not_attached() {
 // ── schema, relink paths, operations ──
 
 #[test]
-fn a_stored_ace_rs_2_index_is_rebuilt_as_ace_rs_3() {
+fn a_stored_ace_rs_2_index_is_rebuilt() {
     let scratch = Scratch::new("schema-upgrade");
     {
         let conn = Connection::open(scratch.db()).unwrap();

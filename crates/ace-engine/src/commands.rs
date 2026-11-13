@@ -1234,6 +1234,7 @@ fn cmd_ls(context: &Context, request: &LsRequest) -> Result<Envelope, CliError> 
             "totalTokens": file.total_tokens,
             "symbols": symbols,
             "depth": depth,
+            "parsed": file.parsed,
         }));
     }
     if files.is_empty() {
@@ -1291,6 +1292,9 @@ fn cmd_stats(context: &Context) -> Result<Envelope, CliError> {
         "signatureTokens": stats.signature_tokens,
         "savingsPct": savings_pct,
         "languages": languages,
+        "parsedFiles": stats.files - stats.raw_files,
+        "rawFiles": stats.raw_files,
+        "rawFileTokens": stats.raw_file_tokens,
         "vectors": {
             "model": vectors.model,
             "dtype": vectors.dtype,

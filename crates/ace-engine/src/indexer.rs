@@ -647,7 +647,7 @@ fn make_plan(
 enum Outcome {
     /// mtime and size unchanged: nothing read.
     Unchanged,
-    /// Binary, generated, minified or unparseable: no row (an existing one is removed).
+    /// Binary, generated or minified: no row (an existing one is removed).
     Drop,
     /// Known from the stored map to produce no row; nothing read.
     KnownDrop,
@@ -745,9 +745,9 @@ fn process_file(
         ace_lang::extract(&candidate.extension, &content, rules)
     });
     times.parse_extract = millis(started);
-    let Some(extraction) = extraction else {
-        return (Outcome::Drop, times);
-    };
+    // A file no language extracts from is still indexed, for its token count only.
+    let parsed = extraction.is_some();
+    let extraction = extraction.unwrap_or_default();
     let record = FileRecord {
         file_path: candidate.absolute.clone(),
         relative_path: candidate.relative.clone(),
@@ -756,6 +756,7 @@ fn process_file(
         mtime_ms: candidate.mtime_ms,
         size: candidate.size,
         last_indexed: now_ms(),
+        parsed,
     };
     (
         Outcome::Insert(Box::new(Extracted {
@@ -1410,15 +1411,9 @@ fn index_supplied(
     let extraction = deviation::within(&deviation::context(), relative, || {
         ace_lang::extract(extension, source, rules)
     });
-    let Some(extraction) = extraction else {
-        if existing.is_some() {
-            let _lock = store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?;
-            store.delete_file(relative).map_err(store_error)?;
-        }
-        return Ok(false);
-    };
+    // A file no language extracts from is still indexed, for its token count only.
+    let parsed = extraction.is_some();
+    let extraction = extraction.unwrap_or_default();
     let record = FileRecord {
         file_path: absolute.to_string(),
         relative_path: relative.to_string(),
@@ -1427,6 +1422,7 @@ fn index_supplied(
         mtime_ms: stat.mtime_ms,
         size: stat.size,
         last_indexed: now_ms(),
+        parsed,
     };
     let _lock = store
         .lock_writer(&mut || hooks.writer_wait())

@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS files (
   totalTokens  INTEGER NOT NULL,
   lastIndexed  INTEGER NOT NULL,
   mtimeMs      REAL NOT NULL DEFAULT 0,
-  size         INTEGER NOT NULL DEFAULT 0
+  size         INTEGER NOT NULL DEFAULT 0,
+  parsed       INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS symbols (

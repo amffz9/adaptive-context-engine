@@ -71,6 +71,8 @@ pub struct FileRecord {
     pub mtime_ms: f64,
     pub size: u64,
     pub last_indexed: i64,
+    /// False when no language extracts symbols from the file (indexed for its tokens only).
+    pub parsed: bool,
 }
 
 /// What change detection needs about a stored file.
@@ -113,6 +115,10 @@ pub struct StoreStats {
     pub symbols: u64,
     pub total_tokens: u64,
     pub signature_tokens: u64,
+    /// Files indexed for their token count only (`files.parsed = 0`).
+    pub raw_files: u64,
+    pub raw_file_tokens: u64,
+    /// Paths of parsed files only, in row order (the language counts).
     pub relative_paths: Vec<String>,
 }
 
@@ -336,7 +342,7 @@ impl Store {
 
     fn ensure_schema(&self) -> StoreResult<()> {
         if self.stored_version().as_deref() == Some(SCHEMA_VERSION) {
-            return Ok(());
+            return self.ensure_parsed_column();
         }
         // Another process may be creating the schema at the same moment: decide under the lock.
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
@@ -356,6 +362,35 @@ impl Store {
             Ok(())
         })();
         self.invalidate_relink();
+        self.finish_transaction(result)
+    }
+
+    /// `files.parsed` arrived after the first `ace-rs-3` indexes: add it (every stored file was
+    /// parsed before raw-file indexing, so the default is 1) rather than dropping the vectors.
+    fn ensure_parsed_column(&self) -> StoreResult<()> {
+        let present: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'parsed'",
+            [],
+            |row| row.get(0),
+        )?;
+        if present > 0 {
+            return Ok(());
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = (|| -> StoreResult<()> {
+            let present: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'parsed'",
+                [],
+                |row| row.get(0),
+            )?;
+            if present == 0 {
+                self.conn.flush_prepared_statement_cache();
+                self.conn.execute_batch(
+                    "ALTER TABLE files ADD COLUMN parsed INTEGER NOT NULL DEFAULT 1",
+                )?;
+            }
+            Ok(())
+        })();
         self.finish_transaction(result)
     }
 
@@ -471,6 +506,7 @@ impl Store {
             record.last_indexed,
             record.mtime_ms,
             rows::to_i64(record.size)?,
+            i64::from(record.parsed),
         ])?;
         let file_id = self.conn.last_insert_rowid();
 
@@ -1137,13 +1173,15 @@ impl Store {
     }
 
     pub fn stats(&self) -> StoreResult<StoreStats> {
-        let (files, symbols, total_tokens, signature_tokens) =
+        let (files, symbols, total_tokens, signature_tokens, raw_files, raw_file_tokens) =
             self.stmt(sql::STATS_TOTALS)?.query_row([], |row| {
                 Ok((
                     rows::get_u64(row, 0)?,
                     rows::get_u64(row, 1)?,
                     rows::get_u64(row, 2)?,
                     rows::get_u64(row, 3)?,
+                    rows::get_u64(row, 4)?,
+                    rows::get_u64(row, 5)?,
                 ))
             })?;
         let relative_paths = {
@@ -1156,6 +1194,8 @@ impl Store {
             symbols,
             total_tokens,
             signature_tokens,
+            raw_files,
+            raw_file_tokens,
             relative_paths,
         })
     }

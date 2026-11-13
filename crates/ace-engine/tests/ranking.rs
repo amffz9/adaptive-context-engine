@@ -84,6 +84,7 @@ fn file(path: &str, symbols: &[Sym]) -> FileIndex {
         imports: vec![],
         references: vec![],
         last_indexed: 0,
+        parsed: true,
     }
 }
 

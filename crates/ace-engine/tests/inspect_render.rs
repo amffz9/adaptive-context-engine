@@ -77,6 +77,7 @@ fn file(rel: &str, tokens: u32, symbols: Vec<SymbolInfo>, imports: &[&str]) -> F
             .collect(),
         references: vec![],
         last_indexed: 0,
+        parsed: true,
     }
 }
 

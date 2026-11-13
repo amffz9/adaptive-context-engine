@@ -88,7 +88,7 @@ impl Store {
             let list = id_list(chunk);
             {
                 let mut statement = self.conn.prepare(&format!(
-                    "SELECT f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed FROM files f WHERE f.id IN ({list})"
+                    "SELECT f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed, f.parsed FROM files f WHERE f.id IN ({list})"
                 ))?;
                 for row in statement.query_map([], FileRow::from_row)? {
                     let row = row?;

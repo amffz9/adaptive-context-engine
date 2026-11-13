@@ -186,6 +186,13 @@ pub struct FileIndex {
     pub imports: Vec<ImportInfo>,
     pub references: Vec<ReferenceInfo>,
     pub last_indexed: i64,
+    /// False for files ace indexed for their token count only (no language to extract from).
+    #[serde(default = "parsed_default")]
+    pub parsed: bool,
+}
+
+fn parsed_default() -> bool {
+    true
 }
 
 /// How much of a file `inspect` shows.

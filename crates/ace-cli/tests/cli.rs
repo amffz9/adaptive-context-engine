@@ -418,3 +418,67 @@ fn search_trims_to_exact_name_hits_s1() {
     assert!(!fires(&["search", "CommandEnvelope", "--all"]));
     assert!(!fires(&["search", "command"]));
 }
+
+#[test]
+fn unsupported_files_are_indexed_for_their_tokens_and_binaries_are_skipped() {
+    let project = Project::new("raw");
+    let root = project.dir.join("root");
+    std::fs::write(
+        root.join("README.md"),
+        "# Notes
+
+Some project notes.
+",
+    )
+    .expect("writes");
+    std::fs::write(
+        root.join("logo.png"),
+        [0x89u8, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a],
+    )
+    .expect("writes");
+    std::fs::write(
+        root.join(".env"),
+        "API_KEY=secret
+",
+    )
+    .expect("writes");
+
+    let text = stdout(&project.run(None, &["--quiet", "ls"]));
+    assert!(text.contains("README.md  (~"), "{text}");
+    assert!(text.contains("tokens, no symbols)"), "{text}");
+    assert!(
+        !text.contains("logo.png") && !text.contains(".env"),
+        "{text}"
+    );
+
+    let ls = json(&project.run(None, &["--quiet", "ls", "--json"]));
+    let files = ls["data"]["files"].as_array().expect("files");
+    let readme = files
+        .iter()
+        .find(|f| f["relativePath"] == "README.md")
+        .expect("README");
+    assert_eq!(readme["parsed"], false);
+    assert_eq!(readme["symbolCount"], 0);
+
+    let stats = json(&project.run(None, &["--quiet", "stats", "--json"]));
+    let data = &stats["data"];
+    assert_eq!(data["rawFiles"], 1);
+    assert_eq!(
+        data["parsedFiles"],
+        data["indexedFiles"].as_u64().unwrap() - 1
+    );
+    assert!(data["rawFileTokens"].as_u64().unwrap() > 0);
+    assert!(
+        data["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["extension"] != "md"),
+        "languages count parsed files only: {data}"
+    );
+    let stats_text = stdout(&project.run(None, &["--quiet", "stats"]));
+    assert!(
+        stats_text.contains("Other files (no symbols): 1 files, ~"),
+        "{stats_text}"
+    );
+}

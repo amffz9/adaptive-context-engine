@@ -7,7 +7,7 @@ mod os;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::ErrorCode;
 use ace_engine::discovery::{
-    FileStat, discover_with, is_discoverable_path, is_generated_name, looks_binary_bytes,
+    FileStat, discover, discover_with, is_discoverable_path, is_generated_name, looks_binary_bytes,
     looks_binary_text, looks_minified, stat_sweep,
 };
 use ace_engine::location::{
@@ -76,6 +76,23 @@ fn paths_sort_by_code_point() {
     assert_eq!(
         relative(temp.path(), &found),
         ["aB.ts", "a\u{FF21}.ts", "a\u{1F600}.ts"]
+    );
+}
+
+#[test]
+fn discover_lists_every_file_whatever_its_extension() {
+    let temp = Temp::new("all-files");
+    temp.write("a.ts", "");
+    temp.write("README.md", "");
+    temp.write("Makefile", "");
+    temp.write("sub/data.bin", "");
+    temp.write("sub/app.min.js", "");
+    temp.write(".env", "");
+    temp.write("node_modules/x.js", "");
+    let found = discover(temp.path()).expect("discover");
+    assert_eq!(
+        relative(temp.path(), &found),
+        ["Makefile", "README.md", "a.ts", "sub/data.bin"]
     );
 }
 

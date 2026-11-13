@@ -88,6 +88,8 @@ Status values, updated by the packet that changes them (one column, no other edi
 | `E-download`: `embed` prints one stderr line per downloaded model file (the oracle's transformers.js showed progress bars) | Visible first-run download | `crates/ace-embed/src/download.rs` tests | not compared | shipped |
 | Queued for after parity, each its own deviation when built (item 54): `.gitignore`, `.c` files, upper-case extensions on Linux, HTML script and style blocks, import records for Rust, C#, Bash and SCSS, C# and TypeScript interface members, re-extracting only C-family files when macro rules change | Features, approved in principle | - | each takes the Stage A/B handling | planned (own packets) |
 
+Oracle drift, not deviations: oracle commit `ebfa18c` already indexes every file (`discoverSourceFiles(root, null)`), keeps files no language extracts from as raw rows (`files.parsed = 0`, token count only), skips binaries, shows `(~T tokens, no symbols)` in `ls`, counts only parsed files under `Languages:` in `stats` and adds `parsedFiles`, `rawFiles`, `rawFileTokens` plus the `Other files (no symbols)` line. The Rust build now matches it (`files.parsed` is added to an existing `ace-rs-3` index in place; no vectors are dropped). Output equals the oracle's, so there is no switch.
+
 ## 2. Defect-fix pass deviations (compatibility switch)
 
 Harness handling for every row: Stage A runs with the deviation off (zero differences required);

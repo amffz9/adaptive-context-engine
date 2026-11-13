@@ -19,6 +19,7 @@ fn record(path: &str) -> FileRecord {
         mtime_ms: 1.0,
         size: 1,
         last_indexed: 1,
+        parsed: true,
     }
 }
 

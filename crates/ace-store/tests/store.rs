@@ -733,3 +733,24 @@ fn schema_mismatch_recreates_and_garbage_is_replaced() {
     store.replace_file(&record("a.ts"), &[], &[], &[]).unwrap();
     assert_eq!(store.stats().unwrap().files, 1);
 }
+
+#[test]
+fn a_stored_ace_rs_3_index_without_the_parsed_column_gains_it() {
+    let scratch = Scratch::new("parsed-column");
+    {
+        let mut store = Store::open(&scratch.db()).unwrap();
+        store.replace_file(&record("a.ts"), &[], &[], &[]).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(scratch.db()).unwrap();
+        conn.execute_batch("ALTER TABLE files DROP COLUMN parsed")
+            .unwrap();
+    }
+    let store = Store::open(&scratch.db()).unwrap();
+    assert_eq!(
+        store.get_meta("version").unwrap().as_deref(),
+        Some(SCHEMA_VERSION)
+    );
+    assert_eq!(store.all_files().unwrap().len(), 1, "the old row is kept");
+    assert_eq!(store.stats().unwrap().raw_files, 0);
+}

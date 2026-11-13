@@ -2,7 +2,6 @@
 //! Contract: `plans/rust-port/contracts/discovery-location.md`.
 //! Oracle: `src/file-discovery.ts` and the stat sweep in `src/index-store.ts` (`indexProject`).
 
-use ace_core::extensions::{RAW_TEXT_EXTENSIONS, SUPPORTED_EXTENSIONS};
 use ace_core::text::{compare_code_points, js_lower};
 use rayon::prelude::*;
 use std::io::ErrorKind;
@@ -40,21 +39,11 @@ const MINIFIED_SAMPLE_CHARS: usize = 64 * 1024;
 const MINIFIED_LONG_LINE_CHARS: usize = 2000;
 const MINIFIED_AVERAGE_LINE_CHARS: f64 = 500.0;
 
-/// The extensions `discover` accepts in this build: those with a language, plus raw text.
-pub fn candidate_extensions() -> Vec<&'static str> {
-    SUPPORTED_EXTENSIONS
-        .iter()
-        .chain(RAW_TEXT_EXTENSIONS.iter())
-        .copied()
-        .filter(|extension| {
-            RAW_TEXT_EXTENSIONS.contains(extension) || ace_lang::has_language(extension)
-        })
-        .collect()
-}
-
-/// Every candidate file under `root`, sorted by code point of the whole path.
+/// Every file under `root` that is not hidden, generated or inside an ignored directory, sorted by
+/// code point of the whole path. Unsupported types are candidates too: they are indexed for their
+/// token count only (oracle commit `ebfa18c`, `discoverSourceFiles(root, null)`).
 pub fn discover(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    discover_with(root, &candidate_extensions())
+    discover_filtered(root, None)
 }
 
 /// `discover` with an explicit candidate-extension set (lower-case, no dot; matched case-sensitively).
@@ -63,6 +52,10 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
     if extensions.is_empty() {
         return Ok(Vec::new());
     }
+    discover_filtered(root, Some(extensions))
+}
+
+fn discover_filtered(root: &Path, extensions: Option<&[&str]>) -> std::io::Result<Vec<PathBuf>> {
     let mut pending = vec![resolve_path(root)];
     let mut found: Vec<PathBuf> = Vec::new();
 
@@ -94,7 +87,7 @@ fn is_swallowed(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
-fn list_directory(directory: &Path, extensions: &[&str]) -> std::io::Result<Listing> {
+fn list_directory(directory: &Path, extensions: Option<&[&str]>) -> std::io::Result<Listing> {
     let mut listing = Listing {
         directories: Vec::new(),
         files: Vec::new(),
@@ -127,8 +120,13 @@ fn list_directory(directory: &Path, extensions: &[&str]) -> std::io::Result<List
                 continue;
             }
             listing.directories.push(path.clone());
+            // Without an extension filter a directory is never a candidate file.
+            if extensions.is_none() {
+                continue;
+            }
         }
-        if has_supported_extension(&name, extensions) && !is_generated_name(&name) {
+        let wanted = extensions.is_none_or(|set| has_supported_extension(&name, set));
+        if wanted && !is_generated_name(&name) {
             listing.files.push(path);
         }
     }

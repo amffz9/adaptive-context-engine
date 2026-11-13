@@ -404,11 +404,15 @@ fn render_ls(data: &Value, root: &str) -> String {
     let tree = data.get("tree").and_then(Value::as_bool) == Some(true);
     let mut lines: Vec<String> = Vec::new();
     let summary = |file: &Value| {
-        format!(
-            "({} symbols, ~{} tokens)",
-            field(file, "symbolCount"),
-            field(file, "totalTokens")
-        )
+        if file.get("parsed").and_then(Value::as_bool) == Some(false) {
+            format!("(~{} tokens, no symbols)", field(file, "totalTokens"))
+        } else {
+            format!(
+                "({} symbols, ~{} tokens)",
+                field(file, "symbolCount"),
+                field(file, "totalTokens")
+            )
+        }
     };
 
     if !tree {
@@ -514,6 +518,11 @@ fn render_stats(data: &Value) -> String {
             field(language, "files")
         ));
     }
+    lines.push(format!(
+        "Other files (no symbols): {} files, ~{} tokens",
+        field(data, "rawFiles"),
+        field(data, "rawFileTokens")
+    ));
     lines.join("\n")
 }
 
@@ -723,11 +732,12 @@ Member references:\n\
             "project": "demo", "indexedFiles": 3, "totalSymbols": 12,
             "fullReadTokens": 400, "signatureTokens": 100, "savingsPct": 75.0,
             "languages": [{"extension": "ts", "files": 2}, {"extension": "py", "files": 1}],
+            "parsedFiles": 3, "rawFiles": 0, "rawFileTokens": 0,
             "vectors": {"model": null, "dim": null, "embedded": 0, "total": 12}
         });
         assert_eq!(
             render_text(&envelope("stats", "/r", data)),
-            "Project: demo\nFiles indexed: 3\nTotal symbols: 12\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~400 tokens\n  Signatures (L1): ~100 tokens\n  Savings at L1:   ~75%\nLanguages:\n  .ts: 2 files\n  .py: 1 files\n"
+            "Project: demo\nFiles indexed: 3\nTotal symbols: 12\nVectors: none (run \"ace embed\")\nToken estimates:\n  Full reads (L3): ~400 tokens\n  Signatures (L1): ~100 tokens\n  Savings at L1:   ~75%\nLanguages:\n  .ts: 2 files\n  .py: 1 files\nOther files (no symbols): 0 files, ~0 tokens\n"
         );
     }
 
@@ -737,11 +747,24 @@ Member references:\n\
             "project": "demo", "indexedFiles": 1, "totalSymbols": 4,
             "fullReadTokens": 10, "signatureTokens": 5, "savingsPct": 50,
             "languages": [],
+            "parsedFiles": 0, "rawFiles": 1, "rawFileTokens": 7,
             "vectors": {"model": "m", "dim": 16, "embedded": 3, "total": 4}
         });
         let text = render_text(&envelope("stats", "/r", data));
         assert!(text.contains("Vectors: 3/4 symbols (m, q8, dim 16)\n"));
-        assert!(text.ends_with("Languages:\n"));
+        assert!(text.ends_with("Languages:\nOther files (no symbols): 1 files, ~7 tokens\n"));
+    }
+
+    #[test]
+    fn ls_shows_token_counts_only_for_unparsed_files() {
+        let data = json!({"dir": "/r", "tree": false, "files": [
+            {"relativePath": "a.ts", "symbolCount": 1, "totalTokens": 5, "symbols": [], "depth": 0, "parsed": true},
+            {"relativePath": "README.md", "symbolCount": 0, "totalTokens": 9, "symbols": [], "depth": 0, "parsed": false}
+        ]});
+        assert_eq!(
+            render_text(&envelope("ls", "/r", data)),
+            "a.ts  (1 symbols, ~5 tokens)\nREADME.md  (~9 tokens, no symbols)\n"
+        );
     }
 
     #[test]

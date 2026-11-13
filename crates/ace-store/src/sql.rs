@@ -14,7 +14,7 @@ macro_rules! import_columns {
 }
 macro_rules! file_columns {
     () => {
-        "f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed"
+        "f.id, f.filePath, f.relativePath, f.fileHash, f.totalTokens, f.lastIndexed, f.parsed"
     };
 }
 
@@ -23,7 +23,7 @@ pub(crate) const GET_META: &str = "SELECT value FROM meta WHERE key = ?1";
 pub(crate) const SET_META: &str = "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)";
 
 // ── writes ──
-pub(crate) const INSERT_FILE: &str = "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed, mtimeMs, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+pub(crate) const INSERT_FILE: &str = "INSERT INTO files (filePath, relativePath, fileHash, totalTokens, lastIndexed, mtimeMs, size, parsed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 pub(crate) const INSERT_SYMBOL: &str = "INSERT INTO symbols (fileId, name, baseName, kind, lineStart, lineEnd, docComment, signature, tokens, signatureTokens, children, exported, parent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
 pub(crate) const INSERT_IMPORT: &str =
     "INSERT INTO imports (fileId, source, names, bindings, line) VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -132,8 +132,12 @@ pub(crate) const STATS_TOTALS: &str = "SELECT
   (SELECT COUNT(*) FROM files),
   (SELECT COUNT(*) FROM symbols),
   COALESCE((SELECT SUM(totalTokens) FROM files), 0),
-  COALESCE((SELECT SUM(signatureTokens) FROM symbols), 0)";
-pub(crate) const ALL_RELATIVE_PATHS: &str = "SELECT relativePath FROM files ORDER BY id";
+  COALESCE((SELECT SUM(signatureTokens) FROM symbols), 0),
+  (SELECT COUNT(*) FROM files WHERE parsed = 0),
+  COALESCE((SELECT SUM(totalTokens) FROM files WHERE parsed = 0), 0)";
+/// Languages count parsed files only; unparsed ("raw") files are summarised separately.
+pub(crate) const ALL_RELATIVE_PATHS: &str =
+    "SELECT relativePath FROM files WHERE parsed = 1 ORDER BY id";
 
 // ── vectors (`index-store.ts:2021-2366`, contract `embeddings.md` section 4) ──
 pub(crate) const VECTOR_ID_BY_HASH: &str =
