@@ -33,6 +33,41 @@ workload from [Visual Studio Build Tools](https://visualstudio.microsoft.com/vis
 plus Python 3 (used by `node-gyp`). macOS and Linux need the platform's
 usual C++ toolchain (Xcode Command Line Tools / `build-essential`).
 
+### Building the Rust binary from source
+
+The Rust build needs the Rust toolchain from [rustup](https://rustup.rs) (the pinned version in
+`rust-toolchain.toml` is installed automatically on the first `cargo` run) and a C/C++ compiler,
+because tree-sitter, SQLite and the tokenizer compile bundled C/C++ sources.
+
+On Debian / Ubuntu, install every build prerequisite, including the ones that are often already
+present:
+
+```bash
+sudo apt install build-essential pkg-config libssl-dev git curl ca-certificates
+```
+
+| Package | Why |
+|---|---|
+| `build-essential` | `gcc`, `g++`, `make` and libc headers for the bundled C/C++ sources |
+| `pkg-config` | lets `openssl-sys` find OpenSSL |
+| `libssl-dev` | OpenSSL headers: the ONNX Runtime build script pulls in `native-tls`, which uses OpenSSL on Linux |
+| `git` | cloning the repository |
+| `curl`, `ca-certificates` | installing rustup, and HTTPS downloads |
+
+Then build:
+
+```bash
+cargo build --release --locked -p ace-cli
+```
+
+The build downloads a prebuilt ONNX Runtime, so it needs network access. `cargo build --release
+--locked -p ace-cli --no-default-features` skips ONNX Runtime and the download client (and with them
+the OpenSSL requirement), but gives you only the fake embedder, not real embeddings.
+
+macOS needs the Xcode Command Line Tools (`xcode-select --install`). Windows needs the "Desktop
+development with C++" workload from Visual Studio Build Tools. Neither needs OpenSSL, because they
+use the system TLS libraries.
+
 To make a single file you can copy to another machine:
 
 ```bash
