@@ -60,7 +60,7 @@ for (const [extension, source, name] of aliasCases) {
 test("language conformance: supported extensions match the parser dispatch table", () => {
   const expected = [
     "bash", "cjs", "cpp", "cs", "css", "cxx", "cc", "go", "h", "hh", "hpp", "htm",
-    "html", "hxx", "java", "js", "json", "jsx", "mjs", "php", "phtml", "py", "rs", "scss",
+    "html", "hxx", "java", "js", "json", "jsx", "kt", "kts", "mjs", "php", "phtml", "py", "rs", "scss",
     "sh", "sql", "ts", "tsx", "yaml", "yml", "zsh",
   ];
   assert.deepEqual([...supportedExtensions()].sort(), expected.sort());

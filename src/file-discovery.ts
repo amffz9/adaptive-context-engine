@@ -17,7 +17,10 @@ const IGNORED_DIRECTORY_NAMES = new Set([
 const READDIR_CONCURRENCY = 32;
 const CASE_INSENSITIVE_EXTENSIONS = process.platform === "darwin" || process.platform === "win32";
 
-function extensionMatcher(extensions: readonly string[]): Set<string> {
+// `null` extensions mean "every file": ACE indexes unsupported types for their
+// token count only.
+function extensionMatcher(extensions: readonly string[] | null): Set<string> | null {
+  if (extensions === null) return null;
   return new Set(
     extensions.map((extension) =>
       CASE_INSENSITIVE_EXTENSIONS ? extension.toLowerCase() : extension
@@ -25,7 +28,8 @@ function extensionMatcher(extensions: readonly string[]): Set<string> {
   );
 }
 
-function hasSupportedExtension(name: string, extensions: Set<string>): boolean {
+function hasSupportedExtension(name: string, extensions: Set<string> | null): boolean {
+  if (extensions === null) return true;
   const extension = extname(name).slice(1);
   return extensions.has(CASE_INSENSITIVE_EXTENSIONS ? extension.toLowerCase() : extension);
 }
@@ -95,10 +99,10 @@ export function isIgnoredDirectory(name: string): boolean {
  */
 export async function discoverSourceFiles(
   root: string,
-  extensions: readonly string[]
+  extensions: readonly string[] | null
 ): Promise<string[]> {
   const supportedExtensions = extensionMatcher(extensions);
-  if (supportedExtensions.size === 0) return [];
+  if (supportedExtensions?.size === 0) return [];
 
   const pendingDirectories = [resolve(root)];
   const discovered: string[] = [];
@@ -126,6 +130,8 @@ export async function discoverSourceFiles(
         if (entry.isDirectory()) {
           if (isIgnoredDirectory(entry.name)) continue;
           pendingDirectories.push(entryPath);
+          // Without an extension filter a directory is never a candidate file.
+          if (supportedExtensions === null) continue;
         }
 
         if (hasSupportedExtension(entry.name, supportedExtensions) && !isGeneratedFileName(entry.name)) {
@@ -144,7 +150,11 @@ export async function discoverSourceFiles(
  * extension, and not a generated (`.min`/`.bundle`) name. Whether it exists,
  * and is a file, is the caller's check.
  */
-export function isDiscoverablePath(root: string, filePath: string, extensions: readonly string[]): boolean {
+export function isDiscoverablePath(
+  root: string,
+  filePath: string,
+  extensions: readonly string[] | null
+): boolean {
   const rel = relative(resolve(root), resolve(filePath));
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
   const segments = rel.split(sep);

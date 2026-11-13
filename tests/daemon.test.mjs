@@ -221,7 +221,8 @@ function normalizeVolatile(value) {
   if (Array.isArray(value)) return value.map(normalizeVolatile);
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value)
-    .filter(([key]) => !["elapsedMs", "cacheElapsedMs"].includes(key))
+    // Every *Ms field is a wall-clock timing (elapsed, cache, embed phases).
+    .filter(([key]) => !key.endsWith("Ms"))
     .map(([key, child]) => [key, normalizeVolatile(child)]));
 }
 

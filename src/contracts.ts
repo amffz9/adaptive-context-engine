@@ -10,7 +10,8 @@ export type AceCommand =
   | "reindex"
   | "query"
   | "embed"
-  | "cache";
+  | "cache"
+  | "benchmark";
 
 export type ErrorCode =
   | "usage"
@@ -150,6 +151,8 @@ export interface DirectoryFileEntry {
   totalTokens: number;
   symbols: string[];
   depth: number;
+  /** False for files ace can't parse into symbols (unsupported type or binary-skipped). */
+  parsed: boolean;
 }
 
 export interface LsData {
@@ -171,12 +174,19 @@ export interface StatsData {
   signatureTokens: number;
   savingsPct: number;
   languages: StatsLanguageEntry[];
+  /** Files ace parsed into symbols (a subset of indexedFiles). */
+  parsedFiles: number;
+  /** Files ace indexed for their token count only (no symbols extracted). */
+  rawFiles: number;
+  /** Total tokens across rawFiles. */
+  rawFileTokens: number;
   /** Embedding coverage; absent when the index was never embedded. */
   vectors?: StatsVectorsInfo;
 }
 
 export interface StatsVectorsInfo {
   model: string | null;
+  dtype: string | null;
   dim: number | null;
   embedded: number;
   total: number;
@@ -225,11 +235,53 @@ export interface QueryData {
 
 export interface EmbedData {
   model: string;
+  device: string;
+  dtype: string;
   dim: number;
   embedded: number;
   reused: number;
   total: number;
+  batchSize: number;
+  writeBatchSize: number;
+  batchTrials: Array<{
+    batchSize: number;
+    elapsedMs: number;
+    symbolsPerSecond: number;
+    error?: string;
+  }>;
+  profile: boolean;
+  timings: {
+    modelLoadMs: number;
+    prepareMs: number;
+    cacheMs: number;
+    tuneMs: number;
+    inferenceMs: number;
+    postProcessMs: number;
+    writeMs: number;
+  };
   elapsedMs: number;
+}
+
+export interface EmbedBenchmarkResult {
+  device: string;
+  dtype: string;
+  batchSize: number;
+  modelLoadMs: number;
+  elapsedMs: number;
+  symbolsPerSecond: number;
+  error?: string;
+}
+
+export interface EmbedBenchmarkData {
+  model: string;
+  sampleSize: number;
+  results: EmbedBenchmarkResult[];
+  recommended?: {
+    device: string;
+    dtype: string;
+    batchSize: number;
+    symbolsPerSecond: number;
+  };
 }
 
 export interface SearchCandidate {

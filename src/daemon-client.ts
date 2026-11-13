@@ -67,7 +67,11 @@ export function commandForRouting(argv: string[]): string | undefined {
 export function shouldRoute(argv: string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): boolean {
   if (platform === "win32" || env.ACE_NO_DAEMON === "1") return false;
   try {
-    if (hasFlag(parseArgs(argv), "no-daemon")) return false;
+    const args = parseArgs(argv);
+    if (hasFlag(args, "no-daemon")) return false;
+    // WebGPU runs in a short-lived worker process (see runWebGpuWorker), never the daemon.
+    const device = getLastFlagValue(args, "device") ?? env.ACE_EMBED_DEVICE;
+    if (device?.trim().toLowerCase() === "webgpu") return false;
   } catch {
     return false;
   }
