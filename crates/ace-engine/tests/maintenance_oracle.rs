@@ -451,7 +451,8 @@ fn prepare_fixture(base: &Path) {
 #[test]
 #[ignore = "needs node and dist/cli.js (the oracle)"]
 fn maintenance_commands_match_the_oracle() {
-    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+    let base = ace_engine::platform::canonicalize(&std::env::temp_dir())
+        .expect("canonical temp dir")
         .join(format!("m2a-oracle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("base");

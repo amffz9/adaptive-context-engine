@@ -24,7 +24,8 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(label: &str) -> Temp {
-        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        let base =
+            ace_engine::platform::canonicalize(&std::env::temp_dir()).expect("canonical temp dir");
         let path = base.join(format!(
             "p5-{label}-{}-{}",
             std::process::id(),

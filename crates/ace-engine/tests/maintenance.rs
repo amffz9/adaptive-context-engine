@@ -35,11 +35,13 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(label: &str) -> Temp {
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "m2a-{label}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
+        let path = ace_engine::platform::canonicalize(&std::env::temp_dir())
+            .expect("canonical temp dir")
+            .join(format!(
+                "m2a-{label}-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create temp dir");
         Temp(ace_engine::platform::canonicalize(&path).expect("canonicalize"))

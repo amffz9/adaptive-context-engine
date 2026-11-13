@@ -18,9 +18,10 @@ pub fn slash(path: impl AsRef<Path>) -> String {
     }
 }
 
-/// True where `Dist` and `dist` name different directories.
+/// True where `Dist` and `dist` name different directories (macOS volumes default to
+/// case-insensitive).
 #[allow(dead_code)]
-pub const CASE_SENSITIVE_FS: bool = cfg!(unix);
+pub const CASE_SENSITIVE_FS: bool = cfg!(all(unix, not(target_os = "macos")));
 
 /// Creates a symbolic link `link` pointing at `target`.
 pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
