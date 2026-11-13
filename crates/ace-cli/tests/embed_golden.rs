@@ -344,6 +344,8 @@ fn oracle_runs_replay_under_compat_all() {
         // The recordings wrote and reported 32 groups at a time; the CLI default is 4096.
         let mut vars = vars;
         vars.push(("ACE_EMBED_WRITE_BATCH_SIZE".to_string(), "32".to_string()));
+        // ... and called the model once per text; the Rust default is 16 texts per call.
+        vars.push(("ACE_EMBED_BATCH_SIZE".to_string(), "1".to_string()));
         let (code, stdout, stderr) = scratch.run(scenario, &args, &vars, Some("all"));
         let (stdout, stderr) = (legacy_text(&stdout), legacy_text(&stderr));
         let detail = scenario == "r";
