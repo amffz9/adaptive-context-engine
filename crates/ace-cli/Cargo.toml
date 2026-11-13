@@ -12,10 +12,14 @@ name = "ace"
 path = "src/main.rs"
 
 [features]
-# Forwards the `ace-embed` features (contract section 15.1). Runtime features (`embed-ort`,
-# `embed-tract`, `embed-candle`, `embed-ort-tract`, `embed-ort-candle`) arrive with packet M3-0b.
-default = ["download"]
+# Forwards the `ace-embed` features (contract section 15.1). ONNX Runtime is the default runtime
+# (owner decision); DirectML is compiled in on Windows targets by `ace-embed`.
+# `--no-default-features` gives a fake-only build without network client or runtime.
+default = ["download", "embed-ort"]
 download = ["ace-embed/download"]
+embed-ort = ["ace-embed/runtime-ort"]
+embed-ort-cuda = ["ace-embed/ort-cuda"]
+embed-ort-coreml = ["ace-embed/ort-coreml"]
 
 [dependencies]
 ace-core.workspace = true

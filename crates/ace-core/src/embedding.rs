@@ -234,9 +234,266 @@ pub fn truncate_utf16(text: &str, max: usize) -> String {
     text.to_string()
 }
 
+// ── Device, dtype and batch options (oracle commit ebfa18c) ──────────────────────────────
+
+/// ONNX execution device (`EMBED_DEVICES`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EmbedDevice {
+    Auto,
+    #[default]
+    Cpu,
+    Gpu,
+    Webgpu,
+    Cuda,
+    Dml,
+    Coreml,
+}
+
+/// Every device name, in the oracle's order.
+pub const EMBED_DEVICES: [EmbedDevice; 7] = [
+    EmbedDevice::Auto,
+    EmbedDevice::Cpu,
+    EmbedDevice::Gpu,
+    EmbedDevice::Webgpu,
+    EmbedDevice::Cuda,
+    EmbedDevice::Dml,
+    EmbedDevice::Coreml,
+];
+
+impl EmbedDevice {
+    pub fn name(self) -> &'static str {
+        match self {
+            EmbedDevice::Auto => "auto",
+            EmbedDevice::Cpu => "cpu",
+            EmbedDevice::Gpu => "gpu",
+            EmbedDevice::Webgpu => "webgpu",
+            EmbedDevice::Cuda => "cuda",
+            EmbedDevice::Dml => "dml",
+            EmbedDevice::Coreml => "coreml",
+        }
+    }
+}
+
+/// Model precision (`EMBED_DTYPES`). Part of the vector-cache identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EmbedDtype {
+    #[default]
+    Q8,
+    Fp16,
+    Fp32,
+}
+
+/// Every dtype, in the oracle's order.
+pub const EMBED_DTYPES: [EmbedDtype; 3] = [EmbedDtype::Q8, EmbedDtype::Fp16, EmbedDtype::Fp32];
+
+impl EmbedDtype {
+    pub fn name(self) -> &'static str {
+        match self {
+            EmbedDtype::Q8 => "q8",
+            EmbedDtype::Fp16 => "fp16",
+            EmbedDtype::Fp32 => "fp32",
+        }
+    }
+
+    /// The ONNX file of `model` for this precision (transformers.js: `model_quantized`,
+    /// `model_fp16`, `model`).
+    pub fn model_file(self, model: &EmbedModel) -> &'static str {
+        match self {
+            EmbedDtype::Q8 => model.quantized_model,
+            EmbedDtype::Fp16 => "onnx/model_fp16.onnx",
+            EmbedDtype::Fp32 => model.full_model,
+        }
+    }
+}
+
+/// Parses a dtype name exactly (no trimming; `resolve_embed_dtype` trims and lower-cases).
+pub fn parse_embed_dtype(name: &str) -> Option<EmbedDtype> {
+    EMBED_DTYPES.into_iter().find(|d| d.name() == name)
+}
+
+fn resolve_choice<T: Copy>(
+    kind: &str,
+    explicit: Option<&str>,
+    env_value: Option<&str>,
+    default: T,
+    all: &[T],
+    name_of: impl Fn(T) -> &'static str,
+) -> Result<T, String> {
+    let resolved = [explicit, env_value]
+        .into_iter()
+        .flatten()
+        .map(|value| crate::text::js_lower(js_trim(value)))
+        .find(|value| !value.is_empty());
+    let Some(resolved) = resolved else {
+        return Ok(default);
+    };
+    all.iter()
+        .copied()
+        .find(|item| name_of(*item) == resolved)
+        .ok_or_else(|| {
+            let supported: Vec<&str> = all.iter().map(|item| name_of(*item)).collect();
+            format!(
+                "Unknown embedding {kind} \"{resolved}\". Supported: {}",
+                supported.join(", ")
+            )
+        })
+}
+
+/// `resolveEmbedDevice`: the first non-empty (trimmed, lower-cased) of `explicit`, `env_value`
+/// (`ACE_EMBED_DEVICE`), else `cpu`; an unknown name is `Unknown embedding device "<n>". Supported: ...`.
+pub fn resolve_embed_device(
+    explicit: Option<&str>,
+    env_value: Option<&str>,
+) -> Result<EmbedDevice, String> {
+    resolve_choice(
+        "device",
+        explicit,
+        env_value,
+        EmbedDevice::Cpu,
+        &EMBED_DEVICES,
+        EmbedDevice::name,
+    )
+}
+
+/// `resolveEmbedDtype` (`ACE_EMBED_DTYPE`), default `q8`.
+pub fn resolve_embed_dtype(
+    explicit: Option<&str>,
+    env_value: Option<&str>,
+) -> Result<EmbedDtype, String> {
+    resolve_choice(
+        "dtype",
+        explicit,
+        env_value,
+        EmbedDtype::Q8,
+        &EMBED_DTYPES,
+        EmbedDtype::name,
+    )
+}
+
+/// Inference batch size: a fixed count or `auto` (benchmark and pick).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchSize {
+    Fixed(usize),
+    Auto,
+}
+
+/// Default inference batch: one text per model call (contract section 3.2).
+pub const DEFAULT_EMBED_BATCH_SIZE: usize = 1;
+/// Default SQLite write batch (`DEFAULT_VECTOR_WRITE_BATCH_SIZE`).
+pub const DEFAULT_WRITE_BATCH_SIZE: usize = 4096;
+
+/// `parsePositiveInteger`: an integer from 1 to 4096 given as JSON number or string, else the
+/// usage message `<label> must be an integer from 1 to 4096`. `value` is the textual form
+/// (`Number(String(v))`: JavaScript `Number` accepts surrounding whitespace, `1e2`, `0x10`).
+pub fn parse_positive_integer(value: &str, label: &str) -> Result<usize, String> {
+    let message = || format!("{label} must be an integer from 1 to 4096");
+    let parsed = crate::text::js_number(value);
+    if parsed.fract() != 0.0 || !(1.0..=4096.0).contains(&parsed) {
+        return Err(message());
+    }
+    Ok(parsed as usize)
+}
+
+/// `resolveCliBatchSize` value parsing: `auto` (any case, trimmed) or a positive integer.
+pub fn parse_batch_size(value: &str, label: &str) -> Result<BatchSize, String> {
+    if js_trim(value).eq_ignore_ascii_case("auto") {
+        return Ok(BatchSize::Auto);
+    }
+    parse_positive_integer(value, label).map(BatchSize::Fixed)
+}
+
+/// `selectAutoBatchSize`: among successful trials `(batch size, symbols per second)`, the smallest
+/// batch within `tolerance` (3%) of the fastest.
+pub fn select_auto_batch_size(trials: &[(usize, f64)], tolerance: f64) -> Option<usize> {
+    let fastest = trials.iter().map(|t| t.1).fold(f64::NEG_INFINITY, f64::max);
+    trials
+        .iter()
+        .filter(|t| t.1 >= fastest * (1.0 - tolerance))
+        .map(|t| t.0)
+        .min()
+}
+
+/// The vector-cache key for a model at a precision (`vectorCacheModel`): q8 keeps the plain name
+/// so rows written before dtype selection stay valid.
+pub fn vector_cache_model(model: &str, dtype: EmbedDtype) -> String {
+    match dtype {
+        EmbedDtype::Q8 => model.to_string(),
+        other => format!("{model}#dtype={}", other.name()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_dtype_precedence() {
+        // flag > env > default; trimmed and lower-cased; empty falls through.
+        assert_eq!(resolve_embed_device(None, None), Ok(EmbedDevice::Cpu));
+        assert_eq!(
+            resolve_embed_device(None, Some(" DML ")),
+            Ok(EmbedDevice::Dml)
+        );
+        assert_eq!(
+            resolve_embed_device(Some("cuda"), Some("dml")),
+            Ok(EmbedDevice::Cuda)
+        );
+        assert_eq!(
+            resolve_embed_device(Some("  "), Some("coreml")),
+            Ok(EmbedDevice::Coreml)
+        );
+        assert_eq!(
+            resolve_embed_device(Some("tpu"), None).unwrap_err(),
+            "Unknown embedding device \"tpu\". Supported: auto, cpu, gpu, webgpu, cuda, dml, coreml"
+        );
+        assert_eq!(resolve_embed_dtype(None, None), Ok(EmbedDtype::Q8));
+        assert_eq!(
+            resolve_embed_dtype(Some("FP16"), Some("fp32")),
+            Ok(EmbedDtype::Fp16)
+        );
+        assert_eq!(
+            resolve_embed_dtype(None, Some("fp32")),
+            Ok(EmbedDtype::Fp32)
+        );
+        assert_eq!(
+            resolve_embed_dtype(Some("int4"), None).unwrap_err(),
+            "Unknown embedding dtype \"int4\". Supported: q8, fp16, fp32"
+        );
+    }
+
+    #[test]
+    fn batch_parsing_and_auto_selection() {
+        let label = "Embedding batch size";
+        assert_eq!(parse_batch_size(" Auto ", label), Ok(BatchSize::Auto));
+        assert_eq!(parse_batch_size("64", label), Ok(BatchSize::Fixed(64)));
+        assert_eq!(parse_batch_size("4096", label), Ok(BatchSize::Fixed(4096)));
+        for bad in ["0", "4097", "1.5", "x", "", "-1"] {
+            assert_eq!(
+                parse_batch_size(bad, label).unwrap_err(),
+                "Embedding batch size must be an integer from 1 to 4096",
+                "{bad:?}"
+            );
+        }
+        // The smallest batch within 3% of the fastest wins.
+        let trials = [(1, 100.0), (64, 400.0), (128, 410.0), (256, 300.0)];
+        assert_eq!(select_auto_batch_size(&trials, 0.03), Some(64));
+        assert_eq!(select_auto_batch_size(&[], 0.03), None);
+    }
+
+    #[test]
+    fn dtype_files_and_cache_identity() {
+        let arctic = embed_model(DEFAULT_EMBED_MODEL).unwrap();
+        assert_eq!(
+            EmbedDtype::Q8.model_file(arctic),
+            "onnx/model_quantized.onnx"
+        );
+        assert_eq!(EmbedDtype::Fp16.model_file(arctic), "onnx/model_fp16.onnx");
+        assert_eq!(EmbedDtype::Fp32.model_file(arctic), "onnx/model.onnx");
+        // q8 keeps the plain key (older rows stay valid); other precisions are separate.
+        assert_eq!(vector_cache_model("m", EmbedDtype::Q8), "m");
+        assert_eq!(vector_cache_model("m", EmbedDtype::Fp16), "m#dtype=fp16");
+        assert_eq!(vector_cache_model("m", EmbedDtype::Fp32), "m#dtype=fp32");
+    }
 
     #[test]
     fn registry_table() {

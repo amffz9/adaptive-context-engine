@@ -30,8 +30,8 @@ pub fn required_files(model: &EmbedModel, model_file: &'static str) -> Vec<&'sta
 
 /// `<cache_dir>/<repo>/<file>` for one required file.
 pub fn model_file_path(cache_dir: &Path, model: &EmbedModel, file: &str) -> PathBuf {
-    let mut path = cache_dir.join(model.repo);
-    for part in file.split('/') {
+    let mut path = cache_dir.to_path_buf();
+    for part in model.repo.split('/').chain(file.split('/')) {
         path.push(part);
     }
     path

@@ -8,15 +8,33 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Section 15.1 of `plans/rust-port/contracts/embeddings.md`. Stage 1 (milestone 3) has no runtime:
-# `download` is declared so the front end can forward it; its HTTP client is added with the
-# bake-off wiring (packet M3-0b), as are `onnx-common` and the `runtime-*` features.
+# Section 15.1 of `plans/rust-port/contracts/embeddings.md`. The library default is `download`
+# only (the fake embedder and the default test build stay free of heavy dependencies); the `ace`
+# binary turns `runtime-ort` on (owner decision: ONNX Runtime is the default runtime).
+# `runtime-tract`, `runtime-candle`, `runtime-ort-tract` and `runtime-ort-candle` were not built
+# (the bake-off measured `ort` only, see `plans/rust-port/bakeoff-m3.md`).
 default = ["download"]
-download = []
+download = ["dep:ureq"]
+# Tokenizer, input building, pooling and the `Runtime` trait every backend implements.
+onnx-common = ["dep:tokenizers", "dep:serde_json"]
+# ONNX Runtime through the `ort` crate; the build downloads ONNX Runtime binaries (cdn.pyke.io).
+runtime-ort = ["onnx-common", "dep:ort", "ort/std", "ort/download-binaries", "ort/tls-native", "ort/copy-dylibs", "ort/half", "dep:half"]
+# Execution providers (each downloads its own ONNX Runtime build at compile time).
+ort-cuda = ["runtime-ort", "ort/cuda"]
+ort-coreml = ["runtime-ort", "ort/coreml"]
 
 [dependencies]
 ace-core.workspace = true
 sha1_smol.workspace = true
+ort = { workspace = true, optional = true }
+tokenizers = { workspace = true, optional = true, features = ["unstable_wasm"] }
+serde_json = { workspace = true, optional = true }
+half = { version = "2", optional = true }
+ureq = { workspace = true, optional = true, features = ["rustls", "platform-verifier"] }
+
+# DirectML is always compiled in on Windows when `runtime-ort` is on (the GPU target).
+[target.'cfg(windows)'.dependencies]
+ort = { workspace = true, optional = true, features = ["directml"] }
 
 [lints]
 workspace = true

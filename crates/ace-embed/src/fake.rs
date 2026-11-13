@@ -3,7 +3,7 @@
 //! oracle's `createFakeEmbedder`; conformance table `examples/embeddings/fake-vectors.json`.
 
 use crate::{EmbedError, Embedder};
-use ace_core::embedding::{FAKE_MAX_CHARS, FAKE_MODEL};
+use ace_core::embedding::{EmbedDtype, FAKE_MAX_CHARS, FAKE_MODEL};
 use ace_core::text::js_lower;
 
 /// The deterministic test embedder. Model `"fake"`, `max_chars() = 800`, no prefix, no
@@ -11,12 +11,22 @@ use ace_core::text::js_lower;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeEmbedder {
     dim: usize,
+    dtype: EmbedDtype,
 }
 
 impl FakeEmbedder {
     /// A fake producing `dim`-wide vectors (the CLI uses 16).
     pub fn new(dim: usize) -> FakeEmbedder {
-        FakeEmbedder { dim }
+        FakeEmbedder {
+            dim,
+            dtype: EmbedDtype::Q8,
+        }
+    }
+
+    /// Echoes `dtype` (the oracle's fake reports the requested precision; vectors are unchanged).
+    pub fn with_dtype(mut self, dtype: EmbedDtype) -> FakeEmbedder {
+        self.dtype = dtype;
+        self
     }
 
     /// Vector width.
@@ -71,6 +81,10 @@ impl Embedder for FakeEmbedder {
 
     fn max_chars(&self) -> usize {
         FAKE_MAX_CHARS
+    }
+
+    fn dtype(&self) -> EmbedDtype {
+        self.dtype
     }
 
     fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
