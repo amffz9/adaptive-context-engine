@@ -69,7 +69,7 @@ Environment:
   ACE_EMBED_MODEL  Default embedding model for "ace embed"
   ACE_EMBED_DEVICE Default inference device (auto, cpu, gpu, webgpu, cuda, dml, coreml)
   ACE_EMBED_DTYPE  Default model precision (q8, fp16, fp32)
-  ACE_EMBED_BATCH_SIZE        Inference batch size or "auto" (default 1)
+  ACE_EMBED_BATCH_SIZE        Inference batch size or "auto" (default 16)
   ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
 

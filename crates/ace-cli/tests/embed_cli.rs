@@ -201,7 +201,7 @@ fn embed_then_hybrid_and_embed_only_query_with_the_fake() {
     let line = stdout.trim_end();
     assert!(
         line.starts_with("Embedded ")
-            && line.contains(" reused from cache) with fake [q8, dim 16, device cpu, batch 1] in ")
+            && line.contains(" reused from cache) with fake [q8, dim 16, device cpu, batch 16] in ")
             && line.ends_with('s'),
         "{stdout}"
     );

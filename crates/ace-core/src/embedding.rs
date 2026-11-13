@@ -377,8 +377,9 @@ pub enum BatchSize {
     Auto,
 }
 
-/// Default inference batch: one text per model call (contract section 3.2).
-pub const DEFAULT_EMBED_BATCH_SIZE: usize = 1;
+/// Default inference batch. The contract's 1 (section 3.2) is slowest on CPU; on a 16-thread CPU
+/// 16 embedded 2.6x faster and 8 to 32 were within 10% of the best (`ace benchmark`, deviations.md).
+pub const DEFAULT_EMBED_BATCH_SIZE: usize = 16;
 /// Default SQLite write batch (`DEFAULT_VECTOR_WRITE_BATCH_SIZE`).
 pub const DEFAULT_WRITE_BATCH_SIZE: usize = 4096;
 

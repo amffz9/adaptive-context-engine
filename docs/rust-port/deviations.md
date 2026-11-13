@@ -144,3 +144,7 @@ Harness handling for every row: Stage A runs with the deviation off (zero differ
 | 49 | this file (packet P0) |
 | 54 | queued features, table 1 last row |
 | 10, 11, 12, 13, 15, 18, 22, 26, 27, 30, 31, 33, 36, 37, 51, 52, 53 | LEAVE (reasons in the design, section 4); not deviations |
+
+## Default embedding batch size is 16, not 1
+
+Contract section 3.2 and the Node CLI default to one text per model call. `ace benchmark` on a 16-thread CPU (arctic-xs, q8, 512 symbols) gave 609, 1119, 1451, 1587, 1438, 1122 and 603 symbols/s at batch 1, 4, 8, 16, 32, 64 and 128. The Rust default is 16 (`DEFAULT_EMBED_BATCH_SIZE`); `--batch-size`, `embedBatchSize` and `ACE_EMBED_BATCH_SIZE` still override it. Measured on one machine only; GPU devices want much larger batches and should set one explicitly or use `auto`.

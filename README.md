@@ -306,8 +306,10 @@ symbol to vectors generated at that precision, while preserving the other
 dtype's cache so switching back can reuse it safely.
 
 Inference batch precedence is `--batch-size`, then `"embedBatchSize"` in
-`.ace.json`, then `ACE_EMBED_BATCH_SIZE`, then `1` (on CPU, padding a batch to
-its longest text costs more than batching saves). Use `auto` to warm up the
+`.ace.json`, then `ACE_EMBED_BATCH_SIZE`, then `16` (the Rust CLI; the Node
+implementation still defaults to `1`). On a 16-thread CPU, batch 16 embedded 2.6x
+faster than 1 and 8 to 32 were within 10% of the best; much larger batches get
+slower because padding grows. Use `auto` to warm up the
 model, benchmark the same representative sample at 1, 64, 128, and 256, and select
 the smallest batch within 3% of the fastest result. Allocation failures automatically retry at half the
 selected size. ACE sorts pending texts by length before inference so each batch
