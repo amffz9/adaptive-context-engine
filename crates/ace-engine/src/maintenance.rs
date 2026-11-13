@@ -1,9 +1,6 @@
-//! `ace reindex` and `ace cache list | prune | clear`. Packet M2a.
-//! Contract: `plans/rust-port/contracts/maintenance.md` (sections 2, 3, 5, 8), with the owner's
-//! milestone 2 decisions: `reindex` builds once (under the writer lock, one bulk transaction);
-//! `cache` never removes anything from the working directory by accident.
-//! Oracle: `src/engine.ts` (`cmdReindex` 728-736, the `cache` branch of `runAce` 1102-1134),
-//! `src/render.ts` (`renderText` `cache`, `renderReindex`), `src/index-location.ts`.
+//! `ace reindex` and `ace cache list | prune | clear`. `reindex` builds once (under the writer
+//! lock, one bulk transaction); `cache` never removes anything from the working directory by
+//! accident.
 //!
 //! The command functions are pure in the same sense as the others in [`crate::commands`]: a plain
 //! request in, an envelope out; the front end converts its parsed command into these requests,
@@ -37,7 +34,7 @@ pub const CACHE_USAGE: &str =
 const ALL_USAGE: &str = "--all is only valid for cache clear, without --root";
 const OLDER_THAN_USAGE: &str =
     "--older-than requires a non-negative integer followed by d, for cache prune";
-/// Registered deviation (owner decision (a)): with `ACE_INDEX_DIR` empty (or unset while the
+/// With `ACE_INDEX_DIR` empty (or unset while the
 /// working directory is the cache base), `prune` and `clear` refuse instead of deleting
 /// directories from the working directory.
 pub const CWD_BASE_REFUSAL: &str = "ACE_INDEX_DIR is empty, so the index directory is the current directory; refusing to remove cached indexes from it (set ACE_INDEX_DIR to the index directory, e.g. ACE_INDEX_DIR=.)";
@@ -72,9 +69,8 @@ fn ok_envelope(root: &Path, command: &str, data: Value) -> Envelope {
 /// then rebuild the whole index once, under the writer lock, in one bulk transaction.
 ///
 /// stderr through `hooks`: progress before each candidate; then, when the rebuild found new or
-/// changed files against the previous index, the oracle's first-pass line
-/// `[ace] indexed N files (C cached) in Tms` with N those files and C the rows before (the oracle
-/// builds twice and prints it for its first pass; see deviation (b)).
+/// changed files against the previous index, the line `[ace] indexed N files (C cached) in Tms`
+/// with N those files and C the rows before.
 /// Envelope `data`: `{indexed, elapsedMs}`, `indexed` = files written by the rebuild.
 pub fn cmd_reindex(
     request: &ReindexRequest,

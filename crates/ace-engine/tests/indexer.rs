@@ -1,4 +1,4 @@
-//! Packet P9 tests: the indexer and the command functions on temporary trees.
+//! Tests for the indexer and the command functions on temporary trees.
 //! Each test uses its own root and index directory; nothing reads the process environment.
 
 use ace_core::request::{

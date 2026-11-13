@@ -1,8 +1,5 @@
-//! Packet M2a tests: `reindex`, `cache list|prune|clear`, the index location additions and the
-//! stderr lines. Contract `plans/rust-port/contracts/maintenance.md`; translated from
-//! `tests/index-location.test.mjs` and `tests/engine.test.mjs` (section 13) plus the recorded
-//! examples (section 14) that do not depend on timing. Temporary directories only; nothing reads
-//! the process environment.
+//! Tests for `reindex`, `cache list|prune|clear`, the index location additions and the stderr
+//! lines. Temporary directories only; nothing reads the process environment.
 
 #[path = "support/os.rs"]
 mod os;
@@ -186,7 +183,7 @@ fn write_json(path: &Path, value: &Value) {
 }
 
 fn iso(ms: i64) -> String {
-    // A round trip through `touch_root_metadata` gives the oracle's ISO form for any instant.
+    // A round trip through `touch_root_metadata` gives the ISO form for any instant.
     let temp = Temp::new("iso");
     let location = location::IndexLocation {
         root: temp.path().to_path_buf(),
@@ -200,7 +197,7 @@ fn iso(ms: i64) -> String {
         .to_string()
 }
 
-// ── index-location.test.mjs ─────────────────────────────────────
+// ── index location ──────────────────────────────────────────────
 
 #[test]
 fn platform_defaults_and_override_precedence() {
@@ -244,7 +241,7 @@ fn platform_defaults_and_override_precedence() {
         error.message,
         ".ace.json: indexDir must be \".\" (repo-local mode)"
     );
-    // B2: `cache clear` reports the usage error with the resolved root.
+    // `cache clear` reports the usage error with the resolved root.
     let request = CacheRequest {
         root: Some(text(&root)),
         ..cache(&["clear"])
@@ -252,7 +249,7 @@ fn platform_defaults_and_override_precedence() {
     let (message, reported) = usage_message(&request, temp.path(), &override_env);
     assert_eq!(message, error.message);
     assert_eq!(reported, text(&root));
-    // B3: `cache list` does not read `.ace.json`.
+    // `cache list` does not read `.ace.json`.
     ok(&cache(&["list"]), temp.path(), &override_env);
 
     std::fs::write(root.join(".ace.json"), "{broken").expect("config");
@@ -293,7 +290,6 @@ fn two_roots_differ_and_symlink_aliases_share_the_canonical_index() {
 
 #[test]
 fn ace_index_dir_in_a_repo_local_root_leaves_the_local_index_untouched() {
-    // Replaces "repo-local mode and migration preserve linked vectors" (legacy move not ported).
     let temp = Temp::new("d5");
     let root = temp.mkdir("source");
     temp.write("source/l.ts", "export const l = 1;\n");
@@ -342,7 +338,7 @@ fn metadata_writes_at_most_hourly_and_list_counts_every_index_file() {
     let directory = temp.join("idx").join(root_key(&root));
     let size = |name: &str| std::fs::metadata(directory.join(name)).map_or(0, |m| m.len());
     assert!(size("ace.db-wal") > 0 || size("ace.db") > 0);
-    // Decision (c): both builds' files and their -wal, -shm, -lock siblings.
+    // Both index files and their -wal, -shm, -lock siblings.
     std::fs::write(directory.join("index.db"), "12345").expect("node db");
     std::fs::write(directory.join("index.db-wal"), "1234567").expect("node wal");
     let entries = list_cached_indexes(&temp.join("idx"), temp.path()).expect("list");
@@ -437,7 +433,7 @@ fn cache_prune_respects_age_removes_missing_roots_and_clear_selects_roots() {
         .collect();
     assert_eq!(left, vec![text(&roots[0])]);
 
-    // K8: `clear` with ACE_ROOT from another directory.
+    // `clear` with ACE_ROOT from another directory.
     let with_root = Env {
         ace_root: Some(text(&roots[0])),
         ..env.clone()
@@ -512,7 +508,6 @@ fn cache_clear_leaves_repo_local_indexes_untouched() {
 
 #[test]
 fn a_legacy_root_index_prints_nothing_and_stays_byte_identical() {
-    // Replaces "both indexes use cache with a single quiet-aware notice" (legacy not ported).
     let temp = Temp::new("legacy");
     let root = temp.mkdir("source");
     temp.write("source/x.ts", "export const x = 1;\n");
@@ -561,8 +556,6 @@ fn indexing_works_with_a_read_only_source_directory() {
     assert_eq!(result.expect("index"), 1);
     assert!(!root.join(".ace.db").exists());
 }
-
-// ── engine.test.mjs ──────────────────────────────────────────────
 
 #[test]
 fn empty_environment_paths_stay_relative_to_the_request_cwd() {
@@ -622,7 +615,7 @@ fn prepare_creates_the_directory_with_mode_0700_and_root_json() {
     assert!(!root.join(".ace.db").exists());
 }
 
-// ── cache listing (L1, P1) ───────────────────────────────────────
+// ── cache listing ────────────────────────────────────────────────
 
 fn write_dir(base: &Path, name: &str, root_json: Option<&str>, files: &[(&str, &str)]) -> PathBuf {
     let directory = base.join(name);
@@ -682,7 +675,7 @@ fn listing_skips_incomplete_and_foreign_directories_and_sums_both_builds() {
     let entries = list_cached_indexes(&base, temp.path()).expect("list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].directory, complete);
-    // Decision (c): 5 + 7 + 3 (index.db) + 10 (ace.db); the oracle counts 12.
+    // 5 + 7 + 3 (index.db) + 10 (ace.db).
     assert_eq!(entries[0].size_bytes, 25);
     assert_eq!(entries[0].index_path, complete.join("ace.db"));
 
@@ -796,7 +789,7 @@ fn listing_ties_order_by_directory_and_root_exists_accepts_files() {
     assert!(!entries[2].root_exists);
 }
 
-// ── clear --all (K4) and the working-directory guard ─────────────
+// ── clear --all and the working-directory guard ──────────────────
 
 /// `clear --all` leaves a hex directory holding none of `root.json`, `ace.db` and `index.db`;
 /// identifiable directories (`root.json` only, invalid or incomplete `root.json`, index files
@@ -985,7 +978,7 @@ fn clear_all_removes_every_hex_directory_and_nothing_else() {
         std::fs::read_to_string(outside.join("keep")).expect("keep"),
         "keep"
     );
-    // K5: nothing left.
+    // Nothing left.
     let again = ok(&request, &cwd, &env_with_dir(&base));
     assert_eq!(
         render_cache_text(&again.data),
@@ -1000,7 +993,6 @@ fn clear_all_removes_every_hex_directory_and_nothing_else() {
 
 #[test]
 fn an_empty_ace_index_dir_never_removes_directories_from_the_working_directory() {
-    // Deviation (a): the oracle deletes every 16-hex directory of the cwd here.
     let temp = Temp::new("cwdguard");
     let cwd = temp.mkdir("work");
     let root = temp.mkdir("work/project");
@@ -1010,7 +1002,7 @@ fn an_empty_ace_index_dir_never_removes_directories_from_the_working_directory()
         ace_root: Some(text(&root)),
         ..Env::default()
     };
-    // E1: commands still put the index in the cwd.
+    // Commands still put the index in the cwd.
     let location = locate_index(&root, &cwd, &env).expect("location");
     assert_eq!(location.db_path, cwd.join(root_key(&root)).join("ace.db"));
     std::fs::write(&location.db_path, "db").expect("db");
@@ -1080,7 +1072,7 @@ fn prune_cutoff_is_strictly_less_than_now_minus_n_days() {
         ]
     );
     assert!(at_cutoff.exists());
-    // K11: `0d` removes everything used before now.
+    // `0d` removes everything used before now.
     let zero = CacheRequest {
         older_than: Some("0d".into()),
         ..cache(&["prune"])
@@ -1089,7 +1081,7 @@ fn prune_cutoff_is_strictly_less_than_now_minus_n_days() {
     assert_eq!(removed(&result.expect("prune")).len(), 1);
 }
 
-// ── cache validation (U1-U15, K9-K10, I1) ────────────────────────
+// ── cache validation ─────────────────────────────────────────────
 
 #[test]
 #[expect(
@@ -1169,7 +1161,7 @@ fn cache_usage_errors_follow_the_oracle_order_and_messages() {
         assert_eq!(message, expected, "{request:?}");
         assert_eq!(root, text(&cwd), "usage errors report the cwd");
     }
-    // U12 / K9: root resolution errors still report the cwd.
+    // Root resolution errors still report the cwd.
     let missing = text(&temp.join("nope"));
     let request = CacheRequest {
         root: Some(missing.clone()),
@@ -1184,7 +1176,7 @@ fn cache_usage_errors_follow_the_oracle_order_and_messages() {
     };
     let (message, _) = usage_message(&cache(&["clear"]), &cwd, &bad_root);
     assert_eq!(message, format!("ACE_ROOT does not exist: {missing}"));
-    // U11 / K10 / U13: list ignores --root and ACE_ROOT; `--all=false` is not `--all`.
+    // List ignores --root and ACE_ROOT; `--all=false` is not `--all`.
     for request in [
         CacheRequest {
             root: Some(missing.clone()),
@@ -1199,7 +1191,7 @@ fn cache_usage_errors_follow_the_oracle_order_and_messages() {
             json!({"action": "list", "indexes": [], "removed": []})
         );
     }
-    // K12: leading zeros are fine.
+    // Leading zeros are fine.
     let zeros = CacheRequest {
         older_than: Some("007d".into()),
         ..cache(&["prune"])
@@ -1212,7 +1204,6 @@ fn a_missing_base_lists_nothing_and_a_file_base_is_internal() {
     let temp = Temp::new("base");
     let cwd = temp.mkdir("cwd");
     let missing = env_with_dir(&temp.join("missing"));
-    // K6 / K7.
     let listed = ok(&cache(&["list"]), &cwd, &missing);
     assert_eq!(render_cache_text(&listed.data), "");
     assert_eq!(listed.stats, json!({}));
@@ -1226,7 +1217,7 @@ fn a_missing_base_lists_nothing_and_a_file_base_is_internal() {
         !temp.join("missing").exists(),
         "cache never creates the base"
     );
-    // I1: the base is a regular file.
+    // The base is a regular file.
     let file = temp.write("basefile", "x");
     let (result, root) = run(&cache(&["list"]), &cwd, &env_with_dir(&file), 0);
     let error = result.expect_err("internal");
@@ -1234,7 +1225,7 @@ fn a_missing_base_lists_nothing_and_a_file_base_is_internal() {
     assert_eq!(root, text(&cwd));
 }
 
-// ── reindex (R1-R8, S1, S7) ──────────────────────────────────────
+// ── reindex ──────────────────────────────────────────────────────
 
 #[test]
 fn reindex_builds_once_and_reports_the_first_pass_line() {
@@ -1244,7 +1235,7 @@ fn reindex_builds_once_and_reports_the_first_pass_line() {
     std::fs::write(root.join("a2.ts"), "export const a2 = 2;\n").expect("write");
     let env = env_with_dir(&temp.join("idx"));
 
-    // R1 + R5: cold root, interval 0.
+    // Cold root, interval 0.
     let mut stderr = hooks(false, 0);
     let envelope = reindex(&root, &env, &mut stderr);
     assert_eq!(envelope.command, "reindex");
@@ -1271,13 +1262,13 @@ fn reindex_builds_once_and_reports_the_first_pass_line() {
         "Reindexed 2 files in 4ms. Cache saved."
     );
 
-    // R2: warm root, nothing changed: no indexed line.
+    // Warm root, nothing changed: no indexed line.
     let mut stderr = hooks(false, 60_000);
     let envelope = reindex(&root, &env, &mut stderr);
     assert_eq!(envelope.data["indexed"], json!(2));
     assert!(lines(stderr).is_empty());
 
-    // S7-shaped: one file added: the line counts it and the rows before.
+    // One file added: the line counts it and the rows before.
     std::fs::write(root.join("a3.ts"), "export const a3 = 3;\n").expect("write");
     let mut stderr = hooks(false, 60_000);
     let envelope = reindex(&root, &env, &mut stderr);
@@ -1290,13 +1281,12 @@ fn reindex_builds_once_and_reports_the_first_pass_line() {
         vec!["[ace] indexed 1 files (2 cached) in Tms".to_string()]
     );
 
-    // R4: --quiet prints nothing at all.
+    // `--quiet` prints nothing at all.
     std::fs::write(root.join("a4.ts"), "export const a4 = 4;\n").expect("write");
     let mut stderr = hooks(true, 0);
     reindex(&root, &env, &mut stderr);
     assert!(lines(stderr).is_empty());
 
-    // R7.
     let error = cmd_reindex(
         &ReindexRequest {
             root: Some(text(&temp.join("nope"))),
@@ -1312,7 +1302,7 @@ fn reindex_builds_once_and_reports_the_first_pass_line() {
         format!("--root does not exist: {}", text(&temp.join("nope")))
     );
 
-    // R8: empty root.
+    // Empty root.
     let empty = temp.mkdir("empty");
     assert_eq!(
         reindex(&empty, &env, &mut NoHooks).data["indexed"],
@@ -1505,7 +1495,6 @@ fn trace_mode_names_the_rebuild() {
 
 #[test]
 fn reindex_leaves_the_same_index_as_a_fresh_build() {
-    // tests/cli.test.mjs "ace reindex fully rebuilds stale cached symbols", engine half.
     let temp = Temp::new("fresh");
     let root = temp.mkdir("r");
     std::fs::write(
@@ -1534,7 +1523,7 @@ fn reindex_leaves_the_same_index_as_a_fresh_build() {
     assert!(after.contains("\"name\":\"sum\""));
 }
 
-// ── stderr lines (S1-S6, T1) ─────────────────────────────────────
+// ── stderr lines ─────────────────────────────────────────────────
 
 #[test]
 fn progress_interval_uses_javascript_number() {

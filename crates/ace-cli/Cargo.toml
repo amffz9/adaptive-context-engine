@@ -12,8 +12,8 @@ name = "ace"
 path = "src/main.rs"
 
 [features]
-# Forwards the `ace-embed` features (contract section 15.1). ONNX Runtime is the default runtime
-# (owner decision); DirectML is compiled in on Windows targets by `ace-embed`.
+# Forwards the `ace-embed` features. ONNX Runtime is the default runtime; DirectML is compiled in
+# on Windows targets by `ace-embed`.
 # `--no-default-features` gives a fake-only build without network client or runtime.
 default = ["download", "embed-ort"]
 download = ["ace-embed/download"]

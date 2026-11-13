@@ -9,8 +9,7 @@
 //! - `file_refs(fileId PRIMARY KEY, n, data)`: the file's references in extraction order.
 //!
 //! Row identity and order: the identity of a reference is `(fileId << 32) | position`, so sorting
-//! by it gives (file id, extraction order): the order of the oracle's `ORDER BY r.id`, whose
-//! reference rows are inserted back to back right after their file row with both ids growing.
+//! by it gives (file id, extraction order).
 //! Dictionary rows left behind by deleted files are never referenced and so never seen; the next
 //! bulk build starts the dictionaries afresh.
 //!

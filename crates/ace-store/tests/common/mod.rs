@@ -109,7 +109,7 @@ pub fn without_ids(mut items: Vec<SymbolInfo>) -> Vec<SymbolInfo> {
     items
 }
 
-/// Whether the bundled SQLite's bm25 ranks equal the oracle's down to the last bit. FTS5 computes
-/// them with libm `log`, which macOS rounds differently from the platform the oracle digests were
-/// recorded on, so there only the result order is expected to match (boundary fact 3).
+/// Whether the bundled SQLite's bm25 ranks equal the recorded ones down to the last bit. FTS5
+/// computes them with libm `log`, which macOS rounds differently from the platform the digests
+/// were recorded on, so there only the result order is expected to match.
 pub const BM25_BITS_MATCH_ORACLE: bool = !cfg!(target_os = "macos");

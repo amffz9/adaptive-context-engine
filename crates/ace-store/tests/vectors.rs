@@ -1,11 +1,10 @@
-//! Store halves of `tests/index-store-vectors.test.mjs` and the store checks of contract
-//! `plans/rust-port/contracts/embeddings.md` section 4 (schema `ace-rs-3`, relink on insert,
-//! the operations of 4.3, the exact scan of 4.4).
+//! Store checks for vectors (schema `ace-rs-3`, relink on insert, the vector operations, the exact
+//! scan).
 //!
-//! `embed_project` lives in `ace-engine` (section 6.4); this file drives the store operations
-//! with a small local copy of that flow and a spy embedder written here (ace-store does not
-//! depend on ace-embed). The spy's vectors are deterministic token hashes, not the contract's
-//! fake: these tests check the store, not vector values.
+//! `embed_project` lives in `ace-engine`; this file drives the store operations with a small local
+//! copy of that flow and a spy embedder written here (ace-store does not depend on ace-embed). The
+//! spy's vectors are deterministic token hashes, not the fake embedder's: these tests check the
+//! store, not vector values.
 
 mod common;
 
@@ -251,8 +250,6 @@ fn raw(scratch: &Scratch) -> Connection {
 fn count(conn: &Connection, sql: &str) -> i64 {
     conn.query_row(sql, [], |row| row.get(0)).unwrap()
 }
-
-// ── the nine `index-store-vectors.test.mjs` tests (store halves) ──
 
 #[test]
 fn embed_honours_the_embedders_input_limit() {

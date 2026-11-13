@@ -1,8 +1,7 @@
-//! Boundary fact 3 on the store itself: a bulk-built index ranks the 1,387-query set exactly as a
-//! trigger-built one, and both equal the oracle's (Node, SQLite 3.53.4) `(rowid, rank)` lists.
-//! Data: 4,975 real symbols (ACE and WebCorpus) and the query list from the fact-3 experiment
-//! (`plans/rust-port/boundary-facts/sqlite-fts/node-fts.mjs`); the oracle's results are kept as
-//! one FNV-1a digest per query over little-endian `(rowid i64, rank f64)` pairs.
+//! On the store itself, a bulk-built index ranks the 1,387-query set exactly as a trigger-built
+//! one, and both equal the recorded (SQLite 3.53.4) `(rowid, rank)` lists. Data: 4,975 real symbols
+//! (ACE and WebCorpus) and the query list; the recorded results are kept as one FNV-1a digest per
+//! query over little-endian `(rowid i64, rank f64)` pairs.
 
 mod common;
 
@@ -18,7 +17,7 @@ fn load(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The fixture symbols split into files of 50, in path order (row ids 1..n as in the oracle run).
+/// The fixture symbols split into files of 50, in path order (row ids 1..n as in the recorded run).
 fn files() -> Vec<(FileRecord, Vec<SymbolInfo>)> {
     let rows = load("fts-symbols.json");
     let rows = rows.as_array().unwrap();
@@ -147,7 +146,7 @@ fn bulk_build_ranks_like_triggers_and_like_the_oracle() {
     }
     assert_eq!(bulk_results.iter().filter(|r| !r.is_empty()).count(), 1382);
 
-    // The oracle's `name LIKE '%handle%' ESCAPE '\' COLLATE NOCASE` ids.
+    // The ids of `name LIKE '%handle%' ESCAPE '\' COLLATE NOCASE`.
     let ids: Vec<i64> = bulk
         .reference_candidates("handle", false)
         .unwrap()

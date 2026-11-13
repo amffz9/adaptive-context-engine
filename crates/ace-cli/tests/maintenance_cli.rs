@@ -1,6 +1,5 @@
-//! `ace reindex` and `ace cache list | prune | clear` end to end through the binary (contract
-//! `plans/rust-port/contracts/maintenance.md` sections 2, 3, 5, 6, 7): usage errors, exit codes,
-//! JSON envelopes and text output on temporary directories.
+//! `ace reindex` and `ace cache list | prune | clear` end to end through the binary: usage
+//! errors, exit codes, JSON envelopes and text output on temporary directories.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

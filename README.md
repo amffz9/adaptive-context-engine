@@ -18,26 +18,24 @@ Warm cache hit is near-instant.
 
 ## Install
 
+ACE is a single native binary, `ace`. Build it from source with the Rust toolchain from
+[rustup](https://rustup.rs); the version pinned in `rust-toolchain.toml` is installed
+automatically on the first `cargo` run.
+
 ```bash
 git clone <this-repo>
 cd adaptive-context-engine
-npm run setup     # install, build, and npm link
+cargo install --locked --path crates/ace-cli
 ```
 
-Works the same on Windows, macOS, and Linux — run the commands above in
-PowerShell, cmd.exe, or any POSIX shell.
+That puts `ace` in `~/.cargo/bin`. To build without installing, run
+`cargo build --release --locked -p ace-cli` and use `target/release/ace`; the file can be copied
+to another machine with the same OS and CPU architecture.
 
-`better-sqlite3` compiles a native addon if no prebuilt binary matches your
-platform, so on Windows you'll need the "Desktop development with C++"
-workload from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-plus Python 3 (used by `node-gyp`). macOS and Linux need the platform's
-usual C++ toolchain (Xcode Command Line Tools / `build-essential`).
+### Build prerequisites
 
-### Building the Rust binary from source
-
-The Rust build needs the Rust toolchain from [rustup](https://rustup.rs) (the pinned version in
-`rust-toolchain.toml` is installed automatically on the first `cargo` run) and a C/C++ compiler,
-because tree-sitter, SQLite and the tokenizer compile bundled C/C++ sources.
+A C/C++ compiler is needed, because tree-sitter, SQLite and the tokenizer compile bundled C/C++
+sources.
 
 On Debian / Ubuntu, install every build prerequisite, including the ones that are often already
 present:
@@ -54,41 +52,25 @@ sudo apt install build-essential pkg-config libssl-dev git curl ca-certificates
 | `git` | cloning the repository |
 | `curl`, `ca-certificates` | installing rustup, and HTTPS downloads |
 
-Then build:
-
-```bash
-cargo build --release --locked -p ace-cli
-```
-
-The build downloads a prebuilt ONNX Runtime, so it needs network access. `cargo build --release
---locked -p ace-cli --no-default-features` skips ONNX Runtime and the download client (and with them
-the OpenSSL requirement), but gives you only the fake embedder, not real embeddings.
-
 macOS needs the Xcode Command Line Tools (`xcode-select --install`). Windows needs the "Desktop
 development with C++" workload from Visual Studio Build Tools. Neither needs OpenSSL, because they
 use the system TLS libraries.
 
-To make a single file you can copy to another machine:
+The build downloads a prebuilt ONNX Runtime, so it needs network access. Adding
+`--no-default-features` skips ONNX Runtime and the download client (and with them the OpenSSL
+requirement); that build has no embedding runtime, so `ace query` is lexical only.
+
+### Development
 
 ```bash
-npm run pack:local
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-That produces `adaptive-context-engine-<version>.tgz` in the repo root. On the other
-machine, install it with:
-
-```bash
-npm install -g ./adaptive-context-engine-<version>.tgz
-```
-
-Run the test suite with:
-
-```bash
-npm test
-```
-
-The [language coverage matrix](docs/language-test-coverage.md) describes the
-conformance tests, supported features, and pending parser capabilities.
+[docs/code-standards.md](docs/code-standards.md) has the coding rules,
+[docs/language-test-coverage.md](docs/language-test-coverage.md) describes what each language's
+parser extracts, and [CHANGELOG.md](CHANGELOG.md) lists what changed from the 2.x (Node) releases.
 
 ## Usage
 
@@ -171,91 +153,27 @@ ace reindex
 By default, ACE scopes itself to the nearest Git repo root. Use `--root`
 or `ACE_ROOT` to override that when you want to target a different path.
 
-### Persistent service
+### Progress
 
-On macOS and Linux, commands that use the index (`query`, `search`, `refs`,
-`locate`, `inspect`, `ls`, `stats`, `embed`, and `reindex`) automatically use a
-per-user background daemon. The first such command starts it; later commands
-reuse its open SQLite state and lazily loaded embedding model. Results are the
-same as one-shot execution. Windows currently runs these commands in-process.
+Long work is never silent: a full index that takes more than 5 seconds (typically the first one
+of a large repository) prints `[ace] indexing <root>: <done>/<total> files…` to stderr every
+5 seconds, and `ace embed` prints `Embedding <done>/<total>…` every 2 seconds. `--quiet` silences
+them; `ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is the
+auto-detected Git root, which may be a whole monorepo; pass `--root` to index only part of it.
 
-On macOS the daemon also watches each project it serves, so it re-reads only
-the files that changed instead of checking every file on each command. Results
-stay exact: before answering, the daemon writes a short-lived marker file
-(`.ace-cookie-*`, inside `.git` when the project has one, otherwise at the
-project root) and waits for its change event, which proves every earlier edit
-has been seen. Directory moves, `.ace.json` and C/C++ header changes, watcher
-errors, and a periodic reconcile fall back to a full check, as do projects small
-enough that a full check is faster. Linux uses the full check on every command
-for now. Set `ACE_FRESHNESS=strict` for one command, or `ACE_DAEMON_WATCH=0`
-for the daemon (then `ace daemon stop` so it restarts), to always check every
-file.
-
-No setup is required. Use either opt-out when you need one-shot execution:
-
-```sh
-ace --no-daemon stats
-ACE_NO_DAEMON=1 ace stats
-```
-
-The daemon exits after 30 minutes without requests. These commands inspect or
-stop it, and foreground mode is available for debugging:
-
-```sh
-ace daemon status
-ace daemon status --json
-ace daemon stop
-ace serve --foreground
-```
-
-Detached daemon output is appended to `~/.cache/ace/daemon.log`; the file is
-truncated after it grows beyond 5 MiB. The service endpoint is normally
-`~/.cache/ace/run/<config-hash>.sock` on macOS. On Linux it is
-`$XDG_RUNTIME_DIR/ace/<config-hash>.sock` when `XDG_RUNTIME_DIR` is set, or the
-same cache location otherwise. `ace daemon status` prints the selected
-endpoint. `ACE_SOCKET` overrides its full path for unusual setups and tests;
-its existing parent directory must be private to the user (mode `0700`). ACE
-does not change permissions on an existing override directory.
-
-The configuration hash separates daemons whose resolved index base, model
-cache, embedder, or embedding model differs. A random token stored beside the
-socket with user-only permissions authenticates every connection; the runtime
-directory is also user-only. Rebuilding or upgrading ACE causes an incompatible
-daemon to drain active requests and restart automatically.
-
-A routed request may run for up to 30 minutes by default, allowing long
-reindexes and embedding jobs to finish. Set `ACE_DAEMON_REQUEST_TIMEOUT_MS` to
-change that response timeout. Connection and handshake attempts use a
-500-millisecond timeout, while first-use auto-start retries for up to 2 seconds.
-
-Long work is never silent, with or without the daemon: a full index that takes
-more than 5 seconds (typically the first one of a large repository) prints
-`[ace] indexing <root>: <done>/<total> files…` to stderr every 5 seconds, and
-`ace embed` prints `Embedding <done>/<total>…` every 2 seconds. The daemon
-streams these lines to the client as they happen. `--quiet` silences them;
-`ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is
-the auto-detected Git root, which may be a whole monorepo; pass `--root` to
-index only part of it.
-
-The daemon runs commands for one project one at a time. A command that has to
-wait behind another (an `ace embed`, say) waits at most 2 seconds, then prints
-`[ace] daemon busy with \`ace embed\` for this project (running 1m 5s);
-running without the daemon` and answers in-process. Set
-`ACE_DAEMON_QUEUE_WAIT_MS` to change that wait. When a client goes away (for
-example, a tool timeout kills `ace embed`), the daemon stops its work at the
-next file or embedding batch; finished files and batches are kept. Abandoned
-requests and requests that take 10 seconds or more are recorded in
-`daemon.log`.
+Every command runs in its own process; there is no background service. Two commands that need to
+write the same index take turns, and the one that waits says so on stderr. `--no-daemon` and
+`ACE_NO_DAEMON` from 2.x are accepted and ignored.
 
 ### Flag syntax
 
 Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,
 `--symbols`, `--symbol`, `--model`, `--device`, `--dtype`, `--batch-size`,
-`--write-batch-size`, `--sample-size`) accept either `--flag value` or `--flag=value`.
+`--write-batch-size`, `--sample-size`, `--older-than`) accept either `--flag value` or `--flag=value`.
 
 Boolean flags (`--json`, `--quiet`, `--exact`, `--tree`, `--explain`,
 `--symbols-only`, `--files-only`, `--no-embed`, `--embed-only`, `--force`,
-`--profile`) never consume the next argument as a
+`--profile`, `--all`) never consume the next argument as a
 value — `ace ls --tree src` scopes `--tree` to `src` rather than treating
 `src` as the flag's value. Use `--flag=false` to disable a boolean flag
 that defaults on (e.g. `--tree=false`).
@@ -286,14 +204,14 @@ ace stats                               # "Vectors: N/M symbols (model, dim ...)
 ```
 
 `ace embed` is incremental: symbols whose text is unchanged are reused from
-the vector cache in `index.db`, so re-running it after edits only embeds
+the vector cache in the index, so re-running it after edits only embeds
 what changed. If fewer than half of the symbols are embedded, `ace query` stays
 lexical and prints `ace: run "ace embed" to enable semantic results` on stderr
 (`--quiet` silences it). `--exact` is always lexical.
 
 ### Models
 
-Models run locally through `@huggingface/transformers` (ONNX, q8 quantized).
+Models run locally through ONNX Runtime (q8 quantized by default).
 CPU is the default for compatibility; use `--device` to select a GPU backend.
 The default model is `Snowflake/snowflake-arctic-embed-xs`.
 
@@ -311,10 +229,11 @@ models drops the old vectors and re-embeds on the next `ace embed`.
 
 Device precedence is `--device <name>`, then `"embedDevice"` in `.ace.json`,
 then `ACE_EMBED_DEVICE`, then `cpu`. Supported values are `auto`, `cpu`, `gpu`,
-`webgpu`, `cuda`, `dml`, and `coreml`. `dml` is the native Windows GPU backend;
-`cuda` is available with compatible Linux ONNX Runtime builds; `coreml` is for
-macOS; and `webgpu` is experimental. `auto` tries available providers in
-performance order with CPU fallback, while `gpu` requests GPU providers only.
+`webgpu`, `cuda`, `dml`, and `coreml`. `dml` (DirectML) is the Windows GPU backend and
+`coreml` the macOS one. `cuda` needs a binary built with the `embed-ort-cuda` feature.
+`webgpu` is accepted but always reports the runtime as unavailable, because this build of
+ONNX Runtime has no WebGPU provider. `gpu` means DirectML on Windows, CoreML on macOS and
+CUDA where it is compiled in; `auto` tries those and falls back to CPU.
 The same selection is used when `ace query` embeds query text, and can be
 overridden there with `--device` as well.
 
@@ -341,8 +260,7 @@ symbol to vectors generated at that precision, while preserving the other
 dtype's cache so switching back can reuse it safely.
 
 Inference batch precedence is `--batch-size`, then `"embedBatchSize"` in
-`.ace.json`, then `ACE_EMBED_BATCH_SIZE`, then `16` (the Rust CLI; the Node
-implementation still defaults to `1`). On a 16-thread CPU, batch 16 embedded 2.6x
+`.ace.json`, then `ACE_EMBED_BATCH_SIZE`, then `16`. On a 16-thread CPU, batch 16 embedded 2.6x
 faster than 1 and 8 to 32 were within 10% of the best; much larger batches get
 slower because padding grows. Use `auto` to warm up the
 model, benchmark the same representative sample at 1, 64, 128, and 256, and select
@@ -362,10 +280,10 @@ or comma-separated. It defaults to batches 1, 32, 64, 128, and 256 over 1024
 symbols and prints the fastest successful combination.
 
 The BGE option transparently uses the `onnx-community/bge-small-en-v1.5-ONNX`
-artifact repository, which supplies the quantized Transformers.js weights.
+artifact repository, which supplies the quantized ONNX weights.
 
 Model files are downloaded from the Hugging Face Hub on the first
-`ace embed` (about 25 MB for arctic-xs) and cached in `~/.cache/ace/models`
+`ace embed` (about 25 MB for arctic-xs; one stderr line per file) and cached in `~/.cache/ace/models`
 (override with `ACE_MODEL_CACHE`). `ace query` never downloads: if the model
 is not cached it falls back to lexical search with a stderr hint.
 
@@ -385,10 +303,8 @@ prints `Embedding N/M…` progress on stderr (every ~2 s; hidden by `--quiet`)
 and exits with code 5 (`embed_unavailable`) if the model cannot be downloaded
 or loaded.
 
-Offline / air-gapped installs: `onnxruntime-node` bundles the CPU execution
-provider, so you can skip its post-install download with
-`npm install --onnxruntime-node-install=skip`, then copy a populated
-`ACE_MODEL_CACHE` directory from a machine that has run `ace embed`.
+Offline / air-gapped use: copy a populated `ACE_MODEL_CACHE` directory from a machine that has
+run `ace embed`. `ACE_HF_ENDPOINT` points downloads at a Hub mirror.
 
 ## Retrieval levels
 
@@ -427,7 +343,7 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - Use the built-in Read tool only for non-code files (JSON, YAML, markdown, etc.)
 ```
 
-**2. That's it.** No MCP config, daemon setup, or settings.json changes.
+**2. That's it.** No MCP config or settings.json changes.
 Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
 
 ## Supported languages
@@ -438,8 +354,8 @@ SQL and YAML are currently supported for indexing and file inspection, but do no
 
 Any other file type is still indexed for its token count (visible in `ace ls`/`ace stats`), just without symbol extraction.
 
-Adding more: install the tree-sitter grammar package and add its node
-types to `src/parser.ts`.
+Adding more: add the tree-sitter grammar crate and its node types in
+`crates/ace-lang`.
 
 ## How it works
 
@@ -447,7 +363,7 @@ types to `src/parser.ts`.
 Agent runs: ace inspect src/auth/oauth.ts
                     │
           ┌─────────▼──────────┐
-          │    Load SQLite cache│  (user cache/index.db)
+          │    Load SQLite cache│  (user cache/ace.db)  
           │    Check file mtime │
           │    Re-parse if stale│  (tree-sitter)
           └─────────┬──────────┘
@@ -522,7 +438,7 @@ the refresh flow.
   the built-in skips (dot paths, `node_modules`, `dist`, `build`, `vendor`,
   `target`, `venv`, minified and bundled files). Set `ACE_NO_GITIGNORE=1`, or
   `{ "respectGitignore": false }` in `.ace.json`, to index ignored files too.
-  Editing an ignore file takes effect on the next command. (Rust build only.)
+  Editing an ignore file takes effect on the next command.
 - `ace query` defaults to a short top cluster (up to 5 results) to save context tokens.
 - `ace query --max N` disables the automatic score-drop cutoff and returns up to `N` results.
 - `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, `--explain`,
@@ -532,29 +448,24 @@ the refresh flow.
   recommended agent workflow.
 - Short aliases work: `ace i`, `ace f`, `ace s`, `ace r`, `ace l`, `ace q`.
 
-## License
+## Index location and cache management
 
-MIT
-
-### Index location and cache management
-
-Indexes live at `$XDG_CACHE_HOME/ace/indexes/<root-hash>/index.db` on macOS
+Indexes live at `$XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db` on macOS
 and Linux (default `~/.cache/ace/indexes`), and at
-`%LOCALAPPDATA%\ace\indexes\<root-hash>\index.db` on Windows.
+`%LOCALAPPDATA%\ace\indexes\<root-hash>\ace.db` on Windows.
 The key is the first 16 hexadecimal characters of SHA-256 of the canonical
 project root, so symlink aliases share an index. Moving a repository creates a
 new key. `root.json` records its root, creation time, and last use; last use is
 updated at most once per hour.
 
-Set `ACE_INDEX_DIR` to override the base directory (`<ACE_INDEX_DIR>/<root-hash>/index.db`).
+Set `ACE_INDEX_DIR` to override the base directory (`<ACE_INDEX_DIR>/<root-hash>/ace.db`).
 Otherwise, `"indexDir": "."` in the root's `.ace.json` keeps the index at
-`<root>/.ace-index.db`. Other `indexDir` values are currently rejected.
-An existing root index migrates automatically, preserving embeddings. If both
-indexes exist, ACE uses the cached one and leaves the root index untouched.
+`<root>/.ace.db`. Other `indexDir` values are rejected. A relative
+`XDG_CACHE_HOME` is ignored, as the XDG specification requires.
 
 Agent sandboxes that only allow writes inside the workspace (Codex
 `workspace-write`, Claude Code's sandbox) block the cache, and every `ace`
-command fails with `EACCES` or `operation not permitted` on a path under
+command fails with a permission or "unable to open database file" error on a path under
 `~/.cache/ace`. Add that directory to the sandbox's writable paths
 (`sandbox.filesystem.allowWrite` in Claude Code, `writable_roots` under
 `[sandbox_workspace_write]` in Codex), or keep the index in the repository
@@ -572,5 +483,10 @@ ace cache clear --all
 `list` reports the root, index path, bytes including WAL, last use, and whether
 the root exists. `prune` defaults to 30 days and also removes indexes whose
 roots no longer exist. `clear` defaults to the current root. These commands
-manage only indexes in the selected user cache; they never remove repo-local
-indexes. `ace reindex` continues to reset the active index in place.
+manage only indexes in the selected user cache; they never remove a repo-local
+index, and `clear` says so when the current root has one. `clear --all` and `prune` remove
+only directories that hold an ace index. `ace reindex` resets the active index in place.
+
+## License
+
+MIT

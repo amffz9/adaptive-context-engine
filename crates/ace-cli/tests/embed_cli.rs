@@ -1,7 +1,6 @@
-//! `ace embed` and hybrid `query` through the binary (contract `embeddings.md` section 11):
-//! the Rust translation of the fourth `tests/cli-embed.test.mjs` test ("ace query falls back to
-//! lexical when vectors exist but the model cache is missing"), which writes vectors through the
-//! Node store, and a smoke test of `embed` then hybrid and embed-only `query` with the fake.
+//! `ace embed` and hybrid `query` through the binary: `query` falls back to lexical when vectors
+//! exist but the model cache is missing, and a smoke test of `embed` then hybrid and embed-only
+//! `query` with the fake.
 
 use ace_core::embedding::DEFAULT_EMBED_MODEL;
 use ace_core::request::{Command, GlobalOptions, Request};
@@ -169,7 +168,7 @@ fn query_falls_back_to_lexical_when_vectors_exist_but_the_model_cache_is_missing
     );
     assert_eq!(code, 5);
     assert_eq!(dense_only["error"]["code"], "embed_unavailable");
-    // The detail names the first missing file of the empty cache (deviation 4).
+    // The detail names the first missing file of the empty cache.
     let message = dense_only["error"]["message"].as_str().unwrap();
     assert!(
         message.starts_with(&format!(
@@ -179,7 +178,7 @@ fn query_falls_back_to_lexical_when_vectors_exist_but_the_model_cache_is_missing
         "{message}"
     );
 
-    // Under the fake the stored 16-dim vectors answer (R06).
+    // Under the fake the stored 16-dim vectors answer.
     let (code, fake, _) = scratch.json(
         &["query", "draw", "--embed-only", "--json", "--quiet"],
         FAKE,
@@ -282,7 +281,7 @@ fn embed_then_hybrid_and_embed_only_query_with_the_fake() {
         assert!(result.get("lexicalScore").is_none());
     }
 
-    // `embed extra`: indexes, then the usage error with the envelope command `embed` (E09).
+    // `embed extra`: indexes, then the usage error with the envelope command `embed`.
     let (code, extra, _) = scratch.json(&["embed", "extra", "--json", "--quiet"], FAKE);
     assert_eq!(code, 2);
     assert_eq!(extra["command"], "embed");

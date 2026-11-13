@@ -1,9 +1,9 @@
 //! The few operating-system specific facts the engine reads (file times, file identity, device,
-//! ownership). Unix behaviour is the original; Windows values only need to be self-consistent.
+//! ownership). Unix values are the reference; Windows values only need to be self-consistent.
 
 use std::fs::Metadata;
 
-/// Node's `mtimeMs`: `sec * 1000 + nsec / 1e6`, in doubles.
+/// File mtime in milliseconds: `sec * 1000 + nsec / 1e6`, in doubles.
 pub fn mtime_ms(metadata: &Metadata) -> f64 {
     #[cfg(unix)]
     {
@@ -84,7 +84,7 @@ pub fn create_private_dir(directory: &std::path::Path) -> std::io::Result<()> {
     builder.create(directory)
 }
 
-/// Node's code and text for the errors a stat can report (Windows: from the error kind).
+/// The code and text for the errors a stat can report (Windows: from the error kind).
 #[cfg(not(unix))]
 pub fn os_error_code(error: &std::io::Error) -> Option<(&'static str, &'static str)> {
     match error.kind() {

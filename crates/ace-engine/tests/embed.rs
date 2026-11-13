@@ -1,7 +1,6 @@
-//! `ace embed` and hybrid / embed-only `query` through the engine (contract `embeddings.md`
-//! sections 6-8): `embed_project` counts, progress and locking, the translated
-//! `tests/query-dense.test.mjs` cases, the query gate (with deviation `E-D1`) and the `StderrHooks`
-//! embed throttle. Only the fake embedder runs.
+//! `ace embed` and hybrid / embed-only `query` through the engine: `embed_project` counts,
+//! progress and locking, the dense query cases, the query gate and the `StderrHooks` embed
+//! throttle. Only the fake embedder runs.
 
 use ace_core::envelope::{CliError, ErrorCode, QueryMatch, QueryMode};
 use ace_core::relevance::build_query_terms;
@@ -103,7 +102,7 @@ fn q1_root() -> Temp {
     root
 }
 
-/// A root with `tests/fixtures/cpp-project` plus `extra` files (`copyCppFixture`).
+/// A root with `tests/fixtures/cpp-project` plus `extra` files.
 fn cpp_root(extra: &[(&str, &str)]) -> Temp {
     let root = Temp::new("cpp");
     let fixture = repo().join("tests/fixtures/cpp-project");
@@ -147,7 +146,7 @@ fn embed_project_reproduces_the_recorded_counts_and_progress() {
     let db = Temp::new("q1-db");
     let mut store = open_indexed(root.path(), &db.path().join("index.db"));
 
-    // E01: every symbol, progress after phase 1 and after each batch of 32 groups.
+    // Every symbol, progress after phase 1 and after each batch of 32 groups.
     let (first, hooks) = embed(&mut store, false);
     assert_eq!(first, outcome(39, 0, 39));
     assert_eq!(hooks.progress, [(0, 39), (32, 39), (39, 39)]);
@@ -162,12 +161,12 @@ fn embed_project_reproduces_the_recorded_counts_and_progress() {
         (Some("fake"), Some(16), 39, 39)
     );
 
-    // E02: nothing pending still reports `0/0`.
+    // Nothing pending still reports `0/0`.
     let (again, hooks) = embed(&mut store, false);
     assert_eq!(again, outcome(0, 0, 0));
     assert_eq!(hooks.progress, [(0, 0)]);
 
-    // E05: one symbol added; the file's unchanged symbols were relinked while indexing.
+    // One symbol added; the file's unchanged symbols were relinked while indexing.
     root.write(
         "lib/data.ts",
         "export function getUsers() { return []; }\nfunction loadAccounts() { return []; }\nexport function saveAccounts() {}\n",
@@ -183,7 +182,7 @@ fn embed_project_reproduces_the_recorded_counts_and_progress() {
     assert_eq!(edited, outcome(1, 0, 1));
     assert_eq!(hooks.progress, [(0, 1), (1, 1)]);
 
-    // E06: `--force` embeds everything again.
+    // `--force` embeds everything again.
     let (forced, _) = embed(&mut store, true);
     assert_eq!(forced, outcome(40, 0, 40));
     assert_eq!(store.embedding_status().unwrap().embedded, 40);
@@ -294,7 +293,7 @@ fn stderr_hooks_throttle_embed_progress() {
         }
         String::from_utf8(hooks.into_inner()).unwrap()
     };
-    // E01 (interval 0): every line; E06b (default 2000 ms): the first and the last.
+    // Interval 0: every line; default 2000 ms: the first and the last.
     assert_eq!(
         lines(false, Duration::ZERO),
         "Embedding 0/40\u{2026}\nEmbedding 32/40\u{2026}\nEmbedding 40/40\u{2026}\n"
@@ -314,7 +313,7 @@ fn stderr_hooks_throttle_embed_progress() {
     );
 }
 
-// ── query-dense.test.mjs ────────────────────────────────────────
+// ── dense query ─────────────────────────────────────────────────
 
 struct Project {
     _root: Temp,
@@ -753,7 +752,7 @@ fn embed_then_query_through_the_commands() {
         (1, vec![true])
     );
 
-    // H02: hybrid, nothing on stderr (H20), the query loaded once without downloads.
+    // Hybrid: nothing on stderr, the query loaded once without downloads.
     let mut hooks = Recorder::default();
     let result = commands::run_with(
         &query_request(root.path(), "capture", false),
@@ -769,7 +768,7 @@ fn embed_then_query_through_the_commands() {
     assert_eq!(first["score"].as_f64(), Some(27.348425709081447));
     assert_eq!(*loader.downloads.borrow(), [true, false]);
 
-    // D02: embed-only.
+    // Embed-only.
     let result = commands::run_with(
         &query_request(root.path(), "capture", true),
         root.path(),
@@ -783,7 +782,7 @@ fn embed_then_query_through_the_commands() {
         Some(299.9112260633847)
     );
 
-    // `stats.vectors` from the store (E03).
+    // `stats.vectors` from the store.
     let stats = commands::run_with(
         &request(root.path(), Command::Stats),
         root.path(),
@@ -868,7 +867,7 @@ fn an_unavailable_model_falls_back_to_lexical_or_fails_under_embed_only() {
         }),
         ..CountingLoader::default()
     };
-    // R01: notice, lexical.
+    // Notice, lexical.
     let mut hooks = Recorder::default();
     let result = commands::run_with(
         &query_request(root.path(), "capture", false),
@@ -879,7 +878,7 @@ fn an_unavailable_model_falls_back_to_lexical_or_fails_under_embed_only() {
     );
     assert_eq!(mode_of(&result), "lexical");
     assert_eq!(hooks.notices.len(), 1);
-    // R03: exit 5 with the hint naming the cache directory.
+    // Exit 5 with the hint naming the cache directory.
     let error = commands::run_with(
         &query_request(root.path(), "capture", true),
         root.path(),
@@ -948,7 +947,7 @@ fn half_embedded_is_hybrid_and_less_is_lexical_with_a_notice() {
         &mut Recorder::default(),
     );
     assert_eq!(mode_of(&result), "hybrid");
-    // 2 of 5: lexical, the "run ace embed" notice, and the `--embed-only` failure text (P02, P03).
+    // 2 of 5: lexical, the "run ace embed" notice, and the `--embed-only` failure text.
     root.write("c.ts", "export function epsilon() {}\n");
     let mut hooks = Recorder::default();
     let result = commands::run_with(

@@ -1,7 +1,5 @@
 //! `ace query`: candidate retrieval, scoring, grouping and ordering, lexical, hybrid and dense.
-//! Contracts: `plans/rust-port/contracts/query.md` (sections 2-5) and `embeddings.md` (sections
-//! 7.2 and 8); oracle `src/query.ts` and `src/index-store.ts` (`queryCandidates`). Nothing here
-//! embeds anything: the dense hits come from the command.
+//! Nothing here embeds anything: the dense hits come from the command.
 //!
 //! Scoring keeps compact entries (indexes into the candidates plus the bucket hits) and builds
 //! the serialisable [`QueryMatch`] only for the results that are returned.
@@ -18,15 +16,15 @@ use ace_store::{CandidateFile, CandidateSymbol, Store, StoreResult, fts_query};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// Deviation `X4-body`: body rows read per query token (best bm25 first).
+/// Body rows read per query token (best bm25 first).
 const BODY_ROWS_PER_TOKEN: usize = 2000;
-/// Deviation `X4-body`: what a token found only in a body earns a symbol, against 220 for a token
-/// found in its name, signature, doc or path. Two body-only tokens (220) still rank above any
-/// one-token backfill (at most about 180).
+/// What a token found only in a body earns a symbol, against 220 for a token found in its name,
+/// signature, doc or path. Two body-only tokens (220) still rank above any one-token backfill (at
+/// most about 180).
 const BODY_TOKEN_SYMBOL: i64 = 110;
 /// The same for a file entry (190 for a token found in the path or imports).
 const BODY_TOKEN_FILE: i64 = 95;
-/// Deviation `X4-body`: seed score of a file with a body hit.
+/// Seed score of a file with a body hit.
 const BODY_SEED_SCORE: i64 = 30;
 
 /// Symbol results kept per file before the final ordering.
@@ -42,7 +40,7 @@ const W_FILE: f64 = 0.8;
 const DENSE_SCALE: f64 = 1000.0;
 /// Outside lexical mode a collapsed file match sits this far below its symbol.
 const COLLAPSE_EPSILON: f64 = 0.01;
-/// Deviation `Q8`: a backfill entry's score is divided by this. The best a one-token backfill
+/// A backfill entry's score is divided by this. The best a one-token backfill
 /// can reach is about 1,800, so about 180 against the 380 a gated file match starts at.
 const BACKFILL_DIVISOR: f64 = 10.0;
 
@@ -63,7 +61,7 @@ pub struct QueryCandidate {
     pub reasons: Vec<&'static str>,
     /// Query tokens the seeds matched, in the order they were first matched.
     pub matched_tokens: Vec<String>,
-    /// Deviation `X4-body`: which semantic tokens (bit `i` is token `i`) occur in the body text of
+    /// Which semantic tokens (bit `i` is token `i`) occur in the body text of
     /// a symbol (key: its id) or of the lines no symbol owns (key `0`).
     pub body_hits: HashMap<i64, u64>,
 }
@@ -133,7 +131,7 @@ impl Seeds {
     }
 }
 
-/// `queryCandidates` (contract section 3): FTS, dense, path and import seeds; every file when
+/// Candidate retrieval: FTS, dense, path and import seeds; every file when
 /// nothing seeded. `max` is the parsed `--max`; `dense` the nearest-vector hits (may be empty).
 #[expect(
     clippy::too_many_lines,
@@ -151,7 +149,7 @@ pub fn seed_candidates(
 
     let fts = fts_query(tokens);
     if !fts.is_empty() {
-        // An FTS error yields no rows, as in the oracle.
+        // An FTS error yields no rows.
         if let Ok(rows) = store.fts_symbol_matches(&fts, fts_limit) {
             for (rowid, _rank) in rows {
                 let Some(row) = store.query_symbol_seed(rowid)? else {
@@ -179,7 +177,7 @@ pub fn seed_candidates(
         }
     }
 
-    // Deviation `X4-body`: files whose body text has a query word, with the tokens per symbol.
+    // Files whose body text has a query word, with the tokens per symbol.
     // Only the semantic tokens (they are what scoring counts), at most 64 of them.
     let mut body_hits: HashMap<i64, HashMap<i64, u64>> = HashMap::new();
     if !terms.semantic_tokens.is_empty() {
@@ -210,8 +208,8 @@ pub fn seed_candidates(
         }
     }
 
-    // Dense seeds (`embeddings.md` 7.2): the first hit of a file is a strong seed, later hits of
-    // the same file add a little; in rank order.
+    // Dense seeds: the first hit of a file is a strong seed, later hits of the same file add a
+    // little; in rank order.
     if !dense.is_empty() {
         let mut ordered: Vec<&DenseHit> = dense.iter().collect();
         ordered.sort_by_key(|hit| hit.rank);
@@ -246,10 +244,10 @@ pub fn seed_candidates(
         }
     }
 
-    // Deviation `Q1`: files with a symbol whose name contains the whole query are added (as
-    // `search` does), so a file the other seeds missed is not lost just because something else
-    // seeded. Only when something seeded: the all-files fallback decision stays the oracle's. Such a
-    // file gets no seed score, reason or token, so every other candidate scores as before.
+    // Files with a symbol whose name contains the whole query are added (as `search` does), so a
+    // file the other seeds missed is not lost just because something else seeded. Only when
+    // something seeded: the all-files fallback decision is unaffected. Such a file gets no seed
+    // score, reason or token, so every other candidate scores as before.
     if !seeds.order.is_empty() {
         let pattern = format!("%{}%", escape_like_pattern(&terms.normalized_raw_query));
         for id in store.file_ids_by_symbol_name_like(&pattern)? {
@@ -257,10 +255,10 @@ pub fn seed_candidates(
         }
     }
 
-    // Deviation `Q9`: files with a symbol whose name contains one query token are added too. The
-    // full-text seeds above only match whole words (`database` does not find `initDatabase`) while
-    // scoring matches substrings, so such a file was never scored. Same rules as `Q1`: no seed
-    // score, reason or token, and only when something seeded.
+    // Files with a symbol whose name contains one query token are added too. The full-text seeds
+    // above only match whole words (`database` does not find `initDatabase`) while scoring matches
+    // substrings, so such a file would never be scored. Same rules as above: no seed score, reason
+    // or token, and only when something seeded.
     if !seeds.order.is_empty() {
         let patterns: Vec<String> = tokens
             .iter()
@@ -323,7 +321,7 @@ enum Bucket {
     Doc,
     Path,
     Import,
-    /// Deviation `X4-body`: a body text word.
+    /// A body text word.
     Body,
     /// The `dense` entry of `matchedOn` (no token).
     Dense,
@@ -363,10 +361,10 @@ struct Entry {
     /// Indexes of the matched semantic tokens, in query order.
     matched_tokens: Vec<u32>,
     matched_count: usize,
-    /// Deviation `Q8`: below the coverage gate, kept only as backfill (score divided by
+    /// Below the coverage gate, kept only as backfill (score divided by
     /// [`BACKFILL_DIVISOR`], so it ranks after everything that passes the gate).
     backfill: bool,
-    /// Deviation `X4-body`: matched tokens found only in body text (counted in `matched_count`).
+    /// Matched tokens found only in body text (counted in `matched_count`).
     body_only: usize,
 }
 
@@ -402,7 +400,7 @@ struct Scratch {
     doc: String,
     hits: Vec<(Bucket, u32)>,
     matched: Vec<bool>,
-    /// Deviation `X4-body`: the body-text tokens of the symbol being scored (bit per token).
+    /// The body-text tokens of the symbol being scored (bit per token).
     body_mask: u64,
 }
 
@@ -433,7 +431,7 @@ fn matched_indexes(matched: &[bool]) -> Vec<u32> {
         .collect()
 }
 
-/// `scoreSymbol` (contract section 4).
+/// Scores one candidate symbol against the query; `None` when it does not qualify.
 #[expect(
     clippy::too_many_lines,
     reason = "predates the 100-line limit; split it when it is next changed"
@@ -609,7 +607,7 @@ fn score_symbol(
     })
 }
 
-/// `scoreFile` (contract section 4).
+/// Scores one candidate file against the query; `None` when it does not qualify.
 #[expect(
     clippy::too_many_lines,
     reason = "predates the 100-line limit; split it when it is next changed"
@@ -756,8 +754,8 @@ fn score_file(
     })
 }
 
-/// `buildDenseSymbolMatch`: a dense hit that did not pass the lexical gate (`embeddings.md`
-/// 8.1). `None` when `--kinds` excludes the symbol (`--exact` never reaches dense ranking).
+/// A dense hit that did not pass the lexical gate, as a symbol match. `None` when `--kinds`
+/// excludes the symbol (`--exact` never reaches dense ranking).
 fn dense_symbol(
     candidate_index: usize,
     symbol_index: usize,
@@ -787,8 +785,8 @@ fn dense_symbol(
     })
 }
 
-/// `collapseSymbolToFileMatch`: 80 below the symbol in lexical mode, [`COLLAPSE_EPSILON`] below
-/// it (with its rank fields) otherwise; never below 0.
+/// Collapses a symbol match to a file match: 80 below the symbol in lexical mode,
+/// [`COLLAPSE_EPSILON`] below it (with its rank fields) otherwise; never below 0.
 fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
     let mut reasons = symbol.reasons.clone();
     reasons.push("symbol-derived");
@@ -823,7 +821,7 @@ fn collapse(symbol: &Entry, mode: QueryMode) -> Entry {
     }
 }
 
-/// `runQuery` (contract sections 4-5).
+/// Scores, groups and orders the candidates into the final matches.
 #[expect(
     clippy::too_many_lines,
     reason = "predates the 100-line limit; split it when it is next changed"
@@ -862,7 +860,6 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             _ => 0,
         }
     };
-    // `sortQueryMatches`.
     let compare = |a: &Entry, b: &Entry| -> Ordering {
         b.score
             .partial_cmp(&a.score)
@@ -881,7 +878,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
             .then_with(|| line_of(a).cmp(&line_of(b)))
     };
 
-    // `sortByKeyDesc`: a key descending, then path, then line.
+    // A key descending, then path, then line.
     let by_key_desc = |key_a: f64, key_b: f64, a: &Entry, b: &Entry| -> Ordering {
         key_b
             .partial_cmp(&key_a)
@@ -896,7 +893,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     };
     let mode = options.mode;
 
-    // `collectSymbolMatches`: lexical matches (with their dense hit, if any) and dense-only hits,
+    // Lexical matches (with their dense hit, if any) and dense-only hits,
     // in candidate order.
     let mut dense_by_id: HashMap<i64, &DenseHit> = HashMap::new();
     if mode != QueryMode::Lexical {
@@ -991,7 +988,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     // hybrid mode by lexical file score, re-scored by RRF).
     let mut files: Vec<Entry> = Vec::new();
     if !options.symbols_only {
-        // Deviation `Q5`: with `--kinds`, a file only appears as its best kind-matching symbol
+        // With `--kinds`, a file only appears as its best kind-matching symbol
         // (collapsed), never as a scored file match.
         let filter_files = !options.kinds.is_empty();
         let mut scored: Vec<Entry> = Vec::new();

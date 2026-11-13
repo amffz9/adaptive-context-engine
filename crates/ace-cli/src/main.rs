@@ -1,4 +1,4 @@
-//! Front end: the `ace` binary. Packet P8 owns this crate's sources.
+//! Front end: the `ace` binary.
 //!
 //! Flow: parse the arguments, run the command (`ace_engine::commands::run`), render the envelope,
 //! map it to an exit code. Command errors go to stdout in both modes; only unexpected failures use
@@ -119,10 +119,10 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
-/// The embedder settings of contract `embeddings.md` section 9.2, read through `var` (the process
-/// environment in production): `ACE_EMBEDDER` exactly `fake`, `ACE_EMBED_MODEL` raw, the model
-/// cache directory (`ACE_MODEL_CACHE`, else `<HOME>/.cache/ace/models`, both resolved against
-/// `cwd`, else the password-database home) and `ACE_THREADS` when it is a positive integer.
+/// The embedder settings, read through `var` (the process environment in production):
+/// `ACE_EMBEDDER` exactly `fake`, `ACE_EMBED_MODEL` raw, the model cache directory
+/// (`ACE_MODEL_CACHE`, else `<HOME>/.cache/ace/models`, both resolved against `cwd`, else the
+/// password-database home) and `ACE_THREADS` when it is a positive integer.
 fn embed_settings(cwd: &Path, var: impl Fn(&str) -> Option<String>) -> EmbedSettings {
     EmbedSettings::from_vars(cwd, var)
 }
@@ -155,7 +155,7 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
         };
     }
     let result = ace_engine::commands::run_with(&request, cwd, &env, &DefaultLoader, &mut hooks);
-    // Node reports the resolved root, or the working directory when resolution failed.
+    // The envelope reports the resolved root, or the working directory when resolution failed.
     let root = hooks.label.clone().unwrap_or(cwd_text);
     command_outcome(
         result,

@@ -1,6 +1,4 @@
-//! Help text, verbatim from the oracle's `cmdHelp` except the last paragraph (registered
-//! deviation, `plans/rust-port/defects.md` "Maintenance": Rust indexes are `ace.db`/`.ace.db` and
-//! there is no migration). Packet P8.
+//! Help text: the full text, and per-command views of its "Commands:" entries.
 
 /// The full help text, without a trailing newline.
 const HELP: &str = r#"ace — Adaptive Context Engine
@@ -91,9 +89,8 @@ Relative paths are resolved from the project root. Only changed files are re-par
 
 /// The help text, optionally for one command.
 ///
-/// `None` (or a command with no entry) gives the full text exactly as `cmdHelp` returns it. With a
-/// command, the output is that command's entries from the "Commands:" section followed by the
-/// "Options:" section (a registered deviation: the oracle has no per-command help).
+/// `None` (or a command with no entry) gives the full text. With a command, the output is that
+/// command's entries from the "Commands:" section followed by the "Options:" section.
 pub fn help_text(command: Option<&str>) -> String {
     let Some(command) = command else {
         return HELP.to_string();

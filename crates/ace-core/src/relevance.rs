@@ -1,5 +1,4 @@
-//! Query and path relevance helpers (`src/relevance.ts`, `index-store.ts:183-195`).
-//! Contract: `plans/rust-port/contracts/core-text.md`. Packet P1.
+//! Query and path relevance helpers.
 
 use std::collections::HashSet;
 
@@ -11,7 +10,7 @@ const QUERY_STOPWORDS: [&str; 25] = [
     "or", "the", "to", "was", "were", "what", "when", "where", "which", "why", "with",
 ];
 
-/// Tokens of a query, as the oracle builds them.
+/// Tokens of a query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryTerms {
     pub raw_query: String,
@@ -20,7 +19,7 @@ pub struct QueryTerms {
     pub semantic_tokens: Vec<String>,
 }
 
-/// `toLowerCase`.
+/// Lower-cases like JavaScript `toLowerCase`.
 pub fn normalize_text(text: &str) -> String {
     js_lower(text)
 }
@@ -93,8 +92,8 @@ enum WordChar {
     },
 }
 
-/// The oracle's token characters are `[A-Za-z0-9$]`; with deviation `Q14` any Unicode
-/// alphanumeric character is one too (camelCase by Unicode case). ASCII never reads the switch.
+/// Token characters are `[A-Za-z0-9$]` and any Unicode alphanumeric character (camelCase by Unicode
+/// case). ASCII characters are classified without the Unicode tables.
 #[inline]
 fn classify_word_char(c: char) -> WordChar {
     if c.is_ascii() {
@@ -119,7 +118,7 @@ fn classify_word_char(c: char) -> WordChar {
 }
 
 /// Lower-cases a word in place: ASCII characters were pushed lower-cased already, so only a word
-/// holding a non-ASCII character (deviation `Q14`) needs JavaScript `toLowerCase`.
+/// holding a non-ASCII character needs JavaScript `toLowerCase`.
 #[inline]
 fn finish_word(word: &mut String, non_ascii: bool) {
     if non_ascii {
@@ -127,9 +126,9 @@ fn finish_word(word: &mut String, non_ascii: bool) {
     }
 }
 
-/// Words of `text`: camelCase boundaries split, non-`[A-Za-z0-9$]` runs separate, lower-cased,
-/// de-duplicated keeping the first occurrence. With deviation `Q14`, Unicode letters and digits
-/// are token characters too.
+/// Words of `text`: camelCase boundaries split, runs of other characters separate, lower-cased,
+/// de-duplicated keeping the first occurrence. Token characters are `[A-Za-z0-9$]` and Unicode
+/// letters and digits.
 pub fn tokenize_text(text: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();

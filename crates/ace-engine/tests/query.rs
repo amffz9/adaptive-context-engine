@@ -66,7 +66,7 @@ fn brief(results: &[QueryMatch]) -> Vec<(String, f64, &'static str)> {
 
 #[test]
 fn same_line_ties_keep_extraction_order_and_the_cap_drops_the_third() {
-    // Q20: `zQux` and `aQux` on one line; the cap of two per file keeps `quxMethod`, `zQux`.
+    // `zQux` and `aQux` on one line; the cap of two per file keeps `quxMethod`, `zQux`.
     let candidates = vec![candidate(
         "lib/qux.ts",
         vec![
@@ -92,7 +92,7 @@ fn same_line_ties_keep_extraction_order_and_the_cap_drops_the_third() {
 
 #[test]
 fn files_only_collapses_the_best_symbol() {
-    // Q16: no file match (no path hit), so the best symbol becomes a file result, 80 lower.
+    // No file match (no path hit), so the best symbol becomes a file result, 80 lower.
     let candidates = vec![candidate(
         "lib/data.ts",
         vec![sym(1, "getUsers", SymbolKind::Function, 1, true)],
@@ -448,7 +448,7 @@ fn q14_non_ascii_letters_are_token_characters() {
 #[test]
 fn q1_fires_when_a_name_only_seed_gives_a_result() {
     // A seeded candidate list where `lib/data.ts` has no seed reason: it came from the
-    // symbol-name seed (`seed_candidates`), so selecting its symbol fires `Q1`.
+    // symbol-name seed (`seed_candidates`), so its symbol is still selected.
     let mut widget = candidate(
         "lib/widget.hpp",
         vec![sym(1, "Widget", SymbolKind::Struct, 1, false)],

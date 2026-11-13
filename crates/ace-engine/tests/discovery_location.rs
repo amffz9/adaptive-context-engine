@@ -1,4 +1,4 @@
-//! Packet P5 tests: discovery, stat sweep, content filters, root resolution, index location.
+//! Tests for discovery, stat sweep, content filters, root resolution, index location.
 //! The candidate-extension set is passed explicitly (`discover_with`) so these do not depend on
 //! the language registry.
 
@@ -425,7 +425,7 @@ fn minified_detection_follows_the_oracle() {
         .collect();
     let hand_written = format!("export const TABLE = \"{}\";\n{body}", "x".repeat(5000));
     assert!(!looks_minified("js", &hand_written));
-    // agent-search.test.mjs: three copies of a minified line.
+    // Three copies of a minified line.
     let line = format!("var a=1;{}\n", "function f(){return 1};".repeat(250));
     assert!(looks_minified("js", &line.repeat(3)));
     assert!(

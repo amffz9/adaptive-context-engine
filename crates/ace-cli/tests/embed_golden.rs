@@ -110,7 +110,7 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).expect("write");
 }
 
-/// The fake's vectors stored under the default model's name (`vectors.mjs`: `{ ...fake, model }`).
+/// The fake's vectors stored under the default model's name.
 struct Renamed(FakeEmbedder);
 
 impl Embedder for Renamed {
@@ -131,7 +131,7 @@ impl Embedder for Renamed {
     }
 }
 
-/// Scenario R's index: built by the binary, then embedded in-process under the default model's
+/// The index is built by the binary, then embedded in-process under the default model's
 /// name with the fake's 16-dim vectors.
 fn write_default_model_vectors(scratch: &Scratch) {
     let (code, _, stderr) = scratch.run("r", &["stats".into(), "--quiet".into()], &[]);

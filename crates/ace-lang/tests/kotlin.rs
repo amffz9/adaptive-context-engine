@@ -1,6 +1,5 @@
-//! Kotlin extraction on `tests/fixtures/kotlin-project/com/example/Widget.kt`, mirroring
-//! `tests/parser-kotlin.test.mjs` (the oracle's Kotlin suite). The fixture is read with LF line
-//! endings so a CRLF checkout gives the same documentation comment.
+//! Kotlin extraction on `tests/fixtures/kotlin-project/com/example/Widget.kt`. The fixture is read
+//! with LF line endings so a CRLF checkout gives the same documentation comment.
 
 use ace_core::{SymbolInfo, SymbolKind};
 use ace_lang::{Extraction, extract};

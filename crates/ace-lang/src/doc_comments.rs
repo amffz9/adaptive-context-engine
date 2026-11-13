@@ -1,7 +1,6 @@
-//! Doc comments and the JavaScript-regex text helpers the extractors share. Packet P3 (unit C).
-//! Oracle: `parser.ts:159-252` (doc comments), `465-467` (`normalizeWhitespace`).
+//! Doc comments and the JavaScript-regex text helpers the extractors share.
 //!
-//! Every `\s` in the oracle's regexes is JavaScript whitespace (`ace_core::text::JS_WHITESPACE_CLASS`),
+//! Every `\s` in these regexes is JavaScript whitespace (`ace_core::text::JS_WHITESPACE_CLASS`),
 //! every `.` excludes the JavaScript line terminators, and `$` (no `m` flag) is end of input.
 
 use std::sync::LazyLock;
@@ -33,7 +32,7 @@ pub(crate) fn collapse_whitespace(text: &str) -> String {
     WS_RUN.replace_all(text, " ").into_owned()
 }
 
-/// `normalizeWhitespace`: `text.replace(/\s+/g, " ").trim()`.
+/// Collapses runs of JavaScript whitespace to one space and trims the ends.
 pub(crate) fn normalize_whitespace(text: &str) -> String {
     js_trim(&collapse_whitespace(text)).to_owned()
 }
@@ -53,7 +52,7 @@ fn is_c_preprocessor_line(text: &str) -> bool {
     RE.is_match(text)
 }
 
-/// `isLineComment`.
+/// True for a line comment: `//`, or `#` unless it starts `#!`, `#[` or a C preprocessor line.
 fn is_line_comment(text: &str) -> bool {
     if text.starts_with("//") {
         return true;
@@ -64,13 +63,14 @@ fn is_line_comment(text: &str) -> bool {
     false
 }
 
-/// `isRulerComment`.
+/// True for a comment that is only a ruler line (an opener followed by `-=*/#~_+` or spaces, with
+/// an optional `*/`) longer than two UTF-16 units.
 fn is_ruler_comment(text: &str) -> bool {
     static RE: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^(//|/\*|#)[-=*/#~_+ ]*(\*/)?$"));
     RE.is_match(text) && utf16_len(text) > 2
 }
 
-/// `extractTrailingDocComment`: a trailing Doxygen comment on the symbol's own line.
+/// A trailing Doxygen comment on the symbol's own line.
 pub(crate) fn extract_trailing_doc_comment(line: Option<&str>) -> Option<String> {
     static RE: LazyLock<Regex> =
         LazyLock::new(|| js_regex(r"//[!/]<{ws}*({dot}*?){ws}*$|/\*[!*]<{ws}*({dot}*?){ws}*\*/"));
@@ -134,7 +134,8 @@ fn is_block_comment_start(text: &str) -> bool {
     text.contains("/*") || text.contains("<!--")
 }
 
-/// `extractLeadingDocComment(source, lineStart)`, with the source already split into lines.
+/// The doc comment directly above the 1-based line `line_start`, with the source already split
+/// into lines.
 pub(crate) fn extract_leading_doc_comment(lines: &[&str], line_start: u32) -> Option<String> {
     let end = line_start as i64 - 2;
     if end < 0 {

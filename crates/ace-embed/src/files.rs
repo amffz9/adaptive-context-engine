@@ -1,9 +1,7 @@
-//! Model files on disk (contract `plans/rust-port/contracts/embeddings.md` sections 2.3, 3.1,
-//! 15.1): the files a runtime needs for a registry model, the existence check `load` runs before
-//! any runtime, and the `model file not found` detail.
+//! Model files on disk: the files a runtime needs for a registry model, the existence check
+//! `load` runs before any runtime, and the `model file not found` detail.
 //!
-//! Layout is transformers.js's for revision `main`: `<cache>/<repo>/<file>`, so a cache populated
-//! by the Node build serves the Rust build and the reverse.
+//! Layout is `<cache>/<repo>/<file>` for revision `main`.
 
 use ace_core::embedding::EmbedModel;
 use std::path::{Path, PathBuf};
@@ -46,7 +44,7 @@ pub fn first_missing(cache_dir: &Path, model: &EmbedModel, files: &[&str]) -> Op
         .find(|path| !path.is_file())
 }
 
-/// `model file not found: <absolute path>` (the `Unavailable` detail, section 3.1).
+/// `model file not found: <absolute path>` (the `Unavailable` detail).
 pub fn missing_file_detail(path: &Path) -> String {
     format!("model file not found: {}", path.display())
 }

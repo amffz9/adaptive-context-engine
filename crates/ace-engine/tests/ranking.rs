@@ -1,6 +1,5 @@
-//! Tests for `ace_engine::ranking`. Expected scores and orders come from the Node build
-//! (`node dist/cli.js search|locate|refs ... --json`) on the fixtures reproduced as in-memory
-//! rows, plus the examples of `plans/rust-port/contracts/ranking.md`.
+//! Tests for `ace_engine::ranking`. Expected scores and orders are for fixtures reproduced as
+//! in-memory rows.
 
 use SymbolKind::{Class, Constant, Function, Interface, Method, Namespace, Variable};
 use ace_core::{FileIndex, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind};
@@ -251,7 +250,7 @@ fn intent_rejections() {
         "foo bar",
         // Non-ASCII owner fails the owner-path test, so no owner is taken.
         "caf\u{E9}::x",
-        // `.` in the oracle's regex does not match a line terminator.
+        // `.` does not match a line terminator.
         "Foo\nBar::x",
         // Unicode keyword letters are not `[a-z]`.
         "cl\u{E4}ss Foo",
@@ -291,7 +290,7 @@ fn score_one(
 
 #[test]
 fn exact_export_with_path_bias() {
-    // Contract example: `draw --exact`, exported, same directory as `--from`: 1000 + 25 + 20*dirs.
+    // `draw --exact`, exported, same directory as `--from`: 1000 + 25 + 20*dirs.
     let draw = s("draw", Function, 1).exported();
     let options = RankOptions {
         exact: true,
@@ -366,7 +365,7 @@ fn name_reasons_and_their_scores() {
 
 #[test]
 fn signature_doc_and_path_tokens() {
-    // splitBatches, `src/db.php`: signature 700 + 5, two doc tokens at 15 (Node: 735).
+    // splitBatches, `src/db.php`: signature 700 + 5, two doc tokens at 15 (735).
     let split = s("splitBatches", Function, 5)
         .sig("function splitBatches($sql)")
         .doc("Split a script into statements.");
@@ -579,7 +578,7 @@ fn component_files() -> Vec<FileIndex> {
 
 #[test]
 fn qualified_names_rank_the_owners_member_first() {
-    // Node: Component.php:Select 1500 exact-name+owner, Picker 1000, search.js 840.
+    // Component.php:Select 1500 exact-name+owner, Picker 1000, search.js 840.
     let expected = vec![
         row("src/Component.php", "Select", 1500, "exact-name+owner"),
         row("src/Picker.php", "Select", 1000, "exact-name"),
@@ -656,7 +655,7 @@ fn declaration_keyword_filters_by_kind() {
 
 #[test]
 fn namespace_qualified_query_uses_the_namespace_symbol_as_owner() {
-    // Node (`App\Models\Asset`): the namespace symbol itself also gets the bonus through its path.
+    // For `App\Models\Asset`: the namespace symbol itself also gets the bonus through its path.
     let results = rank_symbols(&asset_files(), "App\\Models\\Asset", &opts());
     assert_eq!(
         summary(&results),
@@ -803,8 +802,8 @@ fn intent_falls_back_to_the_plain_query_without_an_exact_hit() {
     )];
     // `function openDialo` finds no exact name for `openDialo`, so the whole query is ranked.
     let results = rank_symbols(&files, "function openDialo", &opts());
-    // Tokens [function, open, dialo]: signature hit `function`, `open`; needs two. Node ranks
-    // openDialog first.
+    // Tokens [function, open, dialo]: signature hit `function`, `open`; needs two. openDialog
+    // ranks first.
     assert_eq!(
         results.first().map(|r| r.symbol.name.as_str()),
         Some("openDialog")
@@ -859,7 +858,7 @@ fn name_match_follows_the_name_reasons() {
 
 #[test]
 fn exact_search_with_from_adds_the_path_bias() {
-    // Node: `search Asset --exact --from src` gives Asset 1020 exact-name+path-bias.
+    // `search Asset --exact --from src` gives Asset 1020 exact-name+path-bias.
     let results = rank_symbols(
         &asset_files(),
         "Asset",
@@ -877,7 +876,7 @@ fn exact_search_with_from_adds_the_path_bias() {
 
 #[test]
 fn path_only_matches_use_all_symbols_in_the_file() {
-    // Node: `search src` scores every symbol in the matching files by path token alone.
+    // `search src` scores every symbol in the matching files by path token alone.
     let files = vec![
         file(
             "src/widget.ts",
@@ -935,7 +934,7 @@ fn lrow(path: &str, score: i64, reasons: &str) -> (String, i64, String) {
 
 #[test]
 fn locate_exact_basename_has_no_token_scores() {
-    // Contract example: `src/Asset.ts` vs `asset.ts` is `exact-basename` 1000 (+ bias).
+    // `src/Asset.ts` vs `asset.ts` is `exact-basename` 1000 (+ bias).
     let scored = score_file("src/Asset.ts", "asset.ts", &opts());
     assert_eq!(
         scored.map(|s| (s.score, s.reasons)),
@@ -969,7 +968,7 @@ fn locate_exact_path_and_exact_flag() {
 
 #[test]
 fn locate_orders_like_node() {
-    // Node: `locate asset.ts`.
+    // `locate asset.ts`.
     assert_eq!(
         located("asset.ts", &opts()),
         vec![
@@ -1000,7 +999,7 @@ fn locate_orders_like_node() {
 
 #[test]
 fn locate_prefix_basename_ties_sort_by_path_length() {
-    // Node: `locate asset`: all 985; shorter paths first, then code point.
+    // `locate asset`: all 985; shorter paths first, then code point.
     let results = located("asset", &opts());
     let order: Vec<&str> = results.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(
@@ -1018,7 +1017,7 @@ fn locate_prefix_basename_ties_sort_by_path_length() {
 
 #[test]
 fn locate_path_prefix_and_segments() {
-    // Node: `locate src/ui`.
+    // `locate src/ui`.
     assert_eq!(
         located("src/ui", &opts()),
         vec![
@@ -1042,7 +1041,7 @@ fn locate_path_prefix_and_segments() {
 
 #[test]
 fn locate_extension_tokens_are_dropped_from_multi_token_queries() {
-    // Node: `locate "asset ts"` ignores `ts`: 80+40+15 per file; `tsx` is not an extension token
+    // `locate "asset ts"` ignores `ts`: 80+40+15 per file; `tsx` is not an extension token
     // of the query so `ui button` keeps both words.
     let results = located("asset ts", &opts());
     assert!(results.iter().all(|r| r.1 == 135));
@@ -1064,7 +1063,7 @@ fn locate_extension_tokens_are_dropped_from_multi_token_queries() {
 
 #[test]
 fn locate_from_adds_25_per_shared_directory() {
-    // Node: `locate asset --from src/ui`.
+    // `locate asset --from src/ui`.
     let results = located("asset", &from("src/ui"));
     assert_eq!(
         results,
@@ -1210,7 +1209,7 @@ fn with_context(mut r: ReferenceInfo, context: &str) -> ReferenceInfo {
 #[test]
 fn import_rows_at_the_same_position_order_by_name() {
     // `import zed from "./zed"` gives two import rows at 1:8: `zed` (by name) and `default`
-    // (only through its source). Node (refs-order test): default before zed.
+    // (only through its source). `default` sorts before `zed`.
     let refs = vec![
         (
             1,
@@ -1511,7 +1510,7 @@ fn reference_options_max_and_kinds_are_ignored() {
     );
 }
 
-// ── S1: exact-name hits hide weak matches ─────────────────────────
+// ── exact-name hits hide weak matches ─────────────────────────
 
 fn s1_files() -> Vec<FileIndex> {
     vec![file(

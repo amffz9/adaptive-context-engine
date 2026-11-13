@@ -1,5 +1,4 @@
-//! JSON and text renderers for envelopes. Packet P8.
-//! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
+//! JSON and text renderers for envelopes.
 
 use ace_core::envelope::{Envelope, whole_float};
 use ace_core::text::{js_to_fixed, js_trim_end};
@@ -17,7 +16,7 @@ pub fn render_json(envelope: &Envelope) -> String {
 
 /// Text output for a command's envelope, trimmed and newline-terminated.
 ///
-/// A failed envelope prints its message unchanged (the oracle returns it before trimming).
+/// A failed envelope prints its message unchanged, before any trimming.
 pub fn render_text(envelope: &Envelope) -> String {
     if !envelope.ok {
         let message = envelope
@@ -202,8 +201,8 @@ fn render_refs(data: &Value) -> String {
     lines.join("\n")
 }
 
-/// `renderEmbed` (contract `embeddings.md` section 6.3): the seconds use `toFixed(1)`, so 250 ms
-/// prints `0.3s` (round half up on the exact double), not Rust's `{:.1}`.
+/// Text for an `embed` envelope. The seconds follow JavaScript `toFixed(1)` (round half up on the
+/// exact double), so 250 ms prints `0.3s`, not Rust's `{:.1}`.
 fn render_embed(data: &Value) -> String {
     let elapsed = data.get("elapsedMs").and_then(Value::as_f64).unwrap_or(0.0);
     let summary = format!(
@@ -266,7 +265,8 @@ fn render_embed(data: &Value) -> String {
     format!("{summary}\n{timing}{trials}")
 }
 
-/// `renderBenchmark`: a table of every device, dtype and batch size, then the fastest.
+/// Text for a `benchmark` envelope: a table of every device, dtype and batch size, then the
+/// fastest.
 fn render_benchmark(data: &Value) -> String {
     let mut lines = vec![
         format!(
@@ -311,8 +311,9 @@ fn render_benchmark(data: &Value) -> String {
     lines.join("\n")
 }
 
-/// `renderQuery`: an optional `query "<q>" (<mode>)` header, then per result a head line with the
-/// primary-reason label and coverage, and under `--explain` a line of matched tokens and reasons.
+/// Text for a `query` envelope: an optional `query "<q>" (<mode>)` header, then per result a head
+/// line with the primary-reason label and coverage, and under `--explain` a line of matched tokens
+/// and reasons.
 fn render_query(data: &Value) -> String {
     let explain = data.get("explain").and_then(Value::as_bool) == Some(true);
     let mut lines: Vec<String> = Vec::new();
@@ -860,7 +861,6 @@ mod tests {
             json!({"model": "fake", "dtype": "q8", "device": "cpu", "batchSize": 1, "dim": 16, "embedded": 39, "reused": 0, "total": 39,
                    "elapsedMs": elapsed})
         };
-        // E01.
         assert_eq!(
             render_text(&envelope("embed", "/r", data(2.0))),
             "Embedded 39 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 1] in 0.0s\n"
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn query_explain_prints_ranks_and_dense_sim_with_to_fixed() {
-        // D07 (the first two lines) and H15's file line; `0.125` checks round half up.
+        // `0.125` checks round half up.
         let results = json!([
             {"file": "src/services/capture.ts", "line": 4, "kind": "method", "symbol": "start",
              "score": 299.9112260633847, "matchType": "symbol", "primaryReason": "dense",

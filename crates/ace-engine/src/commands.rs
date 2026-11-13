@@ -1,8 +1,4 @@
-//! One function per command: typed request in, envelope out. Packet P9.
-//! Contract: `plans/rust-port/contracts/indexer-commands.md`.
-//! Oracle: `src/engine.ts` (command bodies 397-726, `runAce` 1095-1180), `src/retrieval.ts`
-//! (`inspectData`), `src/index-store.ts` (`searchFilesDetailed`, `findReferencesDetailed`,
-//! `listDirectory`, `getStatsSummary`).
+//! One function per command: typed request in, envelope out.
 
 use crate::embed::{self, EmbedSettings};
 use crate::errors::{internal, store_error, usage};
@@ -183,7 +179,7 @@ fn envelope(
     }
 }
 
-/// `parseKindFlags` (second half): validates the kind names the front end already split, trimmed
+/// Validates the kind names the front end already split, trimmed
 /// and lower-cased (`--kinds` is split on `,`; `--kind` is not).
 fn parse_kinds(names: &[String]) -> Result<Vec<SymbolKind>, CliError> {
     let mut kinds = Vec::new();
@@ -218,7 +214,7 @@ fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
     Err(usage(format!("Invalid --max value: {raw}")))
 }
 
-/// `resolveFrom`: `relative(root, resolve(root, from))`, absent when empty.
+/// The `--from` path resolved against `root` and made relative to it; absent when empty.
 fn resolve_from(root: &Path, from: Option<&str>) -> Option<String> {
     let from = from.filter(|text| !text.is_empty())?;
     Some(node_relative(root, &resolve_against(root, from)))
@@ -551,11 +547,11 @@ fn embed_query_text(
     embedder.embed_query(query)
 }
 
-/// The query gate (`embeddings.md` 7.1): the mode and the dense hits, or the `--embed-only`
+/// The query gate: the mode and the dense hits, or the `--embed-only`
 /// failures; notices go through `hooks`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
 )]
 fn dense_gate(
     root: &Path,
@@ -647,8 +643,7 @@ fn dense_gate(
     Ok((mode, dense))
 }
 
-/// `cmdQuery` (`engine.ts:738-855`, contracts `query.md` and `embeddings.md` 7-8). Validation
-/// order is the oracle's.
+/// `ace query`: validates the request in a fixed order, then seeds, scores and orders the results.
 fn cmd_query(
     context: &Context,
     request: &QueryTextRequest,
@@ -672,8 +667,7 @@ fn cmd_query(
             "--exact is a lexical match; it cannot be combined with --embed-only.",
         ));
     }
-    // `--max=` is explicit (no score cutoff) although its value falls back to 5 (oracle); under
-    // `A50` it is a usage error, so explicit always means a valid `--max` was given.
+    // `--max=` is a usage error, so an explicit `--max` is always a valid one.
     let max_explicit = request.max.is_some();
     let max = parse_max(request.max.as_deref(), 5)?;
     let store = &context.store;
@@ -745,7 +739,7 @@ const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--device name] [--dt
 
 const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N] [--json] [--quiet]";
 
-/// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
+/// `ace embed`: the index is already up to date; validates, loads the
 /// embedder (downloads allowed) and embeds every pending symbol.
 fn cmd_embed(
     context: &mut Context,
@@ -859,7 +853,7 @@ fn cmd_embed(
     ))
 }
 
-/// Splits `--device` / `--dtype` / `--batch-size` values on commas and whitespace (`getFlagList`).
+/// Splits `--device` / `--dtype` / `--batch-size` values on commas and whitespace.
 fn flag_list(values: &[String]) -> Vec<String> {
     values
         .iter()
@@ -884,7 +878,7 @@ fn dedupe<T: PartialEq + Copy>(items: Vec<T>) -> Vec<T> {
     out
 }
 
-/// `getEmbeddingSample`: evenly spaced symbol texts, shortest first.
+/// Evenly spaced symbol texts, shortest first.
 fn embedding_sample(
     store: &Store,
     limit: usize,
@@ -912,7 +906,7 @@ fn embedding_sample(
     Ok(sample)
 }
 
-/// `cmdBenchmark`: times every device x dtype x batch size on one sample, without touching the
+/// Times every device x dtype x batch size on one sample, without touching the
 /// stored vectors. A combination that fails is a row with an `error`, not a command failure.
 #[expect(
     clippy::too_many_lines,
@@ -1316,7 +1310,7 @@ fn cmd_inspect(
         ));
     }
 
-    // Everything past validation is reported as an internal error, as `cmdInspect` does.
+    // Everything past validation is reported as an internal error.
     let inspected = (|| -> Result<(String, Value, u32), CliError> {
         let validated = indexer::validate_file(
             &context.root,
@@ -1369,7 +1363,7 @@ fn cmd_inspect(
 // ── debug dump-index ─────────────────────────────────────────────
 
 /// `ace debug dump-index`: brings the index up to date, then returns the `ace-index-dump/1` text
-/// of `scripts/dump-index.mjs` (header line, then one JSON line per file in code-point path order).
+/// (header line, then one JSON line per file in code-point path order).
 pub fn dump_index(
     request: &Request,
     cwd: &Path,

@@ -1,5 +1,4 @@
-//! Language registry and the `extract` entry point. Packet P3 (unit A).
-//! Contract: `plans/rust-port/contracts/extraction.md`. Oracle: `parser.ts:2187-2220` (`parseFile`).
+//! Language registry and the `extract` entry point.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -192,9 +191,8 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
 mod tests {
     use super::*;
 
-    /// The oracle's tree-sitter core (node-tree-sitter 0.25.1's vendored C source) is the core of
-    /// the `tree-sitter` 0.25.10 crate, not 0.25.1: error recovery differs (found on binary `.ts`
-    /// files in WebCorpus; minimized). The oracle reads `[~x<F;` as `(~x) < F`.
+    /// Error recovery of the `tree-sitter` 0.25.10 crate's core on `[~x<F;` (minimized from binary
+    /// `.ts` files in WebCorpus): it reads the text as `(~x) < F` in an array with a missing `]`.
     #[test]
     fn error_recovery_matches_the_oracle_core() {
         let ctx = Ctx::new("[~x<F;");

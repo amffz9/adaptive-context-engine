@@ -1,7 +1,6 @@
-//! Real-model smoke test (`embeddings.test.mjs` "real model smoke test"): runs only with
-//! `ACE_TEST_REAL_EMBED=1` and a runtime feature (`cargo test -p ace-embed --features
-//! runtime-ort`). Downloads the default model into `ACE_MODEL_CACHE` (or a scratch directory
-//! under the system temp directory) on first use.
+//! Real-model smoke test: runs only with `ACE_TEST_REAL_EMBED=1` and a runtime feature (`cargo test
+//! -p ace-embed --features runtime-ort`). Downloads the default model into `ACE_MODEL_CACHE` (or a
+//! scratch directory under the system temp directory) on first use.
 #![cfg(feature = "runtime-ort")]
 
 use ace_core::embedding::{DEFAULT_EMBED_MODEL, EmbedDevice, EmbedDtype};

@@ -1,5 +1,5 @@
-//! Tests for `ace_engine::inspect_render`. Expected strings come from the Node build
-//! (`node dist/cli.js inspect <file> --level Lx --root <dir>`) on the fixtures reproduced below.
+//! Tests for `ace_engine::inspect_render`. Expected strings are the rendered output for the
+//! fixtures reproduced below.
 
 use RetrievalLevel::{L0, L1, L2, L3};
 use ace_core::{FileIndex, ImportInfo, RetrievalLevel, SymbolInfo, SymbolKind};
@@ -674,7 +674,7 @@ fn estimated_tokens_uses_utf16_length() {
     assert_eq!(estimated_tokens("\u{1F600}\u{1F600}\u{1F600}\u{1F600}"), 3);
 }
 
-// ---- I1: line numbers at L0 and L1 ----
+// ---- line numbers at L0 and L1 ----
 
 #[test]
 fn i1_l0_entries_and_members_carry_their_line() {

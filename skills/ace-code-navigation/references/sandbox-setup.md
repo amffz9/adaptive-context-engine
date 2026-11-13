@@ -1,6 +1,6 @@
 # ACE under agent sandboxes
 
-Read this after an `ace` command failed on a path under ACE's cache and you reran it unsandboxed. It explains the cause and gives the exact settings change to propose.
+Read this after an `ace` command failed to write ACE's cache and you reran it unsandboxed. It explains the cause and gives the exact settings change to propose.
 
 ## Why it happens
 
@@ -9,22 +9,21 @@ ACE keeps everything per user, outside the repository:
 | Path | Holds | Access needed |
 |---|---|---|
 | `~/.cache/ace/indexes/<hash>/` | one SQLite index per repository root | read and write, every command |
-| `~/.cache/ace/models/` | the embedding model | read |
-| `~/.cache/ace/run/<hash>.sock` | the background daemon's socket | connect |
+| `~/.cache/ace/models/` | the embedding model | read; write for `ace embed`'s first download |
 
 With `XDG_CACHE_HOME` set, the base is `$XDG_CACHE_HOME/ace`. On Windows it is `%LOCALAPPDATA%\ace`.
 
-Every command, including `search`, `refs`, and `inspect`, opens the index read-write and refreshes any files that changed, so a sandbox that only allows writes inside the workspace blocks all of them. Claude Code's sandbox also blocks connecting to the daemon socket on macOS, so the CLI loads the index in-process instead of using the shared daemon.
+Every command, including `search`, `refs`, and `inspect`, opens the index read-write and refreshes any files that changed, so a sandbox that only allows writes inside the workspace blocks all of them.
 
 ## What the errors mean
 
 | Error | Cause |
 |---|---|
-| `EPERM`/`EACCES` ... `mkdir .../indexes/<hash>` | this repository has never been indexed in this cache |
-| `unable to open database file` | the index exists, but nothing holds it open and the sandbox blocks the WAL files |
-| `EPERM` ... `open .../root.json` | hourly metadata refresh |
-| `attempt to write a readonly database`, `SQLITE_READONLY` | source files changed since the last index |
-| `daemon fallback: EPERM ... chmod .../run` (only with `ACE_DEBUG`) | daemon socket directory; harmless on its own |
+| `[ace] error: Permission denied (os error 13)` or `Operation not permitted (os error 1)` | the cache directory for this repository cannot be created or its `root.json` cannot be written |
+| `sqlite: unable to open database file` | the index exists, but the sandbox blocks opening it or its WAL files |
+| `sqlite: attempt to write a readonly database` | the index opened read-only and source files changed since the last index |
+
+The first form does not name a path. If nothing else in the command could have been denied, the cache is the cause.
 
 None of these mean ACE or the index is broken.
 
@@ -54,16 +53,12 @@ File: `~/.claude/settings.json` for every project, or `.claude/settings.json` in
   "sandbox": {
     "filesystem": {
       "allowWrite": ["~/.cache/ace"]
-    },
-    "network": {
-      "allowUnixSockets": ["/Users/<user>/.cache/ace/run/<hash>.sock"]
     }
   }
 }
 ```
 
-- `allowWrite` alone makes every `ace` command work. `~` is accepted. With `XDG_CACHE_HOME` set, use `$XDG_CACHE_HOME/ace` expanded to its real path.
-- `allowUnixSockets` is optional. It lets sandboxed commands reach the shared daemon, which keeps the embedding model loaded across repositories and avoids loading it in-process on every call. Get the exact path from `endpoint` in `ace daemon status --json`; it must be absolute. On Linux this entry only matters when the optional seccomp filter is installed.
+- This makes every `ace` command work. `~` is accepted. With `XDG_CACHE_HOME` set, use `$XDG_CACHE_HOME/ace` expanded to its real path.
 - The user can confirm the result in `/sandbox` under the Config tab.
 
 ### Codex
@@ -77,7 +72,7 @@ sandbox_mode = "workspace-write"
 writable_roots = ["/Users/<user>/.cache/ace"]
 ```
 
-Use the absolute path; tilde expansion is not documented for `writable_roots`. `ace cache list --json` prints `indexPath` values that show the real base directory. Codex does not expose Unix socket allowances, so the daemon stays unreachable from inside the sandbox; ACE falls back to in-process indexing, which is correct, just slower on the first call.
+Use the absolute path; tilde expansion is not documented for `writable_roots`. `ace cache list --json` prints `indexPath` values that show the real base directory.
 
 ### Windows
 
@@ -85,7 +80,7 @@ The cache is `%LOCALAPPDATA%\ace`. Claude Code runs commands unsandboxed on nati
 
 ### Alternative: keep the index in the repository
 
-Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace-index.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (ignore `.ace-index.db` in git) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
+Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (dot files are not indexed, but add `.ace.db*` to `.gitignore`) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
 
 ## Do not
 

@@ -1,0 +1,104 @@
+# Changelog
+
+## 3.0.0
+
+ACE is now a native binary written in Rust. The Node/TypeScript implementation (2.x) is removed,
+and with it `npm` installation. Commands, flags, the JSON envelope and exit codes 0 to 5 are the
+same except as listed here.
+
+### Upgrading
+
+- Install with `cargo install --locked --path crates/ace-cli` (see the README).
+- The index is a new file, `ace.db`, with its own layout. The first run reindexes, and
+  `ace embed` has to be run again. Model files already in `~/.cache/ace/models` are reused.
+- 2.x indexes (`index.db`, `.ace-index.db`) are not read or migrated. `ace cache clear` and
+  `ace cache prune` remove a root's 2.x index along with the new one.
+
+### Removed
+
+- The background daemon: `ace daemon`, `ace serve`, `ACE_SOCKET`, `ACE_FRESHNESS`,
+  `ACE_DAEMON_WATCH` and the other `ACE_DAEMON_*` variables. Every command runs in its own
+  process. `--no-daemon` and `ACE_NO_DAEMON` are accepted and ignored.
+- `--device webgpu` is accepted but always reports the runtime as unavailable.
+
+### Command line
+
+- `ace <command> --help` prints that command's help.
+- A flag the command does not use, an extra positional argument, or a `--max` that is not a
+  whole number (`--max 3x`, `--max=`) is a usage error (exit 2). 2.x ignored or misread these.
+- `--kind a,b` is split on commas, like `--kinds`.
+- The JSON envelope has a `schemaVersion` field.
+
+### Output
+
+- `ace inspect` at L0 and L1 starts every symbol entry with `L<line> `, so a follow-up read can
+  go straight to the line.
+- `ace search` and the `Definitions:` block of `ace refs` print one line per symbol,
+  `file:line  [export ]signature`, instead of a kind-and-name line plus a signature line.
+- When a symbol's name equals the `ace search` query, only those symbols and results scoring
+  within 50 of the best are returned. `stats.trimmed` counts the rest and `--all` returns them.
+- `cache list` orders equal entries by directory name.
+- The `(N cached)` count on stderr is the number of files reused unchanged.
+
+### Query
+
+- Files whose symbol names contain the query are always candidates, so `ace query getUsers`
+  finds `getUsers` even when other files match more words.
+- A symbol or file matching only some of the query's words is kept with a reduced score
+  instead of being dropped.
+- The body of each symbol is in the full-text index, so a query can match words that appear
+  only in code.
+- A query made only of stopwords scores those words; a query with no letters or digits is
+  `not_found`.
+- `--kinds` filters file results as well as symbol results.
+- The automatic score cutoff never splits results with equal scores.
+- Non-ASCII letters are part of a word (`café` is one token).
+- Nearest-vector search is an exact scan, so dense and hybrid results can differ from 2.x on
+  repositories with more than about 800 embedded symbols. Real-model vectors differ slightly
+  from 2.x.
+- A stored embedding model the binary does not know is treated as unavailable (lexical results
+  and a notice) instead of an internal error.
+
+### Indexing
+
+- Discovery honours `.gitignore` (nested files and negations), `.git/info/exclude` and the
+  global ignore file. `ACE_NO_GITIGNORE=1` or `"respectGitignore": false` in `.ace.json` turns
+  that off.
+- One process at a time writes a root's index; a second one waits and says so on stderr.
+- `ace reindex` builds once, and the delete and rebuild are one transaction, so an interrupted
+  reindex leaves the previous index in place.
+- A doc comment directly below a line of code is kept; 2.x required a blank line above it, so
+  every documented member after the first lost its doc.
+- More declarations are indexed:
+  - Java: annotation type elements.
+  - C#: fields, events, indexers, operators and destructors.
+  - Rust: `impl Trait for Type` is named after the type, generic `impl` blocks are named, and
+    trait function signatures and `macro_rules!` macros are symbols.
+  - Go: grouped `var (...)` and `type (...)` declarations, `X, Y int`, and embedded fields.
+  - PHP: enum cases.
+  - Python: declarations in `elif` bodies, tuple and chained assignment targets, `type` aliases.
+  - SCSS: `$variables`. CSS: rules inside `@layer` and `@container`.
+- References are cleaner: no usage rows for parameter names, keyword-argument names, assignment
+  targets or names without a letter or digit; PHP class names in `extends`, `implements`, type
+  hints and `X::y()` are references; `use A\{B, C,}` no longer produces a bogus import.
+- Text containing characters outside the Basic Multilingual Plane is parsed in one piece; 2.x
+  could split a character at a 32,767-unit boundary.
+
+### Cache management
+
+- `cache clear --all` and `cache prune` remove only directories that hold an ace index, and
+  refuse to run when the index directory is the current directory unless `ACE_INDEX_DIR` names it.
+- `cache clear` on a root with a repo-local index (`"indexDir": "."`) removes nothing and prints
+  how to delete it.
+- An index whose `lastUsedAt` cannot be read counts as older than any cutoff and is pruned.
+- A relative `XDG_CACHE_HOME` is ignored.
+- Setting `ACE_INDEX_DIR` does not move an existing repo-local index.
+
+### Embeddings
+
+- Models run through ONNX Runtime. A binary built with `--no-default-features` has no embedding
+  runtime and reports every model as unavailable.
+- `ace embed` prints one stderr line per downloaded model file, and a download is written to a
+  temporary name and renamed, so an interrupted download is never mistaken for a complete one.
+- The default `--batch-size` is 16.
+- `gpu` means DirectML on Windows and CoreML on macOS; CUDA needs the `embed-ort-cuda` feature.

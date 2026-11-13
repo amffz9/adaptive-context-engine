@@ -1,7 +1,4 @@
-//! Keeps the store equal to the tree. Packet P9.
-//! Contract: `plans/rust-port/contracts/indexer-commands.md`.
-//! Oracle: `src/index-store.ts` (`ensureMacroRules` 1014-1112, `indexProject` 1118-1225,
-//! `indexFileContent` 1272-1446, `validateFile` 2381-2407).
+//! Keeps the store equal to the tree.
 //!
 //! Flow of one `index_project` run: discover, stat sweep, then a *plan* from the committed state
 //! (removed rows, macro-rule pass, which files changed). A plan with nothing to write returns
@@ -31,7 +28,7 @@ use crate::discovery::{self, FileStat};
 use crate::errors::{internal, store_error};
 use crate::location::now_ms;
 
-/// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
+/// Meta value for `referenceExtractorVersion`.
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "5";
 /// Meta value for `symbolExtractorVersion`.
 pub const SYMBOL_EXTRACTOR_VERSION: &str = "6";
@@ -86,7 +83,7 @@ fn is_known_dropped(dropped: &Dropped, candidate: &Candidate) -> bool {
         })
 }
 
-/// The 8,000-byte NUL sniff (`fileLooksBinary`).
+/// The 8,000-byte NUL sniff.
 const BINARY_SNIFF_BYTES: usize = 8000;
 
 /// What one `index_project` run did.
@@ -101,7 +98,7 @@ pub struct IndexSummary {
     /// Files a normal run would have (re-)extracted: equal to `indexed` for [`IndexMode::Normal`];
     /// for [`IndexMode::Rebuild`] the files that were new or changed against the previous index
     /// (all of them when the previous index was invalidated), so `reindex` can report the
-    /// oracle's first-pass `[ace] indexed N files` line without indexing twice.
+    /// first-pass `[ace] indexed N files` line without indexing twice.
     pub changed: usize,
     pub skipped: usize,
     pub removed: usize,
@@ -112,7 +109,7 @@ pub struct IndexSummary {
 
 /// Progress and notices go through this, so the front end decides what reaches stderr.
 pub trait IndexHooks {
-    /// Called before each file a full validation checks (`onIndexProgress`).
+    /// Called before each file a full validation checks.
     fn progress(&mut self, done: usize, total: usize);
     /// Another process holds the writer lock; this one waits.
     fn writer_wait(&mut self);
@@ -139,9 +136,9 @@ pub trait IndexHooks {
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for `embed` progress (indexing uses 5000).
 pub const EMBED_PROGRESS_FALLBACK_MS: f64 = 2000.0;
 
-/// The stderr lines of a command (`indexProgress` and `getStore` in `src/engine.ts`): throttled
-/// progress, the `indexed` summary, the writer-wait notice and trace lines. `--quiet` suppresses
-/// all but the `ACE_TRACE_STAGES` line. One value per process: both passes share the throttle.
+/// The stderr lines of a command: throttled progress, the `indexed` summary, the writer-wait notice
+/// and trace lines. `--quiet` suppresses all but the `ACE_TRACE_STAGES` line. One value per
+/// process: both passes share the throttle.
 #[derive(Debug)]
 pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     quiet: bool,
@@ -149,7 +146,7 @@ pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     pub label: Option<String>,
     interval: std::time::Duration,
     last: Instant,
-    /// `embed` progress throttle; the first line always prints (the oracle's `lastReport = 0`).
+    /// `embed` progress throttle; the first line always prints.
     embed_interval: std::time::Duration,
     embed_last: Option<Instant>,
     out: W,
@@ -163,7 +160,7 @@ impl StderrHooks<std::io::Stderr> {
 }
 
 impl<W: std::io::Write> StderrHooks<W> {
-    /// The throttle clock starts now (the oracle starts it when the hooks are made).
+    /// The throttle clock starts now.
     pub fn new(quiet: bool, interval: std::time::Duration, out: W) -> Self {
         StderrHooks {
             quiet,
@@ -257,8 +254,8 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
     }
 }
 
-/// `progressInterval`: `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when
-/// set, finite and at least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
+/// `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when set, finite and at
+/// least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
 pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> std::time::Duration {
     let ms = value
         .map(ace_core::text::js_number)
@@ -318,7 +315,7 @@ fn millis(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
-/// Node `path.relative(from, to)` for two absolute, normalised paths, with `/` separators.
+/// The relative path from `from` to `to` for two absolute, normalised paths, with `/` separators.
 pub(crate) fn node_relative(from: &Path, to: &Path) -> String {
     let parts = |path: &Path| -> Vec<String> {
         path.components()
@@ -364,8 +361,8 @@ fn discovered_relative(root: &Path, path: &Path, root_prefix: &[u8]) -> String {
     node_relative(root, path)
 }
 
-/// `canonicalFilePath`: a path under the root is kept; anything else has its directory
-/// canonicalised (a file symlink keeps its own name).
+/// A path under the root is kept; anything else has its directory canonicalised (a file symlink
+/// keeps its own name).
 pub(crate) fn canonical_file_path(root: &Path, file: &Path) -> PathBuf {
     let absolute = discovery::resolve_path(file);
     if absolute.starts_with(root) {
@@ -392,7 +389,7 @@ fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Content hash (a registered deviation: not the oracle's MD5 prefix).
+/// Content hash: the xxh3-64 of the text as 16 lower-case hex digits.
 fn hash_content(text: &str) -> String {
     format!("{:016x}", xxhash_rust::xxh3::xxh3_64(text.as_bytes()))
 }
@@ -443,8 +440,8 @@ struct MacroPass {
     snapshot_text: String,
 }
 
-/// `ensureMacroRules`: configured rules merged with the rules seeded from every C-family file's
-/// `#define`s; headers whose mtime and size match the stored snapshot are not re-read.
+/// Configured rules merged with the rules seeded from every C-family file's `#define`s; headers
+/// whose mtime and size match the stored snapshot are not re-read.
 fn macro_pass(
     root: &Path,
     candidates: &[Candidate],
@@ -836,7 +833,7 @@ pub fn index_project_mode(
     let t = Instant::now();
     let respect_ignore_files = discovery::respects_ignore_files(root);
     if respect_ignore_files && discovery::inside_git_work_tree(root) {
-        // `G1`: ignore files may have hidden files the oracle would have indexed.
+        // Ignore files may hide files that would otherwise be indexed.
     }
     let discovered = pool
         .install(|| {
@@ -1030,7 +1027,7 @@ fn process_chunk(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
 )]
 fn run_bulk(
     store: &mut Store,
@@ -1139,7 +1136,7 @@ fn refresh_failure(failures: &[String]) -> CliError {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
 )]
 fn run_incremental(
     store: &mut Store,
@@ -1321,10 +1318,10 @@ pub fn validate_file(
     )))
 }
 
-/// `indexFileContent` with supplied content.
+/// Indexes one file from supplied content.
 #[expect(
     clippy::too_many_arguments,
-    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
 )]
 fn index_supplied(
     store: &mut Store,
@@ -1368,7 +1365,7 @@ fn index_supplied(
         && stamp.file_hash == hash
         && !refresh
     {
-        // `lastIndexed` is the only other effect of the oracle's touch; skip the write when
+        // `lastIndexed` is the only other effect of the touch; skip the write when
         // nothing it stores would change.
         if stamp.mtime_ms != stat.mtime_ms || stamp.size != stat.size {
             let _lock = store

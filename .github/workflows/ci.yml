@@ -1,5 +1,5 @@
-# Runs the Node suite on Linux and the Rust workspace checks (fmt, clippy, tests) on Linux, Windows and
-# macOS for every push to main and every pull request. The real-model smoke test stays opt-in
+# Runs the workspace checks (fmt, clippy, tests) on Linux, Windows and macOS for every push to main
+# and every pull request. The real-model smoke test stays opt-in
 # (ACE_TEST_REAL_EMBED=1).
 name: CI
 
@@ -9,16 +9,6 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - run: node scripts/ace-npm.mjs ci
-      - run: node scripts/ace-npm.mjs test
-
   rust:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -31,16 +21,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Oracle source unchanged
-        if: runner.os == 'Linux'
-        run: |
-          expected="$(sed -n 's/^src-tree: //p' plans/rust-port/oracle.txt)"
-          actual="$(git rev-parse HEAD:src)"
-          if [ "$expected" != "$actual" ]; then
-            echo "src/ differs from the recorded oracle ($expected vs $actual)." >&2
-            echo "Update plans/rust-port/oracle.txt in the same commit if this is intended." >&2
-            exit 1
-          fi
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/cache@v4

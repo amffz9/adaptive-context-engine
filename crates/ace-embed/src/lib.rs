@@ -1,9 +1,9 @@
 //! Embedding (boundary part: model runtime). Calls nothing but `ace-core`.
 //!
-//! Contract `plans/rust-port/contracts/embeddings.md` section 3: the [`Embedder`] interface, the
-//! [`load`] order, [`EmbedError`] and its message texts, the [`EmbedderLoader`] seam the engine
-//! depends on, and the fake ([`fake::FakeEmbedder`]). Real-model runtimes are Cargo features added
-//! by the bake-off (section 15); a build without one reports every registry model unavailable.
+//! The [`Embedder`] interface, the [`load`] order, [`EmbedError`] and its message texts, the
+//! [`EmbedderLoader`] seam the engine depends on, and the fake ([`fake::FakeEmbedder`]).
+//! Real-model runtimes are Cargo features; a build without one reports every registry model
+//! unavailable.
 
 // Library code returns errors and leaves printing to the front end (docs/code-standards.md).
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -21,7 +21,7 @@ pub mod runtime_ort;
 use ace_core::embedding::{EmbedDevice, EmbedDtype, FAKE_DIM, embed_model, unknown_model_message};
 use std::path::Path;
 
-/// Cumulative timing of the work one embedder instance performed (oracle `EmbedderMetrics`).
+/// Cumulative timing of the work one embedder instance performed.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct EmbedderMetrics {
     /// Tokenisation plus model execution.
@@ -31,7 +31,7 @@ pub struct EmbedderMetrics {
 }
 
 /// Turns text into vectors. One implementation per runtime, plus the fake. Native resources are
-/// released by `Drop` (the oracle's `dispose`).
+/// released by `Drop`.
 pub trait Embedder {
     /// Registry name, or `"fake"`.
     fn model(&self) -> &str;
@@ -54,7 +54,7 @@ pub trait Embedder {
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError>;
 }
 
-/// What to load (section 3.1).
+/// What to load.
 #[derive(Clone, Copy)]
 pub struct LoadRequest<'a> {
     /// Registry name; ignored when `fake`.
@@ -71,8 +71,8 @@ pub struct LoadRequest<'a> {
     pub device: EmbedDevice,
     /// Model precision; selects the ONNX file and enters the vector-cache identity.
     pub dtype: EmbedDtype,
-    /// Called with one `[ace] downloading <repo>/<file> (<MB> MB)...` line per fetched file
-    /// (deviation `E-download`); the engine routes it to stderr unless `--quiet`.
+    /// Called with one `[ace] downloading <repo>/<file> (<MB> MB)...` line per fetched file;
+    /// the engine routes it to stderr unless `--quiet`.
     pub on_download: Option<&'a dyn Fn(&str)>,
 }
 
@@ -100,7 +100,7 @@ pub enum EmbedError {
         allow_download: bool,
         detail: String,
     },
-    /// A registry lookup failed (`resolveEmbedModel` thrown inside the factory, defect D1).
+    /// A registry lookup failed (the model name is not in the registry).
     UnknownModel(String),
     /// Anything else at run time (shape mismatch, runtime error): internal.
     Runtime(String),
@@ -110,7 +110,7 @@ pub enum EmbedError {
 pub const EMBED_MODEL_UNAVAILABLE: &str = "embed_model_unavailable:";
 
 impl EmbedError {
-    /// The oracle's message text (section 3.1).
+    /// The message text.
     pub fn message(&self) -> String {
         match self {
             EmbedError::Unavailable {
@@ -139,13 +139,13 @@ impl std::fmt::Display for EmbedError {
 
 impl std::error::Error for EmbedError {}
 
-/// Detail of `Unavailable` when no runtime feature is compiled in (deviation 6).
+/// Detail of `Unavailable` when no runtime feature is compiled in.
 pub const NO_RUNTIME_DETAIL: &str =
     "this build has no embedding runtime (built without any runtime feature)";
 
-/// Loads an embedder (section 3.1 order): the fake without touching the cache or the registry;
-/// else the registry entry (`UnknownModel` if absent), the required-file check under
-/// `<cache>/<repo>/` (download when allowed), then the runtime chosen at build time.
+/// Loads an embedder, in this order: the fake without touching the cache or the registry; else the
+/// registry entry (`UnknownModel` if absent), the required-file check under `<cache>/<repo>/`
+/// (download when allowed), then the runtime chosen at build time.
 pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> {
     if request.fake {
         return Ok(Box::new(
@@ -220,7 +220,6 @@ mod tests {
 
     #[test]
     fn messages_match_the_oracle() {
-        // embeddings.test.mjs "pipeline failures are wrapped as embed_model_unavailable".
         let offline = EmbedError::Unavailable {
             model: DEFAULT_EMBED_MODEL.into(),
             allow_download: false,
@@ -276,7 +275,7 @@ mod tests {
             error.message(),
             format!("Unknown embedding model \"fake\". {SUPPORTED}")
         );
-        // R03: an empty cache names the first missing file, `config.json`.
+        // An empty cache names the first missing file, `config.json`.
         let error = load(&request(DEFAULT_EMBED_MODEL, false, false, &dir))
             .err()
             .unwrap();

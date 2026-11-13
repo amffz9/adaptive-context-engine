@@ -1,4 +1,4 @@
-//! `ace` end to end on the Kotlin fixture, mirroring `tests/cli-kotlin.test.mjs`.
+//! `ace` end to end on the Kotlin fixture.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -26,7 +26,7 @@ impl Root {
         }
     }
 
-    /// Runs `ace --quiet <args>` with the oracle's extraction; returns (exit code, stdout).
+    /// Runs `ace --quiet <args>`; returns (exit code, stdout).
     fn ace(&self, args: &[&str]) -> (Option<i32>, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_ace"))
             .args(["--root", self.root.to_string_lossy().as_ref()])

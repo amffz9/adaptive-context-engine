@@ -1,10 +1,8 @@
-//! Hand-written argument parser. Packet P8.
-//! Contract: `plans/rust-port/contracts/front-end.md`.
+//! Hand-written argument parser.
 //!
-//! The grammar follows `src/arguments.ts` exactly (scan left to right, first non-`--` token is the
-//! command, boolean flags never consume a value, `--key=value` splits at the first `=`), then
-//! applies the registered deviations: per-command `--help`, strict per-command flags and
-//! positional counts.
+//! The grammar scans left to right: the first non-`--` token is the command, boolean flags never
+//! consume a value, and `--key=value` splits at the first `=`. Each command also accepts
+//! `--help`, and only its own flags and positional counts.
 
 use ace_core::request::{
     BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest,
@@ -194,7 +192,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
 }
 
 /// How many positionals a command takes. `cache` and `embed` take any number: the command itself
-/// reports a wrong count with the oracle's usage text (envelope command `cache` or `embed`).
+/// reports a wrong count with the usage text (envelope command `cache` or `embed`).
 fn max_positionals(command: &str) -> usize {
     match command {
         "stats" | "reindex" => 0,
@@ -304,8 +302,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             explain: scanned.has("explain"),
             from: scanned.last_non_empty("from"),
             kinds: collect_kinds(&scanned),
-            // `--max=` stays `Some("")`: the oracle treats it as explicit (no score cutoff);
-            // under `A50` the command rejects it.
+            // `--max=` stays `Some("")`; the command rejects it.
             max: scanned.last("max").map(str::to_string),
             device: scanned.last("device").map(str::to_string),
         }),
@@ -971,7 +968,7 @@ mod tests {
                 ..EmbedRequest::default()
             })
         );
-        // Positionals reach the command, which prints the oracle's usage (E09).
+        // Positionals reach the command, which prints the usage text.
         assert_eq!(
             command(&["embed", "extra", "more", "--json", "--quiet"]),
             Command::Embed(EmbedRequest {

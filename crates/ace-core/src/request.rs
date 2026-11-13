@@ -1,5 +1,5 @@
 //! Typed requests: what the front end hands to the commands. Values are kept raw (strings) so the
-//! commands validate them in the oracle's order and produce the oracle's error messages.
+//! commands validate them in a fixed order and produce their own error messages.
 
 /// Flags that apply to every command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub struct InspectRequest {
 pub struct QueryRequest {
     pub query: Option<String>,
     pub exact: bool,
-    /// `search --all` (deviation `S1`): keep the weak matches an exact-name hit would hide.
+    /// `search --all`: keep the weak matches an exact-name hit would hide.
     pub all: bool,
     pub from: Option<String>,
     pub kinds: Vec<String>,
@@ -37,8 +37,7 @@ pub struct QueryRequest {
     pub max: Option<String>,
 }
 
-/// `query <text>` (contract `query.md` section 1). Values stay raw; the command validates them in
-/// the oracle's order.
+/// `query <text>`. Values stay raw; the command validates them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueryTextRequest {
     /// First positional; `""` counts as absent.
@@ -75,9 +74,8 @@ pub struct LsRequest {
     pub tree: bool,
 }
 
-/// `cache <action> [--all] [--older-than <N>d] [--root <path>]` (contract `maintenance.md`
-/// section 3). Values stay raw: the command validates them in the oracle's order with the
-/// oracle's messages.
+/// `cache <action> [--all] [--older-than <N>d] [--root <path>]`. Values stay raw: the command
+/// validates them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CacheRequest {
     /// Every positional after `cache` (exactly one is valid).
@@ -90,8 +88,8 @@ pub struct CacheRequest {
     pub root: Option<String>,
 }
 
-/// `embed [--model <name>] [--force]` (contract `embeddings.md` section 6.1). Positionals are
-/// kept so the command rejects them after indexing (oracle order, run E09).
+/// `embed [--model <name>] [--force]`. Positionals are kept so the command rejects them after
+/// indexing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EmbedRequest {
     /// Every positional after `embed` (none is valid).
@@ -100,7 +98,7 @@ pub struct EmbedRequest {
     pub model: Option<String>,
     /// `--force` (`hasFlag`: present and the last value is not `"false"`).
     pub force: bool,
-    /// The last `--device` value (oracle commit ebfa18c), raw.
+    /// The last `--device` value, raw.
     pub device: Option<String>,
     /// The last `--dtype` value, raw.
     pub dtype: Option<String>,

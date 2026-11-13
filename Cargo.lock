@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ace-cli"
-version = "3.0.0-dev"
+version = "3.0.0"
 dependencies = [
  "ace-core",
  "ace-embed",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "ace-core"
-version = "3.0.0-dev"
+version = "3.0.0"
 dependencies = [
  "regex",
  "serde",
@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "ace-embed"
-version = "3.0.0-dev"
+version = "3.0.0"
 dependencies = [
  "ace-core",
  "half",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ace-engine"
-version = "3.0.0-dev"
+version = "3.0.0"
 dependencies = [
  "ace-core",
  "ace-embed",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "ace-lang"
-version = "3.0.0-dev"
+version = "3.0.0"
 dependencies = [
  "ace-core",
  "regex",
@@ -77,7 +77,7 @@ dependencies = [
 
 [[package]]
 name = "ace-store"
-version = "3.0.0-dev"
+version = "3.0.0"
 dependencies = [
  "ace-core",
  "rusqlite",
@@ -1953,7 +1953,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "xtask"
-version = "3.0.0-dev"
+version = "3.0.0"
 
 [[package]]
 name = "xxhash-rust"

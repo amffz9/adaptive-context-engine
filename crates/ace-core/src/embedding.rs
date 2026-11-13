@@ -1,7 +1,5 @@
 //! Embedding domain data (pure): the model registry, model resolution, the model cache directory,
 //! embed-text composition and UTF-16 truncation.
-//!
-//! Contract: `plans/rust-port/contracts/embeddings.md` section 2; oracle `src/embeddings.ts`.
 
 use crate::text::{js_trim, utf16_len};
 use std::path::{Component, Path, PathBuf};
@@ -15,7 +13,7 @@ pub enum Pooling {
     Mean,
 }
 
-/// One registry model (section 2.1).
+/// One registry model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmbedModel {
     /// Registry key, what the `embedModel` meta key stores.
@@ -33,7 +31,7 @@ pub struct EmbedModel {
     pub max_chars: usize,
     /// Relative to `<cache>/<repo>/`, always fetched.
     pub files: &'static [&'static str],
-    /// `onnx/model_quantized.onnx` (transformers.js dtype q8).
+    /// `onnx/model_quantized.onnx` (dtype q8).
     pub quantized_model: &'static str,
     /// `onnx/model.onnx`, for runtimes that cannot run q8.
     pub full_model: &'static str,
@@ -43,7 +41,7 @@ pub struct EmbedModel {
 pub const DEFAULT_EMBED_MODEL: &str = "Snowflake/snowflake-arctic-embed-xs";
 /// Model name of the fake embedder (`ACE_EMBEDDER=fake`).
 pub const FAKE_MODEL: &str = "fake";
-/// Width of the CLI fake (`createFakeEmbedder(16)`).
+/// Width of the fake embedder the CLI uses.
 pub const FAKE_DIM: usize = 16;
 /// The fake's `max_chars`.
 pub const FAKE_MAX_CHARS: usize = 800;
@@ -52,12 +50,12 @@ const BGE_QUERY_PREFIX: &str = "Represent this sentence for searching relevant p
 const QUANTIZED_MODEL: &str = "onnx/model_quantized.onnx";
 const FULL_MODEL: &str = "onnx/model.onnx";
 
-/// The registry, in the order of the unknown-model message (section 2.1 table).
+/// The registry, in the order of the unknown-model message.
 ///
 /// `files` holds the config trio (plus BAAI's external-weights file, which belongs to its
 /// quantized model only); the model file itself is `quantized_model` or `full_model`, chosen per
-/// runtime (section 3.4: "the file list it requires is `files` with its model file").
-/// `ace_embed::files::required_files` composes the list.
+/// runtime. `ace_embed::files::required_files` composes the required list: `files` with its model
+/// file.
 pub static EMBED_MODELS: [EmbedModel; 4] = [
     EmbedModel {
         name: "Snowflake/snowflake-arctic-embed-xs",
@@ -132,8 +130,8 @@ pub fn unknown_model_message(name: &str) -> String {
     )
 }
 
-/// `resolveEmbedModel` (section 2.2): the first non-empty of the trimmed `explicit` and
-/// `env_value`, else the default; `Err(unknown_model_message(..))` for a name not in the registry.
+/// The model to use: the first non-empty of the trimmed `explicit` and `env_value`, else the
+/// default; `Err(unknown_model_message(..))` for a name not in the registry.
 pub fn resolve_embed_model(
     explicit: Option<&str>,
     env_value: Option<&str>,
@@ -147,12 +145,12 @@ pub fn resolve_embed_model(
     embed_model(name).ok_or_else(|| unknown_model_message(name))
 }
 
-/// `defaultModelCacheDir` (section 2.3), pure: `ace_model_cache` when non-empty (resolved against
+/// The model cache directory, pure: `ace_model_cache` when non-empty (resolved against
 /// `cwd`), else `<home>/.cache/ace/models` with `<home>` the non-empty `home` (resolved against
 /// `cwd`), else `password_home` (else `/`).
 ///
-/// The contract writes `model_cache_dir(env)`; `ace-core` cannot see the engine's
-/// `location::Env` or read the password database, so the caller passes the three values in.
+/// `ace-core` cannot see the engine's `location::Env` or read the password database, so the caller
+/// passes the three values in.
 pub fn model_cache_dir(
     cwd: &Path,
     ace_model_cache: Option<&str>,
@@ -193,7 +191,7 @@ fn resolve(cwd: &Path, path: &Path) -> PathBuf {
     resolved
 }
 
-/// `buildEmbedText` (section 2.4): `"<kind> <name> <signature>\n<doc or empty>\n<path>"`, then
+/// The text embedded for a symbol: `"<kind> <name> <signature>\n<doc or empty>\n<path>"`, then
 /// [`truncate_utf16`] to `max_chars`.
 pub fn build_embed_text(
     kind: &str,
@@ -214,8 +212,7 @@ pub fn build_embed_text(
     }
 }
 
-/// `truncateText` (section 2.4): the first `max` UTF-16 code units; a high surrogate left alone
-/// at the end becomes U+FFFD.
+/// The first `max` UTF-16 code units; a high surrogate left alone at the end becomes U+FFFD.
 pub fn truncate_utf16(text: &str, max: usize) -> String {
     let mut units = 0;
     for (index, ch) in text.char_indices() {
@@ -234,7 +231,7 @@ pub fn truncate_utf16(text: &str, max: usize) -> String {
     text.to_string()
 }
 
-// ── Device, dtype and batch options (oracle commit ebfa18c) ──────────────────────────────
+// ── Device, dtype and batch options ──────────────────────────────────────────────────────
 
 /// ONNX execution device (`EMBED_DEVICES`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -249,7 +246,7 @@ pub enum EmbedDevice {
     Coreml,
 }
 
-/// Every device name, in the oracle's order.
+/// Every device name.
 pub const EMBED_DEVICES: [EmbedDevice; 7] = [
     EmbedDevice::Auto,
     EmbedDevice::Cpu,
@@ -283,7 +280,7 @@ pub enum EmbedDtype {
     Fp32,
 }
 
-/// Every dtype, in the oracle's order.
+/// Every dtype.
 pub const EMBED_DTYPES: [EmbedDtype; 3] = [EmbedDtype::Q8, EmbedDtype::Fp16, EmbedDtype::Fp32];
 
 impl EmbedDtype {
@@ -295,8 +292,8 @@ impl EmbedDtype {
         }
     }
 
-    /// The ONNX file of `model` for this precision (transformers.js: `model_quantized`,
-    /// `model_fp16`, `model`).
+    /// The ONNX file of `model` for this precision (`model_quantized`, `model_fp16`,
+    /// `model`).
     pub fn model_file(self, model: &EmbedModel) -> &'static str {
         match self {
             EmbedDtype::Q8 => model.quantized_model,
@@ -339,8 +336,9 @@ fn resolve_choice<T: Copy>(
         })
 }
 
-/// `resolveEmbedDevice`: the first non-empty (trimmed, lower-cased) of `explicit`, `env_value`
-/// (`ACE_EMBED_DEVICE`), else `cpu`; an unknown name is `Unknown embedding device "<n>". Supported: ...`.
+/// The device to use: the first non-empty (trimmed, lower-cased) of `explicit`, `env_value`
+/// (`ACE_EMBED_DEVICE`), else `cpu`; an unknown name is `Unknown embedding device "<n>". Supported:
+/// ...`.
 pub fn resolve_embed_device(
     explicit: Option<&str>,
     env_value: Option<&str>,
@@ -355,7 +353,7 @@ pub fn resolve_embed_device(
     )
 }
 
-/// `resolveEmbedDtype` (`ACE_EMBED_DTYPE`), default `q8`.
+/// The dtype to use, resolved like the device (`ACE_EMBED_DTYPE`), default `q8`.
 pub fn resolve_embed_dtype(
     explicit: Option<&str>,
     env_value: Option<&str>,
@@ -377,15 +375,15 @@ pub enum BatchSize {
     Auto,
 }
 
-/// Default inference batch. The contract's 1 (section 3.2) is slowest on CPU; on a 16-thread CPU
-/// 16 embedded 2.6x faster and 8 to 32 were within 10% of the best (`ace benchmark`, deviations.md).
+/// Default inference batch. On a 16-thread CPU, 16 embedded 2.6x faster than 1 and 8 to 32 were
+/// within 10% of the best (`ace benchmark`).
 pub const DEFAULT_EMBED_BATCH_SIZE: usize = 16;
 /// Default SQLite write batch (`DEFAULT_VECTOR_WRITE_BATCH_SIZE`).
 pub const DEFAULT_WRITE_BATCH_SIZE: usize = 4096;
 
-/// `parsePositiveInteger`: an integer from 1 to 4096 given as JSON number or string, else the
-/// usage message `<label> must be an integer from 1 to 4096`. `value` is the textual form
-/// (`Number(String(v))`: JavaScript `Number` accepts surrounding whitespace, `1e2`, `0x10`).
+/// An integer from 1 to 4096 given as JSON number or string, else the usage message `<label> must
+/// be an integer from 1 to 4096`. `value` is the textual form (`Number(String(v))`: JavaScript
+/// `Number` accepts surrounding whitespace, `1e2`, `0x10`).
 pub fn parse_positive_integer(value: &str, label: &str) -> Result<usize, String> {
     let message = || format!("{label} must be an integer from 1 to 4096");
     let parsed = crate::text::js_number(value);
@@ -395,7 +393,7 @@ pub fn parse_positive_integer(value: &str, label: &str) -> Result<usize, String>
     Ok(parsed as usize)
 }
 
-/// `resolveCliBatchSize` value parsing: `auto` (any case, trimmed) or a positive integer.
+/// Parses a batch size: `auto` (any case, trimmed) or a positive integer.
 pub fn parse_batch_size(value: &str, label: &str) -> Result<BatchSize, String> {
     if js_trim(value).eq_ignore_ascii_case("auto") {
         return Ok(BatchSize::Auto);
@@ -403,8 +401,8 @@ pub fn parse_batch_size(value: &str, label: &str) -> Result<BatchSize, String> {
     parse_positive_integer(value, label).map(BatchSize::Fixed)
 }
 
-/// `selectAutoBatchSize`: among successful trials `(batch size, symbols per second)`, the smallest
-/// batch within `tolerance` (3%) of the fastest.
+/// Among successful trials `(batch size, symbols per second)`, the smallest batch within
+/// `tolerance` (3%) of the fastest.
 pub fn select_auto_batch_size(trials: &[(usize, f64)], tolerance: f64) -> Option<usize> {
     let fastest = trials.iter().map(|t| t.1).fold(f64::NEG_INFINITY, f64::max);
     trials
@@ -414,8 +412,8 @@ pub fn select_auto_batch_size(trials: &[(usize, f64)], tolerance: f64) -> Option
         .min()
 }
 
-/// The vector-cache key for a model at a precision (`vectorCacheModel`): q8 keeps the plain name
-/// so rows written before dtype selection stay valid.
+/// The vector-cache key for a model at a precision: q8 keeps the plain name so rows written before
+/// dtype selection stay valid.
 pub fn vector_cache_model(model: &str, dtype: EmbedDtype) -> String {
     match dtype {
         EmbedDtype::Q8 => model.to_string(),
@@ -552,7 +550,6 @@ mod tests {
 
     #[test]
     fn resolution_precedence_and_unknown_model() {
-        // embeddings.test.mjs "resolveEmbedModel precedence and unknown model".
         let name = |explicit, env| resolve_embed_model(explicit, env).map(|m| m.name);
         assert_eq!(name(None, None), Ok(DEFAULT_EMBED_MODEL));
         assert_eq!(

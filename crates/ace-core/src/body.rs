@@ -1,5 +1,5 @@
-//! Body text for the lexical index (deviation `X4-body`): the words of each symbol's own lines and
-//! of the lines no symbol owns, as the text of a contentless full-text row.
+//! Body text for the lexical index: the words of each symbol's own lines and of the lines no
+//! symbol owns, as the text of a contentless full-text row.
 //!
 //! A symbol owns the lines of its range that no inner symbol (a method of a class, a nested
 //! function) covers, so a class does not repeat the text of its methods. Each row is a list of

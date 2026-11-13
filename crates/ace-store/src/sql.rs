@@ -1,6 +1,6 @@
 //! Every statement the store prepares, so each is prepared lazily and at most once per connection.
-//! Explicit `ORDER BY id` replaces the oracle's reliance on index scan order: within one file,
-//! row-id order is extraction order.
+//! Statements use an explicit `ORDER BY id` rather than index scan order: within one file, row-id
+//! order is extraction order.
 
 macro_rules! symbol_columns {
     () => {
@@ -67,8 +67,8 @@ pub(crate) const IMPORTS_BY_FILE: &str = concat!(
     " FROM imports i WHERE i.fileId = ?1 ORDER BY i.id"
 );
 
-// ── every file at once (the oracle's `getAllFiles(false)`: `ORDER BY fileId, lineStart` and
-// `ORDER BY fileId, line`; SQLite's sort keeps row-id order within ties) ──
+// ── every file at once (`ORDER BY fileId, lineStart` and `ORDER BY fileId, line`; SQLite's sort
+// keeps row-id order within ties) ──
 pub(crate) const ALL_SYMBOLS_GROUPED: &str = concat!(
     "SELECT ",
     symbol_columns!(),
@@ -80,7 +80,7 @@ pub(crate) const ALL_IMPORTS_GROUPED: &str = concat!(
     ", i.fileId FROM imports i ORDER BY i.fileId, i.line, i.id"
 );
 
-// ── search candidates (`index-store.ts:1575-1623`) ──
+// ── search candidates ──
 pub(crate) const FTS_MATCH: &str =
     "SELECT rowid, rank FROM symbols_fts WHERE symbols_fts MATCH ?1 ORDER BY rank LIMIT ?2";
 pub(crate) const FILE_ID_BY_SYMBOL_ID: &str = "SELECT fileId FROM symbols WHERE id = ?1";
@@ -88,7 +88,7 @@ pub(crate) const FILE_IDS_BY_SYMBOL_NAME_LIKE: &str = "SELECT DISTINCT fileId FR
 pub(crate) const FILE_IDS_BY_RELATIVE_PATH_LIKE: &str =
     "SELECT id FROM files WHERE relativePath LIKE ?1 COLLATE NOCASE ORDER BY id";
 
-// ── query seeds (`index-store.ts:1629-1726`) ──
+// ── query seeds ──
 pub(crate) const SYMBOL_SEED_BY_ID: &str =
     "SELECT fileId, name, signature, docComment FROM symbols WHERE id = ?1";
 pub(crate) const FILE_IDS_BY_IMPORT_LIKE: &str = "SELECT DISTINCT fileId FROM imports WHERE source LIKE ?1 COLLATE NOCASE OR names LIKE ?1 COLLATE NOCASE ORDER BY fileId";
@@ -104,13 +104,13 @@ pub(crate) const ALL_CANDIDATE_SYMBOLS: &str = "SELECT s.fileId, s.id, s.name, s
 pub(crate) const ALL_CANDIDATE_IMPORTS: &str =
     "SELECT i.fileId, i.source, i.names, i.line FROM imports i ORDER BY i.id";
 
-// ── locate prefilter (`index-store.ts:1735-1758`): no ESCAPE, `_` and `%` are wildcards ──
+// ── locate prefilter: no ESCAPE, `_` and `%` are wildcards ──
 pub(crate) const LOCATE_PATH_LIKE: &str =
     "SELECT id, relativePath FROM files WHERE relativePath LIKE ?1 ORDER BY id";
 pub(crate) const LOCATE_TOKEN_LIKE: &str =
     "SELECT id, relativePath FROM files WHERE relativePath LIKE ?1 COLLATE NOCASE ORDER BY id";
 
-// ── refs (`index-store.ts:1790-1840`) ──
+// ── refs ──
 pub(crate) const SYMBOLS_EXACT_NAME: &str = concat!(
     "SELECT ",
     symbol_columns!(),
@@ -124,14 +124,14 @@ pub(crate) const SYMBOLS_FUZZY_NAME: &str = concat!(
     " WHERE s.name LIKE ?1 ESCAPE '\\' COLLATE NOCASE ORDER BY s.id"
 );
 
-// ── ls (`index-store.ts:1920-1935`): no ESCAPE, as in the oracle ──
+// ── ls: no ESCAPE ──
 pub(crate) const FILES_LIKE_RELATIVE_PATH: &str = concat!(
     "SELECT ",
     file_columns!(),
     " FROM files f WHERE f.relativePath LIKE ?1 ORDER BY f.relativePath"
 );
 
-// ── stats (`index-store.ts:1975-2000`) ──
+// ── stats ──
 pub(crate) const STATS_TOTALS: &str = "SELECT
   (SELECT COUNT(*) FROM files),
   (SELECT COUNT(*) FROM symbols),
@@ -143,7 +143,7 @@ pub(crate) const STATS_TOTALS: &str = "SELECT
 pub(crate) const ALL_RELATIVE_PATHS: &str =
     "SELECT relativePath FROM files WHERE parsed = 1 ORDER BY id";
 
-// ── vectors (`index-store.ts:2021-2366`, contract `embeddings.md` section 4) ──
+// ── vectors ──
 pub(crate) const VECTOR_ID_BY_HASH: &str =
     "SELECT id FROM vector_cache WHERE model = ?1 AND dim = ?2 AND textHash = ?3";
 pub(crate) const VECTOR_IDS_OF_MODEL: &str =

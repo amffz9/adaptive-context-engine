@@ -1,6 +1,4 @@
-//! Search, locate and references ranking. Pure over in-memory rows. Packet P6.
-//! Contract: `plans/rust-port/contracts/ranking.md`; oracle: `src/index-store.ts:160-480,
-//! 1508-1620, 1735-1900` and `src/relevance.ts`.
+//! Search, locate and references ranking. Pure over in-memory rows.
 //!
 //! All scores are integers. Case folding is full Unicode (`js_lower`), as JavaScript's
 //! `toLowerCase`; the store's SQL prefilters fold ASCII only and are not this module's business.
@@ -20,8 +18,8 @@ const OWNER_MATCH_BONUS: i64 = 500;
 
 /// A declaration-style query such as `class Asset` or `Component::Select`.
 ///
-/// `kinds` is empty when the query had no declaration keyword (the oracle's `undefined`; a
-/// keyword always yields at least one kind).
+/// `kinds` is empty when the query had no declaration keyword (a keyword always yields at least
+/// one kind).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Intent {
     pub kinds: Vec<SymbolKind>,
@@ -85,7 +83,7 @@ pub struct RefEntry {
     pub score: i64,
 }
 
-/// One definition (the oracle computes no score for definitions).
+/// One definition (definitions carry no score).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DefinitionEntry {
     pub relative_path: String,
@@ -221,7 +219,7 @@ fn split_qualified(text: &str) -> Option<(&str, &str)> {
 }
 
 /// How agents type symbol lookups: a leading declaration keyword becomes a kind filter and a
-/// qualifier becomes an owner (`parseSearchIntent`).
+/// qualifier becomes an owner.
 pub fn parse_search_intent(query: &str) -> Option<Intent> {
     let mut text = ace_core::text::js_trim(query);
     let mut kinds: Vec<SymbolKind> = Vec::new();
@@ -258,7 +256,7 @@ fn matches_exact_name(name: &str, query: &str) -> bool {
         || normalize_text(last_qualified_segment(name)) == lower_query
 }
 
-/// `ownerMatches`: the symbol's parent, or the qualifier of its own name (`Widget::draw`), ends in
+/// Whether the symbol's parent, or the qualifier of its own name (`Widget::draw`), ends in
 /// the owner; or a parentless symbol sits in a file with a namespace symbol named as the owner.
 fn owner_matches(file_symbols: &[SymbolInfo], symbol: &SymbolInfo, owner: &str) -> bool {
     let owner_name = normalize_text(last_qualified_segment(&owner.replace("->", "::")));
@@ -287,7 +285,7 @@ fn owner_matches(file_symbols: &[SymbolInfo], symbol: &SymbolInfo, owner: &str) 
         })
 }
 
-/// The query-side values of `scoreSearchCandidate`, computed once per ranking pass.
+/// The query-side values of symbol scoring, computed once per ranking pass.
 struct SymbolQuery<'a> {
     query: &'a str,
     lower: String,
@@ -311,7 +309,7 @@ impl<'a> SymbolQuery<'a> {
         }
     }
 
-    /// `scoreSearchCandidate`; `path_hits` is `matching_words(tokens, relative_path)`.
+    /// Scores one symbol; `path_hits` is `matching_words(tokens, relative_path)`.
     fn score(
         &self,
         relative_path: &str,
@@ -453,7 +451,7 @@ fn score_with_owner(
     Some(scored)
 }
 
-/// One `rankSymbolCandidates` pass over `files`: kind filter, scoring, owner bonus, sort. Not
+/// One ranking pass over `files`: kind filter, scoring, owner bonus, sort. Not
 /// truncated.
 fn rank_pass(
     files: &[FileIndex],
@@ -518,8 +516,7 @@ fn rank_pass(
         .collect()
 }
 
-/// The kind filter and owner for the intent pass, or `None` when the pass is skipped
-/// (`searchSymbolsDetailed`).
+/// The kind filter and owner for the intent pass, or `None` when the pass is skipped.
 fn intent_pass_kinds(intent: &Intent, options: &RankOptions) -> Option<Vec<SymbolKind>> {
     let kinds: Vec<SymbolKind> = if !intent.kinds.is_empty() && !options.kinds.is_empty() {
         intent
@@ -542,7 +539,7 @@ fn intent_pass_kinds(intent: &Intent, options: &RankOptions) -> Option<Vec<Symbo
 
 /// Ranks symbols for `search` when the candidate files depend on the query text: `load` is called
 /// with the intent name for the intent pass and with the original query for the fallback pass, as
-/// the oracle's candidate narrowing is per query. Sorted, truncated to `options.max`.
+/// candidate narrowing is per query. Sorted, truncated to `options.max`.
 pub fn rank_symbols_with<E>(
     load: &mut dyn FnMut(&str) -> Result<Vec<FileIndex>, E>,
     query: &str,
@@ -575,7 +572,7 @@ pub fn rank_symbols_with<E>(
     Ok(results)
 }
 
-/// Deviation `S1`: how far below the top score a result may be and still follow an exact-name hit.
+/// How far below the top score a result may be and still follow an exact-name hit.
 ///
 /// Chosen from the agent trial (`bench/agent-trial`, 97 tasks): among exact-name hits the scores
 /// differ by at most 45 (`exported` 25, path bias 20 per shared directory), while the nearest
@@ -592,10 +589,9 @@ fn is_exact_result(result: &SearchResult) -> bool {
         .any(|reason| reason == "exact-name" || reason == "exact-qualified-segment")
 }
 
-/// Deviation `S1`: when some result matches the query's full name exactly, keeps those and the
-/// results scoring within [`EXACT_MARGIN`] of the top score; returns how many were dropped.
-/// `results` must be sorted (best first) and not yet truncated. Without an exact result nothing
-/// changes.
+/// When some result matches the query's full name exactly, keeps those and the results scoring
+/// within [`EXACT_MARGIN`] of the top score; returns how many were dropped. `results` must be
+/// sorted (best first) and not yet truncated. Without an exact result nothing changes.
 pub fn trim_to_exact_matches(results: &mut Vec<SearchResult>) -> usize {
     let Some(top) = results.first().map(|result| result.score) else {
         return 0;
@@ -621,7 +617,7 @@ pub fn rank_symbols(files: &[FileIndex], query: &str, options: &RankOptions) -> 
 
 // ── File scoring (locate) ─────────────────────────────────────────
 
-/// `pathQueryTokens`: tokens of the query, with supported-extension tokens removed when there is
+/// Tokens of the query, with supported-extension tokens removed when there is
 /// more than one token and something remains.
 pub fn path_query_tokens(query: &str) -> Vec<String> {
     let tokens = tokenize_text(query);
@@ -657,7 +653,7 @@ impl<'a> FileQuery<'a> {
         }
     }
 
-    /// `scoreFileCandidate`.
+    /// Scores one path against the query; `None` when it is not a match.
     fn score(&self, relative_path: &str) -> Option<Scored> {
         let path = normalize_path(relative_path);
         let base = last_path_segment(relative_path);
@@ -764,7 +760,7 @@ fn score_paths(paths: &[String], prepared: &FileQuery<'_>) -> Vec<LocateResult> 
 }
 
 /// Ranks paths for `locate`, then truncates to `options.max`. `all_paths` is called only when the
-/// candidates produced no match and the search is not exact: the oracle then scores every file.
+/// candidates produced no match and the search is not exact: every file is then scored.
 pub fn rank_files_with_fallback(
     paths: &[String],
     all_paths: &mut dyn FnMut() -> Vec<String>,
@@ -795,7 +791,8 @@ pub fn rank_files(paths: &[String], query: &str, options: &RankOptions) -> Vec<L
 
 // ── References ────────────────────────────────────────────────────
 
-/// `matchesReference`.
+/// Whether a reference name matches the query: the exact name when `exact`, else the query as a
+/// case-insensitive substring of the name or of its last qualified segment.
 fn matches_reference(reference_name: &str, query: &str, exact: bool) -> bool {
     if exact {
         return matches_exact_name(reference_name, query);
@@ -806,7 +803,8 @@ fn matches_reference(reference_name: &str, query: &str, exact: bool) -> bool {
         || normalize_text(last_qualified_segment(reference_name)).contains(&lower_query)
 }
 
-/// `referenceScore`.
+/// The score of a reference: 100 for an exact name, else (unless `exact`) 80 for a prefix and 60
+/// for a substring match, plus 10 per unit of path-prefix similarity with `from`.
 fn reference_score(name: &str, query: &str, from: Option<&str>, path: &str, exact: bool) -> i64 {
     let mut score: i64 = if matches_exact_name(name, query) {
         100

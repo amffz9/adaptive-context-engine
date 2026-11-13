@@ -1,4 +1,4 @@
-//! Synthetic-row tests for the store (contract `plans/rust-port/contracts/store.md`).
+//! Synthetic-row tests for the store.
 
 mod common;
 
@@ -62,7 +62,7 @@ fn rows_round_trip_in_insertion_order() {
     assert_eq!(file.last_indexed, 1_700_000_000_999);
     assert_eq!(without_ids(file.symbols.clone()), sample_symbols());
     assert!(file.symbols.iter().all(|s| s.id.is_some()));
-    // Missing bindings are stored as `[]` and read back as a list, as in the oracle.
+    // Missing bindings are stored as `[]` and read back as a list.
     let mut imports = sample_imports();
     imports[1].bindings = Some(Vec::new());
     assert_eq!(file.imports, imports);
@@ -461,7 +461,7 @@ fn same_line_ties_keep_insertion_order() {
         .find(|f| f.relative_path == "t.ts")
         .unwrap();
     assert_eq!(names(&t.symbols), ["zeta", "alpha", "mid", "first"]);
-    // The every-file fallback is the oracle's `ORDER BY fileId, lineStart` with row-id ties.
+    // The every-file fallback is `ORDER BY fileId, lineStart` with row-id ties.
     let fallback = store.search_candidates("\u{e9}", &[]).unwrap();
     assert_eq!(fallback.len(), 2);
     assert_eq!(
@@ -764,8 +764,8 @@ fn body_of(symbols: &[&str], file: &str) -> ace_core::body::FileBody {
     }
 }
 
-/// Deviation `X4-body`: body rows are searchable by symbol id (positive) and file id (negative),
-/// are replaced with the file and go with it.
+/// Body rows are searchable by symbol id (positive) and file id (negative), are replaced with the
+/// file and go with it.
 #[test]
 fn body_rows_follow_their_file() {
     let scratch = Scratch::new("body-rows");

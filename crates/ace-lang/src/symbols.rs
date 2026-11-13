@@ -1,6 +1,4 @@
-//! The symbol pass: declaration extractors and the recursive descent. Packet P3 (units E, G).
-//! Oracle: `parser.ts:504-1135` (extractors), `1139-1451` (`extractSymbols`,
-//! `attachChildSymbols`).
+//! The symbol pass: declaration extractors and the recursive descent.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -33,7 +31,8 @@ use crate::tree::{
     named_children, start_line,
 };
 
-/// `createSymbolInfo`.
+/// A symbol for `node`, with its leading doc comment, else a trailing Doxygen comment on its first
+/// line.
 pub(crate) fn create_symbol_info(
     ctx: &Ctx,
     name: String,
@@ -62,7 +61,7 @@ pub(crate) fn create_symbol_info(
 /// leading doc comment).
 #[expect(
     clippy::too_many_arguments,
-    reason = "port scaffolding: the parameters mirror the oracle's call; group them when the function is next changed"
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
 )]
 fn plain_symbol(
     ctx: &Ctx,
@@ -94,7 +93,7 @@ fn leading_doc(ctx: &Ctx, node: Node) -> Option<String> {
     extract_leading_doc_comment(&ctx.lines, start_line(node))
 }
 
-/// `classifyAssignedKind`.
+/// `Constant` for a constant-style name, `Property` inside a parent, else `Variable`.
 fn classify_assigned_kind(name: &str, parent: Option<&str>) -> SymbolKind {
     if is_constant_style_name(name) {
         SymbolKind::Constant
@@ -105,9 +104,9 @@ fn classify_assigned_kind(name: &str, parent: Option<&str>) -> SymbolKind {
     }
 }
 
-/// `extractAssignedValueSymbol`. Under `X1-py` (item 43) a Python tuple target (`p, q = 1, 2`)
-/// gives one symbol per identifier and a chained assignment (`r = s = 3`) one per target, each
-/// spanning the whole statement with its signature; the oracle gives the first plain target only.
+/// The symbols of an assignment. A Python tuple target (`p, q = 1, 2`) gives one symbol per
+/// identifier and a chained assignment (`r = s = 3`) one per target, each spanning the whole
+/// statement with its signature.
 fn extract_assigned_value_symbols(
     ctx: &Ctx,
     node: Node,
@@ -153,7 +152,7 @@ fn extract_assigned_value_symbols(
         .collect()
 }
 
-/// The identifiers a Python assignment target binds (`X1-py`): a plain identifier, or every
+/// The identifiers a Python assignment target binds: a plain identifier, or every
 /// identifier of a `pattern_list` / `tuple_pattern` (nested, and `*rest`). Attribute and subscript
 /// targets bind no symbol.
 fn collect_python_targets<'t>(target: Node<'t>, out: &mut Vec<Node<'t>>) {
@@ -175,7 +174,8 @@ fn declaration_elements<'t>(node: Node<'t>, types: &[&str]) -> Vec<Node<'t>> {
         .collect()
 }
 
-/// `extractVariableDeclarationSymbols`.
+/// One symbol per declarator of a JavaScript `const`/`let`/`var` declaration: a function when the
+/// value is a function, else a constant for `const` and a variable otherwise.
 fn extract_variable_declaration_symbols(
     ctx: &Ctx,
     node: Node,
@@ -219,7 +219,7 @@ fn extract_variable_declaration_symbols(
     symbols
 }
 
-/// `extractConstDeclarationSymbols`, `extractVarDeclarationSymbols` (Go, PHP): one symbol per element.
+/// One symbol per element of a Go or PHP constant, variable or property declaration.
 fn extract_element_symbols(
     ctx: &Ctx,
     node: Node,
@@ -238,7 +238,7 @@ fn extract_element_symbols(
         .collect()
 }
 
-/// `extractPropertyDeclarationSymbols`.
+/// Symbols of a `property_declaration` (Kotlin `val`/`var`, PHP properties).
 fn extract_property_declaration_symbols(
     ctx: &Ctx,
     node: Node,
@@ -292,9 +292,8 @@ fn extract_property_declaration_symbols(
     )
 }
 
-/// C# `field_declaration` / `event_field_declaration` under `X1-cs` (item 39): one property per
-/// `variable_declaration > variable_declarator`, named by its `name` (the oracle gives one
-/// `<anonymous>` property per field and nothing for an event). One declarator keeps the oracle's
+/// C# `field_declaration` / `event_field_declaration`: one property per
+/// `variable_declaration > variable_declarator`, named by its `name`. One declarator keeps the
 /// statement signature; several get the shared prefix plus their own declarator.
 fn extract_csharp_field_symbols(
     ctx: &Ctx,
@@ -332,9 +331,9 @@ fn extract_csharp_field_symbols(
     Some(symbols)
 }
 
-/// Go struct `field_declaration` under `X1-go` (item 41): one property per `name` (`a, b int`), and
-/// an embedded field named by its type's last identifier (`sync.Mutex` -> `Mutex`). `None` for a
-/// single named field, which the oracle path already extracts the same way.
+/// Go struct `field_declaration`: one property per `name` (`a, b int`), and an embedded field named
+/// by its type's last identifier (`sync.Mutex` -> `Mutex`). `None` for a single named field, which
+/// the generic path extracts the same way.
 fn extract_go_field_symbols(
     ctx: &Ctx,
     node: Node,
@@ -369,7 +368,7 @@ fn extract_go_field_symbols(
     )
 }
 
-/// `extractFieldSymbols`.
+/// Symbols of a field declaration, with the C# rule first.
 fn extract_field_symbols(
     ctx: &Ctx,
     node: Node,
@@ -464,10 +463,9 @@ fn extract_field_symbols(
     )]
 }
 
-/// Go `var_declaration` / `const_declaration` under `X1-go` (item 41): one symbol per `name` of
-/// every spec, grouped ones (`var (...)`, `const (...)`) included, each spanning its spec with the
-/// signature `<keyword> <spec>`. The oracle skips a `var_spec_list`, gives a grouped const the
-/// prefix `const (`, and names a multi-name spec by its first name only.
+/// Go `var_declaration` / `const_declaration`: one symbol per `name` of every spec, grouped ones
+/// (`var (...)`, `const (...)`) included, each spanning its spec with the signature
+/// `<keyword> <spec>`.
 fn extract_go_spec_symbols(
     ctx: &Ctx,
     node: Node,
@@ -515,11 +513,9 @@ fn extract_go_spec_symbols(
     symbols
 }
 
-/// Go `type_declaration` under `X1-go` (item 41): one type per `type_spec` / `type_alias`, a
-/// grouped one (`type (...)`) spanning its spec with the signature `type <spec first line>`, and
-/// each struct's fields under it. `None` (oracle path, same output) for a lone `type_spec`; the
-/// oracle names a grouped declaration after its first spec with the signature `type (`, and a
-/// lone alias `<anonymous>`.
+/// Go `type_declaration`: one type per `type_spec` / `type_alias`, a grouped one (`type (...)`)
+/// spanning its spec with the signature `type <spec first line>`, and each struct's fields under
+/// it. `None` (generic path, same output) for a lone `type_spec`.
 fn extract_go_type_symbols(
     ctx: &Ctx,
     node: Node,
@@ -571,7 +567,7 @@ fn extract_go_type_symbols(
     Some(symbols)
 }
 
-/// `extractDeclarationSymbols`.
+/// Dispatches a declaration node to the extractor for its kind; other kinds give no symbols.
 fn extract_declaration_symbols(
     ctx: &Ctx,
     node: Node,
@@ -665,7 +661,7 @@ fn extract_declaration_symbols(
     }
 }
 
-/// `getGoReceiverTypeName`.
+/// The receiver type of a Go method: the base type name under pointer and generic types.
 fn go_receiver_type_name(ctx: &Ctx, node: Node) -> Option<String> {
     let receiver = field(node, "receiver")?;
     let param = named_children(receiver)
@@ -689,15 +685,15 @@ fn go_receiver_type_name(ctx: &Ctx, node: Node) -> Option<String> {
     if type_node.kind() == "type_identifier" {
         return Some(ctx.text(type_node).to_owned());
     }
-    // `descendantsOfType` starts below the node itself.
+    // The search starts below the node itself.
     children(type_node)
         .into_iter()
         .find_map(|child| first_descendant_of_type(child, "type_identifier"))
         .map(|n| ctx.text(n).to_owned())
 }
 
-/// Kotlin's `class_declaration` covers plain classes, interfaces and `enum class` alike
-/// (`classifyKotlinClassDeclaration`). An `interface` keyword is a bare unnamed child; `enum` is a
+/// Kotlin's `class_declaration` covers plain classes, interfaces and `enum class` alike. An
+/// `interface` keyword is a bare unnamed child; `enum` is a
 /// `class_modifier` under `modifiers`. Everything else (data, sealed, abstract, inner, annotation
 /// classes) stays a class.
 fn classify_kotlin_class_declaration(ctx: &Ctx, node: Node) -> SymbolKind {
@@ -716,7 +712,8 @@ fn classify_kotlin_class_declaration(ctx: &Ctx, node: Node) -> SymbolKind {
     }
 }
 
-/// `getMemberContainer`.
+/// The node that holds the members of a declaration (a Go struct's field list, a class body, ...),
+/// if any.
 fn member_container<'t>(node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
     if kind == SymbolKind::Type && node.kind() == "type_declaration" {
         let type_spec = find_child(node, &["type_spec"])?;
@@ -753,7 +750,7 @@ fn member_container<'t>(node: Node<'t>, kind: SymbolKind) -> Option<Node<'t>> {
         })
 }
 
-/// The name a symbol kind added by a deviation takes (`fixed_symbol_kind_for`): C# indexers
+/// The name of a symbol whose kind comes from `fixed_symbol_kind_for`: C# indexers
 /// `this`, operators `operator <op>`, destructors `~<name>`; a Python type alias its `left` name.
 fn fixed_symbol_name(ctx: &Ctx, node: Node, name: String) -> String {
     match node.kind() {
@@ -773,7 +770,8 @@ fn fixed_symbol_name(ctx: &Ctx, node: Node, name: String) -> String {
     }
 }
 
-/// `extractPrototypeMethodSymbols`.
+/// Methods assigned through a prototype: `Owner.prototype.name = function () {}`, also chained, and
+/// with arrow functions.
 fn extract_prototype_method_symbols(ctx: &Ctx, node: Node, exported: bool) -> Vec<SymbolInfo> {
     if node.kind() != "assignment_expression" {
         return Vec::new();
@@ -835,13 +833,13 @@ fn extract_prototype_method_symbols(ctx: &Ctx, node: Node, exported: bool) -> Ve
     symbols
 }
 
-/// `extractCssSelector`.
+/// The selector text of a CSS rule, whitespace-normalised.
 fn css_selector(ctx: &Ctx, node: Node) -> String {
     let selector = find_child(node, &["selectors"]).unwrap_or(node);
     normalize_whitespace(ctx.text(selector))
 }
 
-/// `extractHtmlAttributeValue`.
+/// The value of attribute `attr_name` in an HTML start tag, if present.
 fn html_attribute_value(ctx: &Ctx, start_tag: Node, attr_name: &str) -> Option<String> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         js_regex("^([^{ws}=]+)(?:=(?:'(?<sq>{dot}*?)'|\"(?<dq>{dot}*?)\"|(?<bare>{dot}*?)))?$")
@@ -867,7 +865,8 @@ fn html_attribute_value(ctx: &Ctx, start_tag: Node, attr_name: &str) -> Option<S
     None
 }
 
-/// `extractHtmlSymbol`.
+/// The symbol of an HTML element: a component for a dashed tag name, else an element named by its
+/// `id`; none for any other element.
 fn extract_html_symbol(ctx: &Ctx, node: Node, parent: Option<&str>) -> Vec<SymbolInfo> {
     let Some(start_tag) = find_child(node, &["start_tag"]) else {
         return Vec::new();
@@ -918,7 +917,7 @@ fn collect_guarded_blocks<'t>(node: Node<'t>, elif: bool, blocks: &mut Vec<Node<
     }
 }
 
-/// `extractSymbols`.
+/// The symbols of `node` and its subtree (the recursive descent).
 #[expect(
     clippy::too_many_lines,
     reason = "predates the 100-line limit; split it when it is next changed"
@@ -1268,7 +1267,8 @@ pub(crate) fn extract_symbols(
     symbols
 }
 
-/// `attachChildSymbols`: first symbol of each name owns; children appended once, in order.
+/// Attaches children to their parents: the first symbol of each name owns; children are appended
+/// once, in order.
 pub(crate) fn attach_child_symbols(symbols: &mut [SymbolInfo]) {
     let mut owners: HashMap<String, usize> = HashMap::new();
     for (index, symbol) in symbols.iter().enumerate() {

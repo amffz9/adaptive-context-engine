@@ -1,7 +1,6 @@
 # Code standards
 
-These rules cover the Rust workspace (`crates/`, `xtask/`). The TypeScript in `src/` is the frozen
-oracle for the port and is not changed to meet them.
+These rules cover the Rust workspace (`crates/`, `xtask/`).
 
 A rule is listed under "Enforced" only if CI fails when it is broken. Everything under
 "Conventions" is checked in review.
@@ -55,8 +54,8 @@ A helper needed by more than one module lives in one place:
 - The engine's error constructors (`internal`, `usage`, `store_error`) are in
   `ace_engine::errors`.
 
-Two implementations of the same oracle function are a defect even when both are correct, because
-a later fix reaches only one of them.
+Two implementations of the same helper are a defect even when both are correct, because a later
+fix reaches only one of them.
 
 ### Errors
 
@@ -79,25 +78,26 @@ a later fix reaches only one of them.
 - A function that needs more than seven parameters takes a struct of options instead.
 - Read environment variables in one place per crate and pass the values down; do not call
   `std::env::var` from the middle of a computation.
-- No new process-wide mutable state (`static` with interior mutability, thread-locals). The
-  `deviation` module is the one exception and is removed at cutover.
+- No process-wide mutable state (`static` with interior mutability, thread-locals).
 
 ### Output compatibility
 
-Text and JSON output must match the oracle byte for byte until cutover. Hand-written `Display`
-implementations, the hand-written argument parser and the key order of JSON objects exist for that
-reason; do not replace them with derived or library equivalents without a parity run
-(`cargo xtask parity`).
+Text and JSON output are an interface: agents and scripts parse them. Hand-written `Display`
+implementations and the key order of JSON objects exist for that reason; do not replace them with
+derived or library equivalents without checking the output is unchanged.
 
-A pure refactor leaves output unchanged. A change that alters output is a registered deviation
-(`docs/rust-port/deviations.md`), not a refactor.
+A pure refactor leaves output unchanged. A change that alters output is recorded in
+`CHANGELOG.md`, and the recordings it affects are re-recorded and the diff reviewed:
+
+- `ACE_BLESS=1 cargo test -p ace-lang --test golden -- --test-threads=1` for the parser goldens
+  (`tests/golden/parse/`, `crates/ace-lang/tests/inline_goldens.jsonl`).
+- `ACE_BLESS=1 cargo test -p ace-cli --test query` and `--test embed_golden` for the recorded
+  query and embeddings runs (`crates/ace-cli/tests/fixtures/`).
 
 ### Comments
 
-- A comment states what the code does or why, in terms that will still be true after the port.
-- References to the port process (packet numbers, "oracle", `file.ts:line`) are allowed until
-  cutover and are removed with the oracle. Do not add them to code that has no counterpart in
-  `src/`.
+- A comment states what the code does or why. It does not narrate how the code came to be
+  (work-package numbers, the name of a removed implementation, a review round).
 - Debug statements are left in place unless they print sensitive data.
 
 ### Tests
@@ -111,30 +111,26 @@ A pure refactor leaves output unchanged. A change that alters output is a regist
 These exist today and are not yet covered by an enforced rule. Each is a candidate for its own
 change.
 
-1. **`deviation` is process-global state** (`ace-core/src/deviation.rs`). It is scheduled for
-   removal at cutover; until then, do not add new kinds of global state modelled on it.
-2. **`Result<_, String>` in 16 signatures**, mostly in `ace-embed` (`TextEncoder`, `Runtime`,
+1. **`Result<_, String>` in 16 signatures**, mostly in `ace-embed` (`TextEncoder`, `Runtime`,
    `download.rs`), next to an existing `EmbedError`.
-3. **Untyped command output.** Command modules build `serde_json::Value` by hand. Typed structs
+2. **Untyped command output.** Command modules build `serde_json::Value` by hand. Typed structs
    with `Serialize` would catch key and type mistakes at compile time; key order has to be kept.
-4. **Sixteen functions over 100 lines**, marked with `#[expect(clippy::too_many_lines)]`. The
+3. **Sixteen functions over 100 lines**, marked with `#[expect(clippy::too_many_lines)]`. The
    largest are `extract_symbols` (320), `run_query` (266), `embed_project_with` (235) and
    `cmd_benchmark` (214).
-5. **Five functions over seven parameters**, marked with `#[expect(clippy::too_many_arguments)]`;
+4. **Five functions over seven parameters**, marked with `#[expect(clippy::too_many_arguments)]`;
    `run_bulk`, `run_incremental` and `index_supplied` in `indexer.rs` share most of their
    parameters and could share one context struct.
-6. **About 230 `as` casts** flagged by clippy's cast lints (`cast_possible_truncation`,
+5. **About 230 `as` casts** flagged by clippy's cast lints (`cast_possible_truncation`,
    `cast_possible_wrap`, `cast_sign_loss`, `cast_precision_loss`). Enable those lints one crate at
    a time once each crate is clean.
-7. **`Command` mixes front-end and engine commands**, so `run_with` has an
+6. **`Command` mixes front-end and engine commands**, so `run_with` has an
    `internal("unreachable command")` arm.
-8. **`pipeline::run` polls for backpressure** with a 200 µs sleep instead of blocking on a
+7. **`pipeline::run` polls for backpressure** with a 200 µs sleep instead of blocking on a
    condition variable.
-9. **Remaining duplication**:
+8. **Remaining duplication**:
    - `now_ms` is defined in both `ace-engine/src/location.rs` and `ace-store/src/lib.rs`.
    - `ace_core::embedding::resolve` and `ace_engine::discovery::resolve_path` contain the same
      path-folding loop.
    - `cmd_benchmark` builds the same failed-row block twice.
-   - `ace-engine/tests/support/maint_cli.rs` re-implements part of the `ace-cli` argument parser
-     and renderer for the engine tests.
    - The `run_env` / `request` / `read_json` test helpers are copied across several test files.

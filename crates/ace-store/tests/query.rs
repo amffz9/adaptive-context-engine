@@ -1,4 +1,4 @@
-//! Synthetic-row tests for the reads `ace query` uses (contract `query.md` section 7).
+//! Synthetic-row tests for the reads `ace query` uses.
 
 mod common;
 
@@ -83,7 +83,7 @@ fn path_and_import_like_are_case_insensitive_substrings() {
     let ids = sample(&mut store);
     assert_eq!(ids_like(&store, "capture", false), vec![ids[0]]);
     assert_eq!(ids_like(&store, "ts", false), vec![ids[0], ids[1]]);
-    // No ESCAPE: `_` is a wildcard, as in the oracle.
+    // No ESCAPE: `_` is a wildcard.
     assert_eq!(ids_like(&store, "e_x", false), vec![ids[2]]);
     // Import source or the stored names JSON text, one row per file.
     assert_eq!(ids_like(&store, "captureservice", true), vec![ids[0]]);
@@ -96,7 +96,7 @@ fn path_and_import_like_are_case_insensitive_substrings() {
 
 #[test]
 fn symbol_name_like_is_escaped_case_insensitive_and_distinct() {
-    // The read behind deviation `Q1`'s name seeds (the statement `search` uses).
+    // The read behind the name seeds (the statement `search` uses).
     let scratch = Scratch::new("names");
     let mut store = Store::open(&scratch.db()).unwrap();
     let ids = sample(&mut store);

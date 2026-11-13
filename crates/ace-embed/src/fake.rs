@@ -1,6 +1,5 @@
-//! The fake embedder (contract `plans/rust-port/contracts/embeddings.md` section 3.3): SHA-1 of
-//! each ASCII token, f64 terms rounded to f32 per token, then L2-normalised. Bit-exact with the
-//! oracle's `createFakeEmbedder`; conformance table `examples/embeddings/fake-vectors.json`.
+//! The fake embedder: SHA-1 of each ASCII token, f64 terms rounded to f32 per token, then
+//! L2-normalised. Conformance table: `tests/fixtures/fake-vectors.json`.
 
 use crate::{EmbedError, Embedder};
 use ace_core::embedding::{EmbedDtype, FAKE_MAX_CHARS, FAKE_MODEL};
@@ -23,7 +22,7 @@ impl FakeEmbedder {
         }
     }
 
-    /// Echoes `dtype` (the oracle's fake reports the requested precision; vectors are unchanged).
+    /// Echoes `dtype` (the fake reports the requested precision; vectors are unchanged).
     pub fn with_dtype(mut self, dtype: EmbedDtype) -> FakeEmbedder {
         self.dtype = dtype;
         self
@@ -34,8 +33,8 @@ impl FakeEmbedder {
         self.dim
     }
 
-    /// One text's vector (section 3.3 steps 1-5). Every step is sequential f64 arithmetic with the
-    /// f32 rounding of a JavaScript `Float32Array` store; no fused or reordered operations.
+    /// One text's vector. Every step is sequential f64 arithmetic with the f32 rounding of a
+    /// JavaScript `Float32Array` store; no fused or reordered operations.
     pub fn embed_one(&self, text: &str) -> Vec<f32> {
         let mut vec = vec![0.0f32; self.dim];
         let lowered = js_lower(text);
@@ -163,7 +162,6 @@ mod tests {
 
     #[test]
     fn fake_embedder_is_deterministic_and_normalized() {
-        // embeddings.test.mjs "fake embedder is deterministic and normalized" (oracle default 8).
         let mut a = FakeEmbedder::new(8);
         let mut b = FakeEmbedder::new(8);
         let v1 = a.embed_documents(&["parse the file".to_string()]).unwrap();

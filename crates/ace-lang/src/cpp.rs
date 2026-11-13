@@ -1,6 +1,5 @@
-//! C/C++ declarator logic. Packet P3 (unit F). Oracle: `parser.ts:284-423` (declarators,
-//! phantom enums, out-of-line constructors), `741-793` (declarations and typedefs),
-//! `1534-1550` (`isQualifiedCallName`), `1615-1641` (`isPartOfDefinitionName`).
+//! C/C++ declarator logic: declarators, phantom enums, out-of-line constructors, declarations and
+//! typedefs, qualified call names and definition-name checks.
 
 use std::sync::LazyLock;
 
@@ -18,7 +17,8 @@ fn is_wrapper(node: Node) -> bool {
     C_DECLARATOR_WRAPPER_TYPES.contains(&node.kind())
 }
 
-/// `innerDeclarator`.
+/// The declarator inside a declarator node: its `declarator` field, else the first named child
+/// that is a wrapper or leaf declarator.
 pub(crate) fn inner_declarator(node: Node) -> Option<Node> {
     if let Some(declarator) = field(node, "declarator") {
         return Some(declarator);
@@ -29,7 +29,7 @@ pub(crate) fn inner_declarator(node: Node) -> Option<Node> {
     })
 }
 
-/// `isMacroLikeName`: `^[A-Z][A-Z0-9_]*$` and longer than one character.
+/// True when the name matches `^[A-Z][A-Z0-9_]*$` and is longer than one character.
 pub(crate) fn is_macro_like_name(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() > 1
@@ -39,7 +39,8 @@ pub(crate) fn is_macro_like_name(text: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
 }
 
-/// `cleanDeclaratorLeafName`.
+/// The text of a declarator leaf. In a qualified name with a parse error, leading macro-like
+/// segments are dropped and the rest joined with `::`.
 fn clean_declarator_leaf_name(ctx: &Ctx, leaf: Node) -> String {
     let text = ctx.text(leaf);
     if leaf.kind() != "qualified_identifier" || !leaf.has_error() {
@@ -53,7 +54,8 @@ fn clean_declarator_leaf_name(ctx: &Ctx, leaf: Node) -> String {
     parts.join("::")
 }
 
-/// `unwrapDeclaratorName`.
+/// The name under nested declarator wrappers, or `None` when `node` is not a wrapper or has no
+/// leaf.
 pub(crate) fn unwrap_declarator_name(ctx: &Ctx, node: Node) -> Option<String> {
     let mut current = node;
     loop {
@@ -69,7 +71,8 @@ pub(crate) fn unwrap_declarator_name(ctx: &Ctx, node: Node) -> Option<String> {
     }
 }
 
-/// `phantomEnumInitializer`.
+/// For an erroneous `declaration` of a body-less `enum` that parses as a function declarator named
+/// by a macro-like name with an initializer list, the initializer list; else `None`.
 pub(crate) fn phantom_enum_initializer<'t>(ctx: &Ctx, node: Node<'t>) -> Option<Node<'t>> {
     if node.kind() != "declaration" || !node.has_error() {
         return None;
@@ -96,7 +99,8 @@ pub(crate) fn phantom_enum_initializer<'t>(ctx: &Ctx, node: Node<'t>) -> Option<
     }
 }
 
-/// `isFunctionDeclarator`.
+/// True when `node` is a function declarator, looking through pointer, reference and array
+/// declarators, and its inner declarator is not parenthesised.
 pub(crate) fn is_function_declarator(node: Node) -> bool {
     let mut current = node;
     loop {
@@ -116,7 +120,7 @@ pub(crate) fn is_function_declarator(node: Node) -> bool {
     }
 }
 
-/// `declaratorLeaf`.
+/// The innermost declarator under any wrappers.
 fn declarator_leaf(node: Option<Node>) -> Option<Node> {
     let mut current = node;
     while let Some(node) = current {
@@ -128,7 +132,8 @@ fn declarator_leaf(node: Option<Node>) -> Option<Node> {
     current
 }
 
-/// `isOutOfLineCtorOrDtor`.
+/// True for a `function_definition` whose qualified name repeats its scope as the member name,
+/// such as `Foo::Foo` or `Foo::~Foo` (template arguments of the scope ignored).
 pub(crate) fn is_out_of_line_ctor_or_dtor(ctx: &Ctx, node: Node) -> bool {
     if node.kind() != "function_definition" {
         return false;
@@ -158,12 +163,12 @@ pub(crate) fn is_out_of_line_ctor_or_dtor(ctx: &Ctx, node: Node) -> bool {
     !scope_name.is_empty() && scope_name == member_name
 }
 
-/// `isForwardDeclaration`.
+/// True for a type specifier without a body.
 pub(crate) fn is_forward_declaration(node: Node) -> bool {
     C_TYPE_SPECIFIER_TYPES.contains(&node.kind()) && field(node, "body").is_none()
 }
 
-/// `isConstantStyleName`: `$`-stripped name matches `^[A-Z][A-Z0-9_]*$`.
+/// True when the `$`-stripped name matches `^[A-Z][A-Z0-9_]*$`.
 pub(crate) fn is_constant_style_name(name: &str) -> bool {
     let normalized = name.strip_prefix('$').unwrap_or(name);
     let bytes = normalized.as_bytes();
@@ -174,7 +179,8 @@ pub(crate) fn is_constant_style_name(name: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
 }
 
-/// `extractCppDeclarationSymbols`.
+/// One symbol per declarator of a C/C++ declaration: a function (a method in a class or struct),
+/// a constant for an upper-case name, else a variable.
 pub(crate) fn extract_cpp_declaration_symbols(
     ctx: &Ctx,
     node: Node,
@@ -208,7 +214,7 @@ pub(crate) fn extract_cpp_declaration_symbols(
         .collect()
 }
 
-/// `extractCppTypedefSymbols`.
+/// One `Type` symbol per declarator of a typedef.
 pub(crate) fn extract_cpp_typedef_symbols(
     ctx: &Ctx,
     node: Node,
@@ -234,7 +240,8 @@ pub(crate) fn extract_cpp_typedef_symbols(
         .collect()
 }
 
-/// The phantom-enum signature: `normalizeWhitespace(source.slice(start, init).replace(/\s*=?\s*$/, ""))`.
+/// The phantom-enum signature: the text from the target start up to the initializer, without a
+/// trailing `=`, whitespace-normalised.
 pub(crate) fn phantom_enum_signature(ctx: &Ctx, target: Node, init: Node) -> String {
     static TAIL: LazyLock<Regex> = LazyLock::new(|| js_regex("{ws}*=?{ws}*$"));
     normalize_whitespace(&remove_first(
@@ -250,7 +257,7 @@ fn is_name_chain_kind(kind: &str) -> bool {
     )
 }
 
-/// `isQualifiedCallName`: the `name` side of a qualified identifier whose chain is a callee.
+/// The `name` side of a qualified identifier whose chain is a callee.
 /// `parent` is `node.parent()`, which the caller already holds (computing it from the tree is
 /// costly), and `parent_kind` its type.
 pub(crate) fn is_qualified_call_name(node: Node, parent: Option<Node>, parent_kind: &str) -> bool {
@@ -277,9 +284,9 @@ pub(crate) fn is_qualified_call_name(node: Node, parent: Option<Node>, parent_ki
         && field(call, "function").map(|n| n.id()) == Some(chain_top.id())
 }
 
-/// `isPartOfDefinitionName`. `parent` is `node.parent()` and `parent_kind` its type; the walk up
-/// only starts when the parent extends a qualified name, so for every other node (all of them in
-/// JavaScript) the answer is `false` without touching the tree.
+/// True when `node` is part of a definition name. `parent` is `node.parent()` and `parent_kind` its
+/// type; the walk up only starts when the parent extends a qualified name, so for every other node
+/// (all of them in JavaScript) the answer is `false` without touching the tree.
 pub(crate) fn is_part_of_definition_name(
     node: Node,
     parent: Option<Node>,
