@@ -12,15 +12,17 @@ use crate::location::{self, Env};
 use crate::query;
 use crate::ranking::{self, RankOptions};
 use ace_core::deviation::{self, Deviation};
-use ace_core::embedding::resolve_embed_model;
+use ace_core::embedding::{
+    BatchSize, DEFAULT_EMBED_BATCH_SIZE, EmbedDevice, EmbedDtype, resolve_embed_model,
+};
 use ace_core::envelope::QueryMode;
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION, Suggestion};
 use ace_core::extensions::extension_of;
 use ace_core::relevance::build_query_terms;
 use ace_core::relevance::tokenize_text;
 use ace_core::request::{
-    Command, EmbedRequest, InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest,
-    Request,
+    BenchmarkRequest, Command, EmbedRequest, InspectRequest, LsRequest, QueryRequest,
+    QueryTextRequest, RefsRequest, Request,
 };
 use ace_core::text::{compare_code_points, js_round, js_trim};
 use ace_core::{RetrievalLevel, SymbolKind};
@@ -163,6 +165,7 @@ pub fn run_with(
                 Command::Refs(refs) => cmd_refs(&context, refs),
                 Command::Query(query) => cmd_query(&context, query, env, loader, hooks),
                 Command::Embed(embed) => cmd_embed(&mut context, embed, env, loader, hooks),
+                Command::Benchmark(bench) => cmd_benchmark(&context, bench, env, loader),
                 Command::Ls(ls) => cmd_ls(&context, ls),
                 Command::Stats => cmd_stats(&context),
                 Command::Help { .. }
@@ -556,7 +559,7 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
 
 // ── query ────────────────────────────────────────────────────────
 
-const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--explain] [--json] [--quiet]";
+const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain] [--json] [--quiet]";
 
 /// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
 const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
@@ -568,6 +571,8 @@ const MODEL_UNAVAILABLE_NOTICE: &str =
 /// Loads the index's model without downloading and embeds the query verbatim.
 fn embed_query_text(
     model: &str,
+    dtype: EmbedDtype,
+    device: EmbedDevice,
     query: &str,
     env: &RunEnv,
     loader: &dyn EmbedderLoader,
@@ -578,8 +583,8 @@ fn embed_query_text(
         allow_download: false,
         cache_dir: &env.embed.cache_dir,
         threads: env.embed.threads,
-        device: ace_core::embedding::EmbedDevice::Cpu,
-        dtype: ace_core::embedding::EmbedDtype::Q8,
+        device,
+        dtype,
         on_download: None,
     })?;
     embedder.embed_query(query)
@@ -587,7 +592,9 @@ fn embed_query_text(
 
 /// The query gate (`embeddings.md` 7.1): the mode and the dense hits, or the `--embed-only`
 /// failures; notices go through `hooks`.
+#[allow(clippy::too_many_arguments)]
 fn dense_gate(
+    root: &Path,
     store: &Store,
     request: &QueryTextRequest,
     query: &str,
@@ -620,7 +627,15 @@ fn dense_gate(
         hooks.notice(EMBED_NOTICE);
         return Ok((QueryMode::Lexical, Vec::new()));
     };
-    let query_vector = match embed_query_text(&model, query, env, loader) {
+    // The query is embedded at the precision the index was embedded with; the device follows
+    // `--device`, `.ace.json` `embedDevice`, `ACE_EMBED_DEVICE`.
+    let dtype = status
+        .dtype
+        .as_deref()
+        .and_then(ace_core::embedding::parse_embed_dtype)
+        .unwrap_or_default();
+    let device = embed::resolve_device(root, request.device.as_deref(), &env.embed)?;
+    let query_vector = match embed_query_text(&model, dtype, device, query, env, loader) {
         Ok(vector) => vector,
         Err(error) => {
             let unavailable = match &error {
@@ -702,7 +717,16 @@ fn cmd_query(
     let max_explicit = request.max.is_some();
     let max = parse_max(request.max.as_deref(), 5)?;
     let store = &context.store;
-    let (mode, dense) = dense_gate(store, request, query, max, env, loader, hooks)?;
+    let (mode, dense) = dense_gate(
+        &context.root,
+        store,
+        request,
+        query,
+        max,
+        env,
+        loader,
+        hooks,
+    )?;
 
     let terms = build_query_terms(query);
     let candidates = query::seed_candidates(store, &terms, max, &dense).map_err(store_error)?;
@@ -757,7 +781,9 @@ fn cmd_query(
 
 // ── embed ────────────────────────────────────────────────────────
 
-const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--force] [--json] [--quiet]";
+const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json] [--quiet]";
+
+const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N] [--json] [--quiet]";
 
 /// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
 /// embedder (downloads allowed) and embeds every pending symbol.
@@ -777,6 +803,15 @@ fn cmd_embed(
         Some(model) => Some(model.clone()),
         None => embed::load_embed_model_config(&context.root)?,
     };
+    // Device, precision and batch sizes: flag > `.ace.json` > `ACE_EMBED_*` > default.
+    let choices = embed::resolve_choices(
+        &context.root,
+        request.device.as_deref(),
+        request.dtype.as_deref(),
+        request.batch_size.as_deref(),
+        request.write_batch_size.as_deref(),
+        &env.embed,
+    )?;
     let model = if env.embed.fake {
         ace_core::embedding::FAKE_MODEL
     } else {
@@ -786,35 +821,364 @@ fn cmd_embed(
     };
 
     let start = std::time::Instant::now();
-    let mut embedder: Box<dyn Embedder> = loader
-        .load(&LoadRequest {
-            model,
-            fake: env.embed.fake,
-            allow_download: true,
-            cache_dir: &env.embed.cache_dir,
-            threads: env.embed.threads,
-            device: ace_core::embedding::EmbedDevice::Cpu,
-            dtype: ace_core::embedding::EmbedDtype::Q8,
-            on_download: None,
-        })
-        .map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))?;
-    let outcome =
-        embed::embed_project(&mut context.store, embedder.as_mut(), request.force, hooks)?;
+    // Deviation `E-download`: one stderr line per downloaded file, through the command's hooks.
+    let hooks_cell = std::cell::RefCell::new(&mut *hooks);
+    let announce = |line: &str| {
+        if deviation::active(Deviation::EDownload) {
+            deviation::fired(Deviation::EDownload);
+            hooks_cell.borrow_mut().notice(line);
+        }
+    };
+    let loaded = loader.load(&LoadRequest {
+        model,
+        fake: env.embed.fake,
+        allow_download: true,
+        cache_dir: &env.embed.cache_dir,
+        threads: env.embed.threads,
+        device: choices.device,
+        dtype: choices.dtype,
+        on_download: Some(&announce),
+    });
+    let mut embedder: Box<dyn Embedder> =
+        loaded.map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))?;
+    let model_load_ms = start.elapsed().as_millis() as u64;
+    let options = embed::EmbedOptions {
+        batch: choices
+            .batch
+            .unwrap_or(BatchSize::Fixed(DEFAULT_EMBED_BATCH_SIZE)),
+        write_batch: choices.write_batch,
+        sort_by_length: true,
+    };
+    let report = embed::embed_project_with(
+        &mut context.store,
+        embedder.as_mut(),
+        request.force,
+        &options,
+        hooks,
+    )?;
     let elapsed_ms = start.elapsed().as_millis() as u64;
     let symbols = context.store.embedding_status().map_err(store_error)?.total;
+    let trials: Vec<Value> = report
+        .trials
+        .iter()
+        .map(|trial| {
+            let mut object = Map::new();
+            object.insert("batchSize".into(), json!(trial.batch_size));
+            object.insert("elapsedMs".into(), json!(trial.elapsed_ms));
+            object.insert("symbolsPerSecond".into(), json!(trial.symbols_per_second));
+            if let Some(error) = &trial.error {
+                object.insert("error".into(), json!(error));
+            }
+            Value::Object(object)
+        })
+        .collect();
+    let t = report.timings;
     Ok(envelope(
         context,
         "embed",
         json!({
             "model": embedder.model(),
+            "device": choices.device.name(),
+            "dtype": embedder.dtype().name(),
             "dim": embedder.dimension(),
-            "embedded": outcome.embedded,
-            "reused": outcome.reused,
-            "total": outcome.total,
+            "embedded": report.outcome.embedded,
+            "reused": report.outcome.reused,
+            "total": report.outcome.total,
+            "batchSize": report.batch_size,
+            "writeBatchSize": report.write_batch_size,
+            "batchTrials": trials,
+            "profile": request.profile,
+            "timings": {
+                "modelLoadMs": model_load_ms,
+                "prepareMs": t.prepare_ms,
+                "cacheMs": t.cache_ms,
+                "tuneMs": t.tune_ms,
+                "inferenceMs": t.inference_ms,
+                "postProcessMs": t.post_process_ms,
+                "writeMs": t.write_ms,
+            },
             "elapsedMs": elapsed_ms,
         }),
         Vec::new(),
         json!({"indexedSymbols": symbols}),
+    ))
+}
+
+/// Splits `--device` / `--dtype` / `--batch-size` values on commas and whitespace (`getFlagList`).
+fn flag_list(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .flat_map(|value| {
+            value
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .map(js_trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn dedupe<T: PartialEq + Copy>(items: Vec<T>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    for item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// `getEmbeddingSample`: evenly spaced symbol texts, shortest first.
+fn embedding_sample(
+    store: &Store,
+    limit: usize,
+    max_chars: usize,
+) -> Result<Vec<String>, CliError> {
+    let rows = store.all_embed_symbols().map_err(store_error)?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = limit.max(1).min(rows.len());
+    let mut sample: Vec<String> = (0..count)
+        .map(|i| {
+            let row = &rows[i * rows.len() / count];
+            ace_core::embedding::build_embed_text(
+                &row.kind,
+                &row.name,
+                &row.signature,
+                row.doc_comment.as_deref(),
+                &row.relative_path,
+                max_chars,
+            )
+        })
+        .collect();
+    sample.sort_by_key(|text| text.encode_utf16().count());
+    Ok(sample)
+}
+
+/// `cmdBenchmark`: times every device x dtype x batch size on one sample, without touching the
+/// stored vectors. A combination that fails is a row with an `error`, not a command failure.
+fn cmd_benchmark(
+    context: &Context,
+    request: &BenchmarkRequest,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+) -> Result<Envelope, CliError> {
+    if !request.positionals.is_empty() {
+        return Err(usage(BENCHMARK_USAGE));
+    }
+    let requested = match &request.model {
+        Some(model) => Some(model.clone()),
+        None => embed::load_embed_string_config(&context.root, "embedModel")?,
+    };
+    let model = if env.embed.fake {
+        ace_core::embedding::FAKE_MODEL
+    } else {
+        resolve_embed_model(requested.as_deref(), env.embed.env_model.as_deref())
+            .map_err(usage)?
+            .name
+    };
+    let device_values = flag_list(&request.devices);
+    let dtype_values = flag_list(&request.dtypes);
+    let devices = if device_values.is_empty() {
+        vec![embed::resolve_device(&context.root, None, &env.embed)?]
+    } else {
+        device_values
+            .iter()
+            .map(|value| {
+                ace_core::embedding::resolve_embed_device(
+                    Some(value),
+                    env.embed.env_device.as_deref(),
+                )
+                .map_err(usage)
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let dtypes = if dtype_values.is_empty() {
+        vec![embed::resolve_dtype(&context.root, None, &env.embed)?]
+    } else {
+        dtype_values
+            .iter()
+            .map(|value| {
+                ace_core::embedding::resolve_embed_dtype(
+                    Some(value),
+                    env.embed.env_dtype.as_deref(),
+                )
+                .map_err(usage)
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let devices = dedupe(devices);
+    let dtypes = dedupe(dtypes);
+    let batch_values = flag_list(&request.batch_sizes);
+    let batch_values: Vec<String> = if batch_values.is_empty() {
+        ["1", "32", "64", "128", "256"].map(String::from).to_vec()
+    } else {
+        batch_values
+    };
+    let mut batch_sizes: Vec<usize> = Vec::new();
+    for value in &batch_values {
+        batch_sizes.push(
+            ace_core::embedding::parse_positive_integer(value, "Benchmark batch size")
+                .map_err(usage)?,
+        );
+    }
+    batch_sizes.sort_unstable();
+    batch_sizes.dedup();
+    let sample_size = match &request.sample_size {
+        Some(value) => ace_core::embedding::parse_positive_integer(value, "Benchmark sample size")
+            .map_err(usage)?,
+        None => 1024,
+    };
+    let max_chars = if env.embed.fake {
+        ace_core::embedding::FAKE_MAX_CHARS
+    } else {
+        resolve_embed_model(Some(model), None)
+            .map_err(usage)?
+            .max_chars
+    };
+    let largest = batch_sizes.last().copied().unwrap_or(1);
+    let sample = embedding_sample(&context.store, sample_size.max(largest), max_chars)?;
+    if sample.is_empty() {
+        return Err(CliError::new(
+            ErrorCode::NotFound,
+            "No indexed symbols are available to benchmark.",
+        ));
+    }
+
+    struct Row {
+        device: &'static str,
+        dtype: &'static str,
+        batch_size: usize,
+        load_ms: f64,
+        elapsed_ms: f64,
+        per_second: f64,
+        error: Option<String>,
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for device in &devices {
+        for dtype in &dtypes {
+            let load_start = std::time::Instant::now();
+            let loaded = loader.load(&LoadRequest {
+                model,
+                fake: env.embed.fake,
+                allow_download: true,
+                cache_dir: &env.embed.cache_dir,
+                threads: env.embed.threads,
+                device: *device,
+                dtype: *dtype,
+                on_download: None,
+            });
+            let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
+            let mut embedder = match loaded {
+                Ok(embedder) => embedder,
+                Err(error) => {
+                    for &batch_size in &batch_sizes {
+                        rows.push(Row {
+                            device: device.name(),
+                            dtype: dtype.name(),
+                            batch_size,
+                            load_ms,
+                            elapsed_ms: 0.0,
+                            per_second: 0.0,
+                            error: Some(error.message()),
+                        });
+                    }
+                    continue;
+                }
+            };
+            let warm = &sample[..sample.len().min(8)];
+            if let Err(error) = embedder.embed_documents(warm) {
+                for &batch_size in &batch_sizes {
+                    rows.push(Row {
+                        device: device.name(),
+                        dtype: dtype.name(),
+                        batch_size,
+                        load_ms,
+                        elapsed_ms: 0.0,
+                        per_second: 0.0,
+                        error: Some(error.message()),
+                    });
+                }
+                continue;
+            }
+            for &batch_size in &batch_sizes {
+                let started = std::time::Instant::now();
+                let run: Result<(), EmbedError> = sample
+                    .chunks(batch_size)
+                    .try_for_each(|chunk| embedder.embed_documents(chunk).map(|_| ()));
+                let wall = started.elapsed().as_secs_f64() * 1000.0;
+                rows.push(match run {
+                    Ok(()) => {
+                        let elapsed = wall.max(0.01);
+                        Row {
+                            device: device.name(),
+                            dtype: dtype.name(),
+                            batch_size,
+                            load_ms,
+                            elapsed_ms: elapsed,
+                            per_second: sample.len() as f64 * 1000.0 / elapsed,
+                            error: None,
+                        }
+                    }
+                    Err(error) => Row {
+                        device: device.name(),
+                        dtype: dtype.name(),
+                        batch_size,
+                        load_ms,
+                        elapsed_ms: wall,
+                        per_second: 0.0,
+                        error: Some(error.message()),
+                    },
+                });
+            }
+        }
+    }
+    let best = rows
+        .iter()
+        .filter(|row| row.error.is_none())
+        .fold(None::<&Row>, |winner, row| match winner {
+            Some(w) if w.per_second >= row.per_second => Some(w),
+            _ => Some(row),
+        });
+    let results: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let mut object = Map::new();
+            object.insert("device".into(), json!(row.device));
+            object.insert("dtype".into(), json!(row.dtype));
+            object.insert("batchSize".into(), json!(row.batch_size));
+            object.insert("modelLoadMs".into(), json!(row.load_ms));
+            object.insert("elapsedMs".into(), json!(row.elapsed_ms));
+            object.insert("symbolsPerSecond".into(), json!(row.per_second));
+            if let Some(error) = &row.error {
+                object.insert("error".into(), json!(error));
+            }
+            Value::Object(object)
+        })
+        .collect();
+    let mut data = Map::new();
+    data.insert("model".into(), json!(model));
+    data.insert("sampleSize".into(), json!(sample.len()));
+    data.insert("results".into(), Value::Array(results));
+    if let Some(best) = best {
+        data.insert(
+            "recommended".into(),
+            json!({
+                "device": best.device,
+                "dtype": best.dtype,
+                "batchSize": best.batch_size,
+                "symbolsPerSecond": best.per_second,
+            }),
+        );
+    }
+    Ok(envelope(
+        context,
+        "benchmark",
+        Value::Object(data),
+        Vec::new(),
+        json!({}),
     ))
 }
 
@@ -917,6 +1281,7 @@ fn cmd_stats(context: &Context) -> Result<Envelope, CliError> {
         "languages": languages,
         "vectors": {
             "model": vectors.model,
+            "dtype": vectors.dtype,
             "dim": vectors.dim,
             "embedded": vectors.embedded,
             "total": vectors.total,

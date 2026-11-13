@@ -150,5 +150,6 @@ pub(crate) const DELETE_MODEL_VECTORS: &str = "DELETE FROM vector_cache WHERE mo
 pub(crate) const EMBEDDED_COUNT: &str =
     "SELECT COUNT(*) FROM symbol_vectors sv JOIN symbols s ON s.id = sv.symbolId";
 pub(crate) const PENDING_EMBED_SYMBOLS: &str = "SELECT s.id, s.kind, s.name, s.signature, s.docComment, f.relativePath FROM symbols s JOIN files f ON f.id = s.fileId LEFT JOIN symbol_vectors sv ON sv.symbolId = s.id WHERE sv.symbolId IS NULL ORDER BY s.id";
+pub(crate) const ALL_EMBED_SYMBOLS: &str = "SELECT s.id, s.kind, s.name, s.signature, s.docComment, f.relativePath FROM symbols s JOIN files f ON f.id = s.fileId ORDER BY s.id";
 pub(crate) const CURRENT_EMBED_SOURCE: &str = "SELECT s.name, s.kind, s.signature, s.docComment, f.relativePath FROM symbols s JOIN files f ON f.id = s.fileId WHERE s.id = ?1";
 pub(crate) const VECTOR_MATRIX: &str = "SELECT sv.symbolId, s.fileId, vc.vec FROM symbol_vectors sv JOIN symbols s ON s.id = sv.symbolId JOIN vector_cache vc ON vc.id = sv.vectorId ORDER BY sv.symbolId";

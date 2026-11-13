@@ -6,7 +6,11 @@
 
 use crate::indexer::IndexHooks;
 use crate::location::password_database_home;
-use ace_core::embedding::{FAKE_MODEL, build_embed_text, model_cache_dir};
+use ace_core::embedding::{
+    BatchSize, DEFAULT_EMBED_BATCH_SIZE, DEFAULT_WRITE_BATCH_SIZE, EmbedDevice, EmbedDtype,
+    FAKE_MODEL, build_embed_text, model_cache_dir, parse_batch_size, parse_positive_integer,
+    resolve_embed_device, resolve_embed_dtype, select_auto_batch_size, vector_cache_model,
+};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::js_trim;
 use ace_embed::{EmbedError, Embedder};
@@ -14,6 +18,7 @@ use ace_store::vectors::{TextHash, VectorGroup, embed_text_hash};
 use ace_store::{Store, StoreError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Groups per write transaction and per progress report.
 pub const EMBED_STORE_BATCH: usize = 32;
@@ -38,6 +43,14 @@ pub struct EmbedSettings {
     pub cache_dir: PathBuf,
     /// `ACE_THREADS` when set and a positive integer.
     pub threads: Option<usize>,
+    /// `ACE_EMBED_DEVICE`, raw.
+    pub env_device: Option<String>,
+    /// `ACE_EMBED_DTYPE`, raw.
+    pub env_dtype: Option<String>,
+    /// `ACE_EMBED_BATCH_SIZE`, raw.
+    pub env_batch_size: Option<String>,
+    /// `ACE_EMBED_WRITE_BATCH_SIZE`, raw.
+    pub env_write_batch_size: Option<String>,
 }
 
 impl EmbedSettings {
@@ -67,6 +80,10 @@ impl EmbedSettings {
                 .map(js_trim)
                 .and_then(|text| text.parse::<usize>().ok())
                 .filter(|count| *count > 0),
+            env_device: var("ACE_EMBED_DEVICE"),
+            env_dtype: var("ACE_EMBED_DTYPE"),
+            env_batch_size: var("ACE_EMBED_BATCH_SIZE"),
+            env_write_batch_size: var("ACE_EMBED_WRITE_BATCH_SIZE"),
         }
     }
 
@@ -105,6 +122,113 @@ pub fn embed_error(error: &EmbedError, cache_dir: &Path) -> CliError {
         EmbedError::Unavailable { .. } => embed_unavailable_error(error, cache_dir),
         EmbedError::UnknownModel(_) | EmbedError::Runtime(_) => internal(error.message()),
     }
+}
+
+/// A value under `key` of `<root>/.ace.json`: `None` when the file is missing, unreadable or not
+/// JSON, or the key is absent or `null` (`loadEmbedConfigValue`).
+fn load_embed_config_value(root: &Path, key: &str) -> Option<serde_json::Value> {
+    let bytes = std::fs::read(root.join(".ace.json")).ok()?;
+    let parsed =
+        serde_json::from_str::<serde_json::Value>(&String::from_utf8_lossy(&bytes)).ok()?;
+    match parsed.get(key) {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(value.clone()),
+    }
+}
+
+/// `loadEmbedStringConfigValue`: the trimmed string under `key`, a usage error when the value is
+/// not a string or trims to empty.
+pub fn load_embed_string_config(root: &Path, key: &str) -> Result<Option<String>, CliError> {
+    match load_embed_config_value(root, key) {
+        None => Ok(None),
+        Some(serde_json::Value::String(value)) if !js_trim(&value).is_empty() => {
+            Ok(Some(js_trim(&value).to_string()))
+        }
+        Some(_) => Err(CliError::new(
+            ErrorCode::Usage,
+            format!(".ace.json: {key} must be a non-empty string"),
+        )),
+    }
+}
+
+/// Device, precision and batch sizes for one command (flag > `.ace.json` > environment >
+/// default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbedChoices {
+    pub device: EmbedDevice,
+    pub dtype: EmbedDtype,
+    /// `None` keeps the default of one text per model call.
+    pub batch: Option<BatchSize>,
+    pub write_batch: usize,
+}
+
+fn usage(message: String) -> CliError {
+    CliError::new(ErrorCode::Usage, message)
+}
+
+/// The textual form of a `.ace.json` value for `Number(String(value))` parsing.
+fn config_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// `resolveCliEmbedDevice`.
+pub fn resolve_device(
+    root: &Path,
+    flag: Option<&str>,
+    settings: &EmbedSettings,
+) -> Result<EmbedDevice, CliError> {
+    let configured = load_embed_string_config(root, "embedDevice")?;
+    let requested = flag.map(str::to_string).or(configured);
+    resolve_embed_device(requested.as_deref(), settings.env_device.as_deref()).map_err(usage)
+}
+
+/// `resolveCliEmbedDtype`.
+pub fn resolve_dtype(
+    root: &Path,
+    flag: Option<&str>,
+    settings: &EmbedSettings,
+) -> Result<EmbedDtype, CliError> {
+    let configured = load_embed_string_config(root, "embedDtype")?;
+    let requested = flag.map(str::to_string).or(configured);
+    resolve_embed_dtype(requested.as_deref(), settings.env_dtype.as_deref()).map_err(usage)
+}
+
+/// `resolveCliBatchSize` and `resolveCliWriteBatchSize` together.
+pub fn resolve_choices(
+    root: &Path,
+    device: Option<&str>,
+    dtype: Option<&str>,
+    batch: Option<&str>,
+    write_batch: Option<&str>,
+    settings: &EmbedSettings,
+) -> Result<EmbedChoices, CliError> {
+    let device = resolve_device(root, device, settings)?;
+    let dtype = resolve_dtype(root, dtype, settings)?;
+    let raw_batch = batch
+        .map(str::to_string)
+        .or_else(|| load_embed_config_value(root, "embedBatchSize").map(|v| config_text(&v)))
+        .or_else(|| settings.env_batch_size.clone());
+    let batch = raw_batch
+        .map(|raw| parse_batch_size(&raw, "Embedding batch size"))
+        .transpose()
+        .map_err(usage)?;
+    let raw_write = write_batch
+        .map(str::to_string)
+        .or_else(|| load_embed_config_value(root, "embedWriteBatchSize").map(|v| config_text(&v)))
+        .or_else(|| settings.env_write_batch_size.clone());
+    let write_batch = match raw_write {
+        Some(raw) => parse_positive_integer(&raw, "Embedding write batch size").map_err(usage)?,
+        None => DEFAULT_WRITE_BATCH_SIZE,
+    };
+    Ok(EmbedChoices {
+        device,
+        dtype,
+        batch,
+        write_batch,
+    })
 }
 
 /// `loadEmbedModelConfig` (section 6.2 step 3): the trimmed `embedModel` of `<root>/.ace.json`;
@@ -154,30 +278,143 @@ struct Group {
     symbol_ids: Vec<i64>,
 }
 
-/// `embedProject` (section 6.4).
+/// How `embed_project_with` batches its work (oracle commit ebfa18c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbedOptions {
+    /// Texts per model call (`--batch-size`).
+    pub batch: BatchSize,
+    /// Groups per write transaction and per progress report (`--write-batch-size`).
+    pub write_batch: usize,
+    /// Embed uncached texts shortest first, so a padded batch wastes less (the oracle always does).
+    pub sort_by_length: bool,
+}
+
+impl EmbedOptions {
+    /// The contract's original behaviour: 32 groups per model call and per transaction, first-seen
+    /// order (what [`embed_project`] uses).
+    pub const LEGACY: EmbedOptions = EmbedOptions {
+        batch: BatchSize::Fixed(EMBED_STORE_BATCH),
+        write_batch: EMBED_STORE_BATCH,
+        sort_by_length: false,
+    };
+}
+
+impl Default for EmbedOptions {
+    fn default() -> Self {
+        EmbedOptions {
+            batch: BatchSize::Fixed(DEFAULT_EMBED_BATCH_SIZE),
+            write_batch: DEFAULT_WRITE_BATCH_SIZE,
+            sort_by_length: true,
+        }
+    }
+}
+
+/// One timed batch-size trial of `--batch-size auto`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchTrial {
+    pub batch_size: usize,
+    pub elapsed_ms: f64,
+    pub symbols_per_second: f64,
+    pub error: Option<String>,
+}
+
+/// Where the time of one `embed` went (milliseconds; `EmbedProjectTimings`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EmbedTimings {
+    pub prepare_ms: f64,
+    pub cache_ms: f64,
+    pub tune_ms: f64,
+    pub inference_ms: f64,
+    pub post_process_ms: f64,
+    pub write_ms: f64,
+}
+
+/// [`EmbedOutcome`] plus what the run chose and measured.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbedReport {
+    pub outcome: EmbedOutcome,
+    /// The batch size used at the end (after `auto` or an out-of-memory retry).
+    pub batch_size: usize,
+    pub write_batch_size: usize,
+    pub trials: Vec<BatchTrial>,
+    pub timings: EmbedTimings,
+}
+
+fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.0
+}
+
+/// The oracle's out-of-memory test on a runtime's message.
+fn is_oom(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "out of memory",
+        "allocation",
+        "resource exhausted",
+        "e_outofmemory",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// `embedProject` (section 6.4) with the original 32-group batching.
 pub fn embed_project(
     store: &mut Store,
     embedder: &mut dyn Embedder,
     force: bool,
     hooks: &mut dyn IndexHooks,
 ) -> Result<EmbedOutcome, CliError> {
+    embed_project_with(store, embedder, force, &EmbedOptions::LEGACY, hooks).map(|r| r.outcome)
+}
+
+/// `embedProject` with batch size, write batch and length sorting: phase 1 links cached texts;
+/// phase 2 embeds the rest in length order, `batch` texts per model call (an out-of-memory error
+/// halves the batch and retries), and writes every `write_batch` groups.
+pub fn embed_project_with(
+    store: &mut Store,
+    embedder: &mut dyn Embedder,
+    force: bool,
+    options: &EmbedOptions,
+    hooks: &mut dyn IndexHooks,
+) -> Result<EmbedReport, CliError> {
+    let prepare_start = Instant::now();
+    let mut timings = EmbedTimings::default();
+    let mut trials: Vec<BatchTrial> = Vec::new();
     let model = embedder.model().to_string();
+    let dtype = embedder.dtype();
+    let cache_model = vector_cache_model(&model, dtype);
     let dim = width(embedder.dimension(), "dimension")?;
     let max_chars = embedder.max_chars();
     let max_chars_u32 = width(max_chars, "max_chars")?;
+    let write_batch = options.write_batch.max(1);
+    let requested = match options.batch {
+        BatchSize::Fixed(size) => size.max(1),
+        BatchSize::Auto => DEFAULT_EMBED_BATCH_SIZE,
+    };
 
     locked(store, hooks, |store| {
-        store.ensure_embed_model(&model, dim, max_chars_u32)
+        store.ensure_embed_model_dtype(&model, dtype.name(), dim, max_chars_u32)
     })?;
     if force {
-        locked(store, hooks, |store| store.clear_vectors(&model))?;
+        locked(store, hooks, |store| store.clear_vectors(&cache_model))?;
     }
 
     let pending = store.pending_embed_symbols().map_err(store_error)?;
     let total = pending.len();
     if total == 0 {
         hooks.embed_progress(0, 0);
-        return Ok(EmbedOutcome::default());
+        timings.prepare_ms = ms(prepare_start);
+        return Ok(EmbedReport {
+            outcome: EmbedOutcome::default(),
+            batch_size: requested,
+            write_batch_size: write_batch,
+            trials,
+            timings,
+        });
     }
 
     // Identical texts are embedded once: groups in first-seen order, ids in id order.
@@ -205,13 +442,18 @@ pub fn embed_project(
             }
         }
     }
+    timings.prepare_ms = ms(prepare_start);
 
-    // Phase 1: texts already cached for this model and width are only linked.
+    // Phase 1: texts already cached for this model, precision and width are only linked.
+    let cache_start = Instant::now();
     let keys: Vec<(TextHash, Vec<i64>)> = groups
         .iter()
         .map(|group| (group.hash, group.symbol_ids.clone()))
         .collect();
-    let (linked, uncached) = locked(store, hooks, |store| store.link_cached(&model, dim, &keys))?;
+    let (linked, mut uncached) = locked(store, hooks, |store| {
+        store.link_cached(&cache_model, dim, &keys)
+    })?;
+    timings.cache_ms = ms(cache_start);
     let mut outcome = EmbedOutcome {
         embedded: 0,
         reused: linked,
@@ -220,12 +462,133 @@ pub fn embed_project(
     let mut done = linked as usize;
     hooks.embed_progress(done, total);
 
-    // Phase 2: the rest, one model call and one transaction per slice.
-    for slice in uncached.chunks(EMBED_STORE_BATCH) {
-        let texts: Vec<String> = slice.iter().map(|&i| groups[i].text.clone()).collect();
-        let vectors = embedder
-            .embed_documents(&texts)
+    if options.sort_by_length {
+        // Similar lengths share a batch with little padding; ties by hash for a stable order.
+        uncached.sort_by(|&a, &b| {
+            utf16_len(&groups[a].text)
+                .cmp(&utf16_len(&groups[b].text))
+                .then_with(|| groups[a].hash.cmp(&groups[b].hash))
+        });
+    }
+
+    let metrics_before = embedder.metrics();
+    let mut batch = requested;
+    if options.batch == BatchSize::Auto && !uncached.is_empty() {
+        let tune_start = Instant::now();
+        let sample_len = uncached.len().min(1024);
+        let sample: Vec<String> = (0..sample_len)
+            .map(|i| {
+                groups[uncached[i * uncached.len() / sample_len]]
+                    .text
+                    .clone()
+            })
+            .collect();
+        let warmup_len = sample.len().min(8);
+        let warmup: Vec<String> = (0..warmup_len)
+            .map(|i| sample[i * sample.len() / warmup_len].clone())
+            .collect();
+        embedder
+            .embed_documents(&warmup)
             .map_err(|error| internal(error.message()))?;
+        let mut candidates: Vec<usize> = [1usize, 64, 128, 256]
+            .into_iter()
+            .filter(|size| *size <= sample.len())
+            .collect();
+        if candidates.is_empty() {
+            candidates.push(sample.len());
+        }
+        for candidate in candidates {
+            let started = Instant::now();
+            let run: Result<(), EmbedError> = sample
+                .chunks(candidate)
+                .try_for_each(|chunk| embedder.embed_documents(chunk).map(|_| ()));
+            match run {
+                Ok(()) => {
+                    let elapsed = ms(started).max(0.01);
+                    trials.push(BatchTrial {
+                        batch_size: candidate,
+                        elapsed_ms: elapsed,
+                        symbols_per_second: sample.len() as f64 * 1000.0 / elapsed,
+                        error: None,
+                    });
+                }
+                Err(error) => {
+                    let message = error.message();
+                    trials.push(BatchTrial {
+                        batch_size: candidate,
+                        elapsed_ms: ms(started),
+                        symbols_per_second: 0.0,
+                        error: Some(message.clone()),
+                    });
+                    if is_oom(&message) {
+                        break;
+                    }
+                    return Err(internal(message));
+                }
+            }
+        }
+        let good: Vec<(usize, f64)> = trials
+            .iter()
+            .filter(|trial| trial.error.is_none())
+            .map(|trial| (trial.batch_size, trial.symbols_per_second))
+            .collect();
+        if let Some(best) = select_auto_batch_size(&good, 0.03) {
+            batch = best;
+        }
+        timings.tune_ms = ms(tune_start);
+    }
+
+    // Phase 2: infer batch by batch, write every `write_batch` groups.
+    let mut staged: Vec<(usize, Vec<f32>)> = Vec::new();
+    let flush = |staged: &mut Vec<(usize, Vec<f32>)>,
+                 store: &mut Store,
+                 hooks: &mut dyn IndexHooks,
+                 done: &mut usize,
+                 outcome: &mut EmbedOutcome,
+                 timings: &mut EmbedTimings|
+     -> Result<(), CliError> {
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let write_start = Instant::now();
+        let group_batch: Vec<VectorGroup<'_>> = staged
+            .iter()
+            .map(|(i, vector)| VectorGroup {
+                hash: groups[*i].hash,
+                vector,
+                symbol_ids: &groups[*i].symbol_ids,
+            })
+            .collect();
+        let written = locked(store, hooks, |store| {
+            store.write_vector_batch(&cache_model, dim, max_chars_u32, &group_batch)
+        })?;
+        outcome.embedded += written.embedded;
+        outcome.reused += written.reused;
+        *done += staged
+            .iter()
+            .map(|(i, _)| groups[*i].symbol_ids.len())
+            .sum::<usize>();
+        timings.write_ms += ms(write_start);
+        staged.clear();
+        hooks.embed_progress(*done, total);
+        Ok(())
+    };
+    let mut start = 0;
+    while start < uncached.len() {
+        let end = (start + batch).min(uncached.len());
+        let slice = &uncached[start..end];
+        let texts: Vec<String> = slice.iter().map(|&i| groups[i].text.clone()).collect();
+        let vectors = match embedder.embed_documents(&texts) {
+            Ok(vectors) => vectors,
+            Err(error) => {
+                let message = error.message();
+                if batch > 1 && is_oom(&message) {
+                    batch = (batch / 2).max(1);
+                    continue;
+                }
+                return Err(internal(message));
+            }
+        };
         if vectors.len() != texts.len() {
             return Err(internal(format!(
                 "Embedder returned {} vectors for {} texts",
@@ -233,27 +596,38 @@ pub fn embed_project(
                 texts.len()
             )));
         }
-        let batch: Vec<VectorGroup<'_>> = slice
-            .iter()
-            .zip(&vectors)
-            .map(|(&i, vector)| VectorGroup {
-                hash: groups[i].hash,
-                vector,
-                symbol_ids: &groups[i].symbol_ids,
-            })
-            .collect();
-        let written = locked(store, hooks, |store| {
-            store.write_vector_batch(&model, dim, max_chars_u32, &batch)
-        })?;
-        outcome.embedded += written.embedded;
-        outcome.reused += written.reused;
-        done += slice
-            .iter()
-            .map(|&i| groups[i].symbol_ids.len())
-            .sum::<usize>();
-        hooks.embed_progress(done, total);
+        staged.extend(slice.iter().copied().zip(vectors));
+        start = end;
+        if staged.len() >= write_batch {
+            flush(
+                &mut staged,
+                store,
+                hooks,
+                &mut done,
+                &mut outcome,
+                &mut timings,
+            )?;
+        }
     }
-    Ok(outcome)
+    flush(
+        &mut staged,
+        store,
+        hooks,
+        &mut done,
+        &mut outcome,
+        &mut timings,
+    )?;
+
+    let metrics_after = embedder.metrics();
+    timings.inference_ms = metrics_after.inference_ms - metrics_before.inference_ms;
+    timings.post_process_ms = metrics_after.post_process_ms - metrics_before.post_process_ms;
+    Ok(EmbedReport {
+        outcome,
+        batch_size: batch,
+        write_batch_size: write_batch,
+        trials,
+        timings,
+    })
 }
 
 #[cfg(test)]

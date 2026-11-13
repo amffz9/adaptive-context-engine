@@ -7,7 +7,7 @@
 
 use crate::{Store, StoreError, StoreResult, sql};
 use ace_core::SymbolInfo;
-use ace_core::embedding::{build_embed_text, embed_model};
+use ace_core::embedding::{build_embed_text, embed_model, parse_embed_dtype, vector_cache_model};
 use ace_core::text::js_number;
 use rusqlite::{OptionalExtension, params};
 use std::cmp::Ordering;
@@ -19,6 +19,7 @@ pub type TextHash = [u8; 16];
 /// Meta keys (the oracle's names).
 pub(crate) const META_EMBED_MODEL: &str = "embedModel";
 pub(crate) const META_EMBED_DIM: &str = "embedDim";
+pub(crate) const META_EMBED_DTYPE: &str = "embedDtype";
 pub(crate) const META_EMBED_MAX_CHARS: &str = "embedMaxChars";
 
 /// A symbol with no vector, with what its embed text is built from (`pending_embed_symbols`).
@@ -186,6 +187,13 @@ impl Store {
         Ok((model, dim))
     }
 
+    /// `embedDtype`; indexes written before dtype selection hold q8 vectors.
+    pub(crate) fn current_embed_dtype(&self) -> StoreResult<String> {
+        Ok(self
+            .get_meta(META_EMBED_DTYPE)?
+            .unwrap_or_else(|| "q8".to_string()))
+    }
+
     /// Reads the relink configuration from meta (no caching).
     fn read_relink_config(&self) -> StoreResult<Option<RelinkConfig>> {
         // A root never embedded stops here: one meta read, nothing hashed on insert.
@@ -206,7 +214,11 @@ impl Store {
         };
         Ok(match max_chars {
             Some(max_chars) if max_chars.is_finite() => Some(RelinkConfig {
-                model,
+                // The cache key carries a non-q8 dtype (`vector_cache_model`).
+                model: vector_cache_model(
+                    &model,
+                    parse_embed_dtype(&self.current_embed_dtype()?).unwrap_or_default(),
+                ),
                 dim,
                 max_chars: js_limit(max_chars),
             }),
@@ -300,9 +312,28 @@ impl Store {
     /// `ensureEmbedModel` and the `embedMaxChars` write, in one transaction: a different model or
     /// width drops every `symbol_vectors` row (other models' cached vectors stay, never read).
     pub fn ensure_embed_model(&mut self, model: &str, dim: u32, max_chars: u32) -> StoreResult<()> {
+        self.ensure_embed_model_dtype(model, "q8", dim, max_chars)
+    }
+
+    /// [`Store::ensure_embed_model`] with the model's precision: a different dtype is a different
+    /// vector identity, so every link is dropped (the other dtype's `vector_cache` rows stay).
+    pub fn ensure_embed_model_dtype(
+        &mut self,
+        model: &str,
+        dtype: &str,
+        dim: u32,
+        max_chars: u32,
+    ) -> StoreResult<()> {
         let result = self.write(|store| {
             let (current_model, current_dim) = store.current_embed_model()?;
-            if current_model.as_deref() != Some(model) || current_dim != Some(f64::from(dim)) {
+            let current_dtype = store.current_embed_dtype()?;
+            if current_model.as_deref() != Some(model)
+                || current_dim != Some(f64::from(dim))
+                || current_dtype != dtype
+            {
+                store
+                    .stmt(sql::SET_META)?
+                    .execute(params![META_EMBED_DTYPE, dtype])?;
                 store.stmt(sql::DELETE_ALL_SYMBOL_VECTORS)?.execute([])?;
                 store
                     .stmt(sql::SET_META)?
@@ -333,7 +364,16 @@ impl Store {
 
     /// Symbols with no vector, in id order.
     pub fn pending_embed_symbols(&self) -> StoreResult<Vec<PendingSymbol>> {
-        let mut statement = self.stmt(sql::PENDING_EMBED_SYMBOLS)?;
+        self.embed_symbols(sql::PENDING_EMBED_SYMBOLS)
+    }
+
+    /// Every symbol with its embed-text parts, in id order (`ace benchmark` samples these).
+    pub fn all_embed_symbols(&self) -> StoreResult<Vec<PendingSymbol>> {
+        self.embed_symbols(sql::ALL_EMBED_SYMBOLS)
+    }
+
+    fn embed_symbols(&self, query: &'static str) -> StoreResult<Vec<PendingSymbol>> {
+        let mut statement = self.stmt(query)?;
         let rows = statement.query_map([], |row| {
             Ok(PendingSymbol {
                 id: row.get(0)?,

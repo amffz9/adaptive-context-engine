@@ -196,7 +196,7 @@ fn embed_then_hybrid_and_embed_only_query_with_the_fake() {
     let line = stdout.trim_end();
     assert!(
         line.starts_with("Embedded ")
-            && line.contains(" reused from cache) with fake [dim 16] in ")
+            && line.contains(" reused from cache) with fake [q8, dim 16, device cpu, batch 1] in ")
             && line.ends_with('s'),
         "{stdout}"
     );
@@ -234,7 +234,7 @@ fn embed_then_hybrid_and_embed_only_query_with_the_fake() {
         .expect("vectors line");
     let counts = vectors
         .strip_prefix("Vectors: ")
-        .and_then(|rest| rest.strip_suffix(" symbols (fake, dim 16)"))
+        .and_then(|rest| rest.strip_suffix(" symbols (fake, q8, dim 16)"))
         .expect("embedded line");
     let (embedded, total) = counts.split_once('/').unwrap();
     assert_eq!(embedded, total);
@@ -282,6 +282,6 @@ fn embed_then_hybrid_and_embed_only_query_with_the_fake() {
     assert_eq!(extra["command"], "embed");
     assert_eq!(
         extra["error"]["message"],
-        "Usage: ace embed [--model name] [--force] [--json] [--quiet]"
+        "Usage: ace embed [--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json] [--quiet]"
     );
 }
