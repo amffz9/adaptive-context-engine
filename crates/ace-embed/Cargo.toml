@@ -21,7 +21,6 @@ onnx-common = ["dep:tokenizers", "dep:serde_json"]
 runtime-ort = ["onnx-common", "dep:ort", "ort/std", "ort/download-binaries", "ort/tls-native", "ort/copy-dylibs", "ort/half", "dep:half"]
 # Execution providers (each downloads its own ONNX Runtime build at compile time).
 ort-cuda = ["runtime-ort", "ort/cuda"]
-ort-coreml = ["runtime-ort", "ort/coreml"]
 
 [dependencies]
 ace-core.workspace = true
@@ -32,9 +31,12 @@ serde_json = { workspace = true, optional = true }
 half = { version = "2", optional = true }
 ureq = { workspace = true, optional = true, features = ["rustls", "platform-verifier"] }
 
-# DirectML is always compiled in on Windows when `runtime-ort` is on (the GPU target).
+# DirectML is always compiled in on Windows, CoreML on macOS, when `runtime-ort` is on.
 [target.'cfg(windows)'.dependencies]
 ort = { workspace = true, optional = true, features = ["directml"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { workspace = true, optional = true, features = ["coreml"] }
 
 [lints]
 workspace = true

@@ -2,7 +2,7 @@
 //! over the `ort` crate, with execution-provider selection for `--device`.
 //!
 //! Devices: `cpu` is the CPU provider; `dml` (compiled in on Windows), `cuda` (feature
-//! `ort-cuda`) and `coreml` (feature `ort-coreml`) require their provider; `gpu` tries the
+//! `ort-cuda`) and `coreml` (macOS only) require their provider; `gpu` tries the
 //! compiled-in GPU providers and fails when none registers; `auto` tries them in order and falls
 //! back to the CPU silently; `webgpu` is not available in this build.
 
@@ -39,7 +39,7 @@ fn gpu_providers() -> Vec<ExecutionProviderDispatch> {
     providers.push(ep::CUDA::default().build());
     #[cfg(windows)]
     providers.push(ep::DirectML::default().build());
-    #[cfg(feature = "ort-coreml")]
+    #[cfg(target_os = "macos")]
     providers.push(ep::CoreML::default().build());
     providers
 }
@@ -83,10 +83,10 @@ fn providers_for(device: EmbedDevice) -> Result<(Vec<ExecutionProviderDispatch>,
             unavailable("cuda", "build with the embed-ort-cuda feature")
         }
         EmbedDevice::Coreml => {
-            #[cfg(feature = "ort-coreml")]
+            #[cfg(target_os = "macos")]
             return Ok((vec![ep::CoreML::default().build().error_on_failure()], true));
-            #[cfg(not(feature = "ort-coreml"))]
-            unavailable("coreml", "build with the embed-ort-coreml feature")
+            #[cfg(not(target_os = "macos"))]
+            unavailable("coreml", "CoreML needs macOS")
         }
         EmbedDevice::Webgpu => unavailable("webgpu", "WebGPU is experimental and not built"),
     }
@@ -106,8 +106,22 @@ fn message(error: impl std::fmt::Display) -> String {
 }
 
 impl OrtRuntime {
-    /// Opens `model_path` on `device` (`threads` caps the intra-op thread pool).
+    /// Opens `model_path` on `device` (`threads` caps the intra-op thread pool). `auto` falls back
+    /// to the CPU when a GPU provider cannot be set up.
     pub fn open(
+        model_path: &Path,
+        device: EmbedDevice,
+        threads: Option<usize>,
+    ) -> Result<OrtRuntime, String> {
+        match OrtRuntime::open_once(model_path, device, threads) {
+            Err(_) if device == EmbedDevice::Auto => {
+                OrtRuntime::open_once(model_path, EmbedDevice::Cpu, threads)
+            }
+            other => other,
+        }
+    }
+
+    fn open_once(
         model_path: &Path,
         device: EmbedDevice,
         threads: Option<usize>,

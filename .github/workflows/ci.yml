@@ -1,5 +1,6 @@
-# Runs the Node suite and the Rust workspace checks on Linux for every push to main and every pull request.
-# macOS is covered by running `npm test` locally.
+# Runs the Node suite on Linux and the Rust workspace checks (fmt, clippy, tests) on Linux, Windows and
+# macOS for every push to main and every pull request. The real-model smoke test stays opt-in
+# (ACE_TEST_REAL_EMBED=1).
 name: CI
 
 on:
@@ -19,10 +20,19 @@ jobs:
       - run: node scripts/ace-npm.mjs test
 
   rust:
-    runs-on: ubuntu-latest
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Oracle source unchanged
+        if: runner.os == 'Linux'
         run: |
           expected="$(sed -n 's/^src-tree: //p' plans/rust-port/oracle.txt)"
           actual="$(git rev-parse HEAD:src)"

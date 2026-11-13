@@ -19,7 +19,6 @@ default = ["download", "embed-ort"]
 download = ["ace-embed/download"]
 embed-ort = ["ace-embed/runtime-ort"]
 embed-ort-cuda = ["ace-embed/ort-cuda"]
-embed-ort-coreml = ["ace-embed/ort-coreml"]
 
 [dependencies]
 ace-core.workspace = true

@@ -7,7 +7,7 @@ use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::{compare_code_points, js_trim};
 use serde_json::{Map, Value};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+
 use std::path::{Path, PathBuf};
 
 /// The environment the resolution reads, passed in so tests need no process state.
@@ -97,8 +97,7 @@ pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
     let Ok(start) = std::fs::metadata(&directory) else {
         return GitProbe::Unknown;
     };
-    let device = start.dev();
-    let uid = rustix::process::getuid().as_raw();
+    let device = crate::platform::device_id(&start);
     loop {
         let marker = directory.join(".git");
         if let Ok(info) = std::fs::metadata(&marker) {
@@ -111,7 +110,7 @@ pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
                     .map(|bytes| bytes.starts_with(b"gitdir:"))
                     .unwrap_or(false)
             };
-            if !valid || info.uid() != uid {
+            if !valid || !crate::platform::owned_by_current_user(&info) {
                 return GitProbe::Unknown;
             }
             return GitProbe::Found(directory);
@@ -120,7 +119,7 @@ pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
             return GitProbe::NotRepository;
         };
         match std::fs::metadata(&parent) {
-            Ok(info) if info.dev() == device => directory = parent,
+            Ok(info) if crate::platform::device_id(&info) == device => directory = parent,
             _ => return GitProbe::Unknown,
         }
     }
@@ -208,24 +207,10 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     resolve_path(&cwd.join(base).join("ace").join("indexes"))
 }
 
-/// The current user's home directory from the password database (`os.homedir()` with `HOME`
-/// unset). Reads the `files` source (`/etc/passwd`) only: no unsafe `getpwuid_r` call, so an
-/// account known only to another NSS source (LDAP, systemd-homed) gets `None`.
+/// The current user's home directory from the account database (see
+/// [`crate::platform::password_database_home`]).
 pub fn password_database_home() -> Option<String> {
-    let uid = rustix::process::getuid().as_raw().to_string();
-    let bytes = std::fs::read("/etc/passwd").ok()?;
-    home_for_uid(&String::from_utf8_lossy(&bytes), &uid)
-}
-
-/// The home field (6th) of the first `passwd(5)` line whose uid field (3rd) is `uid`.
-fn home_for_uid(passwd: &str, uid: &str) -> Option<String> {
-    passwd
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .map(|line| line.split(':').collect::<Vec<_>>())
-        .find(|fields| fields.len() >= 6 && fields[2] == uid)
-        .map(|fields| fields[5].to_string())
-        .filter(|home| !home.is_empty())
+    crate::platform::password_database_home()
 }
 
 /// First 16 hex digits of the SHA-256 of the canonical root path (`rootKey`).
@@ -289,10 +274,7 @@ pub fn prepare_index_location(location: &IndexLocation, now_ms: i64) -> std::io:
     let Some(directory) = location.db_path.parent() else {
         return Ok(());
     };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(directory)?;
+    crate::platform::create_private_dir(directory)?;
     touch_root_metadata(location, now_ms)
 }
 
@@ -768,11 +750,17 @@ mod tests {
     #[test]
     fn home_comes_from_the_matching_passwd_line() {
         let passwd = "# comment\nroot:x:0:0:root:/root:/bin/bash\nu:x:1000:1000:U,,,:/home/u:/bin/sh\nempty:x:7:7::\nshort:x:8\n";
-        assert_eq!(home_for_uid(passwd, "0"), Some("/root".to_string()));
-        assert_eq!(home_for_uid(passwd, "1000"), Some("/home/u".to_string()));
-        assert_eq!(home_for_uid(passwd, "7"), None);
-        assert_eq!(home_for_uid(passwd, "8"), None);
-        assert_eq!(home_for_uid(passwd, "42"), None);
+        assert_eq!(
+            crate::platform::home_for_uid(passwd, "0"),
+            Some("/root".to_string())
+        );
+        assert_eq!(
+            crate::platform::home_for_uid(passwd, "1000"),
+            Some("/home/u".to_string())
+        );
+        assert_eq!(crate::platform::home_for_uid(passwd, "7"), None);
+        assert_eq!(crate::platform::home_for_uid(passwd, "8"), None);
+        assert_eq!(crate::platform::home_for_uid(passwd, "42"), None);
         // The real database has an entry for the user running the tests (or none at all).
         if let Some(home) = password_database_home() {
             assert!(home.starts_with('/'), "{home}");
