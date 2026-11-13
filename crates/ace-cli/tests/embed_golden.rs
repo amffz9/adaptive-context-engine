@@ -353,9 +353,9 @@ fn oracle_runs_replay_under_compat_all() {
     );
 }
 
-/// Deviation `Q2` covers lexical mode only: with every deviation active a token-less query is
-/// `not_found` lexically, while the query vector answers it in hybrid and dense mode, as in the
-/// oracle.
+/// Deviation `Q2`: with every deviation active a token-less query is
+/// `not_found` lexically; hybrid and dense mode are answered by the query vector alone (the
+/// oracle also fuses in arbitrary lexical candidates in hybrid mode).
 #[test]
 fn token_less_query_is_answered_by_the_query_vector() {
     let scratch = Scratch::new("q2");

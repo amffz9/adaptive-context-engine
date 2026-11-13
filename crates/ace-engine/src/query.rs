@@ -713,6 +713,15 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
         }
         return Vec::new();
     }
+    // Deviation `Q2` (hybrid half): with no token the lexical side has nothing to say, so only the
+    // dense hits are returned instead of the dense hits fused with arbitrary lexical candidates.
+    let skip_lexical = terms.raw_tokens.is_empty()
+        && !options.exact
+        && options.mode == QueryMode::Hybrid
+        && deviation::active(Deviation::Q2);
+    if skip_lexical && !candidates.is_empty() {
+        deviation::fired(Deviation::Q2);
+    }
     let query = PreparedQuery {
         terms: &terms,
         normalized_path_query: normalize_path(js_trim(options.query)),
@@ -783,7 +792,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
     for (candidate_index, candidate) in candidates.iter().enumerate() {
         for (symbol_index, symbol) in candidate.file.symbols.iter().enumerate() {
             let hit = dense_by_id.get(&symbol.id).copied();
-            let entry = if mode == QueryMode::Dense {
+            let entry = if mode == QueryMode::Dense || skip_lexical {
                 None
             } else {
                 score_symbol(
@@ -868,7 +877,7 @@ pub fn run_query(candidates: &[QueryCandidate], options: &QueryOptions<'_>) -> V
         let filter_files = !options.kinds.is_empty() && deviation::active(Deviation::Q5);
         let mut scored: Vec<Entry> = Vec::new();
         for (candidate_index, candidate) in candidates.iter().enumerate() {
-            let entry = if mode == QueryMode::Dense {
+            let entry = if mode == QueryMode::Dense || skip_lexical {
                 None
             } else {
                 score_file(
