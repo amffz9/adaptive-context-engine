@@ -30,7 +30,7 @@ pub fn render_text(envelope: &Envelope) -> String {
     let body = match envelope.command.as_str() {
         "inspect" => field(data, "content"),
         "locate" => render_locate(data),
-        "search" => render_search(data),
+        "search" => render_search(data, &envelope.stats),
         "refs" => render_refs(data),
         "query" => render_query(data),
         "ls" => render_ls(data, &envelope.root),
@@ -92,7 +92,7 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-fn render_search(data: &Value) -> String {
+fn render_search(data: &Value, stats: &Value) -> String {
     let mut lines: Vec<String> = Vec::new();
     if !data
         .get("nameMatched")
@@ -119,6 +119,12 @@ fn render_search(data: &Value) -> String {
             field(result, "name")
         ));
         lines.push(format!("  {}", field(result, "signature")));
+    }
+    // Deviation `S1`: only present when an exact-name hit hid weaker matches.
+    if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
+        lines.push(format!(
+            "({trimmed} weaker matches hidden because the name matched exactly; --all shows them)"
+        ));
     }
     lines.join("\n")
 }

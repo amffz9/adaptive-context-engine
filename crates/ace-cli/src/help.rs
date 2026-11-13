@@ -15,8 +15,11 @@ Commands:
   ace locate <path-fragment> [--max N] [--exact] [--from path]
       Find indexed files by relative path, basename, or path segment.
 
-  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path]
-      Search for symbols by name, docs, signature, and path.
+  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path]
+      Search for symbols by name, docs, signature, and path. When a symbol's name equals the
+      query (case-insensitive, or its last qualified segment does), only those and results
+      scoring within 50 of the best are returned; stats.trimmed counts the rest and --all
+      returns the full list.
 
   ace refs <symbol> [--exact] [--from path]
       Find name-based candidate definitions, exports, imports, in-body usages, and member
@@ -179,7 +182,10 @@ mod tests {
     fn command_help_has_the_entry_and_the_options() {
         let text = help_text(Some("search"));
         assert!(text.starts_with("ace search\n\nace search <query> [--max N]"));
-        assert!(text.contains("\n    Search for symbols by name, docs, signature, and path.\n"));
+        assert!(text.contains(
+            "\n    Search for symbols by name, docs, signature, and path. When a symbol's name equals the\n"
+        ));
+        assert!(text.contains("[--exact] [--all] [--from path]"));
         assert!(text.contains("\nOptions:\n  --json "));
         assert!(!text.contains("ace locate"));
     }

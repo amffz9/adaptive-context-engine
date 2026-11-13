@@ -92,10 +92,17 @@ pub enum Deviation {
     /// Embeddings open question 3: `ace embed` prints a quiet-aware download line on stderr per
     /// fetched model file; the oracle is silent (packet M3-F1).
     EDownload,
+    /// Agent-trial finding (owner request, no design item): `ace search` for a full identifier
+    /// that exactly matches a symbol returns the exact matches plus results within a tight score
+    /// margin, not 20 weak token matches; `--all` restores the full list.
+    S1,
+    /// Agent-trial finding (owner request, no design item): `ace inspect` L0 and L1 print the line
+    /// each symbol starts on.
+    I1,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 28] = [
+pub const ALL_DEVIATIONS: [Deviation; 30] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -124,6 +131,8 @@ pub const ALL_DEVIATIONS: [Deviation; 28] = [
     Deviation::X3Chunk,
     Deviation::ED1,
     Deviation::EDownload,
+    Deviation::S1,
+    Deviation::I1,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -175,6 +184,8 @@ impl Deviation {
             Deviation::X3Chunk => "X3-chunk",
             Deviation::ED1 => "E-D1",
             Deviation::EDownload => "E-download",
+            Deviation::S1 => "S1",
+            Deviation::I1 => "I1",
         }
     }
 
@@ -209,6 +220,8 @@ impl Deviation {
             Deviation::X3Chunk => &[48],
             Deviation::ED1 => &[1],
             Deviation::EDownload => &[3],
+            // Not design items: requested after the agent trial (`bench/agent-trial`).
+            Deviation::S1 | Deviation::I1 => &[],
         }
     }
 
@@ -467,7 +480,7 @@ mod tests {
             assert_eq!(Deviation::from_id(d.id()), Some(d));
             assert_eq!(Deviation::from_id(&d.id().to_lowercase()), Some(d));
             assert_eq!(d.is_extraction(), d.id().starts_with('X'));
-            assert!(!d.items().is_empty());
+            assert!(!d.items().is_empty() || matches!(d, Deviation::S1 | Deviation::I1));
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
         assert_eq!(EXTRACTION.count_ones(), 13);

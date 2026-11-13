@@ -348,3 +348,73 @@ fn kind_is_split_on_commas_a16() {
     let (_, trace) = project.trace(None, &["search", "capture", "--kind", "function"]);
     assert_eq!(trace, "");
 }
+
+/// Deviation `S1`: a search for a full identifier that names a symbol exactly returns that symbol
+/// (and its near-ties), not the token matches on `command` and `envelope`; `--all` restores the
+/// full list and the oracle never trims.
+#[test]
+fn search_trims_to_exact_name_hits_s1() {
+    let project = Project::new("s1");
+    std::fs::write(
+        project.dir.join("root/src/envelope.ts"),
+        "export interface CommandEnvelope { ok: boolean }
+         export function commandOutcome(x: CommandEnvelope): string { return ''; }
+         export function maxPositionals(command: string): number { return 1; }
+         export function wrap(): CommandEnvelope { return null as any; }
+",
+    )
+    .expect("writes the source");
+    let all = project.run(
+        None,
+        &["--quiet", "search", "CommandEnvelope", "--all", "--json"],
+    );
+    let all = json(&all);
+    let full = all["data"]["results"].as_array().expect("results").len();
+    assert!(full > 1, "the fixture must have weak matches: {all}");
+    assert!(all["stats"].get("trimmed").is_none());
+
+    let trimmed = json(&project.run(None, &["--quiet", "search", "CommandEnvelope", "--json"]));
+    let results = trimmed["data"]["results"].as_array().expect("results");
+    assert_eq!(results.len(), 1, "{trimmed}");
+    assert_eq!(results[0]["name"], "CommandEnvelope");
+    assert_eq!(trimmed["stats"]["trimmed"], full - 1);
+    assert_eq!(trimmed["stats"]["resultCount"], 1);
+
+    let text = stdout(&project.run(None, &["--quiet", "search", "CommandEnvelope"]));
+    assert!(text.ends_with(&format!(
+        "({} weaker matches hidden because the name matched exactly; --all shows them)
+",
+        full - 1
+    )));
+
+    // A query with no exact hit is untouched, with or without the flag.
+    let partial = project.run(None, &["--quiet", "search", "command"]);
+    let partial_all = project.run(None, &["--quiet", "search", "command", "--all"]);
+    assert_eq!(stdout(&partial), stdout(&partial_all));
+
+    // The oracle: no trimming, and `--all` is not a search flag.
+    let oracle = project.run(
+        Some("all"),
+        &["--quiet", "search", "CommandEnvelope", "--json"],
+    );
+    assert_eq!(
+        json(&oracle)["data"]["results"].as_array().map(Vec::len),
+        Some(full)
+    );
+    assert!(json(&oracle)["stats"].get("trimmed").is_none());
+    let rejected = project.run(
+        Some("all"),
+        &["--quiet", "search", "CommandEnvelope", "--all"],
+    );
+    assert_eq!(rejected.status.code(), Some(2));
+    assert_eq!(
+        stdout(&rejected).lines().next(),
+        Some("Flag --all is not valid for \"ace search\"")
+    );
+
+    // Fire point: only when something was dropped (`M32` may fire while indexing).
+    let fires = |args: &[&str]| project.trace(None, args).1.contains("\"S1\"");
+    assert!(fires(&["search", "CommandEnvelope"]));
+    assert!(!fires(&["search", "CommandEnvelope", "--all"]));
+    assert!(!fires(&["search", "command"]));
+}

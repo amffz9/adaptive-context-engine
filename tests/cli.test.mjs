@@ -26,7 +26,7 @@ test("ace inspect surfaces HTML and SCSS symbols end to end", async (t) => {
 
   const scss = await runAce(root, ["inspect", "src/styles.scss", "--level", "L1"]);
   assert.match(scss.stdout, /@mixin button-base/);
-  assert.match(scss.stdout, /^\.btn$/m);
+  assert.match(scss.stdout, /^(L\d+ )?\.btn$/m);
 });
 
 test("ace search finds fixture PHP symbols", async (t) => {
@@ -567,8 +567,8 @@ test("ace search and inspect support property and kind filtering", async (t) => 
     "--kinds",
     "property,method",
   ]);
-  assert.match(inspect.stdout, /^static SIZE = 3$/m);
-  assert.match(inspect.stdout, /^name = "x"$/m);
-  assert.match(inspect.stdout, /^mount\(node\)$/m);
+  assert.match(inspect.stdout, /^(L\d+ )?static SIZE = 3$/m);
+  assert.match(inspect.stdout, /^(L\d+ )?name = "x"$/m);
+  assert.match(inspect.stdout, /^(L\d+ )?mount\(node\)$/m);
   assert.doesNotMatch(inspect.stdout, /^class Widget$/m);
 });

@@ -292,7 +292,7 @@ fn required<'a>(value: &'a Option<String>, message: &str) -> Result<&'a str, Cli
 
 // ── search ───────────────────────────────────────────────────────
 
-const SEARCH_USAGE: &str = "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--from path] [--json] [--quiet]";
+const SEARCH_USAGE: &str = "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path] [--json] [--quiet]";
 
 fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
     let query = required(&request.query, SEARCH_USAGE)?;
@@ -309,6 +309,14 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     let mut load = |text: &str| store.search_candidates(text, &tokenize_text(text));
     let mut results =
         ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
+    // `S1`: a whole-name hit answers the question; `--all` keeps the long tail.
+    let mut trimmed = 0;
+    if deviation::active(Deviation::S1) && !request.all {
+        trimmed = ranking::trim_to_exact_matches(&mut results);
+        if trimmed > 0 {
+            deviation::fired(Deviation::S1);
+        }
+    }
     results.truncate(parse_max(request.max.as_deref(), 20)?);
     if results.is_empty() {
         return Err(not_found_or_no_match(
@@ -354,12 +362,16 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
             ),
         })
         .collect();
+    let mut stats = json!({"resultCount": results.len()});
+    if trimmed > 0 {
+        stats["trimmed"] = json!(trimmed);
+    }
     Ok(envelope(
         context,
         "search",
         Value::Object(data),
         suggestions,
-        json!({"resultCount": results.len()}),
+        stats,
     ))
 }
 
