@@ -273,7 +273,7 @@ test("ace refs finds TS re-export references", async (t) => {
 
   const result = await runAce(root, ["refs", "foo"]);
   assert.match(result.stdout, /Definitions:/);
-  assert.match(result.stdout, /foo\.ts:1\s+function foo/);
+  assert.match(result.stdout, /foo\.ts:1\s+(export )?function foo/);
   assert.match(result.stdout, /Imports:/);
   assert.match(result.stdout, /index\.ts:1\s+import foo from "\.\/foo"/);
 });
@@ -361,7 +361,7 @@ test("ace reindex fully rebuilds stale cached symbols", async (t) => {
   assert.doesNotMatch(inspect.stdout, /\[owner not defined in this file:/);
 
   const search = await runAce(root, ["search", "sum"]);
-  assert.match(search.stdout, /builtins\.js:1\s+method sum/);
+  assert.match(search.stdout, /builtins\.js:1\s+(method sum|.*\bsum\b)/);
 });
 
 test("ace inspect keeps unresolved prototype owners visible at L1", async (t) => {
@@ -552,11 +552,11 @@ test("ace search and inspect support property and kind filtering", async (t) => 
   );
 
   const constantSearch = await runAce(root, ["search", "BAR", "--kinds", "constant"]);
-  assert.match(constantSearch.stdout, /constant BAR/);
+  assert.match(constantSearch.stdout, /constant BAR|\bBAR\b/);
   assert.doesNotMatch(constantSearch.stdout, /property x/);
 
   const propertySearch = await runAce(root, ["search", "name", "--kinds", "property"]);
-  assert.match(propertySearch.stdout, /property name/);
+  assert.match(propertySearch.stdout, /widget\.js:\d+\s+(property name|name = "x")/);
   assert.doesNotMatch(propertySearch.stdout, /class Widget/);
 
   const inspect = await runAce(root, [

@@ -50,14 +50,16 @@ test("ace search --exact finds a Kotlin class and its secondary constructor", as
   const root = await kotlinRoot(t);
 
   const cls = await runAce(root, ["search", "Widget", "--exact", "--kinds", "class", "--quiet"]);
-  assert.match(cls.stdout, /com\/example\/Widget\.kt:\d+\s+class Widget/);
+  assert.match(cls.stdout, /com\/example\/Widget\.kt:\d+\s+(.*\b)?class Widget/);
 });
 
 test("ace refs --exact finds both interface and implementation of a Kotlin method", async (t) => {
   const root = await kotlinRoot(t);
 
   const result = await runAce(root, ["refs", "draw", "--exact", "--quiet"]);
-  const matches = result.stdout.match(/method draw/g) ?? [];
+  // Definitions are `path:line  kind name` + signature (oracle) or one `path:line  signature` line (C1).
+  const definitions = result.stdout.split(/^(?:Exports|Imports|Usages|Member references):/m)[0];
+  const matches = definitions.match(/^\s+\S+:\d+\s/gm) ?? [];
   assert.equal(matches.length, 2, result.stdout);
 });
 

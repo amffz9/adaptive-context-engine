@@ -281,7 +281,7 @@ fn max_must_be_a_positive_integer_a50() {
         &["--quiet", "locate", "cap", "--max", " 1 "],
     ] {
         let fixed = project.run(None, args);
-        let oracle = project.run(Some("all"), args);
+        let oracle = project.run(Some("A50"), args);
         assert_eq!(fixed.status.code(), Some(0), "{args:?}");
         assert_eq!(stdout(&fixed), stdout(&oracle), "{args:?}");
     }
@@ -292,11 +292,11 @@ fn max_must_be_a_positive_integer_a50() {
             .count(),
         2
     );
-    // Fire point: only where the oracle would have accepted the value.
-    let (output, trace) = project.trace(None, &["search", "capture", "--max", "3x"]);
+    // Fire point: only where the oracle would have accepted the value (`C1` off: not under test).
+    let (output, trace) = project.trace(Some("C1"), &["search", "capture", "--max", "3x"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(trace, "{\"deviation\":\"A50\",\"path\":\"-\"}\n");
-    let (output, trace) = project.trace(None, &["search", "capture", "--max", "abc"]);
+    let (output, trace) = project.trace(Some("C1"), &["search", "capture", "--max", "abc"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(trace, "");
     let (_, trace) = project.trace(Some("all"), &["search", "capture", "--max", "3x"]);
@@ -343,9 +343,12 @@ fn kind_is_split_on_commas_a16() {
             stdout(&oracle)
         );
     }
-    let (_, trace) = project.trace(None, &["search", "capture", "--kind", "function,class"]);
+    let (_, trace) = project.trace(
+        Some("C1"),
+        &["search", "capture", "--kind", "function,class"],
+    );
     assert_eq!(trace, "{\"deviation\":\"A16\",\"path\":\"-\"}\n");
-    let (_, trace) = project.trace(None, &["search", "capture", "--kind", "function"]);
+    let (_, trace) = project.trace(Some("C1"), &["search", "capture", "--kind", "function"]);
     assert_eq!(trace, "");
 }
 
@@ -646,5 +649,56 @@ fn ignore_files_need_a_git_work_tree_and_the_global_file_applies_g1() {
     assert!(
         !global.iter().any(|path| path == "src/capture.ts"),
         "{global:?}"
+    );
+}
+
+/// Deviation `C1`: `search` and the `refs` definitions print one line per symbol; the oracle (and
+/// `ACE_COMPAT=C1`) prints a kind/name line and a signature line; `--json` is the same either way.
+#[test]
+fn search_and_refs_print_one_line_per_symbol_c1() {
+    let project = Project::new("c1");
+    let compact = stdout(&project.run(None, &["--quiet", "search", "captureFrame"]));
+    assert_eq!(
+        compact,
+        "src/capture.ts:1  export function captureFrame()
+"
+    );
+    let oracle = stdout(&project.run(Some("C1"), &["--quiet", "search", "captureFrame"]));
+    assert_eq!(
+        oracle,
+        "src/capture.ts:1  export function captureFrame
+  function captureFrame()
+"
+    );
+    let refs = stdout(&project.run(None, &["--quiet", "refs", "captureFrame"]));
+    assert!(
+        refs.contains(
+            "Definitions:
+  src/capture.ts:1  export function captureFrame()
+"
+        ),
+        "{refs}"
+    );
+    let json_args = ["--quiet", "search", "captureFrame", "--json"];
+    let fixed = json(&project.run(None, &json_args));
+    let old = json(&project.run(Some("C1"), &json_args));
+    assert_eq!(fixed, old);
+    assert!(
+        project
+            .trace(None, &["search", "captureFrame"])
+            .1
+            .contains("\"C1\"")
+    );
+    assert!(
+        !project
+            .trace(Some("C1"), &["search", "captureFrame"])
+            .1
+            .contains("\"C1\"")
+    );
+    assert!(
+        !project
+            .trace(None, &["search", "captureFrame", "--json"])
+            .1
+            .contains("\"C1\"")
     );
 }

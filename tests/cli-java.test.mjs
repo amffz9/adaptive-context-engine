@@ -48,15 +48,17 @@ test("ace search --exact finds a Java class and constructor", async (t) => {
   const root = await javaRoot(t);
 
   const result = await runAce(root, ["search", "Widget", "--exact", "--kinds", "class", "--quiet"]);
-  assert.match(result.stdout, /com\/example\/Widget\.java:\d+\s+class Widget/);
+  assert.match(result.stdout, /com\/example\/Widget\.java:\d+\s+(.*\b)?class Widget/);
 });
 
 test("ace refs --exact finds both interface and implementation of a Java method", async (t) => {
   const root = await javaRoot(t);
 
   const result = await runAce(root, ["refs", "draw", "--exact", "--quiet"]);
-  assert.match(result.stdout, /com\/example\/Widget\.java:\d+\s+method draw/g);
-  const matches = result.stdout.match(/method draw/g) ?? [];
+  assert.match(result.stdout, /com\/example\/Widget\.java:\d+\s+(method draw|.*\bdraw\()/);
+  // Definitions are `path:line  kind name` + signature (oracle) or one `path:line  signature` line (C1).
+  const definitions = result.stdout.split(/^(?:Exports|Imports|Usages|Member references):/m)[0];
+  const matches = definitions.match(/^\s+\S+:\d+\s/gm) ?? [];
   assert.equal(matches.length, 2, result.stdout);
 });
 

@@ -103,10 +103,13 @@ pub enum Deviation {
     /// negations), `.git/info/exclude` and the global ignore file like ripgrep; `ACE_NO_GITIGNORE=1`
     /// or `"respectGitignore": false` in `.ace.json` opt out.
     G1,
+    /// Agent-trial finding (owner request): `search` and the `refs` definitions print one line per
+    /// symbol, `file:line  [export ]signature`, not a kind/name line plus a signature line.
+    C1,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 31] = [
+pub const ALL_DEVIATIONS: [Deviation; 32] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -138,6 +141,7 @@ pub const ALL_DEVIATIONS: [Deviation; 31] = [
     Deviation::S1,
     Deviation::I1,
     Deviation::G1,
+    Deviation::C1,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -192,6 +196,7 @@ impl Deviation {
             Deviation::S1 => "S1",
             Deviation::I1 => "I1",
             Deviation::G1 => "G1",
+            Deviation::C1 => "C1",
         }
     }
 
@@ -227,7 +232,7 @@ impl Deviation {
             Deviation::ED1 => &[1],
             Deviation::EDownload => &[3],
             // Not design items: requested after the agent trial (`bench/agent-trial`).
-            Deviation::S1 | Deviation::I1 | Deviation::G1 => &[],
+            Deviation::S1 | Deviation::I1 | Deviation::G1 | Deviation::C1 => &[],
         }
     }
 
@@ -487,7 +492,11 @@ mod tests {
             assert_eq!(Deviation::from_id(&d.id().to_lowercase()), Some(d));
             assert_eq!(d.is_extraction(), d.id().starts_with('X'));
             assert!(
-                !d.items().is_empty() || matches!(d, Deviation::S1 | Deviation::I1 | Deviation::G1)
+                !d.items().is_empty()
+                    || matches!(
+                        d,
+                        Deviation::S1 | Deviation::I1 | Deviation::G1 | Deviation::C1
+                    )
             );
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
