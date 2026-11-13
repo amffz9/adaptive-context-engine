@@ -4,6 +4,8 @@
 //! examples (section 14) that do not depend on timing. Temporary directories only; nothing reads
 //! the process environment.
 
+#[path = "support/os.rs"]
+mod os;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{Envelope, ErrorCode};
 use ace_engine::commands::{self, RunEnv};
@@ -264,12 +266,15 @@ fn platform_defaults_and_override_precedence() {
 
 #[test]
 fn two_roots_differ_and_symlink_aliases_share_the_canonical_index() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("alias");
     let root = temp.mkdir("source");
     let other = temp.mkdir("other");
     assert_ne!(root_key(&root), root_key(&other));
     let alias = temp.join("alias");
-    std::os::unix::fs::symlink(&root, &alias).expect("symlink");
+    os::symlink(&root, &alias).expect("symlink");
     assert_eq!(root_key(&alias), root_key(&root));
     let env = env_with_dir(&temp.join("idx"));
     assert_eq!(
@@ -539,14 +544,16 @@ fn a_legacy_root_index_prints_nothing_and_stays_byte_identical() {
 
 #[test]
 fn indexing_works_with_a_read_only_source_directory() {
-    use std::os::unix::fs::PermissionsExt;
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("readonly");
     let root = temp.mkdir("source");
     temp.write("source/main.ts", "export function alpha() { return 1; }\n");
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    os::set_mode(&root, 0o555).expect("chmod");
     let env = env_with_dir(&temp.join("idx"));
     let result = std::panic::catch_unwind(|| build(&root, &env).indexed);
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    os::set_mode(&root, 0o755).expect("chmod");
     assert_eq!(result.expect("index"), 1);
     assert!(!root.join(".ace.db").exists());
 }
@@ -590,7 +597,9 @@ fn empty_environment_paths_stay_relative_to_the_request_cwd() {
 
 #[test]
 fn prepare_creates_the_directory_with_mode_0700_and_root_json() {
-    use std::os::unix::fs::PermissionsExt;
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("prepare");
     let root = temp.mkdir("source");
     let env = env_with_dir(&temp.join("idx"));
@@ -598,11 +607,7 @@ fn prepare_creates_the_directory_with_mode_0700_and_root_json() {
     assert!(!temp.join("idx").exists());
     prepare_index_location(&location, 1_794_314_096_789).expect("prepare");
     let directory = location.db_path.parent().expect("parent");
-    let mode = std::fs::metadata(directory)
-        .expect("meta")
-        .permissions()
-        .mode()
-        & 0o777;
+    let mode = os::mode_of(directory);
     assert_eq!(mode, 0o700);
     assert_eq!(
         std::fs::read_to_string(directory.join("root.json")).expect("root.json"),
@@ -643,6 +648,9 @@ fn metadata_for(root: &Path) -> String {
 
 #[test]
 fn listing_skips_incomplete_and_foreign_directories_and_sums_both_builds() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("l1");
     let base = temp.mkdir("idx");
     let root = temp.mkdir("b");
@@ -676,7 +684,7 @@ fn listing_skips_incomplete_and_foreign_directories_and_sums_both_builds() {
     write_dir(&base, "notahash", Some(&meta), &[("ace.db", "x")]);
     write_dir(&base, "00000000000000000", Some(&meta), &[("ace.db", "x")]);
     std::fs::write(base.join("00000000000000ff"), "file").expect("file");
-    std::os::unix::fs::symlink(&complete, base.join("00000000000000ee")).expect("symlink");
+    os::symlink(&complete, base.join("00000000000000ee")).expect("symlink");
     let entries = list_cached_indexes(&base, temp.path()).expect("list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].directory, complete);
@@ -801,6 +809,9 @@ fn listing_ties_order_by_directory_and_root_exists_accepts_files() {
 /// incomplete `root.json`, index files only) are still removed.
 #[test]
 fn clear_all_skips_hex_directories_it_cannot_identify_m17() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("m17");
     let base = temp.mkdir("idx");
     let cwd = temp.mkdir("b");
@@ -821,7 +832,7 @@ fn clear_all_skips_hex_directories_it_cannot_identify_m17() {
     // A dangling `root.json` symlink still identifies the directory (lstat).
     let link = base.join("0000000000000006");
     std::fs::create_dir_all(&link).expect("mkdir");
-    std::os::unix::fs::symlink(temp.join("nowhere"), link.join("root.json")).expect("symlink");
+    os::symlink(temp.join("nowhere"), link.join("root.json")).expect("symlink");
     let request = CacheRequest {
         all: true,
         ..cache(&["clear"])
@@ -995,6 +1006,9 @@ fn cache_clear_in_a_repo_local_root_warns_m23() {
 
 #[test]
 fn clear_all_removes_every_hex_directory_and_nothing_else() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("k4");
     let base = temp.mkdir("idx");
     let cwd = temp.mkdir("b");
@@ -1011,7 +1025,7 @@ fn clear_all_removes_every_hex_directory_and_nothing_else() {
     write_dir(&base, "ABCDEF0123456789", None, &[]);
     write_dir(&base, "notahash", None, &[]);
     std::fs::write(base.join("00000000000000ff"), "file").expect("file");
-    std::os::unix::fs::symlink(&outside, base.join("00000000000000ee")).expect("symlink");
+    os::symlink(&outside, base.join("00000000000000ee")).expect("symlink");
     let request = CacheRequest {
         all: true,
         ..cache(&["clear"])

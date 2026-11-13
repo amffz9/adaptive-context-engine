@@ -24,7 +24,6 @@ use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
@@ -1289,9 +1288,9 @@ struct Snapshot {
 fn snapshot_of(path: &Path) -> Result<Snapshot, CliError> {
     let metadata = std::fs::metadata(path).map_err(|error| internal(error.to_string()))?;
     Ok(Snapshot {
-        mtime_ms: metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1e6,
+        mtime_ms: crate::platform::mtime_ms(&metadata),
         size: metadata.len(),
-        ino: metadata.ino(),
+        ino: crate::platform::file_id(&metadata),
     })
 }
 

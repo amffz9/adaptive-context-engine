@@ -6,7 +6,6 @@ use ace_core::extensions::{RAW_TEXT_EXTENSIONS, SUPPORTED_EXTENSIONS};
 use ace_core::text::{compare_code_points, js_lower};
 use rayon::prelude::*;
 use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 /// Result of `stat` on one candidate.
@@ -220,7 +219,7 @@ fn stat_one(path: &Path) -> FileStat {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => FileStat::File {
             // Node: `sec * 1000 + nsec / 1e6`, in doubles.
-            mtime_ms: metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1e6,
+            mtime_ms: crate::platform::mtime_ms(&metadata),
             size: metadata.len(),
         },
         Ok(_) => FileStat::NotFile,
@@ -231,28 +230,7 @@ fn stat_one(path: &Path) -> FileStat {
 
 /// An error text in the shape of Node's: `EACCES: permission denied, stat '/path'`.
 fn node_style_message(error: &std::io::Error, syscall: &str, path: &Path) -> String {
-    use rustix::io::Errno;
-    let described = error.raw_os_error().and_then(|raw| {
-        let errno = Errno::from_raw_os_error(raw);
-        let known = [
-            (Errno::PERM, "EPERM", "operation not permitted"),
-            (Errno::IO, "EIO", "i/o error"),
-            (Errno::NOMEM, "ENOMEM", "not enough memory"),
-            (Errno::ACCESS, "EACCES", "permission denied"),
-            (Errno::MFILE, "EMFILE", "too many open files"),
-            (Errno::NAMETOOLONG, "ENAMETOOLONG", "name too long"),
-            (Errno::LOOP, "ELOOP", "too many symbolic links encountered"),
-            (
-                Errno::OVERFLOW,
-                "EOVERFLOW",
-                "value too large for defined data type",
-            ),
-        ];
-        known
-            .iter()
-            .find(|(candidate, _, _)| *candidate == errno)
-            .map(|(_, code, text)| (*code, *text))
-    });
+    let described = crate::platform::os_error_code(error);
     match described {
         Some((code, text)) => format!("{code}: {text}, {syscall} '{}'", path.display()),
         None => format!("{error}, {syscall} '{}'", path.display()),

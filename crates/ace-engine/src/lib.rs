@@ -11,6 +11,7 @@ pub mod inspect_render;
 pub mod location;
 pub mod maintenance;
 mod pipeline;
+pub mod platform;
 pub mod query;
 pub mod ranking;
 

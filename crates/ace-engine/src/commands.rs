@@ -578,6 +578,9 @@ fn embed_query_text(
         allow_download: false,
         cache_dir: &env.embed.cache_dir,
         threads: env.embed.threads,
+        device: ace_core::embedding::EmbedDevice::Cpu,
+        dtype: ace_core::embedding::EmbedDtype::Q8,
+        on_download: None,
     })?;
     embedder.embed_query(query)
 }
@@ -790,6 +793,9 @@ fn cmd_embed(
             allow_download: true,
             cache_dir: &env.embed.cache_dir,
             threads: env.embed.threads,
+            device: ace_core::embedding::EmbedDevice::Cpu,
+            dtype: ace_core::embedding::EmbedDtype::Q8,
+            on_download: None,
         })
         .map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))?;
     let outcome =

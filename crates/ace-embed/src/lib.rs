@@ -5,11 +5,26 @@
 //! depends on, and the fake ([`fake::FakeEmbedder`]). Real-model runtimes are Cargo features added
 //! by the bake-off (section 15); a build without one reports every registry model unavailable.
 
+#[cfg(feature = "download")]
+pub mod download;
 pub mod fake;
 pub mod files;
+#[cfg(feature = "onnx-common")]
+pub mod pipeline;
+#[cfg(feature = "runtime-ort")]
+pub mod runtime_ort;
 
-use ace_core::embedding::{FAKE_DIM, embed_model, unknown_model_message};
+use ace_core::embedding::{EmbedDevice, EmbedDtype, FAKE_DIM, embed_model, unknown_model_message};
 use std::path::Path;
+
+/// Cumulative timing of the work one embedder instance performed (oracle `EmbedderMetrics`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EmbedderMetrics {
+    /// Tokenisation plus model execution.
+    pub inference_ms: f64,
+    /// Pooling, truncation and normalisation.
+    pub post_process_ms: f64,
+}
 
 /// Turns text into vectors. One implementation per runtime, plus the fake. Native resources are
 /// released by `Drop` (the oracle's `dispose`).
@@ -20,6 +35,15 @@ pub trait Embedder {
     fn dimension(&self) -> usize;
     /// UTF-16 input limit the store composes texts with (`embedMaxChars`).
     fn max_chars(&self) -> usize;
+    /// Numeric precision of the model (part of the vector-cache identity; the fake echoes the
+    /// requested one).
+    fn dtype(&self) -> EmbedDtype {
+        EmbedDtype::Q8
+    }
+    /// Cumulative timing so far (zero for the fake).
+    fn metrics(&self) -> EmbedderMetrics {
+        EmbedderMetrics::default()
+    }
     /// One vector per text, in order. Applies the model's document prefix and truncation.
     fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError>;
     /// Applies the query prefix and truncation (real models; the fake does neither).
@@ -27,7 +51,7 @@ pub trait Embedder {
 }
 
 /// What to load (section 3.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct LoadRequest<'a> {
     /// Registry name; ignored when `fake`.
     pub model: &'a str,
@@ -39,6 +63,27 @@ pub struct LoadRequest<'a> {
     pub cache_dir: &'a Path,
     /// `ACE_THREADS` when set; runtimes may ignore it.
     pub threads: Option<usize>,
+    /// Inference device (`--device`, `.ace.json` `embedDevice`, `ACE_EMBED_DEVICE`).
+    pub device: EmbedDevice,
+    /// Model precision; selects the ONNX file and enters the vector-cache identity.
+    pub dtype: EmbedDtype,
+    /// Called with one `[ace] downloading <repo>/<file> (<MB> MB)...` line per fetched file
+    /// (deviation `E-download`); the engine routes it to stderr unless `--quiet`.
+    pub on_download: Option<&'a dyn Fn(&str)>,
+}
+
+impl std::fmt::Debug for LoadRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadRequest")
+            .field("model", &self.model)
+            .field("fake", &self.fake)
+            .field("allow_download", &self.allow_download)
+            .field("cache_dir", &self.cache_dir)
+            .field("threads", &self.threads)
+            .field("device", &self.device)
+            .field("dtype", &self.dtype)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why an embedder could not be loaded or run.
@@ -99,7 +144,9 @@ pub const NO_RUNTIME_DETAIL: &str =
 /// `<cache>/<repo>/` (download when allowed), then the runtime chosen at build time.
 pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> {
     if request.fake {
-        return Ok(Box::new(fake::FakeEmbedder::new(FAKE_DIM)));
+        return Ok(Box::new(
+            fake::FakeEmbedder::new(FAKE_DIM).with_dtype(request.dtype),
+        ));
     }
     let model = embed_model(request.model)
         .ok_or_else(|| EmbedError::UnknownModel(request.model.to_string()))?;
@@ -108,13 +155,26 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
         allow_download: request.allow_download,
         detail,
     };
-    // Stage 1 has no runtime, so the file set checked is the one the default (quantized) model
-    // needs. The bake-off wiring (M3-0b/F1) replaces this with the chosen runtime's model file and
-    // fetches missing files when `allow_download` (section 3.5) before this check.
-    let required = files::required_files(model, model.quantized_model);
+    let model_file = request.dtype.model_file(model);
+    let required = files::required_files(model, model_file);
     if let Some(missing) = files::first_missing(request.cache_dir, model, &required) {
+        #[cfg(feature = "download")]
+        if request.allow_download {
+            let notify: &dyn Fn(&str) = request.on_download.unwrap_or(&|_| {});
+            download::fetch_missing(request.cache_dir, model, &required, notify)
+                .map_err(&unavailable)?;
+        } else {
+            return Err(unavailable(files::missing_file_detail(&missing)));
+        }
+        #[cfg(not(feature = "download"))]
         return Err(unavailable(files::missing_file_detail(&missing)));
     }
+    #[cfg(feature = "runtime-ort")]
+    {
+        let path = files::model_file_path(request.cache_dir, model, model_file);
+        runtime_ort::load(model, request, &path).map_err(unavailable)
+    }
+    #[cfg(not(feature = "runtime-ort"))]
     Err(unavailable(NO_RUNTIME_DETAIL.to_string()))
 }
 
@@ -148,6 +208,9 @@ mod tests {
             allow_download: allow,
             cache_dir: dir,
             threads: None,
+            device: EmbedDevice::Cpu,
+            dtype: EmbedDtype::Q8,
+            on_download: None,
         }
     }
 
@@ -213,7 +276,10 @@ mod tests {
         let error = load(&request(DEFAULT_EMBED_MODEL, false, false, &dir))
             .err()
             .unwrap();
-        let config: PathBuf = dir.join("Snowflake/snowflake-arctic-embed-xs/config.json");
+        let config: PathBuf = dir
+            .join("Snowflake")
+            .join("snowflake-arctic-embed-xs")
+            .join("config.json");
         assert_eq!(
             error,
             EmbedError::Unavailable {
@@ -239,6 +305,8 @@ mod tests {
         let error = load(&request(DEFAULT_EMBED_MODEL, false, true, &dir))
             .err()
             .unwrap();
+        // With every file present nothing is downloaded (this test has no network).
+        #[cfg(not(feature = "runtime-ort"))]
         assert_eq!(
             error,
             EmbedError::Unavailable {
@@ -247,6 +315,24 @@ mod tests {
                 detail: NO_RUNTIME_DETAIL.into(),
             }
         );
+        // With a runtime the placeholder files are rejected by the tokenizer.
+        #[cfg(feature = "runtime-ort")]
+        assert!(matches!(
+            &error,
+            EmbedError::Unavailable { detail, .. } if detail.starts_with("tokenizer.json")
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fake_echoes_the_requested_dtype() {
+        let dir = Path::new("/unused");
+        let mut req = request("x", true, false, dir);
+        req.dtype = EmbedDtype::Fp16;
+        assert_eq!(load(&req).unwrap().dtype(), EmbedDtype::Fp16);
+        assert_eq!(
+            load(&request("x", true, false, dir)).unwrap().dtype(),
+            EmbedDtype::Q8
+        );
     }
 }

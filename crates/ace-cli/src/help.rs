@@ -157,7 +157,11 @@ mod tests {
     #[test]
     fn full_text_matches_the_capture_with_the_registered_correction() {
         let captured = include_str!("../tests/fixtures/help.txt");
-        assert_eq!(format!("{}\n", help_text(None)), captured);
+        // The fixture may be checked out with CRLF on Windows.
+        assert_eq!(
+            format!("{}\n", help_text(None)),
+            captured.replace("\r\n", "\n")
+        );
     }
 
     #[test]

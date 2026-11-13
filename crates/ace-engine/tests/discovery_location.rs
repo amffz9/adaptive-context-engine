@@ -2,6 +2,8 @@
 //! The candidate-extension set is passed explicitly (`discover_with`) so these do not depend on
 //! the language registry.
 
+#[path = "support/os.rs"]
+mod os;
 use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::ErrorCode;
 use ace_engine::discovery::{
@@ -12,7 +14,6 @@ use ace_engine::location::{
     Env, GitProbe, cache_directory, canonical_root, find_git_work_tree, locate_index, resolve_root,
     root_key, touch_root_metadata, worker_count,
 };
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -195,19 +196,22 @@ fn is_generated_name_matches_the_oracle_pattern() {
 
 #[test]
 fn symlinks_are_candidates_but_directory_links_are_not_followed() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("symlinks");
     temp.write("src/main.ts", "");
-    symlink(
+    os::symlink(
         temp.path().join("src/main.ts"),
         temp.path().join("linked.ts"),
     )
     .expect("link");
-    symlink(
+    os::symlink(
         temp.path().join("src"),
         temp.path().join("linked-directory"),
     )
     .expect("dir link");
-    symlink(
+    os::symlink(
         temp.path().join("missing.ts"),
         temp.path().join("broken.ts"),
     )
@@ -241,13 +245,16 @@ fn absent_root_and_empty_extension_set_find_nothing() {
 
 #[test]
 fn unreadable_directory_fails() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("unreadable");
     temp.write("locked/a.ts", "");
     let locked = temp.path().join("locked");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    os::set_mode(&locked, 0o000).expect("chmod");
     let readable = std::fs::read_dir(&locked).is_ok(); // root can read anything
     let result = discover_with(temp.path(), &["ts"]);
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    os::set_mode(&locked, 0o755).expect("chmod back");
     if !readable {
         assert!(result.is_err(), "EACCES must fail discovery");
     }
@@ -273,12 +280,15 @@ fn is_discoverable_path_judges_by_name() {
 
 #[test]
 fn stat_sweep_classifies_every_path_in_order() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("stat");
     temp.write("a.ts", "12345");
     temp.mkdir("dir.ts");
     temp.write("file.txt", "x");
-    symlink(temp.path().join("loop.ts"), temp.path().join("loop.ts")).expect("self link");
-    symlink(temp.path().join("a.ts"), temp.path().join("link.ts")).expect("link");
+    os::symlink(temp.path().join("loop.ts"), temp.path().join("loop.ts")).expect("self link");
+    os::symlink(temp.path().join("a.ts"), temp.path().join("link.ts")).expect("link");
     let paths = vec![
         temp.path().join("a.ts"),
         temp.path().join("missing.ts"),
@@ -480,9 +490,12 @@ fn ace_root_variable_is_labelled_and_empty_values_fall_through() {
 
 #[test]
 fn root_is_canonical_through_symlinks() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("canonical");
     temp.mkdir("real/inner");
-    symlink(temp.path().join("real"), temp.path().join("alias")).expect("link");
+    os::symlink(temp.path().join("real"), temp.path().join("alias")).expect("link");
     let got = resolve_root(temp.path(), &env_default(), Some("alias/inner")).expect("root");
     assert_eq!(got, temp.path().join("real/inner"));
     assert_eq!(
@@ -497,6 +510,9 @@ fn root_is_canonical_through_symlinks() {
 
 #[test]
 fn git_work_tree_is_found_by_walking_up() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("gitwalk");
     temp.write("repo/.git/HEAD", "ref: refs/heads/main\n");
     temp.mkdir("repo/a/b");
@@ -507,7 +523,7 @@ fn git_work_tree_is_found_by_walking_up() {
         temp.path().join("repo")
     );
     // The walk starts from the real path of cwd.
-    symlink(temp.path().join("repo/a"), temp.path().join("link")).expect("link");
+    os::symlink(temp.path().join("repo/a"), temp.path().join("link")).expect("link");
     assert_eq!(
         find_git_work_tree(&temp.path().join("link/b"), &env_default()),
         GitProbe::Found(temp.path().join("repo"))
@@ -648,6 +664,9 @@ fn read_json(path: &Path) -> serde_json::Value {
 
 #[test]
 fn ace_index_dir_places_ace_db_under_the_root_hash_and_creates_root_json() {
+    if !os::UNIX_SEMANTICS {
+        return;
+    }
     let temp = Temp::new("indexdir");
     temp.mkdir("proj");
     temp.mkdir("cwd");
@@ -661,11 +680,7 @@ fn ace_index_dir_places_ace_db_under_the_root_hash_and_creates_root_json() {
     assert_eq!(location.root, root);
     assert_eq!(location.db_path, directory.join("ace.db"));
     assert!(!location.repo_local);
-    let mode = std::fs::metadata(&directory)
-        .expect("dir")
-        .permissions()
-        .mode()
-        & 0o777;
+    let mode = os::mode_of(&directory);
     assert_eq!(mode & 0o077, 0, "directory is private (mode {mode:o})");
     assert_eq!(mode & 0o700, 0o700);
     let text = std::fs::read_to_string(directory.join("root.json")).expect("root.json");
