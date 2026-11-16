@@ -334,6 +334,21 @@ fn keeps(filter: &Option<PathFilter>, path: &str) -> bool {
     filter.as_ref().is_none_or(|filter| filter.keeps(path))
 }
 
+/// `W1`: how many matches `--in` hid, so a too-narrow filter is visible.
+fn outside_in(stats: &mut Value, hidden: usize) {
+    if hidden > 0 {
+        stats["outsideIn"] = json!(hidden);
+    }
+}
+
+fn hidden_suffix(hidden: usize) -> String {
+    if hidden > 0 {
+        format!(" under --in ({hidden} outside it)")
+    } else {
+        String::new()
+    }
+}
+
 fn insert_within(map: &mut Map<String, Value>, within: &[String]) {
     if !within.is_empty() && deviation::active(Deviation::W1) {
         map.insert("in".into(), json!(within));
@@ -386,7 +401,19 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     let mut results =
         ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
     let within = PathFilter::new(&request.within)?;
-    results.retain(|result| keeps(&within, &result.relative_path));
+    let mut hidden = 0;
+    if within.is_some() {
+        let mut outside: Vec<_> = results
+            .iter()
+            .filter(|result| !keeps(&within, &result.relative_path))
+            .cloned()
+            .collect();
+        if deviation::active(Deviation::S1) && !request.all {
+            ranking::trim_to_exact_matches(&mut outside);
+        }
+        hidden = outside.len();
+        results.retain(|result| keeps(&within, &result.relative_path));
+    }
     // `S1`: a whole-name hit answers the question; `--all` keeps the long tail.
     let mut trimmed = 0;
     if deviation::active(Deviation::S1) && !request.all {
@@ -402,7 +429,10 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     if results.is_empty() {
         return Err(not_found_or_no_match(
             exact,
-            format!("No symbols matching \"{query}\" found."),
+            format!(
+                "No symbols matching \"{query}\" found{}.",
+                hidden_suffix(hidden)
+            ),
         ));
     }
     let matches: Vec<Value> = results
@@ -446,6 +476,7 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
         .collect();
     let mut stats = json!({"resultCount": results.len()});
     insert_more(&mut stats, more);
+    outside_in(&mut stats, hidden);
     if trimmed > 0 {
         stats["trimmed"] = json!(trimmed);
     }
@@ -569,7 +600,7 @@ fn cmd_grep(
         .map_err(|error| usage(format!("Invalid --regex pattern: {error}")))?;
     let mut files = context.store.all_files().map_err(store_error)?;
     let within = PathFilter::new(&request.within)?;
-    files.retain(|file| keeps(&within, &file.relative_path));
+    let mut hidden = 0usize;
     let under_from = |path: &str| {
         from.as_deref().is_some_and(|from| {
             from.is_empty() || path == from || path.starts_with(&format!("{from}/"))
@@ -600,6 +631,10 @@ fn cmd_grep(
             .map(|(index, line)| (index as u32 + 1, line))
             .collect();
         if hits.is_empty() {
+            continue;
+        }
+        if !keeps(&within, &file.relative_path) {
+            hidden += hits.len();
             continue;
         }
         total += hits.len();
@@ -651,7 +686,10 @@ fn cmd_grep(
     if results.is_empty() {
         return Err(not_found_or_no_match(
             false,
-            format!("No lines matching \"{text}\" found."),
+            format!(
+                "No lines matching \"{text}\" found{}.",
+                hidden_suffix(hidden)
+            ),
         ));
     }
     deviation::fired(Deviation::T1);
@@ -668,7 +706,11 @@ fn cmd_grep(
         "grep",
         Value::Object(data),
         Vec::new(),
-        json!({"resultCount": shown, "total": total, "files": matched_files}),
+        {
+            let mut stats = json!({"resultCount": shown, "total": total, "files": matched_files});
+            outside_in(&mut stats, hidden);
+            stats
+        },
     ))
 }
 
@@ -783,7 +825,27 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     };
     let mut grouped = ranking::rank_references(&symbols, &references, symbol, &options);
     let within = PathFilter::new(&request.within)?;
+    let mut hidden = 0;
     if within.is_some() {
+        let mut outside = grouped.clone();
+        if deviation::active(Deviation::R2) && !exact && !request.all {
+            ranking::trim_references_to_exact(&mut outside, symbol);
+        }
+        hidden = outside
+            .definitions
+            .iter()
+            .filter(|d| !keeps(&within, &d.relative_path))
+            .count()
+            + [
+                &outside.exports,
+                &outside.imports,
+                &outside.usages,
+                &outside.members,
+            ]
+            .iter()
+            .flat_map(|group| group.iter())
+            .filter(|entry| !keeps(&within, &entry.relative_path))
+            .count();
         grouped
             .definitions
             .retain(|d| keeps(&within, &d.relative_path));
@@ -811,7 +873,10 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     if total == 0 {
         return Err(not_found_or_no_match(
             exact,
-            format!("No definitions or references found for \"{symbol}\"."),
+            format!(
+                "No definitions or references found for \"{symbol}\"{}.",
+                hidden_suffix(hidden)
+            ),
         ));
     }
     // `R1`: each reference carries its source line, so callers read as they would in grep output.
@@ -903,10 +968,14 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         "refs",
         Value::Object(data),
         suggestions,
-        if trimmed > 0 {
-            json!({"resultCount": total, "trimmed": trimmed})
-        } else {
-            json!({"resultCount": total})
+        {
+            let mut stats = if trimmed > 0 {
+                json!({"resultCount": total, "trimmed": trimmed})
+            } else {
+                json!({"resultCount": total})
+            };
+            outside_in(&mut stats, hidden);
+            stats
         },
     ))
 }

@@ -1130,6 +1130,16 @@ fn in_keeps_results_under_a_path_w1() {
         "{}",
         grep.stdout
     );
+    let narrow = scratch.run_with(
+        &scratch.root,
+        &["refs", "shared", "--in", "core", "--quiet"],
+        &on,
+    );
+    assert!(
+        narrow.stdout.contains("more matches outside --in"),
+        "{}",
+        narrow.stdout
+    );
     let off = scratch.run_with(
         &scratch.root,
         &["search", "shared", "--in", "core", "--quiet"],

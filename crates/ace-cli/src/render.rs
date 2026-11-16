@@ -135,6 +135,7 @@ fn render_search(data: &Value, stats: &Value) -> String {
             "({trimmed} weaker matches hidden because the name matched exactly; --all shows them)"
         ));
     }
+    push_outside_in(&mut lines, stats);
     lines.join("\n")
 }
 
@@ -335,7 +336,15 @@ fn render_grep(data: &Value, stats: &Value) -> String {
             total - shown
         ));
     }
+    push_outside_in(&mut lines, stats);
     lines.join("\n")
+}
+
+/// Deviation `W1`: matches the `--in` filter hid.
+fn push_outside_in(lines: &mut Vec<String>, stats: &Value) {
+    if let Some(hidden) = stats.get("outsideIn").and_then(Value::as_u64) {
+        lines.push(format!("({hidden} more matches outside --in)"));
+    }
 }
 
 const REFS_HEADER: &str = "Name-based reference candidates (binding identity is not resolved).";
@@ -440,6 +449,7 @@ fn refs_body(data: &Value, stats: &Value) -> String {
             "({trimmed} partial-name matches hidden because the name matched exactly; --all shows them)"
         ));
     }
+    push_outside_in(&mut lines, stats);
     lines.join("\n")
 }
 
