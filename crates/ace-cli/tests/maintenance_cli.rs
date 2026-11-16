@@ -1038,6 +1038,70 @@ fn grep_groups_hits_under_their_definition_t3() {
     );
 }
 
+/// Deviation `W1`: `--in` keeps only results under a path or matching a glob.
+#[test]
+fn in_keeps_results_under_a_path_w1() {
+    let scratch = Scratch::new(&[
+        (
+            "core/a.rs",
+            "pub fn shared() {}\nfn use_a() { shared(); }\n",
+        ),
+        ("app/b.rs", "pub fn shared() {}\nfn use_b() { shared(); }\n"),
+        ("app/c.ts", "export function shared() {}\n"),
+    ]);
+    let on = [("ACE_COMPAT", "")];
+    let search = scratch.run_with(
+        &scratch.root,
+        &["search", "shared", "--in", "core", "--quiet"],
+        &on,
+    );
+    assert!(
+        search.stdout.contains("core/a.rs") && !search.stdout.contains("app/"),
+        "{}",
+        search.stdout
+    );
+    let glob = scratch.run_with(
+        &scratch.root,
+        &["search", "shared", "--in", "*.ts", "--quiet"],
+        &on,
+    );
+    assert!(
+        glob.stdout.contains("app/c.ts") && !glob.stdout.contains(".rs"),
+        "{}",
+        glob.stdout
+    );
+    let refs = scratch.run_with(
+        &scratch.root,
+        &["refs", "shared", "--in", "app/**", "--quiet"],
+        &on,
+    );
+    assert!(
+        refs.stdout.contains("app/b.rs") && !refs.stdout.contains("core/"),
+        "{}",
+        refs.stdout
+    );
+    let grep = scratch.run_with(
+        &scratch.root,
+        &[
+            "grep", "shared()", "--in", "core", "--in", "app/c.ts", "--quiet",
+        ],
+        &on,
+    );
+    assert!(
+        grep.stdout.contains("core/a.rs")
+            && grep.stdout.contains("app/c.ts")
+            && !grep.stdout.contains("app/b.rs"),
+        "{}",
+        grep.stdout
+    );
+    let off = scratch.run_with(
+        &scratch.root,
+        &["search", "shared", "--in", "core", "--quiet"],
+        &[("ACE_COMPAT", "W1")],
+    );
+    assert_ne!(off.code, Some(0), "{off:?}");
+}
+
 /// Deviation `T2`: `ace mcp` answers initialize, tools/list and tools/call over stdio.
 #[test]
 fn mcp_serves_tools_over_stdio_t2() {

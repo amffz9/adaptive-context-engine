@@ -153,10 +153,13 @@ pub enum Deviation {
     /// Agent-trial finding (owner request): `ace grep` prints each enclosing definition once, as
     /// its line range and signature, with its hits indented under it.
     T3,
+    /// Agent-trial finding (owner request): `--in <path|glob>` keeps only `search`, `refs` and `grep`
+    /// results under that path or matching that glob.
+    W1,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 46] = [
+pub const ALL_DEVIATIONS: [Deviation; 47] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -203,6 +206,7 @@ pub const ALL_DEVIATIONS: [Deviation; 46] = [
     Deviation::C2,
     Deviation::T2,
     Deviation::T3,
+    Deviation::W1,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -272,6 +276,7 @@ impl Deviation {
             Deviation::C2 => "C2",
             Deviation::T2 => "T2",
             Deviation::T3 => "T3",
+            Deviation::W1 => "W1",
         }
     }
 
@@ -324,7 +329,8 @@ impl Deviation {
             | Deviation::T1
             | Deviation::C2
             | Deviation::T2
-            | Deviation::T3 => &[],
+            | Deviation::T3
+            | Deviation::W1 => &[],
         }
     }
 
@@ -609,6 +615,7 @@ mod tests {
                             | Deviation::C2
                             | Deviation::T2
                             | Deviation::T3
+                            | Deviation::W1
                     )
             );
         }

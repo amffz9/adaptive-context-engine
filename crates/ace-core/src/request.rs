@@ -35,6 +35,8 @@ pub struct QueryRequest {
     pub kinds: Vec<String>,
     /// Raw `--max`; the command validates it (default 20).
     pub max: Option<String>,
+    /// `--in` values (deviation `W1`): keep only results under these paths or matching these globs.
+    pub within: Vec<String>,
 }
 
 /// `query <text>` (contract `query.md` section 1). Values stay raw; the command validates them in
@@ -68,6 +70,8 @@ pub struct RefsRequest {
     pub from: Option<String>,
     /// `--all` (deviation `R2`): keep partial-name matches when exact-name ones exist.
     pub all: bool,
+    /// `--in` values (deviation `W1`).
+    pub within: Vec<String>,
 }
 
 /// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]` (deviation `T1`): lines of the
@@ -79,6 +83,8 @@ pub struct GrepRequest {
     pub ignore_case: bool,
     pub max: Option<String>,
     pub from: Option<String>,
+    /// `--in` values (deviation `W1`).
+    pub within: Vec<String>,
 }
 
 /// `ls [dir] [--tree]`

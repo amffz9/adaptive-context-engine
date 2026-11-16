@@ -274,6 +274,71 @@ fn oracle_parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliErro
 }
 
 /// `resolveFrom`: `relative(root, resolve(root, from))`, absent when empty.
+/// Deviation `W1`: `--in` values as one matcher over relative paths. A value without wildcards is a
+/// path prefix (`crates/core`, `src/a.rs`); one without `/` also matches any path component
+/// (`tests`). `*` matches within one segment, `**` across segments, `?` one character, as in
+/// `rg -g` (`*.rs`, `crates/**/tests`). A path matches when any value does.
+struct PathFilter(Vec<regex::Regex>);
+
+impl PathFilter {
+    fn new(values: &[String]) -> Result<Option<Self>, CliError> {
+        if values.is_empty() || !deviation::active(Deviation::W1) {
+            return Ok(None);
+        }
+        let mut out = Vec::new();
+        for value in values {
+            let mut v = value.trim().replace('\\', "/");
+            while let Some(rest) = v.strip_prefix("./") {
+                v = rest.to_string();
+            }
+            let v = v.trim_end_matches('/');
+            let mut body = String::new();
+            let mut chars = v.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '*' if chars.peek() == Some(&'*') => {
+                        chars.next();
+                        if chars.peek() == Some(&'/') {
+                            chars.next();
+                            body.push_str("(?:.*/)?");
+                        } else {
+                            body.push_str(".*");
+                        }
+                    }
+                    '*' => body.push_str("[^/]*"),
+                    '?' => body.push_str("[^/]"),
+                    other => body.push_str(&regex::escape(&other.to_string())),
+                }
+            }
+            let anchored = if v.contains('/') {
+                format!("(?i)^{body}(?:/|$)")
+            } else {
+                format!("(?i)(?:^|/){body}(?:/|$)")
+            };
+            out.push(
+                regex::Regex::new(&anchored)
+                    .map_err(|error| usage(format!("Invalid --in pattern {value:?}: {error}")))?,
+            );
+        }
+        deviation::fired(Deviation::W1);
+        Ok(Some(Self(out)))
+    }
+
+    fn keeps(&self, path: &str) -> bool {
+        self.0.iter().any(|pattern| pattern.is_match(path))
+    }
+}
+
+fn keeps(filter: &Option<PathFilter>, path: &str) -> bool {
+    filter.as_ref().is_none_or(|filter| filter.keeps(path))
+}
+
+fn insert_within(map: &mut Map<String, Value>, within: &[String]) {
+    if !within.is_empty() && deviation::active(Deviation::W1) {
+        map.insert("in".into(), json!(within));
+    }
+}
+
 fn resolve_from(root: &Path, from: Option<&str>) -> Option<String> {
     let from = from.filter(|text| !text.is_empty())?;
     Some(node_relative(root, &resolve_against(root, from)))
@@ -319,6 +384,8 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     let mut load = |text: &str| store.search_candidates(text, &tokenize_text(text));
     let mut results =
         ranking::rank_symbols_with(&mut load, query, &options).map_err(store_error)?;
+    let within = PathFilter::new(&request.within)?;
+    results.retain(|result| keeps(&within, &result.relative_path));
     // `S1`: a whole-name hit answers the question; `--all` keeps the long tail.
     let mut trimmed = 0;
     if deviation::active(Deviation::S1) && !request.all {
@@ -359,6 +426,7 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     data.insert("query".into(), Value::String(query.to_string()));
     data.insert("exact".into(), Value::Bool(exact));
     insert_from(&mut data, &from);
+    insert_within(&mut data, &request.within);
     data.insert(
         "nameMatched".into(),
         Value::Bool(results.iter().any(|result| result.name_match)),
@@ -499,6 +567,8 @@ fn cmd_grep(
         .build()
         .map_err(|error| usage(format!("Invalid --regex pattern: {error}")))?;
     let mut files = context.store.all_files().map_err(store_error)?;
+    let within = PathFilter::new(&request.within)?;
+    files.retain(|file| keeps(&within, &file.relative_path));
     let under_from = |path: &str| {
         from.as_deref().is_some_and(|from| {
             from.is_empty() || path == from || path.starts_with(&format!("{from}/"))
@@ -590,6 +660,7 @@ fn cmd_grep(
     data.insert("regex".into(), Value::Bool(request.regex));
     data.insert("ignoreCase".into(), Value::Bool(request.ignore_case));
     insert_from(&mut data, &from);
+    insert_within(&mut data, &request.within);
     data.insert("results".into(), Value::Array(results));
     Ok(envelope(
         context,
@@ -676,6 +747,20 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         max: usize::MAX,
     };
     let mut grouped = ranking::rank_references(&symbols, &references, symbol, &options);
+    let within = PathFilter::new(&request.within)?;
+    if within.is_some() {
+        grouped
+            .definitions
+            .retain(|d| keeps(&within, &d.relative_path));
+        for group in [
+            &mut grouped.exports,
+            &mut grouped.imports,
+            &mut grouped.usages,
+            &mut grouped.members,
+        ] {
+            group.retain(|entry| keeps(&within, &entry.relative_path));
+        }
+    }
     let mut trimmed = 0;
     if deviation::active(Deviation::R2) && !exact && !request.all {
         trimmed = ranking::trim_references_to_exact(&mut grouped, symbol);

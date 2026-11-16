@@ -48,8 +48,9 @@ const BOOLEAN_FLAGS: [&str; 16] = [
     "ignore-case",
 ];
 
-const VALUE_FLAGS: [&str; 15] = [
+const VALUE_FLAGS: [&str; 16] = [
     "max",
+    "in",
     "level",
     "root",
     "from",
@@ -276,9 +277,12 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     }
 
     let accepted = command_flags(canonical);
+    // Deviation `W1`: `--in` filters search, refs and grep results by path.
+    let takes_in =
+        deviation::active(Deviation::W1) && matches!(canonical, "search" | "refs" | "grep");
     for (key, _) in &scanned.flags {
         let key = key.as_str();
-        if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) {
+        if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) && !(takes_in && key == "in") {
             return Err(ParseError::new(format!(
                 "Flag --{key} is not valid for \"ace {canonical}\""
             )));
@@ -304,6 +308,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             exact: scanned.has("exact"),
             from: scanned.last_non_empty("from"),
             all: scanned.has("all"),
+            within: within(&scanned),
         }),
         "grep" => Command::Grep(GrepRequest {
             pattern: first_positional(&scanned),
@@ -311,6 +316,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             ignore_case: scanned.has("ignore-case"),
             max: scanned.last_non_empty("max"),
             from: scanned.last_non_empty("from"),
+            within: within(&scanned),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),
@@ -365,8 +371,18 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     Ok(Request { global, command })
 }
 
+/// `--in` values, empty ones dropped (deviation `W1`).
+fn within(scanned: &Scanned) -> Vec<String> {
+    scanned
+        .values("in")
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn query_request(scanned: &Scanned) -> QueryRequest {
     QueryRequest {
+        within: within(scanned),
         query: first_positional(scanned),
         exact: scanned.has("exact"),
         all: scanned.has("all"),

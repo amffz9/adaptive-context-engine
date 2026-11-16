@@ -15,20 +15,21 @@ Commands:
   ace locate <path-fragment> [--max N] [--exact] [--from path]
       Find indexed files by relative path, basename, or path segment.
 
-  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path]
+  ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path] [--in path]
       Search for symbols by name, docs, signature, and path. When a symbol's name equals the
       query (case-insensitive, or its last qualified segment does), only those and results
       scoring within 50 of the best are returned; stats.trimmed counts the rest and --all
-      returns the full list.
+      returns the full list. --in (repeatable) keeps only results under a path or matching a
+      glob (`crates/core`, `tests`, `*.rs`, `src/**/net`).
 
-  ace refs <symbol> [--exact] [--all] [--from path]
+  ace refs <symbol> [--exact] [--all] [--from path] [--in path]
       Find name-based candidate definitions, exports, imports, in-body usages, and member
       accesses (obj.method()), each with its source line, grouped by file. Bindings are not
       resolved; --exact matches names case-insensitively, including a qualified name's last
       segment. When some name equals the symbol, names that only contain it are hidden
       (stats.trimmed counts them); --all keeps them.
 
-  ace grep <text> [--regex] [--ignore-case] [--max N] [--from path]
+  ace grep <text> [--regex] [--ignore-case] [--max N] [--from path] [--in path]
       Find lines of the indexed files that contain the text (or match --regex), each with its
       enclosing symbol and that symbol's line range. --max (default 50) caps the lines shown.
 

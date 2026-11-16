@@ -521,6 +521,9 @@ the refresh flow.
 - `ace query` supports `--kinds`, `--symbols-only`, `--files-only`, `--explain`,
   `--no-embed`, and `--embed-only`; see "Semantic search" above.
 - `--exact` and `--from` are available on `locate`, `search`, `refs`, and `query`.
+- `--in <path|glob>` (repeatable) on `search`, `refs`, and `grep` keeps only results under a
+  directory or matching a glob (`crates/core`, `tests`, `*.rs`, `src/**/net`); `--from` only
+  ranks nearer results first.
 - `L3` is still available, but it is an escape hatch rather than the
   recommended agent workflow.
 - Short aliases work: `ace i`, `ace f`, `ace s`, `ace r`, `ace l`, `ace q`.

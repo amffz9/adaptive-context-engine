@@ -21,6 +21,7 @@ Regardless of skill availability, follow the rules below.
 - Use `ace inspect <file> --level L2 --symbol name1 --symbol name2` when you need the implementation of specific symbols.
 - Use `--kinds` to narrow broad reads or searches to symbol classes like `class`, `method`, `property`, `constant`, `function`, or `variable`.
 - Use `--from <path>` to bias `locate`, `search`, `refs`, and `query` toward the area you are already working in.
+- Use `--in <path|glob>` (repeatable) on `search`, `refs`, and `grep` to keep only results under a directory or matching a glob (`crates/core`, `tests`, `*.rs`, `src/**/net`).
 - Use `--json` when you need stable machine-readable output and `--quiet` to suppress indexing logs on stderr.
 - Use `ace ls <dir>` or `ace stats` to understand unfamiliar areas before opening files directly.
 - Use `ace ls --tree` for a recursive view of all subdirectories with symbol and token counts.
