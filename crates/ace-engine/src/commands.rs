@@ -163,7 +163,7 @@ pub fn run_with(
                 Command::Locate(query) => cmd_locate(&context, query),
                 Command::Search(query) => cmd_search(&context, query),
                 Command::Refs(refs) => cmd_refs(&context, refs),
-                Command::Query(query) => cmd_query(&context, query, env, loader, hooks),
+                Command::Query(query) => cmd_query(&mut context, query, env, loader, hooks),
                 Command::Embed(embed) => cmd_embed(&mut context, embed, env, loader, hooks),
                 Command::Benchmark(bench) => cmd_benchmark(&context, bench, env, loader),
                 Command::Ls(ls) => cmd_ls(&context, ls),
@@ -576,6 +576,27 @@ const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,meth
 /// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
 const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
 
+/// Index meta key set once the embed notice has been shown for this index (deviation `Q10`).
+const META_EMBED_NOTICE_SHOWN: &str = "embedNoticeShown";
+
+/// Whether the "run ace embed" notice should be written. Deviation `Q10`: only the first time per
+/// index that it reaches the user (an agent that runs `query` many times reads it once); the oracle
+/// writes it on every query.
+fn embed_notice_due(store: &mut Store, hooks: &dyn IndexHooks) -> bool {
+    if !deviation::active(Deviation::Q10) {
+        return true;
+    }
+    if matches!(store.get_meta(META_EMBED_NOTICE_SHOWN), Ok(Some(_))) {
+        deviation::fired(Deviation::Q10);
+        return false;
+    }
+    if hooks.shows_notices() {
+        // Best effort: a failed write only means the notice shows again next time.
+        let _ = store.set_meta(META_EMBED_NOTICE_SHOWN, "1");
+    }
+    true
+}
+
 /// Written to stderr (unless `--quiet`) when vectors exist but the model cannot be loaded.
 const MODEL_UNAVAILABLE_NOTICE: &str =
     "ace: embedding model unavailable, using lexical search (run \"ace embed\")";
@@ -607,7 +628,7 @@ fn embed_query_text(
 #[allow(clippy::too_many_arguments)]
 fn dense_gate(
     root: &Path,
-    store: &Store,
+    store: &mut Store,
     request: &QueryTextRequest,
     query: &str,
     max: usize,
@@ -636,7 +657,9 @@ fn dense_gate(
                 },
             ));
         }
-        hooks.notice(EMBED_NOTICE);
+        if embed_notice_due(store, hooks) {
+            hooks.notice(EMBED_NOTICE);
+        }
         return Ok((QueryMode::Lexical, Vec::new()));
     };
     // The query is embedded at the precision the index was embedded with; the device follows
@@ -702,7 +725,7 @@ fn dense_gate(
 /// `cmdQuery` (`engine.ts:738-855`, contracts `query.md` and `embeddings.md` 7-8). Validation
 /// order is the oracle's.
 fn cmd_query(
-    context: &Context,
+    context: &mut Context,
     request: &QueryTextRequest,
     env: &RunEnv,
     loader: &dyn EmbedderLoader,
@@ -728,10 +751,9 @@ fn cmd_query(
     // `A50` it is a usage error, so explicit always means a valid `--max` was given.
     let max_explicit = request.max.is_some();
     let max = parse_max(request.max.as_deref(), 5)?;
-    let store = &context.store;
     let (mode, dense) = dense_gate(
         &context.root,
-        store,
+        &mut context.store,
         request,
         query,
         max,
@@ -739,6 +761,7 @@ fn cmd_query(
         loader,
         hooks,
     )?;
+    let store = &context.store;
 
     let terms = build_query_terms(query);
     let candidates = query::seed_candidates(store, &terms, max, &dense).map_err(store_error)?;

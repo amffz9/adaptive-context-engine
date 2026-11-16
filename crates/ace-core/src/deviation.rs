@@ -126,10 +126,13 @@ pub enum Deviation {
     /// same-length placeholder, and `; [visibility] set` at a line end is blanked, so the grammar's
     /// error recovery no longer swallows the rest of the file.
     X5Kt,
+    /// Agent-trial finding (owner request): `ace query`'s "run ace embed" notice is written once per
+    /// index (the first time it reaches the user), not on every query.
+    Q10,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 37] = [
+pub const ALL_DEVIATIONS: [Deviation; 38] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -167,6 +170,7 @@ pub const ALL_DEVIATIONS: [Deviation; 37] = [
     Deviation::X4Body,
     Deviation::X5Pp,
     Deviation::X5Kt,
+    Deviation::Q10,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -227,6 +231,7 @@ impl Deviation {
             Deviation::X4Body => "X4-body",
             Deviation::X5Pp => "X5-pp",
             Deviation::X5Kt => "X5-kt",
+            Deviation::Q10 => "Q10",
         }
     }
 
@@ -270,7 +275,8 @@ impl Deviation {
             | Deviation::Q9
             | Deviation::X4Body
             | Deviation::X5Pp
-            | Deviation::X5Kt => &[],
+            | Deviation::X5Kt
+            | Deviation::Q10 => &[],
         }
     }
 
@@ -545,6 +551,7 @@ mod tests {
                             | Deviation::X4Body
                             | Deviation::X5Pp
                             | Deviation::X5Kt
+                            | Deviation::Q10
                     )
             );
         }

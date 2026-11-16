@@ -756,6 +756,24 @@ fn query_embed_notice_goes_to_stderr_unless_quiet() {
     );
 }
 
+/// Deviation `Q10`: the first query whose notice reaches the user records it; later queries skip
+/// it, a `--quiet` run neither shows nor records it, and `ACE_COMPAT=Q10` shows it every time.
+#[test]
+fn query_embed_notice_shows_once_per_index_q10() {
+    let scratch = Scratch::two_files();
+    let on = [("ACE_COMPAT", "")];
+    let notice = "ace: run \"ace embed\" to enable semantic results
+";
+    let quiet = scratch.run_with(&scratch.root, &["query", "alpha", "--quiet"], &on);
+    assert_eq!(quiet.stderr, "");
+    let first = scratch.run_with(&scratch.root, &["query", "alpha"], &on);
+    assert!(first.stderr.ends_with(notice), "{first:?}");
+    let second = scratch.run_with(&scratch.root, &["query", "beta"], &on);
+    assert!(!second.stderr.contains("ace embed"), "{second:?}");
+    let off = scratch.run_with(&scratch.root, &["query", "beta"], &[("ACE_COMPAT", "Q10")]);
+    assert!(off.stderr.ends_with(notice), "{off:?}");
+}
+
 /// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
 /// `ACE_COMPAT=""` (empty) runs with every deviation active.
 #[test]

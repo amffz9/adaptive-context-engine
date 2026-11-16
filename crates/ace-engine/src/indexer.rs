@@ -137,6 +137,11 @@ pub trait IndexHooks {
     /// A command's informational stderr line (e.g. `query`'s "run ace embed" notice); suppressed
     /// under `--quiet` by the implementation. Default: dropped.
     fn notice(&mut self, _line: &str) {}
+    /// Whether [`IndexHooks::notice`] lines reach the user (`false` under `--quiet`). Commands that
+    /// show a notice only once (deviation `Q10`) record it as shown only when this is true.
+    fn shows_notices(&self) -> bool {
+        false
+    }
     /// `ace embed` progress after each committed batch (`Embedding <done>/<total>…`). Default:
     /// dropped.
     fn embed_progress(&mut self, _done: usize, _total: usize) {}
@@ -244,6 +249,10 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
         if !self.quiet {
             self.note(line);
         }
+    }
+
+    fn shows_notices(&self) -> bool {
+        !self.quiet
     }
 
     fn embed_progress(&mut self, done: usize, total: usize) {
