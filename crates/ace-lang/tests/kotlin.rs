@@ -212,3 +212,34 @@ fn x5_kt_off_parses_like_the_oracle() {
     );
     assert!(fires.iter().all(|(d, _)| *d != deviation::Deviation::X5Kt));
 }
+
+/// Deviation `X6-kt`: a Kotlin signature runs to the body, so wrapped parameters and expression
+/// bodies keep the whole head.
+#[test]
+fn x6_kt_signatures_run_to_the_body() {
+    const SRC: &str = "object Text {\n    fun render(\n        r: Recipe,\n        servings: Double?,\n    ): String {\n        return \"\"\n    }\n    fun scale(r: Recipe, s: Double?): Double =\n        1.0\n}\n";
+    let run = |mask| {
+        deviation::capture(|| {
+            deviation::scoped(mask, || extract("kt", SRC, &[]).expect("Kotlin extracts"))
+        })
+    };
+    let (e, fires) = run(deviation::NONE);
+    assert_eq!(
+        pick(&e.symbols, "render", Some("Text")).signature,
+        "fun render( r: Recipe, servings: Double?, ): String"
+    );
+    assert_eq!(
+        pick(&e.symbols, "scale", Some("Text")).signature,
+        "fun scale(r: Recipe, s: Double?): Double"
+    );
+    assert!(fires.iter().any(|(d, _)| *d == deviation::Deviation::X6Kt));
+    let (e, _) = run(deviation::Deviation::X6Kt.bit());
+    assert_eq!(
+        pick(&e.symbols, "render", Some("Text")).signature,
+        "fun render("
+    );
+    assert_eq!(
+        pick(&e.symbols, "scale", Some("Text")).signature,
+        "fun scale(r: Recipe, s: Double?): Double ="
+    );
+}

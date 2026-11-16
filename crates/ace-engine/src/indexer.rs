@@ -33,7 +33,7 @@ use crate::discovery::{self, FileStat};
 /// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "7";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "8";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "9";
 
 /// The reference extractor version recorded and compared for the current compatibility mode
 /// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).

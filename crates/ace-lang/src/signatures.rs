@@ -4,6 +4,7 @@
 
 use std::sync::LazyLock;
 
+use ace_core::deviation::{self, Deviation};
 use ace_core::text::{js_trim, js_trim_end, utf16_len};
 use ace_core::{SymbolInfo, estimate_tokens};
 use regex::Regex;
@@ -58,7 +59,23 @@ pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
     }
     let text = ctx.text(node);
     let first_line = text.split('\n').next().unwrap_or("");
-    js_trim(&strip_trailing_brace(first_line)).to_owned()
+    let first = js_trim(&strip_trailing_brace(first_line)).to_owned();
+    // Deviation `X6-kt`: a Kotlin function's body is an unnamed `function_body` child (block or
+    // `= expression`), so the oracle keeps only the first line: a parameter list that wraps is cut
+    // and an expression body leaves a trailing `=`. The signature runs to the body instead.
+    if deviation::active(Deviation::X6Kt)
+        && let Some(body) = children(node)
+            .into_iter()
+            .find(|c| c.kind() == "function_body")
+    {
+        let head = js_trim(ctx.slice(node.start_byte(), body.start_byte()));
+        let sig = collapse_whitespace(&strip_trailing_brace(head));
+        if sig != first {
+            deviation::fired(Deviation::X6Kt);
+        }
+        return sig;
+    }
+    first
 }
 
 /// `extractAssignmentSignature`.

@@ -126,6 +126,10 @@ pub enum Deviation {
     /// same-length placeholder, and `; [visibility] set` at a line end is blanked, so the grammar's
     /// error recovery no longer swallows the rest of the file.
     X5Kt,
+    /// Agent-trial finding (owner request): a Kotlin function's signature runs to its body (the
+    /// unnamed `function_body` child), so a wrapped parameter list is kept whole and an expression
+    /// body no longer leaves a trailing `=`.
+    X6Kt,
     /// Agent-trial finding (owner request): `ace query`'s "run ace embed" notice is written once per
     /// index (the first time it reaches the user), not on every query.
     Q10,
@@ -146,10 +150,13 @@ pub enum Deviation {
     C2,
     /// Agent-trial plan (ace-tools arm, owner request): `ace mcp` serves the lookups as MCP tools.
     T2,
+    /// Agent-trial plan (owner request): `search` shows the first sentence of the doc comment of
+    /// its first few whole-name hits.
+    S2,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 44] = [
+pub const ALL_DEVIATIONS: [Deviation; 46] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -187,6 +194,7 @@ pub const ALL_DEVIATIONS: [Deviation; 44] = [
     Deviation::X4Body,
     Deviation::X5Pp,
     Deviation::X5Kt,
+    Deviation::X6Kt,
     Deviation::Q10,
     Deviation::R1,
     Deviation::R2,
@@ -194,6 +202,7 @@ pub const ALL_DEVIATIONS: [Deviation; 44] = [
     Deviation::T1,
     Deviation::C2,
     Deviation::T2,
+    Deviation::S2,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -254,6 +263,7 @@ impl Deviation {
             Deviation::X4Body => "X4-body",
             Deviation::X5Pp => "X5-pp",
             Deviation::X5Kt => "X5-kt",
+            Deviation::X6Kt => "X6-kt",
             Deviation::Q10 => "Q10",
             Deviation::R1 => "R1",
             Deviation::R2 => "R2",
@@ -261,6 +271,7 @@ impl Deviation {
             Deviation::T1 => "T1",
             Deviation::C2 => "C2",
             Deviation::T2 => "T2",
+            Deviation::S2 => "S2",
         }
     }
 
@@ -305,13 +316,15 @@ impl Deviation {
             | Deviation::X4Body
             | Deviation::X5Pp
             | Deviation::X5Kt
+            | Deviation::X6Kt
             | Deviation::Q10
             | Deviation::R1
             | Deviation::R2
             | Deviation::Q11
             | Deviation::T1
             | Deviation::C2
-            | Deviation::T2 => &[],
+            | Deviation::T2
+            | Deviation::S2 => &[],
         }
     }
 
@@ -335,6 +348,7 @@ impl Deviation {
                 | Deviation::X4Body
                 | Deviation::X5Pp
                 | Deviation::X5Kt
+                | Deviation::X6Kt
         )
     }
 
@@ -586,6 +600,7 @@ mod tests {
                             | Deviation::X4Body
                             | Deviation::X5Pp
                             | Deviation::X5Kt
+                            | Deviation::X6Kt
                             | Deviation::Q10
                             | Deviation::R1
                             | Deviation::R2
@@ -593,11 +608,12 @@ mod tests {
                             | Deviation::T1
                             | Deviation::C2
                             | Deviation::T2
+                            | Deviation::S2
                     )
             );
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
-        assert_eq!(EXTRACTION.count_ones(), 16);
+        assert_eq!(EXTRACTION.count_ones(), 17);
     }
 
     #[test]
