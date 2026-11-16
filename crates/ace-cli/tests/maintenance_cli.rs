@@ -1066,6 +1066,19 @@ fn refs_takes_several_names_r3() {
         missing.contains("No definitions or references found"),
         "{text}"
     );
+    let many: String = (0..12)
+        .map(|n| format!("fn c{n}() {{ used(); }}\n"))
+        .collect();
+    let busy = Scratch::new(&[(
+        "a.rs",
+        &format!("pub fn used() {{}}\npub fn other() {{}}\n{many}"),
+    )]);
+    let capped = busy.run_with(&busy.root, &["refs", "used", "other", "--quiet"], &on);
+    assert!(
+        capped.stdout.contains("4 more references in 1 files"),
+        "{}",
+        capped.stdout
+    );
     let off = scratch.run_with(
         &scratch.root,
         &["refs", "used", "unused", "--quiet"],

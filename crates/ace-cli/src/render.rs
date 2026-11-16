@@ -359,15 +359,63 @@ fn render_refs(data: &Value, stats: &Value) -> String {
             out.push(format!("== {} ==", field(entry, "name")));
             match entry.get("error").and_then(Value::as_str) {
                 Some(message) => out.push(message.to_string()),
-                None => out.push(refs_body(
-                    entry.get("data").unwrap_or(&Value::Null),
-                    entry.get("stats").unwrap_or(&Value::Null),
-                )),
+                None => {
+                    let (shown, hidden_defs, hidden_refs, hidden_files) =
+                        cap_refs(entry.get("data").unwrap_or(&Value::Null));
+                    out.push(refs_body(
+                        &shown,
+                        entry.get("stats").unwrap_or(&Value::Null),
+                    ));
+                    if hidden_defs + hidden_refs > 0 {
+                        let name = field(entry, "name");
+                        out.push(format!(
+                            "(… {hidden_defs} more definitions and {hidden_refs} more references in {hidden_files} files; `ace refs {name}` shows them all)"
+                        ));
+                    }
+                }
             }
         }
         return out.join("\n");
     }
     format!("{REFS_HEADER}\n\n{}", refs_body(data, stats))
+}
+
+/// With several names (`R3`), each shows at most this many definitions and references.
+const MULTI_DEFINITIONS: usize = 3;
+const MULTI_REFERENCES: usize = 8;
+
+/// `R3`: one name's data cut to the multi-name caps, with what was cut: definitions, references and
+/// the files only cut references were in.
+fn cap_refs(data: &Value) -> (Value, usize, usize, usize) {
+    let mut shown = data.clone();
+    let mut hidden_defs = 0;
+    if let Some(definitions) = shown.get_mut("definitions").and_then(Value::as_array_mut) {
+        hidden_defs = definitions.len().saturating_sub(MULTI_DEFINITIONS);
+        definitions.truncate(MULTI_DEFINITIONS);
+    }
+    let mut budget = MULTI_REFERENCES;
+    let mut hidden_refs = 0;
+    let mut kept_files = std::collections::BTreeSet::new();
+    let mut cut_files = std::collections::BTreeSet::new();
+    for key in ["exports", "imports", "usages", "members"] {
+        if let Some(entries) = shown.get_mut(key).and_then(Value::as_array_mut) {
+            let keep = entries.len().min(budget);
+            budget -= keep;
+            for (index, entry) in entries.iter().enumerate() {
+                let file = field(entry, "file");
+                if index < keep {
+                    kept_files.insert(file);
+                } else {
+                    cut_files.insert(file);
+                }
+            }
+            hidden_refs += entries.len() - keep;
+            entries.truncate(keep);
+        }
+    }
+    let hidden_files = cut_files.difference(&kept_files).count()
+        + usize::from(cut_files.iter().any(|file| kept_files.contains(file)));
+    (shown, hidden_defs, hidden_refs, hidden_files)
 }
 
 fn refs_body(data: &Value, stats: &Value) -> String {
