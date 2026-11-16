@@ -165,23 +165,9 @@ fn compact_symbol_line(symbol: &Value, indent: &str) -> String {
     format!(
         "{indent}{}:{}  {}{body}",
         field(symbol, "file"),
-        line_span(symbol),
+        field(symbol, "lineStart"),
         if export { "export " } else { "" }
     )
-}
-
-/// `<start>`, or with deviation `S3` `<start>-<end>` when the definition spans several lines, so a
-/// read of exactly that range needs no guessing.
-fn line_span(symbol: &Value) -> String {
-    let start = symbol.get("lineStart").and_then(Value::as_u64);
-    let end = symbol.get("lineEnd").and_then(Value::as_u64);
-    match (start, end) {
-        (Some(start), Some(end)) if end > start && deviation::active(Deviation::S3) => {
-            deviation::fired(Deviation::S3);
-            format!("{start}-{end}")
-        }
-        _ => field(symbol, "lineStart"),
-    }
 }
 
 fn render_locate(data: &Value, stats: &Value) -> String {

@@ -1009,44 +1009,6 @@ fn search_and_locate_say_how_many_more_c2() {
     assert!(!off.stdout.contains("more;"), "{}", off.stdout);
 }
 
-/// Deviation `S3`: `search` and `refs` definitions print `file:start-end`.
-#[test]
-fn search_and_refs_show_line_ranges_s3() {
-    let scratch = Scratch::new(&[(
-        "lib.rs",
-        "pub fn spread(a: i64) -> i64 {\n    let b = a + 1;\n    b\n}\npub fn one() {}\nfn call() { spread(1); }\n",
-    )]);
-    let on = [("ACE_COMPAT", "")];
-    let search = scratch.run_with(&scratch.root, &["search", "spread", "--quiet"], &on);
-    assert!(
-        search.stdout.contains("lib.rs:1-4  pub fn spread"),
-        "{}",
-        search.stdout
-    );
-    let one = scratch.run_with(&scratch.root, &["search", "one", "--quiet"], &on);
-    assert!(
-        one.stdout.contains("lib.rs:5  pub fn one"),
-        "{}",
-        one.stdout
-    );
-    let refs = scratch.run_with(&scratch.root, &["refs", "spread", "--quiet"], &on);
-    assert!(
-        refs.stdout.contains("lib.rs:1-4  pub fn spread"),
-        "{}",
-        refs.stdout
-    );
-    let off = scratch.run_with(
-        &scratch.root,
-        &["search", "spread", "--quiet"],
-        &[("ACE_COMPAT", "S3")],
-    );
-    assert!(
-        off.stdout.contains("lib.rs:1  pub fn spread"),
-        "{}",
-        off.stdout
-    );
-}
-
 /// Deviation `T3`: `ace grep` prints each enclosing definition once, with its hits under it.
 #[test]
 fn grep_groups_hits_under_their_definition_t3() {
