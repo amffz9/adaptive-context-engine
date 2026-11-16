@@ -70,6 +70,17 @@ pub struct RefsRequest {
     pub all: bool,
 }
 
+/// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]` (deviation `T1`): lines of the
+/// indexed files holding the text, each with its enclosing symbol.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrepRequest {
+    pub pattern: Option<String>,
+    pub regex: bool,
+    pub ignore_case: bool,
+    pub max: Option<String>,
+    pub from: Option<String>,
+}
+
 /// `ls [dir] [--tree]`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LsRequest {
@@ -138,6 +149,8 @@ pub enum Command {
     Locate(QueryRequest),
     Search(QueryRequest),
     Refs(RefsRequest),
+    /// Deviation `T1`: `grep <text>`.
+    Grep(GrepRequest),
     Query(QueryTextRequest),
     Ls(LsRequest),
     Stats,

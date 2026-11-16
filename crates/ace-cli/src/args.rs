@@ -8,8 +8,8 @@
 
 use ace_core::deviation::{self, Deviation};
 use ace_core::request::{
-    BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest,
-    LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
+    BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, GrepRequest,
+    InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
 };
 use ace_core::text::{js_lower, js_trim};
 
@@ -29,7 +29,7 @@ impl ParseError {
     }
 }
 
-const BOOLEAN_FLAGS: [&str; 14] = [
+const BOOLEAN_FLAGS: [&str; 16] = [
     "json",
     "quiet",
     "exact",
@@ -44,6 +44,8 @@ const BOOLEAN_FLAGS: [&str; 14] = [
     "no-daemon",
     "foreground",
     "profile",
+    "regex",
+    "ignore-case",
 ];
 
 const VALUE_FLAGS: [&str; 15] = [
@@ -167,6 +169,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
             &["max", "kinds", "kind", "exact", "all", "from"]
         }
         "search" => &["max", "kinds", "kind", "exact", "from"],
+        "grep" => &["regex", "ignore-case", "max", "from"],
         "refs" if deviation::active(Deviation::R2) => &["exact", "all", "from"],
         "refs" => &["exact", "from"],
         "query" => &[
@@ -215,6 +218,8 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "locate" | "f" => Some("locate"),
         "search" | "s" => Some("search"),
         "refs" | "r" => Some("refs"),
+        // Deviation `T1`: the oracle has no `grep`.
+        "grep" | "g" if deviation::active(Deviation::T1) => Some("grep"),
         "query" | "q" => Some("query"),
         "ls" | "l" => Some("ls"),
         "stats" => Some("stats"),
@@ -299,6 +304,13 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             exact: scanned.has("exact"),
             from: scanned.last_non_empty("from"),
             all: scanned.has("all"),
+        }),
+        "grep" => Command::Grep(GrepRequest {
+            pattern: first_positional(&scanned),
+            regex: scanned.has("regex"),
+            ignore_case: scanned.has("ignore-case"),
+            max: scanned.last_non_empty("max"),
+            from: scanned.last_non_empty("from"),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),

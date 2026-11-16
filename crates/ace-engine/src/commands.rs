@@ -165,6 +165,7 @@ pub fn run_with(
                 Command::Search(query) => cmd_search(&context, query),
                 Command::Refs(refs) => cmd_refs(&context, refs),
                 Command::Query(query) => cmd_query(&mut context, query, env, loader, hooks),
+                Command::Grep(grep) => cmd_grep(&context, grep),
                 Command::Embed(embed) => cmd_embed(&mut context, embed, env, loader, hooks),
                 Command::Benchmark(bench) => cmd_benchmark(&context, bench, env, loader),
                 Command::Ls(ls) => cmd_ls(&context, ls),
@@ -448,6 +449,130 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
 }
 
 // ── refs ─────────────────────────────────────────────────────────
+
+const GREP_USAGE: &str =
+    "Usage: ace grep <text> [--regex] [--ignore-case] [--max N] [--from path] [--json] [--quiet]";
+
+/// Files `grep` skips: larger than this, or with a NUL byte in their first 8 KiB.
+const GREP_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Longest line `grep` shows, in characters.
+const GREP_TEXT_CHARS: usize = 200;
+
+/// Deviation `T1`: every line of the indexed files that holds the text (or matches `--regex`), in
+/// path order (files under `--from` first), each with its innermost enclosing symbol from the
+/// index, so "where is this text, and in which function" is one call. `--max` (default 50) caps
+/// the lines shown; `stats.total` and `stats.files` count all of them.
+fn cmd_grep(
+    context: &Context,
+    request: &ace_core::request::GrepRequest,
+) -> Result<Envelope, CliError> {
+    let text = required(&request.pattern, GREP_USAGE)?;
+    let max = parse_max(request.max.as_deref(), 50)?;
+    let from = resolve_from(&context.root, request.from.as_deref());
+    let pattern = if request.regex {
+        text.to_string()
+    } else {
+        regex::escape(text)
+    };
+    let matcher = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(request.ignore_case)
+        .build()
+        .map_err(|error| usage(format!("Invalid --regex pattern: {error}")))?;
+    let mut files = context.store.all_files().map_err(store_error)?;
+    let under_from = |path: &str| {
+        from.as_deref().is_some_and(|from| {
+            from.is_empty() || path == from || path.starts_with(&format!("{from}/"))
+        })
+    };
+    files.sort_by(|a, b| {
+        under_from(&b.relative_path)
+            .cmp(&under_from(&a.relative_path))
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+    });
+    let mut results: Vec<Value> = Vec::new();
+    let (mut total, mut matched_files) = (0usize, 0usize);
+    for file in files {
+        if file.size > GREP_MAX_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(context.root.join(&file.relative_path)) else {
+            continue;
+        };
+        if bytes[..bytes.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let content = String::from_utf8_lossy(&bytes);
+        let hits: Vec<(u32, &str)> = content
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| matcher.is_match(line))
+            .map(|(index, line)| (index as u32 + 1, line))
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        total += hits.len();
+        matched_files += 1;
+        if results.len() >= max {
+            continue;
+        }
+        let symbols = context
+            .store
+            .file_by_path(&file.relative_path)
+            .map_err(store_error)?
+            .map(|index| index.symbols)
+            .unwrap_or_default();
+        for (line, raw) in hits.into_iter().take(max - results.len()) {
+            let enclosing = symbols
+                .iter()
+                .filter(|s| s.line_start <= line && line <= s.line_end)
+                .min_by_key(|s| (s.line_end - s.line_start, std::cmp::Reverse(s.line_start)));
+            let squeezed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let shown = if squeezed.chars().count() > GREP_TEXT_CHARS {
+                let cut: String = squeezed.chars().take(GREP_TEXT_CHARS).collect();
+                format!("{}…", cut.trim_end())
+            } else {
+                squeezed
+            };
+            let mut map = Map::new();
+            map.insert("file".into(), Value::String(file.relative_path.clone()));
+            map.insert("line".into(), json!(line));
+            map.insert("text".into(), Value::String(shown));
+            if let Some(symbol) = enclosing {
+                map.insert("symbol".into(), Value::String(symbol.name.clone()));
+                map.insert(
+                    "symbolKind".into(),
+                    Value::String(symbol.kind.as_str().into()),
+                );
+                map.insert("symbolLine".into(), json!(symbol.line_start));
+                map.insert("symbolEnd".into(), json!(symbol.line_end));
+            }
+            results.push(Value::Object(map));
+        }
+    }
+    if results.is_empty() {
+        return Err(not_found_or_no_match(
+            false,
+            format!("No lines matching \"{text}\" found."),
+        ));
+    }
+    deviation::fired(Deviation::T1);
+    let shown = results.len();
+    let mut data = Map::new();
+    data.insert("pattern".into(), Value::String(text.to_string()));
+    data.insert("regex".into(), Value::Bool(request.regex));
+    data.insert("ignoreCase".into(), Value::Bool(request.ignore_case));
+    insert_from(&mut data, &from);
+    data.insert("results".into(), Value::Array(results));
+    Ok(envelope(
+        context,
+        "grep",
+        Value::Object(data),
+        Vec::new(),
+        json!({"resultCount": shown, "total": total, "files": matched_files}),
+    ))
+}
 
 /// Longest source line `refs` shows for a reference (deviation `R1`), in characters.
 const REFS_TEXT_CHARS: usize = 160;

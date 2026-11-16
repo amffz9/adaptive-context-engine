@@ -28,6 +28,10 @@ Commands:
       segment. When some name equals the symbol, names that only contain it are hidden
       (stats.trimmed counts them); --all keeps them.
 
+  ace grep <text> [--regex] [--ignore-case] [--max N] [--from path]
+      Find lines of the indexed files that contain the text (or match --regex), each with its
+      enclosing symbol and that symbol's line range. --max (default 50) caps the lines shown.
+
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.
       Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;

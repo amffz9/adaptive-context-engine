@@ -31,6 +31,7 @@ pub fn render_text(envelope: &Envelope) -> String {
     let body = match envelope.command.as_str() {
         "inspect" => field(data, "content"),
         "locate" => render_locate(data),
+        "grep" => render_grep(data, &envelope.stats),
         "search" => render_search(data, &envelope.stats),
         "refs" => render_refs(data, &envelope.stats),
         "query" => render_query(data),
@@ -247,6 +248,44 @@ fn grouped_ref_line(entry: &Value) -> String {
         None => format!("{} {}", field(entry, "kind"), field(entry, "name")),
     };
     format!("    {}: {text}{suffix}", field(entry, "line"))
+}
+
+/// Deviation `T1`: matches grouped by file, `  <line>: <text>  [in <symbol> <start>-<end>]`, then a
+/// closing line when `--max` cut the list.
+fn render_grep(data: &Value, stats: &Value) -> String {
+    deviation::fired(Deviation::T1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for result in array(data, "results") {
+        let file = field(result, "file");
+        if file != current {
+            lines.push(file.clone());
+            current = file;
+        }
+        let symbol = match truthy_str(result, "symbol") {
+            Some(symbol) => format!(
+                "  [in {symbol} {}-{}]",
+                field(result, "symbolLine"),
+                field(result, "symbolEnd")
+            ),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "  {}: {}{symbol}",
+            field(result, "line"),
+            field(result, "text")
+        ));
+    }
+    let shown = array(data, "results").len() as u64;
+    let total = stats.get("total").and_then(Value::as_u64).unwrap_or(shown);
+    if total > shown {
+        let files = stats.get("files").and_then(Value::as_u64).unwrap_or(0);
+        lines.push(format!(
+            "({} more matches; {total} in {files} files in all; --max N shows more)",
+            total - shown
+        ));
+    }
+    lines.join("\n")
 }
 
 fn render_refs(data: &Value, stats: &Value) -> String {

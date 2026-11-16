@@ -896,6 +896,78 @@ fn query_shows_the_matched_body_line_q11() {
     assert!(!off.stdout.contains("throw new Error"), "{}", off.stdout);
 }
 
+/// Deviation `T1`: `grep` lists the lines holding a text with their enclosing symbol, `--regex`
+/// and `--ignore-case` widen it, `--max` cuts with a closing line, and `ACE_COMPAT=T1` has no
+/// `grep` command.
+#[test]
+fn grep_lists_lines_with_their_enclosing_symbol_t1() {
+    let scratch = Scratch::new(&[
+        (
+            "a.ts",
+            "export function load() {\n  const x = 1;\n  throw new Error('Cannot open cache');\n}\n",
+        ),
+        (
+            "b.ts",
+            "// cannot open cache here either\nexport const y = 2;\n",
+        ),
+    ]);
+    let on = [("ACE_COMPAT", "")];
+    let out = scratch.run_with(
+        &scratch.root,
+        &["grep", "Cannot open cache", "--quiet"],
+        &on,
+    );
+    assert_eq!(out.code, Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        "a.ts\n  3: throw new Error('Cannot open cache');  [in load 1-4]\n"
+    );
+    let wide = scratch.run_with(
+        &scratch.root,
+        &["grep", "cannot open cache", "--ignore-case", "--quiet"],
+        &on,
+    );
+    assert!(
+        wide.stdout
+            .contains("b.ts\n  1: // cannot open cache here either\n"),
+        "{}",
+        wide.stdout
+    );
+    let regex = scratch.run_with(
+        &scratch.root,
+        &[
+            "grep",
+            "open (cache|file)",
+            "--regex",
+            "--max",
+            "1",
+            "--quiet",
+        ],
+        &on,
+    );
+    assert!(
+        regex
+            .stdout
+            .ends_with("(1 more matches; 2 in 2 files in all; --max N shows more)\n"),
+        "{}",
+        regex.stdout
+    );
+    let json = scratch.run_with(
+        &scratch.root,
+        &["grep", "Cannot open cache", "--json", "--quiet"],
+        &on,
+    );
+    assert_eq!(json.json()["data"]["results"][0]["symbolLine"], 1);
+    let none = scratch.run_with(&scratch.root, &["grep", "absent text", "--quiet"], &on);
+    assert_ne!(none.code, Some(0), "{none:?}");
+    let off = scratch.run_with(
+        &scratch.root,
+        &["grep", "Cannot open cache", "--quiet"],
+        &[("ACE_COMPAT", "T1")],
+    );
+    assert_ne!(off.code, Some(0), "{off:?}");
+}
+
 /// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
 /// `ACE_COMPAT=""` (empty) runs with every deviation active.
 #[test]
