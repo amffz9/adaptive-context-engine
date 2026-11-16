@@ -150,9 +150,6 @@ pub enum Deviation {
     C2,
     /// Agent-trial plan (ace-tools arm, owner request): `ace mcp` serves the lookups as MCP tools.
     T2,
-    /// Agent-trial plan (owner request): `search` shows the first sentence of the doc comment of
-    /// its first few whole-name hits.
-    S2,
     /// Agent-trial finding (owner request): `search` results and `refs` definitions show their
     /// line range (`file:start-end`), not only the first line.
     S3,
@@ -162,7 +159,7 @@ pub enum Deviation {
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 48] = [
+pub const ALL_DEVIATIONS: [Deviation; 47] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -208,7 +205,6 @@ pub const ALL_DEVIATIONS: [Deviation; 48] = [
     Deviation::T1,
     Deviation::C2,
     Deviation::T2,
-    Deviation::S2,
     Deviation::S3,
     Deviation::T3,
 ];
@@ -279,7 +275,6 @@ impl Deviation {
             Deviation::T1 => "T1",
             Deviation::C2 => "C2",
             Deviation::T2 => "T2",
-            Deviation::S2 => "S2",
             Deviation::S3 => "S3",
             Deviation::T3 => "T3",
         }
@@ -334,7 +329,6 @@ impl Deviation {
             | Deviation::T1
             | Deviation::C2
             | Deviation::T2
-            | Deviation::S2
             | Deviation::S3
             | Deviation::T3 => &[],
         }
@@ -620,7 +614,6 @@ mod tests {
                             | Deviation::T1
                             | Deviation::C2
                             | Deviation::T2
-                            | Deviation::S2
                             | Deviation::S3
                             | Deviation::T3
                     )

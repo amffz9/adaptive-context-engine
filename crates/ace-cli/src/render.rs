@@ -108,14 +108,9 @@ fn render_search(data: &Value, stats: &Value) -> String {
     }
     let compact = deviation::active(Deviation::C1);
     for result in array(data, "results") {
-        // Deviation `S2`: the doc summary, when the engine attached one.
-        let doc = result.get("doc").and_then(Value::as_str);
         if compact {
             deviation::fired(Deviation::C1);
             lines.push(compact_symbol_line(result, ""));
-            if let Some(doc) = doc {
-                lines.push(format!("    {doc}"));
-            }
             continue;
         }
         let export = if result.get("exported").and_then(Value::as_bool) == Some(true) {
@@ -132,9 +127,6 @@ fn render_search(data: &Value, stats: &Value) -> String {
             field(result, "name")
         ));
         lines.push(format!("  {}", field(result, "signature")));
-        if let Some(doc) = doc {
-            lines.push(format!("    {doc}"));
-        }
     }
     push_more_line(&mut lines, stats);
     // Deviation `S1`: only present when an exact-name hit hid weaker matches.

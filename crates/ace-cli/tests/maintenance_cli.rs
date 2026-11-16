@@ -1009,42 +1009,6 @@ fn search_and_locate_say_how_many_more_c2() {
     assert!(!off.stdout.contains("more;"), "{}", off.stdout);
 }
 
-/// Deviation `S2`: whole-name `search` hits show their doc comment's first sentence.
-#[test]
-fn search_shows_doc_summaries_s2() {
-    let scratch = Scratch::new(&[(
-        "lib.rs",
-        "/// Saves one message. Returns its id.\n/// More detail here.\npub fn save_message(id: i64) -> i64 { id }\n\n// ---------------- helpers\npub fn save_messages() {}\n",
-    )]);
-    let on = scratch.run_with(
-        &scratch.root,
-        &["search", "save_message", "--quiet"],
-        &[("ACE_COMPAT", "")],
-    );
-    assert!(
-        on.stdout.contains("\n    Saves one message.\n"),
-        "{}",
-        on.stdout
-    );
-    assert!(!on.stdout.contains("More detail"), "{}", on.stdout);
-    let json = scratch.run_with(
-        &scratch.root,
-        &["search", "save_message", "--quiet", "--json"],
-        &[("ACE_COMPAT", "")],
-    );
-    assert!(
-        json.stdout.contains("\"doc\": \"Saves one message.\""),
-        "{}",
-        json.stdout
-    );
-    let off = scratch.run_with(
-        &scratch.root,
-        &["search", "save_message", "--quiet"],
-        &[("ACE_COMPAT", "S2")],
-    );
-    assert!(!off.stdout.contains("Saves one message"), "{}", off.stdout);
-}
-
 /// Deviation `S3`: `search` and `refs` definitions print `file:start-end`.
 #[test]
 fn search_and_refs_show_line_ranges_s3() {

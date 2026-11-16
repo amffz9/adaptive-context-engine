@@ -304,59 +304,6 @@ fn insert_more(stats: &mut Value, more: usize) {
     }
 }
 
-/// `S2`: how many whole-name search hits show their doc summary.
-const SEARCH_DOC_RESULTS: usize = 5;
-/// `S2`: the longest doc summary, in characters.
-const SEARCH_DOC_CHARS: usize = 160;
-
-/// `S2`: a doc comment's first sentence, comment markers and banner rules removed, cut at
-/// `SEARCH_DOC_CHARS`; `None` when nothing readable is left.
-fn doc_summary(doc: &str) -> Option<String> {
-    let mut words: Vec<&str> = Vec::new();
-    for line in doc.lines() {
-        let line = line
-            .trim()
-            .trim_start_matches("/**")
-            .trim_start_matches("/*!")
-            .trim_start_matches("/*")
-            .trim_end_matches("*/")
-            .trim_start_matches("///")
-            .trim_start_matches("//!")
-            .trim_start_matches("//")
-            .trim_start_matches('#')
-            .trim_start_matches('*')
-            .trim_start_matches("\"\"\"")
-            .trim_end_matches("\"\"\"")
-            .trim();
-        if line.is_empty() || !line.chars().any(char::is_alphanumeric) {
-            continue;
-        }
-        // A rule like `# ----- section` keeps only its words.
-        let line = line.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`' && c != '@');
-        if line.starts_with('@') && !words.is_empty() {
-            break; // `@param` blocks after the summary
-        }
-        words.extend(line.split_whitespace());
-        let text = words.join(" ");
-        if text.contains(". ") || text.ends_with('.') || text.chars().count() > SEARCH_DOC_CHARS {
-            break;
-        }
-    }
-    let text = words.join(" ");
-    let mut sentence = match text.find(". ") {
-        Some(end) => text[..=end].to_string(),
-        None => text,
-    };
-    if sentence.chars().count() > SEARCH_DOC_CHARS {
-        sentence = sentence
-            .chars()
-            .take(SEARCH_DOC_CHARS - 1)
-            .collect::<String>();
-        sentence = format!("{}…", sentence.trim_end());
-    }
-    (!sentence.is_empty()).then_some(sentence)
-}
-
 fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
     let query = required(&request.query, SEARCH_USAGE)?;
     let exact = request.exact;
@@ -390,13 +337,10 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
             format!("No symbols matching \"{query}\" found."),
         ));
     }
-    // `S2`: the first few whole-name hits carry their doc comment's first sentence.
-    let docs = deviation::active(Deviation::S2);
-    let mut documented = 0;
     let matches: Vec<Value> = results
         .iter()
         .map(|result| {
-            let mut entry = json!({
+            json!({
                 "file": result.relative_path,
                 "lineStart": result.symbol.line_start,
                 "lineEnd": result.symbol.line_end,
@@ -408,17 +352,7 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
                 "reasons": result.reasons,
                 "tokens": result.symbol.tokens,
                 "nameMatch": result.name_match,
-            });
-            if docs
-                && result.name_match
-                && documented < SEARCH_DOC_RESULTS
-                && let Some(doc) = result.symbol.doc_comment.as_deref().and_then(doc_summary)
-            {
-                documented += 1;
-                deviation::fired(Deviation::S2);
-                entry["doc"] = Value::String(doc);
-            }
-            entry
+            })
         })
         .collect();
     let mut data = Map::new();
