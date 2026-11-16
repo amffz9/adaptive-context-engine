@@ -134,3 +134,81 @@ fn script_extension_and_top_level_declarations() {
         assert_eq!(pick(&symbols, "f", None).kind, SymbolKind::Function);
     }
 }
+
+// Deviation X5-kt: `open` as a name and `; private set` no longer swallow the rest of the file
+// (two Kotlin files in the agent trial).
+const X5_KT: &str = "\
+class Channel(private val key: ByteArray) {
+    var open = true
+    var saving by mutableStateOf(false); private set
+    fun receive(ct: ByteArray): ByteArray {
+        val r = runCatching {
+            open(key, 1, ct)
+        }
+        return r.getOrThrow()
+    }
+    private fun open(k: ByteArray, n: Int, ct: ByteArray): ByteArray = ct
+    fun derive(hash: ByteArray) = Crypto.hkdf(hash, key, \"i2r\")
+}
+open class Base
+";
+
+fn x5(mask: u64) -> (Extraction, Vec<(deviation::Deviation, String)>) {
+    deviation::capture(|| {
+        deviation::scoped(mask, || extract("kt", X5_KT, &[]).expect("Kotlin extracts"))
+    })
+}
+
+#[test]
+fn x5_kt_open_as_a_name_and_one_line_setters_parse() {
+    let (e, fires) = x5(deviation::NONE);
+    let symbols: Vec<(&str, Option<&str>)> = e
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.parent.as_deref()))
+        .collect();
+    for (name, parent) in [
+        ("open", Some("Channel")),
+        ("saving", Some("Channel")),
+        ("receive", Some("Channel")),
+        ("derive", Some("Channel")),
+        ("Base", None),
+    ] {
+        assert!(symbols.contains(&(name, parent)), "{name}: {symbols:?}");
+    }
+    let open_fn = e
+        .symbols
+        .iter()
+        .find(|s| s.name == "open" && s.line_start == 10)
+        .expect("fun open");
+    assert!(
+        open_fn.signature.contains("fun open("),
+        "{}",
+        open_fn.signature
+    );
+    assert!(
+        e.references
+            .iter()
+            .any(|r| r.name == "hkdf" && r.line == 11),
+        "{:?}",
+        e.references
+    );
+    assert!(
+        e.references.iter().any(|r| r.name == "open" && r.line == 6),
+        "{:?}",
+        e.references
+    );
+    assert!(!format!("{e:?}").contains("opeN"));
+    assert!(fires.iter().any(|(d, _)| *d == deviation::Deviation::X5Kt));
+}
+
+#[test]
+fn x5_kt_off_parses_like_the_oracle() {
+    let (e, fires) = x5(deviation::Deviation::X5Kt.bit());
+    assert!(
+        !e.symbols.iter().any(|s| s.name == "derive"),
+        "{:?}",
+        e.symbols
+    );
+    assert!(fires.iter().all(|(d, _)| *d != deviation::Deviation::X5Kt));
+}

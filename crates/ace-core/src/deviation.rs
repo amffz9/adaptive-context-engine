@@ -122,10 +122,14 @@ pub enum Deviation {
     /// branches leave braces unbalanced keeps only its first branch for parsing (the others are
     /// blanked), so one shared `}` after `#endif` no longer swallows every later definition.
     X5Pp,
+    /// Agent-trial finding (owner request): Kotlin `open` used as a name is parsed through a
+    /// same-length placeholder, and `; [visibility] set` at a line end is blanked, so the grammar's
+    /// error recovery no longer swallows the rest of the file.
+    X5Kt,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 36] = [
+pub const ALL_DEVIATIONS: [Deviation; 37] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -162,6 +166,7 @@ pub const ALL_DEVIATIONS: [Deviation; 36] = [
     Deviation::Q9,
     Deviation::X4Body,
     Deviation::X5Pp,
+    Deviation::X5Kt,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -221,6 +226,7 @@ impl Deviation {
             Deviation::Q9 => "Q9",
             Deviation::X4Body => "X4-body",
             Deviation::X5Pp => "X5-pp",
+            Deviation::X5Kt => "X5-kt",
         }
     }
 
@@ -263,7 +269,8 @@ impl Deviation {
             | Deviation::Q8
             | Deviation::Q9
             | Deviation::X4Body
-            | Deviation::X5Pp => &[],
+            | Deviation::X5Pp
+            | Deviation::X5Kt => &[],
         }
     }
 
@@ -286,6 +293,7 @@ impl Deviation {
                 | Deviation::X3Chunk
                 | Deviation::X4Body
                 | Deviation::X5Pp
+                | Deviation::X5Kt
         )
     }
 
@@ -536,11 +544,12 @@ mod tests {
                             | Deviation::Q9
                             | Deviation::X4Body
                             | Deviation::X5Pp
+                            | Deviation::X5Kt
                     )
             );
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
-        assert_eq!(EXTRACTION.count_ones(), 15);
+        assert_eq!(EXTRACTION.count_ones(), 16);
     }
 
     #[test]
