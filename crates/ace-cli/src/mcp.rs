@@ -34,7 +34,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "ace_search",
         command: "search",
-        description: "Find symbol definitions by name (functions, classes, methods, constants). Returns each definition's file, line and signature. Use for a known identifier instead of grep.",
+        description: "Definitions of a name (functions, classes, methods, constants): file, line range and signature.",
         args: &[
             (
                 "name",
@@ -44,60 +44,30 @@ const TOOLS: &[Tool] = &[
                 None,
             ),
             (
-                "kinds",
-                "string",
-                "Comma list to keep, e.g. class,method,function.",
-                false,
-                Some("kinds"),
-            ),
-            (
                 "max",
                 "integer",
                 "Most results (default 20).",
                 false,
                 Some("max"),
             ),
-            (
-                "all",
-                "boolean",
-                "Keep weaker matches when the name matched exactly.",
-                false,
-                Some("all"),
-            ),
         ],
     },
     Tool {
         name: "ace_refs",
         command: "refs",
-        description: "Definitions and every reference to a name (imports, calls, member accesses), each with its source line and enclosing function, grouped by file. Use to find callers or usages instead of grep.",
-        args: &[
-            (
-                "name",
-                "string",
-                "Symbol name (bare or Class::method).",
-                true,
-                None,
-            ),
-            (
-                "all",
-                "boolean",
-                "Also list names that only contain this one.",
-                false,
-                Some("all"),
-            ),
-            (
-                "exact",
-                "boolean",
-                "Match the name exactly (case-insensitive).",
-                false,
-                Some("exact"),
-            ),
-        ],
+        description: "Definitions and every call, import and member access of a name, each with its source line and enclosing function, grouped by file.",
+        args: &[(
+            "name",
+            "string",
+            "Symbol name (bare or Class::method).",
+            true,
+            None,
+        )],
     },
     Tool {
         name: "ace_grep",
         command: "grep",
-        description: "Lines of the code base holding an exact text (strings, log or error messages, comments), each with its enclosing function and that function's line range.",
+        description: "Lines holding an exact text (strings, messages, comments), listed under the definition that encloses them (its line range and signature).",
         args: &[
             (
                 "text",
@@ -132,7 +102,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "ace_inspect",
         command: "inspect",
-        description: "Read a source file by structure: without symbols, every signature with its line; with symbols, exactly those functions or classes with their line ranges. Use instead of reading whole files.",
+        description: "Read a file by structure: every signature with its line, or with symbols, exactly those bodies with their line ranges.",
         args: &[
             (
                 "file",
@@ -287,7 +257,7 @@ pub fn handle(
                 .unwrap_or(PROTOCOL_VERSION),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "ace", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "ace indexes this repository's code. Prefer ace_search (definitions), ace_refs (callers and usages), ace_grep (exact text, with the enclosing function) and ace_inspect (read one function or a file's signatures) over grep and whole-file reads.",
+            "instructions": "This repository's code is indexed: use these tools instead of grep and whole-file reads.",
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(tool_list()),
