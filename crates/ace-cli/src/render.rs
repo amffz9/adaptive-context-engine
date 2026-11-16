@@ -482,6 +482,11 @@ fn render_query(data: &Value) -> String {
         } else {
             lines.push(format!("{head}  [{reason}{coverage}]"));
         }
+        // Deviation `Q11`: the body line the query words were found on.
+        if let Some(text) = truthy_str(result, "matchText") {
+            deviation::fired(Deviation::Q11);
+            lines.push(format!("    {}: {text}", field(result, "matchLine")));
+        }
         if explain {
             let mut parts: Vec<String> = Vec::new();
             let matched = strings(result, "matchedTokens");

@@ -859,6 +859,43 @@ export function main() {
     assert_ne!(flag.code, Some(0), "{flag:?}");
 }
 
+/// Deviation `Q11`: a query result found through its body shows the body line with the most
+/// matched words; `ACE_COMPAT=Q11` drops it.
+#[test]
+fn query_shows_the_matched_body_line_q11() {
+    let scratch = Scratch::new(&[(
+        "a.ts",
+        "export function load() {
+  const x = 1;
+  if (!x) log('widget');
+  throw new Error('cannot open widget cache');
+}
+",
+    )]);
+    let on = [("ACE_COMPAT", "")];
+    let out = scratch.run_with(&scratch.root, &["query", "widget cache", "--quiet"], &on);
+    assert!(
+        out.stdout.contains(
+            "
+    4: throw new Error('cannot open widget cache');"
+        ),
+        "{}",
+        out.stdout
+    );
+    let json = scratch.run_with(
+        &scratch.root,
+        &["query", "widget cache", "--json", "--quiet"],
+        &on,
+    );
+    assert_eq!(json.json()["data"]["results"][0]["matchLine"], 4);
+    let off = scratch.run_with(
+        &scratch.root,
+        &["query", "widget cache", "--quiet"],
+        &[("ACE_COMPAT", "Q11")],
+    );
+    assert!(!off.stdout.contains("throw new Error"), "{}", off.stdout);
+}
+
 /// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
 /// `ACE_COMPAT=""` (empty) runs with every deviation active.
 #[test]

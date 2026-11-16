@@ -647,6 +647,58 @@ const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,meth
 /// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
 const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
 
+/// Deviation `Q11`: for each symbol result that matched a query word only in its body, the line of
+/// the symbol with the most matched query words (first on a tie) and its text, so the answer to "where
+/// is this text" needs no read.
+fn body_match_lines(
+    context: &Context,
+    results: &[ace_core::envelope::QueryMatch],
+) -> Vec<Option<(u32, String)>> {
+    let mut out = vec![None; results.len()];
+    if !deviation::active(Deviation::Q11) {
+        return out;
+    }
+    let mut lines = SourceLines::new(&context.root);
+    for (slot, result) in out.iter_mut().zip(results) {
+        let (Some(start), Some(name)) = (result.line, result.symbol.as_deref()) else {
+            continue;
+        };
+        if !result.matched_on.iter().any(|m| m.starts_with("body:")) {
+            continue;
+        }
+        // Every matched word counts toward a line, not only the body-only ones.
+        let words: Vec<String> = result
+            .matched_tokens
+            .iter()
+            .map(|w| w.to_lowercase())
+            .collect();
+        let Ok(Some(file)) = context.store.file_by_path(&result.file) else {
+            continue;
+        };
+        let Some(end) = file
+            .symbols
+            .iter()
+            .find(|s| s.line_start == start && s.name == name)
+            .map(|s| s.line_end)
+        else {
+            continue;
+        };
+        let mut best: Option<(usize, u32, String)> = None;
+        for line in start..=end {
+            let Some(text) = lines.line(&result.file, line) else {
+                break;
+            };
+            let lower = text.to_lowercase();
+            let hits = words.iter().filter(|w| lower.contains(w.as_str())).count();
+            if hits > 0 && best.as_ref().is_none_or(|(most, _, _)| hits > *most) {
+                best = Some((hits, line, text));
+            }
+        }
+        *slot = best.map(|(_, line, text)| (line, text));
+    }
+    out
+}
+
 /// Index meta key set once the embed notice has been shown for this index (deviation `Q10`).
 const META_EMBED_NOTICE_SHOWN: &str = "embedNoticeShown";
 
@@ -867,15 +919,24 @@ fn cmd_query(
         })
         .collect();
     let count = results.len();
+    let match_lines = body_match_lines(context, &results);
+    let mut results_value =
+        serde_json::to_value(&results).map_err(|error| internal(error.to_string()))?;
+    if let Some(array) = results_value.as_array_mut() {
+        for (result, found) in array.iter_mut().zip(match_lines) {
+            if let (Some((line, text)), Some(map)) = (found, result.as_object_mut()) {
+                deviation::fired(Deviation::Q11);
+                map.insert("matchLine".into(), json!(line));
+                map.insert("matchText".into(), Value::String(text));
+            }
+        }
+    }
     let mut data = Map::new();
     data.insert("query".into(), Value::String(query.to_string()));
     insert_from(&mut data, &from);
     data.insert("explain".into(), Value::Bool(request.explain));
     data.insert("mode".into(), Value::String(mode.as_str().to_string()));
-    data.insert(
-        "results".into(),
-        serde_json::to_value(&results).map_err(|error| internal(error.to_string()))?,
-    );
+    data.insert("results".into(), results_value);
     Ok(envelope(
         context,
         "query",

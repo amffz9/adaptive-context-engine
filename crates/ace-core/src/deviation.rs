@@ -135,10 +135,13 @@ pub enum Deviation {
     /// Agent-trial plan A1 (owner request): `refs` keeps only exact-name entries when there are any;
     /// `--all` keeps the partial-name ones.
     R2,
+    /// Agent-trial plan A4 (owner request): a `query` symbol result that matched words only in its
+    /// body shows the body line with the most of them.
+    Q11,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 40] = [
+pub const ALL_DEVIATIONS: [Deviation; 41] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -179,6 +182,7 @@ pub const ALL_DEVIATIONS: [Deviation; 40] = [
     Deviation::Q10,
     Deviation::R1,
     Deviation::R2,
+    Deviation::Q11,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -242,6 +246,7 @@ impl Deviation {
             Deviation::Q10 => "Q10",
             Deviation::R1 => "R1",
             Deviation::R2 => "R2",
+            Deviation::Q11 => "Q11",
         }
     }
 
@@ -288,7 +293,8 @@ impl Deviation {
             | Deviation::X5Kt
             | Deviation::Q10
             | Deviation::R1
-            | Deviation::R2 => &[],
+            | Deviation::R2
+            | Deviation::Q11 => &[],
         }
     }
 
@@ -566,6 +572,7 @@ mod tests {
                             | Deviation::Q10
                             | Deviation::R1
                             | Deviation::R2
+                            | Deviation::Q11
                     )
             );
         }
