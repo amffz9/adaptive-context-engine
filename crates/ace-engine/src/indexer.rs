@@ -31,9 +31,9 @@ use std::time::Instant;
 use crate::discovery::{self, FileStat};
 
 /// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
-pub const REFERENCE_EXTRACTOR_VERSION: &str = "5";
+pub const REFERENCE_EXTRACTOR_VERSION: &str = "6";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "6";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "7";
 
 /// The reference extractor version recorded and compared for the current compatibility mode
 /// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).

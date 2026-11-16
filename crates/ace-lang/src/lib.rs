@@ -11,6 +11,7 @@ mod registry;
 mod cpp;
 mod doc_comments;
 mod imports;
+mod preproc;
 mod references;
 mod signatures;
 mod symbols;

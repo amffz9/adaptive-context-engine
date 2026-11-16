@@ -118,10 +118,14 @@ pub enum Deviation {
     /// of each symbol's own body lines and of the lines no symbol owns, and `ace query` seeds and
     /// scores with them (an extraction deviation: what the index stores).
     X4Body,
+    /// Agent-trial finding (owner request): in C-family files, a `#if`/`#elif`/`#else` group whose
+    /// branches leave braces unbalanced keeps only its first branch for parsing (the others are
+    /// blanked), so one shared `}` after `#endif` no longer swallows every later definition.
+    X5Pp,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 35] = [
+pub const ALL_DEVIATIONS: [Deviation; 36] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -157,6 +161,7 @@ pub const ALL_DEVIATIONS: [Deviation; 35] = [
     Deviation::Q8,
     Deviation::Q9,
     Deviation::X4Body,
+    Deviation::X5Pp,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -215,6 +220,7 @@ impl Deviation {
             Deviation::Q8 => "Q8",
             Deviation::Q9 => "Q9",
             Deviation::X4Body => "X4-body",
+            Deviation::X5Pp => "X5-pp",
         }
     }
 
@@ -256,7 +262,8 @@ impl Deviation {
             | Deviation::C1
             | Deviation::Q8
             | Deviation::Q9
-            | Deviation::X4Body => &[],
+            | Deviation::X4Body
+            | Deviation::X5Pp => &[],
         }
     }
 
@@ -278,6 +285,7 @@ impl Deviation {
                 | Deviation::X3Doc
                 | Deviation::X3Chunk
                 | Deviation::X4Body
+                | Deviation::X5Pp
         )
     }
 
@@ -527,11 +535,12 @@ mod tests {
                             | Deviation::Q8
                             | Deviation::Q9
                             | Deviation::X4Body
+                            | Deviation::X5Pp
                     )
             );
         }
         assert_eq!(ALL.count_ones() as usize, ALL_DEVIATIONS.len());
-        assert_eq!(EXTRACTION.count_ones(), 14);
+        assert_eq!(EXTRACTION.count_ones(), 15);
     }
 
     #[test]

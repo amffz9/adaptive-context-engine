@@ -10,6 +10,7 @@ use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 use tree_sitter::{Language, Parser};
 
 use crate::macros::{MacroRule, strip_macros};
+use crate::preproc::blank_alternate_branches;
 use crate::references::extract_imports_and_references;
 use crate::signatures::cap_signature;
 use crate::symbols::{attach_child_symbols, extract_symbols};
@@ -225,6 +226,19 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     } else {
         text
     };
+    let unbranched;
+    let content =
+        match C_FAMILY_EXTENSIONS.contains(&extension) && deviation::active(Deviation::X5Pp) {
+            true => match blank_alternate_branches(content) {
+                Some(blanked) => {
+                    deviation::fired(Deviation::X5Pp);
+                    unbranched = blanked;
+                    unbranched.as_str()
+                }
+                None => content,
+            },
+            false => content,
+        };
     let mut ctx = Ctx::new(content);
     let Some(tree) = parse(language, &ctx.units) else {
         return Some(Extraction::default());
