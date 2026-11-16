@@ -1038,6 +1038,42 @@ fn grep_groups_hits_under_their_definition_t3() {
     );
 }
 
+/// Deviation `R3`: `refs` takes several names and says when one has no references.
+#[test]
+fn refs_takes_several_names_r3() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub fn used() {}\npub fn unused() {}\nfn caller() { used(); }\n",
+    )]);
+    let on = [("ACE_COMPAT", "")];
+    let out = scratch.run_with(
+        &scratch.root,
+        &["refs", "used", "unused", "missing_name", "--quiet"],
+        &on,
+    );
+    assert_eq!(out.code, Some(0), "{out:?}");
+    let text = &out.stdout;
+    let (used, rest) = text.split_once("== unused ==").expect("unused section");
+    assert!(
+        used.contains("== used ==") && used.contains("3:") && !used.contains("No references"),
+        "{text}"
+    );
+    let (unused, missing) = rest
+        .split_once("== missing_name ==")
+        .expect("missing section");
+    assert!(unused.contains("No references"), "{text}");
+    assert!(
+        missing.contains("No definitions or references found"),
+        "{text}"
+    );
+    let off = scratch.run_with(
+        &scratch.root,
+        &["refs", "used", "unused", "--quiet"],
+        &[("ACE_COMPAT", "R3")],
+    );
+    assert_ne!(off.code, Some(0), "{off:?}");
+}
+
 /// Deviation `W1`: `--in` keeps only results under a path or matching a glob.
 #[test]
 fn in_keeps_results_under_a_path_w1() {

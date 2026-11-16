@@ -163,6 +163,7 @@ pub fn run_with(
                 Command::Inspect(inspect) => cmd_inspect(&mut context, inspect, env, hooks),
                 Command::Locate(query) => cmd_locate(&context, query),
                 Command::Search(query) => cmd_search(&context, query),
+                Command::Refs(refs) if !refs.more.is_empty() => cmd_refs_many(&context, refs),
                 Command::Refs(refs) => cmd_refs(&context, refs),
                 Command::Query(query) => cmd_query(&mut context, query, env, loader, hooks),
                 Command::Grep(grep) => cmd_grep(&context, grep),
@@ -721,6 +722,40 @@ impl<'a> SourceLines<'a> {
 
 const REFS_USAGE: &str =
     "Usage: ace refs <symbol> [--exact] [--all] [--from path] [--json] [--quiet]";
+
+/// Deviation `R3`: `refs a b c` runs `refs` once per name; `data.names` holds each name's data and
+/// stats, or its not-found message, so one missing name does not fail the others.
+fn cmd_refs_many(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
+    let first = required(&request.symbol, REFS_USAGE)?;
+    let mut names = Vec::new();
+    for name in std::iter::once(first).chain(request.more.iter().map(String::as_str)) {
+        let single = RefsRequest {
+            symbol: Some(name.to_string()),
+            more: Vec::new(),
+            ..request.clone()
+        };
+        match cmd_refs(context, &single) {
+            Ok(envelope) => names.push(json!({
+                "name": name,
+                "data": envelope.data,
+                "stats": envelope.stats,
+            })),
+            Err(error) if matches!(error.code, ErrorCode::NotFound | ErrorCode::NoMatch) => {
+                names.push(json!({"name": name, "error": error.message}))
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    deviation::fired(Deviation::R3);
+    let count = names.len();
+    Ok(envelope(
+        context,
+        "refs",
+        json!({ "names": names }),
+        Vec::new(),
+        json!({ "names": count }),
+    ))
+}
 
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
     let symbol = required(&request.symbol, REFS_USAGE)?;

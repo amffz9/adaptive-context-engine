@@ -72,6 +72,13 @@ const TOOLS: &[Tool] = &[
                 None,
             ),
             (
+                "more",
+                "array",
+                "More names, each answered in its own section (e.g. to check which are unused).",
+                false,
+                None,
+            ),
+            (
                 "in",
                 "string",
                 "Only results under this path or matching this glob (src/net, tests, *.rs).",
@@ -240,6 +247,7 @@ pub fn command_line(
             other => other.to_string(),
         };
         match (flag, value) {
+            (None, Value::Array(items)) => argv.extend(items.iter().map(text)),
             (None, v) => argv.push(text(v)),
             (Some(flag), Value::Bool(true)) => argv.push(format!("--{flag}")),
             (Some(_), Value::Bool(false)) => {}

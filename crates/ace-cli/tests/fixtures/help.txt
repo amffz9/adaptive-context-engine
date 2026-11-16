@@ -17,9 +17,10 @@ Commands:
       returns the full list. --in (repeatable) keeps only results under a path or matching a
       glob (`crates/core`, `tests`, `*.rs`, `src/**/net`).
 
-  ace refs <symbol> [--exact] [--all] [--from path] [--in path]
+  ace refs <symbol> [more symbols...] [--exact] [--all] [--from path] [--in path]
       Find name-based candidate definitions, exports, imports, in-body usages, and member
-      accesses (obj.method()), each with its source line, grouped by file. Bindings are not
+      accesses (obj.method()), each with its source line, grouped by file. Several symbols
+      give one section each, and a name with no references says so. Bindings are not
       resolved; --exact matches names case-insensitively, including a qualified name's last
       segment. When some name equals the symbol, names that only contain it are hidden
       (stats.trimmed counts them); --all keeps them.

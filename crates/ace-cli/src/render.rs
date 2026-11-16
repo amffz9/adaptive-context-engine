@@ -338,11 +338,31 @@ fn render_grep(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
+const REFS_HEADER: &str = "Name-based reference candidates (binding identity is not resolved).";
+
 fn render_refs(data: &Value, stats: &Value) -> String {
-    let mut lines: Vec<String> = vec![
-        "Name-based reference candidates (binding identity is not resolved).".to_string(),
-        String::new(),
-    ];
+    // Deviation `R3`: one section per name.
+    if let Some(names) = data.get("names").and_then(Value::as_array) {
+        deviation::fired(Deviation::R3);
+        let mut out = vec![REFS_HEADER.to_string()];
+        for entry in names {
+            out.push(String::new());
+            out.push(format!("== {} ==", field(entry, "name")));
+            match entry.get("error").and_then(Value::as_str) {
+                Some(message) => out.push(message.to_string()),
+                None => out.push(refs_body(
+                    entry.get("data").unwrap_or(&Value::Null),
+                    entry.get("stats").unwrap_or(&Value::Null),
+                )),
+            }
+        }
+        return out.join("\n");
+    }
+    format!("{REFS_HEADER}\n\n{}", refs_body(data, stats))
+}
+
+fn refs_body(data: &Value, stats: &Value) -> String {
+    let mut lines: Vec<String> = Vec::new();
     let definitions = array(data, "definitions");
     if !definitions.is_empty() {
         lines.push("Definitions:".to_string());
@@ -400,6 +420,19 @@ fn render_refs(data: &Value, stats: &Value) -> String {
                 suffix
             ));
         }
+    }
+    // Deviation `R3`: say so when only definitions matched, so absence needs no second check.
+    if deviation::active(Deviation::R3)
+        && !definitions.is_empty()
+        && ["exports", "imports", "usages", "members"]
+            .iter()
+            .all(|key| array(data, key).is_empty())
+    {
+        deviation::fired(Deviation::R3);
+        lines.push(
+            "No references: no call, import or member access of this name in the indexed files."
+                .to_string(),
+        );
     }
     // Deviation `R2`: only present when exact-name entries hid partial-name ones.
     if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {

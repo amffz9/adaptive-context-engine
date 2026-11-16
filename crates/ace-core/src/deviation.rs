@@ -156,10 +156,13 @@ pub enum Deviation {
     /// Agent-trial finding (owner request): `--in <path|glob>` keeps only `search`, `refs` and `grep`
     /// results under that path or matching that glob.
     W1,
+    /// Agent-trial finding (owner request): `refs` takes several names (one section each) and says
+    /// when a name has no references.
+    R3,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 47] = [
+pub const ALL_DEVIATIONS: [Deviation; 48] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -207,6 +210,7 @@ pub const ALL_DEVIATIONS: [Deviation; 47] = [
     Deviation::T2,
     Deviation::T3,
     Deviation::W1,
+    Deviation::R3,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -277,6 +281,7 @@ impl Deviation {
             Deviation::T2 => "T2",
             Deviation::T3 => "T3",
             Deviation::W1 => "W1",
+            Deviation::R3 => "R3",
         }
     }
 
@@ -330,7 +335,8 @@ impl Deviation {
             | Deviation::C2
             | Deviation::T2
             | Deviation::T3
-            | Deviation::W1 => &[],
+            | Deviation::W1
+            | Deviation::R3 => &[],
         }
     }
 
@@ -616,6 +622,7 @@ mod tests {
                             | Deviation::T2
                             | Deviation::T3
                             | Deviation::W1
+                            | Deviation::R3
                     )
             );
         }

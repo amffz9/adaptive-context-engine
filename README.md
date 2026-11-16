@@ -398,6 +398,8 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - `ace query` is hybrid (lexical + embedding) once embeddings exist — use it for concept questions; use `ace search` for known identifiers. Add `--no-embed` for lexical-only results.
 - Use `ace search <name>` when you already know the identifier.
 - Use `ace refs <name>` to find candidate definitions, imports, exports, and usages by name.
+- `ace refs a b c` checks several names in one call: one section per name, and a name whose only
+  matches are definitions prints "No references".
   Results are syntactic name matches, not resolved binding identities. `--exact` is
   case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).

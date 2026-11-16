@@ -72,6 +72,8 @@ pub struct RefsRequest {
     pub all: bool,
     /// `--in` values (deviation `W1`).
     pub within: Vec<String>,
+    /// Names after the first (deviation `R3`): each gets its own section.
+    pub more: Vec<String>,
 }
 
 /// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]` (deviation `T1`): lines of the

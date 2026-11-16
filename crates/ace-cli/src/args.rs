@@ -208,6 +208,8 @@ fn max_positionals(command: &str) -> usize {
     match command {
         "stats" | "reindex" => 0,
         "cache" | "embed" | "benchmark" => usize::MAX,
+        // Deviation `R3`: several names in one call.
+        "refs" if deviation::active(Deviation::R3) => usize::MAX,
         _ => 1,
     }
 }
@@ -309,6 +311,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             from: scanned.last_non_empty("from"),
             all: scanned.has("all"),
             within: within(&scanned),
+            more: scanned.positional.iter().skip(1).cloned().collect(),
         }),
         "grep" => Command::Grep(GrepRequest {
             pattern: first_positional(&scanned),
