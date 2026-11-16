@@ -30,7 +30,7 @@ pub fn render_text(envelope: &Envelope) -> String {
     let data = &envelope.data;
     let body = match envelope.command.as_str() {
         "inspect" => field(data, "content"),
-        "locate" => render_locate(data),
+        "locate" => render_locate(data, &envelope.stats),
         "grep" => render_grep(data, &envelope.stats),
         "search" => render_search(data, &envelope.stats),
         "refs" => render_refs(data, &envelope.stats),
@@ -128,6 +128,7 @@ fn render_search(data: &Value, stats: &Value) -> String {
         ));
         lines.push(format!("  {}", field(result, "signature")));
     }
+    push_more_line(&mut lines, stats);
     // Deviation `S1`: only present when an exact-name hit hid weaker matches.
     if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
         lines.push(format!(
@@ -169,12 +170,20 @@ fn compact_symbol_line(symbol: &Value, indent: &str) -> String {
     )
 }
 
-fn render_locate(data: &Value) -> String {
-    array(data, "results")
+fn render_locate(data: &Value, stats: &Value) -> String {
+    let mut lines: Vec<String> = array(data, "results")
         .iter()
         .map(|result| field(result, "file"))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    push_more_line(&mut lines, stats);
+    lines.join("\n")
+}
+
+/// Deviation `C2`: `(<K> more; --max N shows more)` when `--max` cut the list.
+fn push_more_line(lines: &mut Vec<String>, stats: &Value) {
+    if let Some(more) = stats.get("more").and_then(Value::as_u64) {
+        lines.push(format!("({more} more; --max N shows more)"));
+    }
 }
 
 /// Deviation `R1`: one heading line per file (in first-appearance order, so the ranking holds),

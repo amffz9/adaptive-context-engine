@@ -296,6 +296,14 @@ fn required<'a>(value: &'a Option<String>, message: &str) -> Result<&'a str, Cli
 
 const SEARCH_USAGE: &str = "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path] [--json] [--quiet]";
 
+/// Deviation `C2`: `stats.more`, the results `--max` left out, when there are any.
+fn insert_more(stats: &mut Value, more: usize) {
+    if more > 0 && deviation::active(Deviation::C2) {
+        deviation::fired(Deviation::C2);
+        stats["more"] = json!(more);
+    }
+}
+
 fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, CliError> {
     let query = required(&request.query, SEARCH_USAGE)?;
     let exact = request.exact;
@@ -319,7 +327,10 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
             deviation::fired(Deviation::S1);
         }
     }
+    // `C2`: how many ranked results `--max` left out, reported so the cut is visible.
+    let ranked = results.len();
     results.truncate(parse_max(request.max.as_deref(), 20)?);
+    let more = ranked - results.len();
     if results.is_empty() {
         return Err(not_found_or_no_match(
             exact,
@@ -365,6 +376,7 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
         })
         .collect();
     let mut stats = json!({"resultCount": results.len()});
+    insert_more(&mut stats, more);
     if trimmed > 0 {
         stats["trimmed"] = json!(trimmed);
     }
@@ -408,7 +420,10 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
     if let Some(error) = all_error {
         return Err(store_error(error));
     }
+    // `C2`: how many ranked results `--max` left out, reported so the cut is visible.
+    let ranked = results.len();
     results.truncate(parse_max(request.max.as_deref(), 20)?);
+    let more = ranked - results.len();
     if results.is_empty() {
         return Err(not_found_or_no_match(
             exact,
@@ -444,7 +459,11 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
         "locate",
         Value::Object(data),
         suggestions,
-        json!({"resultCount": results.len()}),
+        {
+            let mut stats = json!({"resultCount": results.len()});
+            insert_more(&mut stats, more);
+            stats
+        },
     ))
 }
 

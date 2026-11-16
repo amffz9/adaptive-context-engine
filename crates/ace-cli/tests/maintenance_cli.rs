@@ -968,6 +968,47 @@ fn grep_lists_lines_with_their_enclosing_symbol_t1() {
     assert_ne!(off.code, Some(0), "{off:?}");
 }
 
+/// Deviation `C2`: `search` and `locate` end with the count `--max` left out; `ACE_COMPAT=C2` does not.
+#[test]
+fn search_and_locate_say_how_many_more_c2() {
+    let scratch = Scratch::new(&[
+        (
+            "widget_a.ts",
+            "export function widgetOne() {}\nexport function widgetTwo() {}\n",
+        ),
+        ("widget_b.ts", "export function widgetThree() {}\n"),
+    ]);
+    let on = [("ACE_COMPAT", "")];
+    let search = scratch.run_with(
+        &scratch.root,
+        &["search", "widget", "--max", "1", "--quiet"],
+        &on,
+    );
+    assert!(
+        search.stdout.contains("(2 more; --max N shows more)"),
+        "{}",
+        search.stdout
+    );
+    let locate = scratch.run_with(
+        &scratch.root,
+        &["locate", "widget", "--max", "1", "--quiet"],
+        &on,
+    );
+    assert!(
+        locate.stdout.ends_with("(1 more; --max N shows more)\n"),
+        "{}",
+        locate.stdout
+    );
+    let all = scratch.run_with(&scratch.root, &["locate", "widget", "--quiet"], &on);
+    assert!(!all.stdout.contains("more;"), "{}", all.stdout);
+    let off = scratch.run_with(
+        &scratch.root,
+        &["locate", "widget", "--max", "1", "--quiet"],
+        &[("ACE_COMPAT", "C2")],
+    );
+    assert!(!off.stdout.contains("more;"), "{}", off.stdout);
+}
+
 /// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
 /// `ACE_COMPAT=""` (empty) runs with every deviation active.
 #[test]
