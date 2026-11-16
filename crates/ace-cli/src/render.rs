@@ -32,7 +32,7 @@ pub fn render_text(envelope: &Envelope) -> String {
         "inspect" => field(data, "content"),
         "locate" => render_locate(data),
         "search" => render_search(data, &envelope.stats),
-        "refs" => render_refs(data),
+        "refs" => render_refs(data, &envelope.stats),
         "query" => render_query(data),
         "ls" => render_ls(data, &envelope.root),
         "stats" => render_stats(data),
@@ -176,7 +176,80 @@ fn render_locate(data: &Value) -> String {
         .join("\n")
 }
 
-fn render_refs(data: &Value) -> String {
+/// Deviation `R1`: one heading line per file (in first-appearance order, so the ranking holds),
+/// then `line  source text` per reference, with the enclosing symbol or import source after it.
+fn push_grouped_refs(lines: &mut Vec<String>, label: &str, entries: &[Value]) {
+    let mut files: Vec<(&str, Vec<&Value>)> = Vec::new();
+    for entry in entries {
+        let file = entry.get("file").and_then(Value::as_str).unwrap_or("");
+        match files.iter_mut().find(|(f, _)| *f == file) {
+            Some((_, group)) => group.push(entry),
+            None => files.push((file, vec![entry])),
+        }
+    }
+    let noun = if files.len() == 1 { "file" } else { "files" };
+    lines.push(format!(
+        "{label} ({} in {} {noun}):",
+        entries.len(),
+        files.len()
+    ));
+    for (file, group) in files {
+        lines.push(format!("  {file}"));
+        // A run of more than RUN_SHOWN + 1 references in the same enclosing symbol shows its first
+        // RUN_SHOWN lines, then the remaining line numbers on one line.
+        let mut start = 0;
+        while start < group.len() {
+            let context = ref_context(group[start]);
+            let mut end = start + 1;
+            while context.is_some() && end < group.len() && ref_context(group[end]) == context {
+                end += 1;
+            }
+            let run = &group[start..end];
+            if run.len() > RUN_SHOWN + 1 {
+                run[..RUN_SHOWN]
+                    .iter()
+                    .for_each(|entry| lines.push(grouped_ref_line(entry)));
+                let rest: Vec<String> = run[RUN_SHOWN..]
+                    .iter()
+                    .map(|entry| field(entry, "line"))
+                    .collect();
+                lines.push(format!(
+                    "    … {} more in {}: lines {}",
+                    rest.len(),
+                    context.unwrap_or_default(),
+                    rest.join(", ")
+                ));
+            } else {
+                run.iter()
+                    .for_each(|entry| lines.push(grouped_ref_line(entry)));
+            }
+            start = end;
+        }
+    }
+}
+
+/// References shown per run of one enclosing symbol before the rest collapse (deviation `R1`).
+const RUN_SHOWN: usize = 2;
+
+/// The enclosing symbol of a usage or member reference.
+fn ref_context(entry: &Value) -> Option<&str> {
+    let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("");
+    truthy_str(entry, "contextSymbol").filter(|_| kind == "usage" || kind == "member")
+}
+
+/// `    <line>: <source text>  [in <symbol>]`.
+fn grouped_ref_line(entry: &Value) -> String {
+    let suffix = ref_context(entry)
+        .map(|context| format!("  [in {context}]"))
+        .unwrap_or_default();
+    let text = match truthy_str(entry, "text") {
+        Some(text) => text.to_string(),
+        None => format!("{} {}", field(entry, "kind"), field(entry, "name")),
+    };
+    format!("    {}: {text}{suffix}", field(entry, "line"))
+}
+
+fn render_refs(data: &Value, stats: &Value) -> String {
     let mut lines: Vec<String> = vec![
         "Name-based reference candidates (binding identity is not resolved).".to_string(),
         String::new(),
@@ -211,6 +284,12 @@ fn render_refs(data: &Value) -> String {
         if entries.is_empty() {
             continue;
         }
+        // `R1`: the engine attached each reference's source line; group by file like `rg --heading`.
+        if entries.iter().any(|entry| entry.get("text").is_some()) {
+            deviation::fired(Deviation::R1);
+            push_grouped_refs(&mut lines, label, entries);
+            continue;
+        }
         lines.push(format!("{label}:"));
         for entry in entries {
             let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -232,6 +311,12 @@ fn render_refs(data: &Value) -> String {
                 suffix
             ));
         }
+    }
+    // Deviation `R2`: only present when exact-name entries hid partial-name ones.
+    if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
+        lines.push(format!(
+            "({trimmed} partial-name matches hidden because the name matched exactly; --all shows them)"
+        ));
     }
     lines.join("\n")
 }

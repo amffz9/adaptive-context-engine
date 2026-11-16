@@ -774,6 +774,91 @@ fn query_embed_notice_shows_once_per_index_q10() {
     assert!(off.stderr.ends_with(notice), "{off:?}");
 }
 
+/// Deviations `R1` and `R2`: `refs` shows each call's source line grouped by file, hides
+/// partial-name matches once the exact name matched (`--all` keeps them), and collapses a long run
+/// of calls in one function; `ACE_COMPAT=R1,R2` gives the oracle's lines.
+#[test]
+fn refs_shows_call_text_grouped_by_file_r1_r2() {
+    let scratch = Scratch::new(&[
+        (
+            "a.ts",
+            "export function render() {}
+export function prerender() {}
+",
+        ),
+        (
+            "b.ts",
+            "import { render, prerender } from './a';
+export function main() {
+  render();
+  render();
+  render();
+  render();
+  prerender();
+}
+",
+        ),
+    ]);
+    let on = [("ACE_COMPAT", "")];
+    let out = scratch.run_with(&scratch.root, &["refs", "render"], &on);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    assert!(
+        out.stdout.contains(
+            "Usages (4 in 1 file):
+  b.ts
+"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(
+            "    3: render();  [in main]
+    4: render();  [in main]
+    … 2 more in main: lines 5, 6
+"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("prerender();"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains(
+            "partial-name matches hidden because the name matched exactly; --all shows them)"
+        ),
+        "{}",
+        out.stdout
+    );
+    let all = scratch.run_with(&scratch.root, &["refs", "render", "--all"], &on);
+    assert!(
+        all.stdout.contains("… 3 more in main: lines 5, 6, 7"),
+        "{}",
+        all.stdout
+    );
+    let json = scratch.run_with(&scratch.root, &["refs", "render", "--json"], &on);
+    assert_eq!(json.json()["data"]["usages"][0]["text"], "render();");
+    let off = scratch.run_with(
+        &scratch.root,
+        &["refs", "render"],
+        &[("ACE_COMPAT", "R1,R2")],
+    );
+    assert!(
+        off.stdout.contains(
+            "  b.ts:3  usage render used in main
+"
+        ),
+        "{}",
+        off.stdout
+    );
+    assert!(off.stdout.contains("prerender"), "{}", off.stdout);
+    let flag = scratch.run_with(
+        &scratch.root,
+        &["refs", "render", "--all"],
+        &[("ACE_COMPAT", "R2")],
+    );
+    assert_ne!(flag.code, Some(0), "{flag:?}");
+}
+
 /// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
 /// `ACE_COMPAT=""` (empty) runs with every deviation active.
 #[test]

@@ -21,10 +21,12 @@ Commands:
       scoring within 50 of the best are returned; stats.trimmed counts the rest and --all
       returns the full list.
 
-  ace refs <symbol> [--exact] [--from path]
+  ace refs <symbol> [--exact] [--all] [--from path]
       Find name-based candidate definitions, exports, imports, in-body usages, and member
-      accesses (obj.method()). Bindings are not resolved; --exact matches names
-      case-insensitively, including a qualified name's last segment.
+      accesses (obj.method()), each with its source line, grouped by file. Bindings are not
+      resolved; --exact matches names case-insensitively, including a qualified name's last
+      segment. When some name equals the symbol, names that only contain it are hidden
+      (stats.trimmed counts them); --all keeps them.
 
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.

@@ -66,6 +66,8 @@ pub struct RefsRequest {
     pub symbol: Option<String>,
     pub exact: bool,
     pub from: Option<String>,
+    /// `--all` (deviation `R2`): keep partial-name matches when exact-name ones exist.
+    pub all: bool,
 }
 
 /// `ls [dir] [--tree]`

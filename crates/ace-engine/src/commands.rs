@@ -30,6 +30,7 @@ use ace_embed::{DefaultLoader, EmbedError, Embedder, EmbedderLoader, LoadRequest
 use ace_store::vectors::{DenseHit, nearest};
 use ace_store::{Store, StoreError};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Everything a command reads from the process environment, so tests can pass their own.
@@ -448,7 +449,56 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
 
 // ── refs ─────────────────────────────────────────────────────────
 
-const REFS_USAGE: &str = "Usage: ace refs <symbol> [--exact] [--from path] [--json] [--quiet]";
+/// Longest source line `refs` shows for a reference (deviation `R1`), in characters.
+const REFS_TEXT_CHARS: usize = 160;
+
+/// Source lines of the files `refs` reports, read once per file (deviation `R1`).
+struct SourceLines<'a> {
+    root: &'a Path,
+    files: HashMap<String, Option<Vec<String>>>,
+}
+
+impl<'a> SourceLines<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            files: HashMap::new(),
+        }
+    }
+
+    /// The 1-based `line` of `relative_path`, blanks squeezed and cut to [`REFS_TEXT_CHARS`] (with `…`),
+    /// or `None` when the file cannot be read or is shorter.
+    fn line(&mut self, relative_path: &str, line: u32) -> Option<String> {
+        let root = self.root;
+        let lines = self
+            .files
+            .entry(relative_path.to_string())
+            .or_insert_with(|| {
+                let bytes = std::fs::read(root.join(relative_path)).ok()?;
+                Some(
+                    String::from_utf8_lossy(&bytes)
+                        .lines()
+                        .map(str::to_string)
+                        .collect(),
+                )
+            });
+        // Runs of blanks (tab-aligned arguments) read as one space.
+        let text = lines
+            .as_ref()?
+            .get((line as usize).checked_sub(1)?)?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.chars().count() <= REFS_TEXT_CHARS {
+            return Some(text);
+        }
+        let cut: String = text.chars().take(REFS_TEXT_CHARS).collect();
+        Some(format!("{}…", cut.trim_end()))
+    }
+}
+
+const REFS_USAGE: &str =
+    "Usage: ace refs <symbol> [--exact] [--all] [--from path] [--json] [--quiet]";
 
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
     let symbol = required(&request.symbol, REFS_USAGE)?;
@@ -474,7 +524,14 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         from: from.clone(),
         max: usize::MAX,
     };
-    let grouped = ranking::rank_references(&symbols, &references, symbol, &options);
+    let mut grouped = ranking::rank_references(&symbols, &references, symbol, &options);
+    let mut trimmed = 0;
+    if deviation::active(Deviation::R2) && !exact && !request.all {
+        trimmed = ranking::trim_references_to_exact(&mut grouped, symbol);
+        if trimmed > 0 {
+            deviation::fired(Deviation::R2);
+        }
+    }
     let total = grouped.definitions.len()
         + grouped.exports.len()
         + grouped.imports.len()
@@ -486,7 +543,10 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             format!("No definitions or references found for \"{symbol}\"."),
         ));
     }
-    let entries = |group: &[ranking::RefEntry]| -> Value {
+    // `R1`: each reference carries its source line, so callers read as they would in grep output.
+    let with_text = deviation::active(Deviation::R1);
+    let mut lines = SourceLines::new(&context.root);
+    let mut entries = |group: &[ranking::RefEntry]| -> Value {
         Value::Array(
             group
                 .iter()
@@ -510,6 +570,13 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                         );
                     }
                     map.insert("score".into(), json!(entry.score));
+                    if let Some(text) = with_text
+                        .then(|| lines.line(&entry.relative_path, entry.reference.line))
+                        .flatten()
+                    {
+                        deviation::fired(Deviation::R1);
+                        map.insert("text".into(), Value::String(text));
+                    }
                     Value::Object(map)
                 })
                 .collect(),
@@ -565,7 +632,11 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         "refs",
         Value::Object(data),
         suggestions,
-        json!({"resultCount": total}),
+        if trimmed > 0 {
+            json!({"resultCount": total, "trimmed": trimmed})
+        } else {
+            json!({"resultCount": total})
+        },
     ))
 }
 

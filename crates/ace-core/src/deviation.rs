@@ -129,10 +129,16 @@ pub enum Deviation {
     /// Agent-trial finding (owner request): `ace query`'s "run ace embed" notice is written once per
     /// index (the first time it reaches the user), not on every query.
     Q10,
+    /// Agent-trial plan A2 (owner request): `refs` reports each reference's source line and the text
+    /// view groups references by file.
+    R1,
+    /// Agent-trial plan A1 (owner request): `refs` keeps only exact-name entries when there are any;
+    /// `--all` keeps the partial-name ones.
+    R2,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 38] = [
+pub const ALL_DEVIATIONS: [Deviation; 40] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -171,6 +177,8 @@ pub const ALL_DEVIATIONS: [Deviation; 38] = [
     Deviation::X5Pp,
     Deviation::X5Kt,
     Deviation::Q10,
+    Deviation::R1,
+    Deviation::R2,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -232,6 +240,8 @@ impl Deviation {
             Deviation::X5Pp => "X5-pp",
             Deviation::X5Kt => "X5-kt",
             Deviation::Q10 => "Q10",
+            Deviation::R1 => "R1",
+            Deviation::R2 => "R2",
         }
     }
 
@@ -276,7 +286,9 @@ impl Deviation {
             | Deviation::X4Body
             | Deviation::X5Pp
             | Deviation::X5Kt
-            | Deviation::Q10 => &[],
+            | Deviation::Q10
+            | Deviation::R1
+            | Deviation::R2 => &[],
         }
     }
 
@@ -552,6 +564,8 @@ mod tests {
                             | Deviation::X5Pp
                             | Deviation::X5Kt
                             | Deviation::Q10
+                            | Deviation::R1
+                            | Deviation::R2
                     )
             );
         }

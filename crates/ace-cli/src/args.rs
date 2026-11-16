@@ -167,6 +167,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
             &["max", "kinds", "kind", "exact", "all", "from"]
         }
         "search" => &["max", "kinds", "kind", "exact", "from"],
+        "refs" if deviation::active(Deviation::R2) => &["exact", "all", "from"],
         "refs" => &["exact", "from"],
         "query" => &[
             "max",
@@ -297,6 +298,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             symbol: first_positional(&scanned),
             exact: scanned.has("exact"),
             from: scanned.last_non_empty("from"),
+            all: scanned.has("all"),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),
