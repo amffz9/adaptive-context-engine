@@ -5,12 +5,17 @@ retrieval using tree-sitter AST parsing. Instead of reading entire files,
 agents run `ace inspect` and get only what they need — typically saving
 85–95% of context tokens.
 
-## Why CLI instead of MCP?
+## CLI first, MCP optional
 
 Every AI coding agent already knows how to run shell commands. No MCP config
 or manually managed server is required. The agent just runs
 `ace inspect src/auth.ts` via Bash and reads stdout. Works today with
 Claude Code, Cursor, Codex — anything with a terminal.
+
+For agents that take MCP servers, `ace mcp` serves the same lookups as MCP
+tools (`ace_search`, `ace_refs`, `ace_grep`, `ace_inspect`, `ace_query`,
+`ace_locate`) over stdio; see [Setup with Claude Code](#setup-with-claude-code).
+Each tool returns exactly what the matching command prints.
 
 The index is cached per user, so subsequent runs only
 re-parse changed files. Cold start on a 5K-file project is ~2-3 seconds.
@@ -111,8 +116,18 @@ ace query "refresh token flow" --explain
 # Search only constants or properties
 ace search token --kinds constant,property
 
-# Find name-based candidate definitions, exports, imports, and usages
+# Find name-based candidate definitions, exports, imports, and usages,
+# each with its source line and enclosing function, grouped by file
 ace refs OAuthClient
+
+# Names that merely contain the query are hidden once the exact name matched;
+# --all keeps them
+ace refs OAuthClient --all
+
+# Find exact text (strings, log or error messages, comments); every hit names
+# its enclosing function and that function's line range
+ace grep "token expired"
+ace grep "retry (after|in)" --regex --ignore-case
 
 # Get a machine-readable envelope
 ace search authenticate --json
@@ -386,6 +401,8 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
   Results are syntactic name matches, not resolved binding identities. `--exact` is
   case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
+  Every reference shows its source line and enclosing symbol, so callers usually need no further reads.
+- Use `ace grep <text>` for exact strings, messages and comments; each hit names its enclosing function.
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
   or `ace inspect <file> --level L2 --symbol name1 --symbol name2`
   when you need to see implementation details of specific functions.
@@ -394,6 +411,17 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 
 **2. That's it.** No MCP config, daemon setup, or settings.json changes.
 Claude Code will run `ace` via Bash just like it runs `grep` or `cat`.
+
+**Optional: ace as MCP tools.** To offer ace as first-class tools instead of a
+command behind Bash, register its MCP server (run in the project directory):
+
+```bash
+claude mcp add ace -- ace mcp
+```
+
+`ace mcp [--root path]` speaks newline-delimited JSON-RPC on stdio and resolves
+the project root like any other command (nearest Git root, `--root`, or
+`ACE_ROOT`). Any MCP client can launch it the same way.
 
 ## Supported languages
 

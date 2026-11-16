@@ -6,9 +6,10 @@
 
 mod args;
 mod help;
+mod mcp;
 mod render;
 
-use ace_core::deviation;
+use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
 use ace_embed::DefaultLoader;
@@ -198,6 +199,21 @@ fn main() {
         eprintln!("[ace] ACE_COMPAT: unknown deviation {entry:?} ignored");
     }
     let trace = deviation::trace_target();
+    // Deviation `T2`: `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
+    if argv.first().map(String::as_str) == Some("mcp") && deviation::active(Deviation::T2) {
+        deviation::fired(Deviation::T2);
+        let code = match mcp::parse(&argv, &cwd) {
+            Ok(root) => mcp::serve(root.as_deref(), &mut |line: &[String]| {
+                let outcome = execute(line, &cwd);
+                (outcome.stdout, outcome.code)
+            }),
+            Err(message) => {
+                eprintln!("{message}");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
     let outcome = execute(&argv, &cwd);
     let code = emit(&outcome);
     if let Some(file) = trace

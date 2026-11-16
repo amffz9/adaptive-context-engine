@@ -32,6 +32,10 @@ Commands:
       Find lines of the indexed files that contain the text (or match --regex), each with its
       enclosing symbol and that symbol's line range. --max (default 50) caps the lines shown.
 
+  ace mcp [--root path]
+      Serve search, refs, grep, inspect, query and locate as Model Context Protocol tools on
+      stdio (newline-delimited JSON-RPC), for agents that take MCP servers.
+
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.
       Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;

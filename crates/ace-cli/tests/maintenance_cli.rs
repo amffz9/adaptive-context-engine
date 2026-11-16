@@ -1009,6 +1009,52 @@ fn search_and_locate_say_how_many_more_c2() {
     assert!(!off.stdout.contains("more;"), "{}", off.stdout);
 }
 
+/// Deviation `T2`: `ace mcp` answers initialize, tools/list and tools/call over stdio.
+#[test]
+fn mcp_serves_tools_over_stdio_t2() {
+    use std::io::Write as _;
+    let scratch = Scratch::two_files();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ace"))
+        .args(["mcp", "--root", &scratch.root_text()])
+        .env("ACE_INDEX_DIR", &scratch.index)
+        .env("ACE_NO_DAEMON", "1")
+        .env("ACE_COMPAT", "")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("runs ace mcp");
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ace_search","arguments":{"name":"alpha"}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ace_refs","arguments":{"name":"nothing_here"}}}"#,
+        "\n",
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let replies: Vec<serde_json::Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ace");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    let text = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("a.ts:1"), "{text}");
+    assert_eq!(replies[2]["result"]["isError"], false);
+    assert_eq!(replies[3]["result"]["isError"], true);
+}
+
 /// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
 /// `ACE_COMPAT=""` (empty) runs with every deviation active.
 #[test]

@@ -144,10 +144,12 @@ pub enum Deviation {
     /// Agent-trial plan A1 (owner request): `search` and `locate` say how many results `--max`
     /// left out.
     C2,
+    /// Agent-trial plan (ace-tools arm, owner request): `ace mcp` serves the lookups as MCP tools.
+    T2,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 43] = [
+pub const ALL_DEVIATIONS: [Deviation; 44] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -191,6 +193,7 @@ pub const ALL_DEVIATIONS: [Deviation; 43] = [
     Deviation::Q11,
     Deviation::T1,
     Deviation::C2,
+    Deviation::T2,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -257,6 +260,7 @@ impl Deviation {
             Deviation::Q11 => "Q11",
             Deviation::T1 => "T1",
             Deviation::C2 => "C2",
+            Deviation::T2 => "T2",
         }
     }
 
@@ -306,7 +310,8 @@ impl Deviation {
             | Deviation::R2
             | Deviation::Q11
             | Deviation::T1
-            | Deviation::C2 => &[],
+            | Deviation::C2
+            | Deviation::T2 => &[],
         }
     }
 
@@ -587,6 +592,7 @@ mod tests {
                             | Deviation::Q11
                             | Deviation::T1
                             | Deviation::C2
+                            | Deviation::T2
                     )
             );
         }
