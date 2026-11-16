@@ -632,6 +632,13 @@ fn cmd_grep(
                 );
                 map.insert("symbolLine".into(), json!(symbol.line_start));
                 map.insert("symbolEnd".into(), json!(symbol.line_end));
+                // `T3`: the definition itself, so its line needs no check.
+                if deviation::active(Deviation::T3) {
+                    map.insert(
+                        "symbolSignature".into(),
+                        Value::String(symbol.signature.clone()),
+                    );
+                }
             }
             results.push(Value::Object(map));
         }

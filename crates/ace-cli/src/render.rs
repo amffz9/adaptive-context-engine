@@ -281,17 +281,58 @@ fn grouped_ref_line(entry: &Value) -> String {
     format!("    {}: {text}{suffix}", field(entry, "line"))
 }
 
+/// Deviation `T3`: the longest definition signature printed over grep hits, in characters.
+const GREP_SIGNATURE_CHARS: usize = 200;
+
 /// Deviation `T1`: matches grouped by file, `  <line>: <text>  [in <symbol> <start>-<end>]`, then a
 /// closing line when `--max` cut the list.
 fn render_grep(data: &Value, stats: &Value) -> String {
     deviation::fired(Deviation::T1);
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
+    // Deviation `T3`: hits sit under their enclosing definition, printed once as
+    // `  <start>-<end>  <signature>`, so the definition line is shown rather than implied.
+    let grouped = deviation::active(Deviation::T3);
+    let mut current_symbol: Option<(String, String)> = None;
     for result in array(data, "results") {
         let file = field(result, "file");
         if file != current {
             lines.push(file.clone());
             current = file;
+            current_symbol = None;
+        }
+        if grouped {
+            let key = truthy_str(result, "symbol")
+                .map(|name| (name.to_string(), field(result, "symbolLine")));
+            match &key {
+                Some(key) if current_symbol.as_ref() != Some(key) => {
+                    deviation::fired(Deviation::T3);
+                    let signature = truthy_str(result, "symbolSignature")
+                        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("{} {}", field(result, "symbolKind"), key.0));
+                    let signature = if signature.chars().count() > GREP_SIGNATURE_CHARS {
+                        let cut: String = signature.chars().take(GREP_SIGNATURE_CHARS).collect();
+                        format!("{}…", cut.trim_end())
+                    } else {
+                        signature
+                    };
+                    lines.push(format!(
+                        "  {}-{}  {signature}",
+                        field(result, "symbolLine"),
+                        field(result, "symbolEnd")
+                    ));
+                }
+                _ => {}
+            }
+            let indent = if key.is_some() { "    " } else { "  " };
+            current_symbol = key;
+            lines.push(format!(
+                "{indent}{}: {}",
+                field(result, "line"),
+                field(result, "text")
+            ));
+            continue;
         }
         let symbol = match truthy_str(result, "symbol") {
             Some(symbol) => format!(

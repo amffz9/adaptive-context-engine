@@ -915,7 +915,7 @@ fn grep_lists_lines_with_their_enclosing_symbol_t1() {
     let out = scratch.run_with(
         &scratch.root,
         &["grep", "Cannot open cache", "--quiet"],
-        &on,
+        &[("ACE_COMPAT", "T3")],
     );
     assert_eq!(out.code, Some(0), "{out:?}");
     assert_eq!(
@@ -1080,6 +1080,35 @@ fn search_and_refs_show_line_ranges_s3() {
         off.stdout.contains("lib.rs:1  pub fn spread"),
         "{}",
         off.stdout
+    );
+}
+
+/// Deviation `T3`: `ace grep` prints each enclosing definition once, with its hits under it.
+#[test]
+fn grep_groups_hits_under_their_definition_t3() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub fn load(path: &str) -> u8 {\n    log(\"cache miss\");\n    log(\"cache miss again\");\n    0\n}\n// cache miss at top level\n",
+    )]);
+    let out = scratch.run_with(
+        &scratch.root,
+        &["grep", "cache miss", "--quiet"],
+        &[("ACE_COMPAT", "")],
+    );
+    assert_eq!(
+        out.stdout,
+        "a.rs\n  1-5  pub fn load(path: &str) -> u8\n    2: log(\"cache miss\");\n    3: log(\"cache miss again\");\n  6: // cache miss at top level\n",
+        "{}",
+        out.stdout
+    );
+    let json = scratch.run_with(
+        &scratch.root,
+        &["grep", "cache miss", "--quiet", "--json"],
+        &[("ACE_COMPAT", "")],
+    );
+    assert_eq!(
+        json.json()["data"]["results"][0]["symbolSignature"],
+        "pub fn load(path: &str) -> u8"
     );
 }
 
