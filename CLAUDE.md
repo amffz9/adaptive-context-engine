@@ -14,7 +14,8 @@ Regardless of skill availability, follow the rules below.
 - Run `ace embed` once per repo (it is incremental afterwards) so `ace query` can use embeddings.
 - `ace query` is hybrid (lexical + embedding) once embeddings exist — use it for concept questions; use `ace search` for known identifiers. Add `--no-embed` for lexical-only results.
 - Use `ace search <name>` when you already know the identifier.
-- Use `ace refs <name>` before reading callers, importers, or re-exports. It also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON kind `member`).
+- Use `ace refs <name>` before reading callers, importers, or re-exports. It shows each call site's source line and enclosing symbol, grouped by file, so the callers usually need no further reads. It also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON kind `member`). When the exact name matched, names that only contain it are hidden; `--all` shows them.
+- Use `ace grep <text>` for exact strings, log or error messages, and comments; each hit names its enclosing function and line range. `--regex` and `--ignore-case` widen it.
 - Start with `ace inspect <file>` at the default level before escalating to broader reads.
 - Use `ace inspect <file> --level L0` when you only need a symbol list or quick scout.
 - Use `ace inspect <file> --level L2 --symbol name1 --symbol name2` when you need the implementation of specific symbols.
