@@ -12,3 +12,7 @@ node-compile-cache/
 tsx-501/
 .claude/settings.local.json
 /target
+
+# agent-trial run transcripts (large; kept locally)
+bench/agent-trial/results/*/transcripts/
+bench/agent-trial/__pycache__/
