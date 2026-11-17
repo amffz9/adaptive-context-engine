@@ -345,6 +345,12 @@ const RECEIVERS_SHOWN: usize = 15;
 
 /// Deviation `R4`: how many kept references were kept only for their receiver's name.
 fn push_guessed(lines: &mut Vec<String>, stats: &Value) {
+    if let Some(count) = stats.get("receiverTyped").and_then(Value::as_u64) {
+        let owner = field(stats, "owner");
+        lines.push(format!(
+            "({count} of these are calls on a receiver declared with a type that names {owner} (parameter, let or field).)"
+        ));
+    }
     if let Some(count) = stats.get("receiverGuessed").and_then(Value::as_u64) {
         let names: Vec<String> = stats
             .get("receiverNames")
@@ -369,8 +375,12 @@ fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
     if let Some(count) = stats.get("unattributed").and_then(Value::as_u64) {
         let owner = field(stats, "owner");
         let name = field(stats, "memberName");
+        let typed = match stats.get("otherTyped").and_then(Value::as_u64) {
+            Some(other) => format!(" {other} of them are on receivers declared as another type."),
+            None => String::new(),
+        };
         lines.push(format!(
-            "({count} other references to `{name}` are not tied to {owner}: no {owner}::{name}, and not on self inside {owner}. Receivers are not resolved; `ace refs {name}` lists them.)"
+            "({count} other references to `{name}` are not tied to {owner}: no {owner}::{name}, and not on self inside {owner}.{typed} Other receivers are not resolved; `ace refs {name}` lists them.)"
         ));
     }
     if let Some(receivers) = stats.get("receivers").and_then(Value::as_array) {

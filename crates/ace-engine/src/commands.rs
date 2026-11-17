@@ -890,6 +890,10 @@ struct OwnerFilter {
     receivers: Vec<(String, usize)>,
     guessed: usize,
     possible: Vec<ranking::RefEntry>,
+    /// Kept because the receiver is declared with a type that names the owner.
+    typed: usize,
+    /// Dropped because the receiver is declared with another type.
+    other_typed: usize,
 }
 
 /// `R4`: names a variable holding an `owner` is often given: `state_runtime`, `runtime`,
@@ -984,6 +988,8 @@ fn keep_owner_members(
         .map_err(|error| internal(format!("owner pattern: {error}")))?;
     let mut names_owner: HashMap<String, bool> = HashMap::new();
     let mut possible = Vec::new();
+    let mut symbol_ranges: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
+    let (mut typed, mut other_typed) = (0, 0);
     for group in [
         &mut grouped.exports,
         &mut grouped.imports,
@@ -1058,6 +1064,53 @@ fn keep_owner_members(
                         .map(|bytes| owner_word.is_match(&String::from_utf8_lossy(&bytes)))
                         .unwrap_or(false)
                 });
+            // The receiver's declared type, when the text above the call says it.
+            let declared = receiver
+                .as_deref()
+                .filter(|name| {
+                    *name != "self"
+                        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+                        && !name.is_empty()
+                })
+                .and_then(|name| {
+                    let start = enclosing_start(
+                        context,
+                        &mut symbol_ranges,
+                        &entry.relative_path,
+                        entry.reference.line,
+                    );
+                    // `obj.name.method()`: `name` is a field, declared somewhere in the file.
+                    let field = before.ends_with(&format!(".{name}."))
+                        || before.ends_with(&format!(".{name}?."));
+                    declared_type(
+                        &mut lines,
+                        &entry.relative_path,
+                        start,
+                        entry.reference.line,
+                        name,
+                        field,
+                    )
+                });
+            // `Self` and one-letter generics say nothing about the owner.
+            let declared = declared.filter(|text| {
+                let bare = text.trim_start_matches('&').trim();
+                !(bare == "Self"
+                    || bare.starts_with("Self ")
+                    || bare.len() == 1
+                    || text
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|w| w == "Self"))
+            });
+            if let Some(declared) = declared {
+                if owner_word.is_match(&declared) {
+                    typed += 1;
+                    kept.push(entry);
+                } else {
+                    dropped += 1;
+                    other_typed += 1;
+                }
+                continue;
+            }
             let named_like_owner = receiver.as_deref().is_some_and(|name| {
                 let name = name.strip_suffix("()").unwrap_or(name);
                 owner_names
@@ -1109,7 +1162,138 @@ fn keep_owner_members(
         receivers,
         guessed,
         possible,
+        typed,
+        other_typed,
     })
+}
+
+/// `R4`: the first line of the innermost indexed symbol around `line` in `path` (1 when none).
+fn enclosing_start(
+    context: &Context,
+    cache: &mut HashMap<String, Vec<(u32, u32)>>,
+    path: &str,
+    line: u32,
+) -> u32 {
+    let ranges = cache.entry(path.to_string()).or_insert_with(|| {
+        context
+            .store
+            .file_by_path(path)
+            .ok()
+            .flatten()
+            .map(|index| {
+                index
+                    .symbols
+                    .iter()
+                    .map(|s| (s.line_start, s.line_end))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    ranges
+        .iter()
+        .filter(|(start, end)| *start <= line && line <= *end)
+        .map(|(start, _)| *start)
+        .max()
+        .unwrap_or(1)
+}
+
+/// The type text at the start of `text`, cut at the first `,`, `)`, `=`, `;` or `{` outside `<>`
+/// / `()` / `[]`; `None` unless it looks like a type (`&`, `mut`, `impl`, `dyn` or a capital).
+fn type_text(text: &str) -> Option<String> {
+    let mut depth = 0i32;
+    let mut end = text.len();
+    for (index, c) in text.char_indices() {
+        match c {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ']' => depth -= 1,
+            ')' if depth == 0 => {
+                end = index;
+                break;
+            }
+            ')' => depth -= 1,
+            ',' | '=' | ';' | '{' if depth <= 0 => {
+                end = index;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let found = text[..end].trim();
+    let mut bare = found.trim_start_matches('&').trim_start();
+    // A lifetime (`&'a T`).
+    if let Some(rest) = bare.strip_prefix('\'') {
+        bare = rest
+            .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
+            .trim_start();
+    }
+    let bare = bare.strip_prefix("mut ").unwrap_or(bare).trim_start();
+    let typed = bare.starts_with("impl ")
+        || bare.starts_with("dyn ")
+        || bare.chars().next().is_some_and(char::is_uppercase);
+    typed.then(|| found.to_string())
+}
+
+/// `R4`: the declared type of `receiver` at `line` in `path`: the closest `receiver: Type`
+/// (parameter or annotated `let`) or `let receiver = Type::…` / `Type {` / `Type(` from `line` up
+/// to `start`; for a `self.receiver` field, a `receiver: Type` field line anywhere in the file.
+fn declared_type(
+    lines: &mut SourceLines,
+    path: &str,
+    start: u32,
+    line: u32,
+    receiver: &str,
+    field: bool,
+) -> Option<String> {
+    let name = regex::escape(receiver);
+    let annotated =
+        regex::Regex::new(&format!(r"(?:^|[^\w.])(?:mut\s+)?{name}\s*:\s*(.+)")).ok()?;
+    // A value built from a type (`Owner::new(..)`, `Arc::new(Owner::new(..))`, `Owner { .. }`): the
+    // whole value up to `;` stands for the type, so a wrapper around the owner still names it.
+    let built = regex::Regex::new(&format!(
+        r"\blet\s+(?:mut\s+)?{name}\s*=\s*(&?(?:[a-z_][\w]*::)*[A-Z]\w*\s*(?:::|\{{|\().*)"
+    ))
+    .ok()?;
+    let dangling = regex::Regex::new(&format!(r"\blet\s+(?:mut\s+)?{name}\s*=\s*$")).ok()?;
+    let value_type =
+        regex::Regex::new(r"^\s*(&?(?:[a-z_][\w]*::)*[A-Z]\w*\s*(?:::|\{|\().*)").ok()?;
+    let until_end = |text: &str| text.split(';').next().unwrap_or(text).trim().to_string();
+    let lowest = start.max(line.saturating_sub(400)).max(1);
+    for number in (lowest..=line).rev() {
+        let Some(text) = lines.raw(path, number) else {
+            continue;
+        };
+        if let Some(found) = annotated
+            .captures(&text)
+            .and_then(|caps| type_text(&caps[1]))
+        {
+            return Some(found);
+        }
+        if let Some(caps) = built.captures(&text) {
+            return Some(until_end(&caps[1]));
+        }
+        // `let name =` with the value on the next line.
+        if dangling.is_match(&text)
+            && let Some(caps) = lines
+                .raw(path, number + 1)
+                .and_then(|next| value_type.captures(&next).map(|caps| until_end(&caps[1])))
+        {
+            return Some(caps);
+        }
+    }
+    if field {
+        let field_line =
+            regex::Regex::new(&format!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?{name}\s*:\s*(.+)")).ok()?;
+        for number in 1..=20_000 {
+            let text = lines.raw(path, number)?;
+            if let Some(found) = field_line
+                .captures(&text)
+                .and_then(|caps| type_text(&caps[1]))
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
@@ -1155,6 +1339,7 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     let mut receivers = Vec::new();
     let mut guessed = 0;
     let mut possible = Vec::new();
+    let (mut typed, mut other_typed) = (0, 0);
     if let Some((owner, base)) = owner_target {
         let filter = keep_owner_members(context, &mut grouped, owner, base)?;
         (unattributed, receivers, guessed, possible) = (
@@ -1163,6 +1348,7 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             filter.guessed,
             filter.possible,
         );
+        (typed, other_typed) = (filter.typed, filter.other_typed);
         deviation::fired(Deviation::R4);
     }
     let symbol_for_trim = ranked_name;
@@ -1360,6 +1546,12 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                 stats["memberName"] = json!(base);
                 if unattributed > 0 {
                     stats["unattributed"] = json!(unattributed);
+                }
+                if typed > 0 {
+                    stats["receiverTyped"] = json!(typed);
+                }
+                if other_typed > 0 {
+                    stats["otherTyped"] = json!(other_typed);
                 }
                 if guessed > 0 {
                     stats["receiverGuessed"] = json!(guessed);

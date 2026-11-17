@@ -1059,13 +1059,35 @@ fn refs_owner_member_r4() {
     let recv = Scratch::new(&[
         (
             "b.rs",
-            "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f(rt: Rt) { rt.close(); }\nfn g(x: X) { x.close(); let _ = x.close; }\n",
+            "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f() { let rt = make(); rt.close(); }\nfn g(x: X) { x.close(); let _ = x.close; }\n\
+             fn k(q: Other) { q.close(); }\nfn m(w: &Arc<Rt>) { w.close(); }\nfn n() { let v =\n    Arc::new(Rt::new());\n    v.close(); }\n",
         ),
         ("c.rs", "fn h(pool: P) { pool.close(); pool.close(); }\n"),
     ]);
     let out = recv.run_with(&recv.root, &["refs", "Rt::close", "--quiet"], &on);
     assert!(out.stdout.contains("by receiver: pool 2"), "{}", out.stdout);
     assert!(out.stdout.contains("receiver named rt"), "{}", out.stdout);
+    // Receivers declared as `&Arc<Rt>` (parameter) or built from `Arc::new(Rt::new())` (a `let`
+    // whose value is on the next line) are kept; one declared as `Other` is dropped.
+    assert!(
+        out.stdout.contains("8: fn m(w: &Arc<Rt>)"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("11: v.close();"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("2 of these are calls on a receiver declared"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("7: fn k"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("1 of them are on receivers declared as another type"),
+        "{}",
+        out.stdout
+    );
     assert!(!out.stdout.contains("No references"), "{}", out.stdout);
     // A call with an unknown receiver in a file that names `Rt` is listed as possible; a field is not.
     let possible = out.stdout.split("Possible calls").nth(1).unwrap_or("");
