@@ -1056,14 +1056,21 @@ fn refs_owner_member_r4() {
     assert!(text.contains("4:") && text.contains("10:"), "{text}");
     assert!(text.contains("not tied to A"), "{text}");
     assert!(!text.contains("No references"), "{text}");
-    let recv = Scratch::new(&[(
-        "b.rs",
-        "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f(rt: Rt, pool: P) { rt.close(); pool.close(); pool.close(); }\n",
-    )]);
+    let recv = Scratch::new(&[
+        (
+            "b.rs",
+            "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f(rt: Rt) { rt.close(); }\nfn g(x: X) { x.close(); let _ = x.close; }\n",
+        ),
+        ("c.rs", "fn h(pool: P) { pool.close(); pool.close(); }\n"),
+    ]);
     let out = recv.run_with(&recv.root, &["refs", "Rt::close", "--quiet"], &on);
     assert!(out.stdout.contains("by receiver: pool 2"), "{}", out.stdout);
     assert!(out.stdout.contains("receiver named rt"), "{}", out.stdout);
     assert!(!out.stdout.contains("No references"), "{}", out.stdout);
+    // A call with an unknown receiver in a file that names `Rt` is listed as possible; a field is not.
+    let possible = out.stdout.split("Possible calls").nth(1).unwrap_or("");
+    assert!(possible.contains("6: fn g(x: X)"), "{}", out.stdout);
+    assert!(possible.contains("(1 in 1 file)"), "{}", out.stdout);
     let off = scratch.run_with(
         &scratch.root,
         &["refs", "A::new", "--quiet"],

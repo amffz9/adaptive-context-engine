@@ -889,6 +889,7 @@ struct OwnerFilter {
     dropped: usize,
     receivers: Vec<(String, usize)>,
     guessed: usize,
+    possible: Vec<ranking::RefEntry>,
 }
 
 /// `R4`: names a variable holding an `owner` is often given: `state_runtime`, `runtime`,
@@ -978,6 +979,11 @@ fn keep_owner_members(
     let mut owner_ranges: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
     let mut lines = SourceLines::new(&context.root);
     let mut dropped = 0;
+    // Whether a file names `owner` as a whole word: a receiver there is more likely an `owner`.
+    let owner_word = regex::Regex::new(&format!(r"\b{}\b", regex::escape(owner)))
+        .map_err(|error| internal(format!("owner pattern: {error}")))?;
+    let mut names_owner: HashMap<String, bool> = HashMap::new();
+    let mut possible = Vec::new();
     for group in [
         &mut grouped.exports,
         &mut grouped.imports,
@@ -1045,17 +1051,40 @@ fn keep_owner_members(
                 None
             };
             let receiver = receiver_of(&before, previous.as_deref());
-            if receiver.as_deref().is_some_and(|name| {
+            let in_owner_file = *names_owner
+                .entry(entry.relative_path.clone())
+                .or_insert_with(|| {
+                    std::fs::read(context.root.join(&entry.relative_path))
+                        .map(|bytes| owner_word.is_match(&String::from_utf8_lossy(&bytes)))
+                        .unwrap_or(false)
+                });
+            let named_like_owner = receiver.as_deref().is_some_and(|name| {
+                let name = name.strip_suffix("()").unwrap_or(name);
                 owner_names
                     .iter()
                     .any(|owned| name.eq_ignore_ascii_case(owned))
-            }) {
+            });
+            if named_like_owner && in_owner_file {
                 guessed += 1;
                 kept.push(entry);
                 continue;
             }
+            // Only calls (`x.name(`, `x.name::<T>(`) are possible calls; `x.name` is a field.
+            let called = lines
+                .raw(&entry.relative_path, entry.reference.line)
+                .is_some_and(|text| {
+                    let start = (entry.reference.column as usize).saturating_sub(1) + base.len();
+                    text.get(start..).is_some_and(|rest| {
+                        let rest = rest.trim_start();
+                        rest.starts_with('(') || rest.starts_with("::<")
+                    })
+                });
+            if called && (named_like_owner || (in_owner_file && receiver.is_some())) {
+                possible.push(entry);
+                continue;
+            }
             dropped += 1;
-            if let Some(receiver) = receiver {
+            if let Some(receiver) = receiver.filter(|_| called) {
                 *receivers.entry(receiver).or_default() += 1;
             }
         }
@@ -1063,10 +1092,23 @@ fn keep_owner_members(
     }
     let mut receivers: Vec<(String, usize)> = receivers.into_iter().collect();
     receivers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    // The owner's own files first, then by path and line.
+    let owner_files: Vec<String> = grouped
+        .definitions
+        .iter()
+        .map(|d| d.relative_path.clone())
+        .collect();
+    possible.sort_by(|a, b| {
+        (!owner_files.contains(&a.relative_path))
+            .cmp(&!owner_files.contains(&b.relative_path))
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+            .then_with(|| a.reference.line.cmp(&b.reference.line))
+    });
     Ok(OwnerFilter {
         dropped,
         receivers,
         guessed,
+        possible,
     })
 }
 
@@ -1081,14 +1123,15 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     // `R4`: nothing is named `Owner::name` (the C++ out-of-line form), so look up `name` and keep
     // what belongs to `Owner`.
     let mut owner_target = None;
-    if candidates.symbols.is_empty() && candidates.references.is_empty() {
-        if let Some((owner, base)) = qualified_parts(symbol) {
-            candidates = context
-                .store
-                .reference_candidates(base, true)
-                .map_err(store_error)?;
-            owner_target = Some((owner, base));
-        }
+    if candidates.symbols.is_empty()
+        && candidates.references.is_empty()
+        && let Some((owner, base)) = qualified_parts(symbol)
+    {
+        candidates = context
+            .store
+            .reference_candidates(base, true)
+            .map_err(store_error)?;
+        owner_target = Some((owner, base));
     }
     let ranked_name = owner_target.map_or(symbol, |(_, base)| base);
     let symbols: Vec<(String, ace_core::SymbolInfo)> = candidates
@@ -1111,9 +1154,15 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     let mut unattributed = 0;
     let mut receivers = Vec::new();
     let mut guessed = 0;
+    let mut possible = Vec::new();
     if let Some((owner, base)) = owner_target {
         let filter = keep_owner_members(context, &mut grouped, owner, base)?;
-        (unattributed, receivers, guessed) = (filter.dropped, filter.receivers, filter.guessed);
+        (unattributed, receivers, guessed, possible) = (
+            filter.dropped,
+            filter.receivers,
+            filter.guessed,
+            filter.possible,
+        );
         deviation::fired(Deviation::R4);
     }
     let symbol_for_trim = ranked_name;
@@ -1138,7 +1187,12 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             .iter()
             .flat_map(|group| group.iter())
             .filter(|entry| !keeps(&within, &entry.relative_path))
-            .count();
+            .count()
+            + possible
+                .iter()
+                .filter(|entry| !keeps(&within, &entry.relative_path))
+                .count();
+        possible.retain(|entry| keeps(&within, &entry.relative_path));
         grouped
             .definitions
             .retain(|d| keeps(&within, &d.relative_path));
@@ -1162,7 +1216,8 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         + grouped.exports.len()
         + grouped.imports.len()
         + grouped.usages.len()
-        + grouped.members.len();
+        + grouped.members.len()
+        + possible.len();
     if total == 0 {
         return Err(not_found_or_no_match(
             exact,
@@ -1269,6 +1324,9 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     data.insert("imports".into(), entries(&grouped.imports));
     data.insert("usages".into(), entries(&grouped.usages));
     data.insert("members".into(), entries(&grouped.members));
+    if !possible.is_empty() {
+        data.insert("possible".into(), entries(&possible));
+    }
     let suggestions = grouped
         .definitions
         .iter()

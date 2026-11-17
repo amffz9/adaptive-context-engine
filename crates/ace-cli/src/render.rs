@@ -343,8 +343,8 @@ fn render_grep(data: &Value, stats: &Value) -> String {
 /// Receivers listed after an `R4` lookup.
 const RECEIVERS_SHOWN: usize = 15;
 
-/// Deviation `R4`: references to the bare name that `Owner::name` could not claim.
-fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
+/// Deviation `R4`: how many kept references were kept only for their receiver's name.
+fn push_guessed(lines: &mut Vec<String>, stats: &Value) {
     if let Some(count) = stats.get("receiverGuessed").and_then(Value::as_u64) {
         let names: Vec<String> = stats
             .get("receiverNames")
@@ -362,6 +362,10 @@ fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
             names.join("/")
         ));
     }
+}
+
+/// Deviation `R4`: references to the bare name that were neither kept nor listed as possible.
+fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
     if let Some(count) = stats.get("unattributed").and_then(Value::as_u64) {
         let owner = field(stats, "owner");
         let name = field(stats, "memberName");
@@ -393,6 +397,41 @@ fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
     }
 }
 
+/// Possible calls listed after an `R4` lookup.
+const POSSIBLE_SHOWN: usize = 12;
+
+/// Deviation `R4`: calls whose receiver is not resolved but that are likely enough to show: in a
+/// file that names the owner, or on a receiver named like it.
+fn push_possible(lines: &mut Vec<String>, data: &Value, stats: &Value) {
+    let entries = array(data, "possible");
+    if entries.is_empty() {
+        return;
+    }
+    let owner = field(stats, "owner");
+    let shown = &entries[..entries.len().min(POSSIBLE_SHOWN)];
+    if shown.iter().any(|entry| entry.get("text").is_some()) {
+        push_grouped_refs(lines, "Possible calls (receiver type unknown)", shown);
+    } else {
+        lines.push("Possible calls (receiver type unknown):".to_string());
+        for entry in shown {
+            lines.push(format!(
+                "  {}:{}",
+                field(entry, "file"),
+                field(entry, "line")
+            ));
+        }
+    }
+    let rest = entries.len() - shown.len();
+    let more = if rest > 0 {
+        format!(" {rest} more not shown.")
+    } else {
+        String::new()
+    };
+    lines.push(format!(
+        "(These are in files that name {owner}, or on a receiver named like it; check the receiver's type.{more})"
+    ));
+}
+
 /// Deviation `W1`: matches the `--in` filter hid.
 fn push_outside_in(lines: &mut Vec<String>, stats: &Value) {
     if let Some(hidden) = stats.get("outsideIn").and_then(Value::as_u64) {
@@ -421,8 +460,18 @@ fn render_refs(data: &Value, stats: &Value) -> String {
                     ));
                     if hidden_defs + hidden_refs > 0 {
                         let name = field(entry, "name");
+                        let mut parts = Vec::new();
+                        if hidden_defs > 0 {
+                            parts.push(format!("{hidden_defs} more definitions"));
+                        }
+                        if hidden_refs > 0 {
+                            parts.push(format!(
+                                "{hidden_refs} more references in {hidden_files} files"
+                            ));
+                        }
                         out.push(format!(
-                            "(… {hidden_defs} more definitions and {hidden_refs} more references in {hidden_files} files; `ace refs {name}` shows them all)"
+                            "(… {}; `ace refs {name}` shows them all)",
+                            parts.join(" and ")
                         ));
                     }
                 }
@@ -450,7 +499,7 @@ fn cap_refs(data: &Value) -> (Value, usize, usize, usize) {
     let mut hidden_refs = 0;
     let mut kept_files = std::collections::BTreeSet::new();
     let mut cut_files = std::collections::BTreeSet::new();
-    for key in ["exports", "imports", "usages", "members"] {
+    for key in ["exports", "imports", "usages", "members", "possible"] {
         if let Some(entries) = shown.get_mut(key).and_then(Value::as_array_mut) {
             let keep = entries.len().min(budget);
             budget -= keep;
@@ -537,7 +586,7 @@ fn refs_body(data: &Value, stats: &Value) -> String {
         && !definitions.is_empty()
         && stats.get("unattributed").is_none()
         && stats.get("outsideIn").is_none()
-        && ["exports", "imports", "usages", "members"]
+        && ["exports", "imports", "usages", "members", "possible"]
             .iter()
             .all(|key| array(data, key).is_empty())
     {
@@ -560,6 +609,8 @@ fn refs_body(data: &Value, stats: &Value) -> String {
             "({trimmed} partial-name matches hidden because the name matched exactly; --all shows them)"
         ));
     }
+    push_guessed(&mut lines, stats);
+    push_possible(&mut lines, data, stats);
     push_unattributed(&mut lines, stats);
     push_outside_in(&mut lines, stats);
     lines.join("\n")
