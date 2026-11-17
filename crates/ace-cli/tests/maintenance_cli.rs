@@ -1107,7 +1107,7 @@ fn refs_takes_several_names_r3() {
         missing.contains("No definitions or references found"),
         "{text}"
     );
-    let many: String = (0..12)
+    let many: String = (0..40)
         .map(|n| format!("fn c{n}() {{ used(); }}\n"))
         .collect();
     let busy = Scratch::new(&[(
@@ -1116,10 +1116,20 @@ fn refs_takes_several_names_r3() {
     )]);
     let capped = busy.run_with(&busy.root, &["refs", "used", "other", "--quiet"], &on);
     assert!(
-        capped.stdout.contains("4 more references in 1 files"),
+        capped.stdout.contains("8 more references in 1 files"),
         "{}",
         capped.stdout
     );
+    // The names share 32 references: two names with 12 each show all of them.
+    let twelve: String = (0..12)
+        .map(|n| format!("fn d{n}() {{ used(); other(); }}\n"))
+        .collect();
+    let shared = Scratch::new(&[(
+        "a.rs",
+        &format!("pub fn used() {{}}\npub fn other() {{}}\n{twelve}"),
+    )]);
+    let both = shared.run_with(&shared.root, &["refs", "used", "other", "--quiet"], &on);
+    assert!(!both.stdout.contains("more references"), "{}", both.stdout);
     assert!(unused.contains("text checked"), "{text}");
     let texty = Scratch::new(&[(
         "a.rs",

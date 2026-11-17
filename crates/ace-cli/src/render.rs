@@ -446,6 +446,11 @@ fn render_refs(data: &Value, stats: &Value) -> String {
     if let Some(names) = data.get("names").and_then(Value::as_array) {
         deviation::fired(Deviation::R3);
         let mut out = vec![REFS_HEADER.to_string()];
+        let counts: Vec<usize> = names
+            .iter()
+            .map(|entry| reference_count(entry.get("data").unwrap_or(&Value::Null)))
+            .collect();
+        let cap = shared_cap(&counts);
         for entry in names {
             out.push(String::new());
             out.push(format!("== {} ==", field(entry, "name")));
@@ -453,7 +458,7 @@ fn render_refs(data: &Value, stats: &Value) -> String {
                 Some(message) => out.push(message.to_string()),
                 None => {
                     let (shown, hidden_defs, hidden_refs, hidden_files) =
-                        cap_refs(entry.get("data").unwrap_or(&Value::Null));
+                        cap_refs(entry.get("data").unwrap_or(&Value::Null), cap);
                     out.push(refs_body(
                         &shown,
                         entry.get("stats").unwrap_or(&Value::Null),
@@ -482,24 +487,49 @@ fn render_refs(data: &Value, stats: &Value) -> String {
     format!("{REFS_HEADER}\n\n{}", refs_body(data, stats))
 }
 
-/// With several names (`R3`), each shows at most this many definitions and references.
+/// With several names (`R3`), each shows at most this many definitions, and the references share
+/// `MULTI_TOTAL`: every name shows at least `MULTI_REFERENCES`, and what small names leave over
+/// raises the cap for the others.
 const MULTI_DEFINITIONS: usize = 3;
 const MULTI_REFERENCES: usize = 8;
+const MULTI_TOTAL: usize = 32;
+const REF_KEYS: [&str; 5] = ["exports", "imports", "usages", "members", "possible"];
+
+/// `R3`: the per-name reference cap for names with these reference counts.
+fn shared_cap(counts: &[usize]) -> usize {
+    let mut cap = MULTI_REFERENCES;
+    let largest = counts.iter().copied().max().unwrap_or(0);
+    while cap < largest
+        && counts
+            .iter()
+            .map(|count| (*count).min(cap + 1))
+            .sum::<usize>()
+            <= MULTI_TOTAL
+    {
+        cap += 1;
+    }
+    cap
+}
+
+/// The number of references in one name's refs data.
+fn reference_count(data: &Value) -> usize {
+    REF_KEYS.iter().map(|key| array(data, key).len()).sum()
+}
 
 /// `R3`: one name's data cut to the multi-name caps, with what was cut: definitions, references and
 /// the files only cut references were in.
-fn cap_refs(data: &Value) -> (Value, usize, usize, usize) {
+fn cap_refs(data: &Value, cap: usize) -> (Value, usize, usize, usize) {
     let mut shown = data.clone();
     let mut hidden_defs = 0;
     if let Some(definitions) = shown.get_mut("definitions").and_then(Value::as_array_mut) {
         hidden_defs = definitions.len().saturating_sub(MULTI_DEFINITIONS);
         definitions.truncate(MULTI_DEFINITIONS);
     }
-    let mut budget = MULTI_REFERENCES;
+    let mut budget = cap;
     let mut hidden_refs = 0;
     let mut kept_files = std::collections::BTreeSet::new();
     let mut cut_files = std::collections::BTreeSet::new();
-    for key in ["exports", "imports", "usages", "members", "possible"] {
+    for key in REF_KEYS {
         if let Some(entries) = shown.get_mut(key).and_then(Value::as_array_mut) {
             let keep = entries.len().min(budget);
             budget -= keep;
