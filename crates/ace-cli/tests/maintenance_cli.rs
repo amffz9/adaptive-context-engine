@@ -1116,6 +1116,17 @@ fn refs_takes_several_names_r3() {
         "{}",
         capped.stdout
     );
+    assert!(unused.contains("text checked"), "{text}");
+    let texty = Scratch::new(&[(
+        "a.rs",
+        "pub fn lonely() {}\nfn other() { let s = \"lonely\"; }\n",
+    )]);
+    let out = texty.run_with(&texty.root, &["refs", "lonely", "--quiet"], &on);
+    assert!(
+        out.stdout.contains("appears 1 more times as text"),
+        "{}",
+        out.stdout
+    );
     let off = scratch.run_with(
         &scratch.root,
         &["refs", "used", "unused", "--quiet"],

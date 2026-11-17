@@ -525,9 +525,16 @@ fn refs_body(data: &Value, stats: &Value) -> String {
             .all(|key| array(data, key).is_empty())
     {
         deviation::fired(Deviation::R3);
+        let symbol = field(data, "symbol");
         lines.push(
-            "No references: no call, import or member access of this name in the indexed files."
-                .to_string(),
+            match stats.get("textOccurrences").and_then(Value::as_u64) {
+                Some(0) => "No references: no call, import or member access of this name in the indexed files, and the whole word appears nowhere else in them (text checked).".to_string(),
+                Some(count) => format!(
+                    "No parsed references, but the whole word appears {count} more times as text in {} files (strings, comments, macros): ace grep \"{symbol}\" shows them.",
+                    field(stats, "textFiles")
+                ),
+                None => "No references: no call, import or member access of this name in the indexed files.".to_string(),
+            },
         );
     }
     // Deviation `R2`: only present when exact-name entries hid partial-name ones.

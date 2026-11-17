@@ -575,6 +575,53 @@ const GREP_USAGE: &str =
 /// Files `grep` skips: larger than this, or with a NUL byte in their first 8 KiB.
 const GREP_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Deviation `R3`: whole-word occurrences of `name` in the indexed text files, leaving out the lines
+/// in `definitions` (each one's first hit, its own name): `(occurrences, files)`. Backs "No references" with a text check.
+fn word_occurrences(
+    context: &Context,
+    name: &str,
+    definitions: &[(String, u32, u32)],
+) -> Result<(usize, usize), CliError> {
+    let matcher = regex::Regex::new(&format!(r"\b{}\b", regex::escape(name)))
+        .map_err(|error| internal(format!("word pattern: {error}")))?;
+    let (mut count, mut files) = (0, 0);
+    for file in context.store.all_files().map_err(store_error)? {
+        if file.size > GREP_MAX_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(context.root.join(&file.relative_path)) else {
+            continue;
+        };
+        if bytes[..bytes.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let content = String::from_utf8_lossy(&bytes);
+        if !content.contains(name) {
+            continue;
+        }
+        let mut hits: Vec<u32> = content
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| matcher.is_match(line))
+            .map(|(index, _)| index as u32 + 1)
+            .collect();
+        // Each definition names itself once: its first hit is not a use.
+        for (_, start, end) in definitions
+            .iter()
+            .filter(|(path, _, _)| *path == file.relative_path)
+        {
+            if let Some(at) = hits.iter().position(|line| start <= line && line <= end) {
+                hits.remove(at);
+            }
+        }
+        if !hits.is_empty() {
+            count += hits.len();
+            files += 1;
+        }
+    }
+    Ok((count, files))
+}
+
 /// Longest line `grep` shows, in characters.
 const GREP_TEXT_CHARS: usize = 200;
 
@@ -1048,6 +1095,31 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             ),
         ));
     }
+    // `R3`: only definitions matched and nothing was filtered away: check the name as text too.
+    let text_check = if deviation::active(Deviation::R3)
+        && owner_target.is_none()
+        && hidden == 0
+        && !grouped.definitions.is_empty()
+        && grouped.exports.is_empty()
+        && grouped.imports.is_empty()
+        && grouped.usages.is_empty()
+        && grouped.members.is_empty()
+    {
+        let ranges: Vec<(String, u32, u32)> = grouped
+            .definitions
+            .iter()
+            .map(|d| {
+                (
+                    d.relative_path.clone(),
+                    d.symbol.line_start,
+                    d.symbol.line_end,
+                )
+            })
+            .collect();
+        Some(word_occurrences(context, ranked_name, &ranges)?)
+    } else {
+        None
+    };
     // `R1`: each reference carries its source line, so callers read as they would in grep output.
     let with_text = deviation::active(Deviation::R1);
     let mut lines = SourceLines::new(&context.root);
@@ -1144,6 +1216,10 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                 json!({"resultCount": total})
             };
             outside_in(&mut stats, hidden);
+            if let Some((count, files)) = text_check {
+                stats["textOccurrences"] = json!(count);
+                stats["textFiles"] = json!(files);
+            }
             if let Some((owner, base)) = owner_target {
                 stats["owner"] = json!(owner);
                 stats["memberName"] = json!(base);
