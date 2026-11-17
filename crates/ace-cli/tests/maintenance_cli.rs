@@ -1055,6 +1055,18 @@ fn refs_owner_member_r4() {
     assert!(!text.contains("a.rs:8"), "{text}");
     assert!(text.contains("4:") && text.contains("10:"), "{text}");
     assert!(text.contains("not tied to A"), "{text}");
+    assert!(!text.contains("No references"), "{text}");
+    let recv = Scratch::new(&[(
+        "b.rs",
+        "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f(rt: Rt, pool: P) { rt.close(); pool.close(); pool.close(); }\n",
+    )]);
+    let out = recv.run_with(&recv.root, &["refs", "Rt::close", "--quiet"], &on);
+    assert!(
+        out.stdout.contains("by receiver: pool 2, rt 1"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("No references"), "{}", out.stdout);
     let off = scratch.run_with(
         &scratch.root,
         &["refs", "A::new", "--quiet"],

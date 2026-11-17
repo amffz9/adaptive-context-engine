@@ -844,7 +844,8 @@ fn keep_owner_members(
     grouped: &mut ranking::Grouped,
     owner: &str,
     base: &str,
-) -> Result<usize, CliError> {
+) -> Result<(usize, Vec<(String, usize)>), CliError> {
+    let mut receivers: HashMap<String, usize> = HashMap::new();
     let is_owner = |name: &str| {
         name.eq_ignore_ascii_case(owner)
             || name
@@ -915,11 +916,36 @@ fn keep_owner_members(
                 kept.push(entry);
             } else {
                 dropped += 1;
+                // A member call's receiver: the identifier before the `.`/`->`/`::` (`pool` in
+                // `self.pool.close()`), `(…)` for a call or index result.
+                if let Some(head) = before
+                    .strip_suffix('.')
+                    .or_else(|| before.strip_suffix("->"))
+                    .or_else(|| before.strip_suffix("?."))
+                {
+                    let head = head.trim_end().trim_end_matches('?');
+                    let receiver: String = head
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    let receiver = if receiver.is_empty() {
+                        "(…)".to_string()
+                    } else {
+                        receiver
+                    };
+                    *receivers.entry(receiver).or_default() += 1;
+                }
             }
         }
         *group = kept;
     }
-    Ok(dropped)
+    let mut receivers: Vec<(String, usize)> = receivers.into_iter().collect();
+    receivers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok((dropped, receivers))
 }
 
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
@@ -961,8 +987,9 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     };
     let mut grouped = ranking::rank_references(&symbols, &references, ranked_name, &options);
     let mut unattributed = 0;
+    let mut receivers = Vec::new();
     if let Some((owner, base)) = owner_target {
-        unattributed = keep_owner_members(context, &mut grouped, owner, base)?;
+        (unattributed, receivers) = keep_owner_members(context, &mut grouped, owner, base)?;
         deviation::fired(Deviation::R4);
     }
     let symbol_for_trim = ranked_name;
@@ -1122,6 +1149,14 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                 stats["memberName"] = json!(base);
                 if unattributed > 0 {
                     stats["unattributed"] = json!(unattributed);
+                }
+                if !receivers.is_empty() {
+                    stats["receivers"] = Value::Array(
+                        receivers
+                            .iter()
+                            .map(|(name, count)| json!({"receiver": name, "count": count}))
+                            .collect(),
+                    );
                 }
             }
             stats

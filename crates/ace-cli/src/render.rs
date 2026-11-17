@@ -340,6 +340,9 @@ fn render_grep(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
+/// Receivers listed after an `R4` lookup.
+const RECEIVERS_SHOWN: usize = 15;
+
 /// Deviation `R4`: references to the bare name that `Owner::name` could not claim.
 fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
     if let Some(count) = stats.get("unattributed").and_then(Value::as_u64) {
@@ -347,6 +350,28 @@ fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
         let name = field(stats, "memberName");
         lines.push(format!(
             "({count} other references to `{name}` are not tied to {owner}: no {owner}::{name}, and not on self inside {owner}. Receivers are not resolved; `ace refs {name}` lists them.)"
+        ));
+    }
+    if let Some(receivers) = stats.get("receivers").and_then(Value::as_array) {
+        let name = field(stats, "memberName");
+        let shown: Vec<String> = receivers
+            .iter()
+            .take(RECEIVERS_SHOWN)
+            .map(|r| format!("{} {}", field(r, "receiver"), field(r, "count")))
+            .collect();
+        let rest = receivers.len().saturating_sub(RECEIVERS_SHOWN);
+        let more = if rest > 0 {
+            format!(", {rest} more")
+        } else {
+            String::new()
+        };
+        let example = receivers
+            .first()
+            .map(|r| field(r, "receiver"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "Other .{name}() calls by receiver: {}{more}. One receiver's calls: ace grep \"{example}.{name}(\"",
+            shown.join(", ")
         ));
     }
 }
@@ -490,8 +515,11 @@ fn refs_body(data: &Value, stats: &Value) -> String {
         }
     }
     // Deviation `R3`: say so when only definitions matched, so absence needs no second check.
+    // Not when `R4` or `--in` filtered references away: then absence is not known.
     if deviation::active(Deviation::R3)
         && !definitions.is_empty()
+        && stats.get("unattributed").is_none()
+        && stats.get("outsideIn").is_none()
         && ["exports", "imports", "usages", "members"]
             .iter()
             .all(|key| array(data, key).is_empty())
