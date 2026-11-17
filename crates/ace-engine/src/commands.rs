@@ -883,16 +883,83 @@ fn qualified_parts(symbol: &str) -> Option<(&str, &str)> {
     (ident(owner) && ident(base)).then_some((owner, base))
 }
 
+/// `R4`: what `keep_owner_members` left out: the count, the dropped member calls by receiver, and
+/// how many it kept only because their receiver is named like the owner (a guess).
+struct OwnerFilter {
+    dropped: usize,
+    receivers: Vec<(String, usize)>,
+    guessed: usize,
+}
+
+/// `R4`: names a variable holding an `owner` is often given: `state_runtime`, `runtime`,
+/// `stateRuntime`, `stateruntime` for `StateRuntime`.
+fn owner_variable_names(owner: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for c in owner.chars() {
+        if c.is_uppercase() && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        current.extend(c.to_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    let mut names = vec![words.join("_"), owner.to_lowercase()];
+    if let Some(last) = words.last().filter(|_| words.len() > 1) {
+        names.push(last.clone());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The receiver of a member access whose text before the name is `before`: the identifier before
+/// the `.`/`->` (`pool` in `self.pool.close()`), else `name()` for a call result, else `(expr)`.
+/// A call that starts its line (`    .close()`) takes its receiver from the end of `previous`.
+fn receiver_of(before: &str, previous: Option<&str>) -> Option<String> {
+    let head = before
+        .strip_suffix('.')
+        .or_else(|| before.strip_suffix("->"))
+        .or_else(|| before.strip_suffix("?."))?;
+    let mut head = head.trim_end().trim_end_matches('?').to_string();
+    if head.trim().is_empty() {
+        head = previous?.trim_end().trim_end_matches('?').to_string();
+    }
+    let ident = |text: &str| -> String {
+        let tail: Vec<char> = text
+            .chars()
+            .rev()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        tail.into_iter().rev().collect()
+    };
+    let name = ident(&head);
+    if !name.is_empty() {
+        return Some(name);
+    }
+    if let Some(open) = head.strip_suffix(')').and_then(|rest| rest.rfind('(')) {
+        let called = ident(&head[..open]);
+        if !called.is_empty() {
+            return Some(format!("{called}()"));
+        }
+    }
+    Some("(expr)".to_string())
+}
+
 /// Deviation `R4`: keep the definitions of `base` whose parent is `owner`, and the references that
-/// name `owner` with `base` on their line (`Owner::base`, `Owner.base`) or call it on `self`/`Self`/
-/// `this` inside `owner`'s own blocks. Returns how many references could not be tied to `owner`.
+/// name `owner` before `base` (`Owner::base`, `Owner.base`), call it on `self`/`Self`/`this` inside
+/// `owner`'s own blocks, or call it on a receiver named like `owner` (`runtime.close()` for
+/// `StateRuntime::close`; counted in `guessed`).
 fn keep_owner_members(
     context: &Context,
     grouped: &mut ranking::Grouped,
     owner: &str,
     base: &str,
-) -> Result<(usize, Vec<(String, usize)>), CliError> {
+) -> Result<OwnerFilter, CliError> {
     let mut receivers: HashMap<String, usize> = HashMap::new();
+    let owner_names = owner_variable_names(owner);
+    let mut guessed = 0;
     let is_owner = |name: &str| {
         name.eq_ignore_ascii_case(owner)
             || name
@@ -961,38 +1028,46 @@ fn keep_owner_members(
             };
             if named || on_self {
                 kept.push(entry);
+                continue;
+            }
+            let previous = if before.trim().ends_with('.') && before.trim().len() <= 2 {
+                (1..=3)
+                    .filter_map(|back| {
+                        entry
+                            .reference
+                            .line
+                            .checked_sub(back)
+                            .filter(|line| *line > 0)
+                            .and_then(|line| lines.raw(&entry.relative_path, line))
+                    })
+                    .find(|text| !text.trim().is_empty())
             } else {
-                dropped += 1;
-                // A member call's receiver: the identifier before the `.`/`->`/`::` (`pool` in
-                // `self.pool.close()`), `(…)` for a call or index result.
-                if let Some(head) = before
-                    .strip_suffix('.')
-                    .or_else(|| before.strip_suffix("->"))
-                    .or_else(|| before.strip_suffix("?."))
-                {
-                    let head = head.trim_end().trim_end_matches('?');
-                    let receiver: String = head
-                        .chars()
-                        .rev()
-                        .take_while(|c| c.is_alphanumeric() || *c == '_')
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect();
-                    let receiver = if receiver.is_empty() {
-                        "(…)".to_string()
-                    } else {
-                        receiver
-                    };
-                    *receivers.entry(receiver).or_default() += 1;
-                }
+                None
+            };
+            let receiver = receiver_of(&before, previous.as_deref());
+            if receiver.as_deref().is_some_and(|name| {
+                owner_names
+                    .iter()
+                    .any(|owned| name.eq_ignore_ascii_case(owned))
+            }) {
+                guessed += 1;
+                kept.push(entry);
+                continue;
+            }
+            dropped += 1;
+            if let Some(receiver) = receiver {
+                *receivers.entry(receiver).or_default() += 1;
             }
         }
         *group = kept;
     }
     let mut receivers: Vec<(String, usize)> = receivers.into_iter().collect();
     receivers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Ok((dropped, receivers))
+    Ok(OwnerFilter {
+        dropped,
+        receivers,
+        guessed,
+    })
 }
 
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
@@ -1035,8 +1110,10 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     let mut grouped = ranking::rank_references(&symbols, &references, ranked_name, &options);
     let mut unattributed = 0;
     let mut receivers = Vec::new();
+    let mut guessed = 0;
     if let Some((owner, base)) = owner_target {
-        (unattributed, receivers) = keep_owner_members(context, &mut grouped, owner, base)?;
+        let filter = keep_owner_members(context, &mut grouped, owner, base)?;
+        (unattributed, receivers, guessed) = (filter.dropped, filter.receivers, filter.guessed);
         deviation::fired(Deviation::R4);
     }
     let symbol_for_trim = ranked_name;
@@ -1225,6 +1302,10 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                 stats["memberName"] = json!(base);
                 if unattributed > 0 {
                     stats["unattributed"] = json!(unattributed);
+                }
+                if guessed > 0 {
+                    stats["receiverGuessed"] = json!(guessed);
+                    stats["receiverNames"] = json!(owner_variable_names(owner));
                 }
                 if !receivers.is_empty() {
                     stats["receivers"] = Value::Array(

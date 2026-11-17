@@ -345,6 +345,23 @@ const RECEIVERS_SHOWN: usize = 15;
 
 /// Deviation `R4`: references to the bare name that `Owner::name` could not claim.
 fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
+    if let Some(count) = stats.get("receiverGuessed").and_then(Value::as_u64) {
+        let names: Vec<String> = stats
+            .get("receiverNames")
+            .and_then(Value::as_array)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        lines.push(format!(
+            "({count} of these are calls on a receiver named {} and are kept as likely calls of this method; receivers are not resolved.)",
+            names.join("/")
+        ));
+    }
     if let Some(count) = stats.get("unattributed").and_then(Value::as_u64) {
         let owner = field(stats, "owner");
         let name = field(stats, "memberName");

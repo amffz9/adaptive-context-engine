@@ -1061,11 +1061,8 @@ fn refs_owner_member_r4() {
         "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f(rt: Rt, pool: P) { rt.close(); pool.close(); pool.close(); }\n",
     )]);
     let out = recv.run_with(&recv.root, &["refs", "Rt::close", "--quiet"], &on);
-    assert!(
-        out.stdout.contains("by receiver: pool 2, rt 1"),
-        "{}",
-        out.stdout
-    );
+    assert!(out.stdout.contains("by receiver: pool 2"), "{}", out.stdout);
+    assert!(out.stdout.contains("receiver named rt"), "{}", out.stdout);
     assert!(!out.stdout.contains("No references"), "{}", out.stdout);
     let off = scratch.run_with(
         &scratch.root,
