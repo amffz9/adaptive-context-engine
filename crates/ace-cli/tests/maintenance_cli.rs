@@ -1038,6 +1038,31 @@ fn grep_groups_hits_under_their_definition_t3() {
     );
 }
 
+/// Deviation `R4`: `refs Owner::name` keeps what belongs to `Owner`.
+#[test]
+fn refs_owner_member_r4() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub struct A;\nimpl A {\n    pub fn new() -> A { A }\n    pub fn again() -> A { Self::new() }\n}\n\
+         pub struct B;\nimpl B {\n    pub fn new() -> B { B }\n}\n\
+         fn make() { let _a = A::new(); let _b = B::new(); }\n",
+    )]);
+    let on = [("ACE_COMPAT", "")];
+    let out = scratch.run_with(&scratch.root, &["refs", "A::new", "--quiet"], &on);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    let text = &out.stdout;
+    assert!(text.contains("a.rs:3"), "{text}");
+    assert!(!text.contains("a.rs:8"), "{text}");
+    assert!(text.contains("4:") && text.contains("10:"), "{text}");
+    assert!(text.contains("not tied to A"), "{text}");
+    let off = scratch.run_with(
+        &scratch.root,
+        &["refs", "A::new", "--quiet"],
+        &[("ACE_COMPAT", "R4")],
+    );
+    assert_ne!(off.code, Some(0), "{off:?}");
+}
+
 /// Deviation `R3`: `refs` takes several names and says when one has no references.
 #[test]
 fn refs_takes_several_names_r3() {

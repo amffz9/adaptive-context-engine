@@ -340,6 +340,17 @@ fn render_grep(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
+/// Deviation `R4`: references to the bare name that `Owner::name` could not claim.
+fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
+    if let Some(count) = stats.get("unattributed").and_then(Value::as_u64) {
+        let owner = field(stats, "owner");
+        let name = field(stats, "memberName");
+        lines.push(format!(
+            "({count} other references to `{name}` are not tied to {owner}: no {owner}::{name}, and not on self inside {owner}. Receivers are not resolved; `ace refs {name}` lists them.)"
+        ));
+    }
+}
+
 /// Deviation `W1`: matches the `--in` filter hid.
 fn push_outside_in(lines: &mut Vec<String>, stats: &Value) {
     if let Some(hidden) = stats.get("outsideIn").and_then(Value::as_u64) {
@@ -497,6 +508,7 @@ fn refs_body(data: &Value, stats: &Value) -> String {
             "({trimmed} partial-name matches hidden because the name matched exactly; --all shows them)"
         ));
     }
+    push_unattributed(&mut lines, stats);
     push_outside_in(&mut lines, stats);
     lines.join("\n")
 }

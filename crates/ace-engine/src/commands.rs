@@ -731,6 +731,26 @@ impl<'a> SourceLines<'a> {
         }
     }
 
+    /// The 1-based `line` of `relative_path` as written (deviation `R4` reads the text before a
+    /// reference's column).
+    fn raw(&mut self, relative_path: &str, line: u32) -> Option<String> {
+        let root = self.root;
+        self.files
+            .entry(relative_path.to_string())
+            .or_insert_with(|| {
+                let bytes = std::fs::read(root.join(relative_path)).ok()?;
+                Some(
+                    String::from_utf8_lossy(&bytes)
+                        .lines()
+                        .map(str::to_string)
+                        .collect(),
+                )
+            })
+            .as_ref()?
+            .get((line as usize).checked_sub(1)?)
+            .cloned()
+    }
+
     /// The 1-based `line` of `relative_path`, blanks squeezed and cut to [`REFS_TEXT_CHARS`] (with `…`),
     /// or `None` when the file cannot be read or is shorter.
     fn line(&mut self, relative_path: &str, line: u32) -> Option<String> {
@@ -799,14 +819,130 @@ fn cmd_refs_many(context: &Context, request: &RefsRequest) -> Result<Envelope, C
     ))
 }
 
+/// Deviation `R4`: `Owner::name` (or `Owner.name`) as its two identifiers.
+fn qualified_parts(symbol: &str) -> Option<(&str, &str)> {
+    if !deviation::active(Deviation::R4) {
+        return None;
+    }
+    let (owner, base) = symbol
+        .rsplit_once("::")
+        .or_else(|| symbol.rsplit_once('.'))?;
+    let owner = owner.rsplit("::").next().unwrap_or(owner);
+    let ident = |text: &str| {
+        !text.is_empty()
+            && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+            && !text.starts_with(|c: char| c.is_ascii_digit())
+    };
+    (ident(owner) && ident(base)).then_some((owner, base))
+}
+
+/// Deviation `R4`: keep the definitions of `base` whose parent is `owner`, and the references that
+/// name `owner` with `base` on their line (`Owner::base`, `Owner.base`) or call it on `self`/`Self`/
+/// `this` inside `owner`'s own blocks. Returns how many references could not be tied to `owner`.
+fn keep_owner_members(
+    context: &Context,
+    grouped: &mut ranking::Grouped,
+    owner: &str,
+    base: &str,
+) -> Result<usize, CliError> {
+    let is_owner = |name: &str| {
+        name.eq_ignore_ascii_case(owner)
+            || name
+                .rsplit("::")
+                .next()
+                .is_some_and(|last| last.eq_ignore_ascii_case(owner))
+    };
+    grouped.definitions.retain(|d| {
+        d.symbol.parent.as_deref().is_some_and(is_owner)
+            || d.symbol
+                .name
+                .eq_ignore_ascii_case(&format!("{owner}::{base}"))
+    });
+    let path_forms = [format!("{owner}::"), format!("{owner}.")];
+    let self_forms = ["self.", "Self::", "this.", "this->", "self::"];
+    let mut owner_ranges: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
+    let mut lines = SourceLines::new(&context.root);
+    let mut dropped = 0;
+    for group in [
+        &mut grouped.exports,
+        &mut grouped.imports,
+        &mut grouped.usages,
+        &mut grouped.members,
+    ] {
+        let mut kept = Vec::new();
+        for entry in group.drain(..) {
+            // The text right before the reference: `Owner::` / `self.` and so on.
+            let before = lines
+                .raw(&entry.relative_path, entry.reference.line)
+                .map(|text| {
+                    let column = (entry.reference.column as usize).saturating_sub(1);
+                    let cut = (0..=column.min(text.len()))
+                        .rev()
+                        .find(|index| text.is_char_boundary(*index))
+                        .unwrap_or(0);
+                    text[..cut].trim_end().to_string()
+                })
+                .unwrap_or_default();
+            let named = path_forms
+                .iter()
+                .any(|form| before.ends_with(form.as_str()));
+            let on_self = !named && self_forms.iter().any(|form| before.ends_with(form)) && {
+                if !owner_ranges.contains_key(&entry.relative_path) {
+                    let ranges = context
+                        .store
+                        .file_by_path(&entry.relative_path)
+                        .map_err(store_error)?
+                        .map(|index| {
+                            index
+                                .symbols
+                                .iter()
+                                .filter(|s| {
+                                    is_owner(&s.name) || s.parent.as_deref().is_some_and(is_owner)
+                                })
+                                .map(|s| (s.line_start, s.line_end))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    owner_ranges.insert(entry.relative_path.clone(), ranges);
+                }
+                owner_ranges[&entry.relative_path]
+                    .iter()
+                    .any(|(start, end)| {
+                        *start <= entry.reference.line && entry.reference.line <= *end
+                    })
+            };
+            if named || on_self {
+                kept.push(entry);
+            } else {
+                dropped += 1;
+            }
+        }
+        *group = kept;
+    }
+    Ok(dropped)
+}
+
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
     let symbol = required(&request.symbol, REFS_USAGE)?;
     let exact = request.exact;
     let from = resolve_from(&context.root, request.from.as_deref());
-    let candidates = context
+    let mut candidates = context
         .store
         .reference_candidates(symbol, exact)
         .map_err(store_error)?;
+    // `R4`: nothing is named `Owner::name` (the C++ out-of-line form), so look up `name` and keep
+    // what belongs to `Owner`.
+    let mut owner_target = None;
+    if candidates.symbols.is_empty() && candidates.references.is_empty() {
+        if let Some((owner, base)) = qualified_parts(symbol) {
+            candidates = context
+                .store
+                .reference_candidates(base, true)
+                .map_err(store_error)?;
+            owner_target = Some((owner, base));
+        }
+    }
+    let ranked_name = owner_target.map_or(symbol, |(_, base)| base);
     let symbols: Vec<(String, ace_core::SymbolInfo)> = candidates
         .symbols
         .into_iter()
@@ -823,13 +959,19 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
         from: from.clone(),
         max: usize::MAX,
     };
-    let mut grouped = ranking::rank_references(&symbols, &references, symbol, &options);
+    let mut grouped = ranking::rank_references(&symbols, &references, ranked_name, &options);
+    let mut unattributed = 0;
+    if let Some((owner, base)) = owner_target {
+        unattributed = keep_owner_members(context, &mut grouped, owner, base)?;
+        deviation::fired(Deviation::R4);
+    }
+    let symbol_for_trim = ranked_name;
     let within = PathFilter::new(&request.within)?;
     let mut hidden = 0;
     if within.is_some() {
         let mut outside = grouped.clone();
         if deviation::active(Deviation::R2) && !exact && !request.all {
-            ranking::trim_references_to_exact(&mut outside, symbol);
+            ranking::trim_references_to_exact(&mut outside, symbol_for_trim);
         }
         hidden = outside
             .definitions
@@ -860,7 +1002,7 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     }
     let mut trimmed = 0;
     if deviation::active(Deviation::R2) && !exact && !request.all {
-        trimmed = ranking::trim_references_to_exact(&mut grouped, symbol);
+        trimmed = ranking::trim_references_to_exact(&mut grouped, symbol_for_trim);
         if trimmed > 0 {
             deviation::fired(Deviation::R2);
         }
@@ -975,6 +1117,13 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                 json!({"resultCount": total})
             };
             outside_in(&mut stats, hidden);
+            if let Some((owner, base)) = owner_target {
+                stats["owner"] = json!(owner);
+                stats["memberName"] = json!(base);
+                if unattributed > 0 {
+                    stats["unattributed"] = json!(unattributed);
+                }
+            }
             stats
         },
     ))

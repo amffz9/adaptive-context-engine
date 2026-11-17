@@ -159,10 +159,13 @@ pub enum Deviation {
     /// Agent-trial finding (owner request): `refs` takes several names (one section each) and says
     /// when a name has no references.
     R3,
+    /// Agent-trial finding (owner request): `refs Owner::name` keeps the definitions and references
+    /// of `name` that belong to `Owner` when nothing is named `Owner::name`.
+    R4,
 }
 
 /// Every deviation, in bit order.
-pub const ALL_DEVIATIONS: [Deviation; 48] = [
+pub const ALL_DEVIATIONS: [Deviation; 49] = [
     Deviation::Q1,
     Deviation::Q2,
     Deviation::Q5,
@@ -211,6 +214,7 @@ pub const ALL_DEVIATIONS: [Deviation; 48] = [
     Deviation::T3,
     Deviation::W1,
     Deviation::R3,
+    Deviation::R4,
 ];
 
 /// Compatibility mask with every deviation off (`ACE_COMPAT=all`): oracle behaviour.
@@ -282,6 +286,7 @@ impl Deviation {
             Deviation::T3 => "T3",
             Deviation::W1 => "W1",
             Deviation::R3 => "R3",
+            Deviation::R4 => "R4",
         }
     }
 
@@ -336,7 +341,8 @@ impl Deviation {
             | Deviation::T2
             | Deviation::T3
             | Deviation::W1
-            | Deviation::R3 => &[],
+            | Deviation::R3
+            | Deviation::R4 => &[],
         }
     }
 
@@ -623,6 +629,7 @@ mod tests {
                             | Deviation::T3
                             | Deviation::W1
                             | Deviation::R3
+                            | Deviation::R4
                     )
             );
         }

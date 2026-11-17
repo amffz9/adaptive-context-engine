@@ -400,6 +400,8 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
 - Use `ace refs <name>` to find candidate definitions, imports, exports, and usages by name.
 - `ace refs a b c` checks several names in one call: one section per name, and a name whose only
   matches are definitions prints "No references".
+- `ace refs Type::method` (or `Type.method`) narrows a common name to that type: definitions inside
+  `Type`, calls written `Type::method`, and calls on `self`/`this` inside `Type`; other calls are counted.
   Results are syntactic name matches, not resolved binding identities. `--exact` is
   case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
