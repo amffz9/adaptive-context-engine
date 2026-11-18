@@ -1,17 +1,11 @@
-//! One function per command: typed request in, envelope out. Packet P9.
-//! Contract: `plans/rust-port/contracts/indexer-commands.md`.
-//! Oracle: `src/engine.ts` (command bodies 397-726, `runAce` 1095-1180), `src/retrieval.ts`
-//! (`inspectData`), `src/index-store.ts` (`searchFilesDetailed`, `findReferencesDetailed`,
-//! `listDirectory`, `getStatsSummary`).
+//! One function per command: typed request in, envelope out.
 
 use crate::embed::{self, EmbedSettings};
-use crate::indexer::{
-    self, IndexHooks, IndexOptions, IndexSummary, node_relative, resolve_against,
-};
-use crate::location::{self, Env};
+use crate::errors::{internal, store_error, usage};
+use crate::indexer::{self, IndexHooks, IndexOptions, IndexSummary, node_relative};
+use crate::location::{self, Env, resolve_against};
 use crate::query;
 use crate::ranking::{self, RankOptions};
-use ace_core::deviation::{self, Deviation};
 use ace_core::embedding::{
     BatchSize, DEFAULT_EMBED_BATCH_SIZE, EmbedDevice, EmbedDtype, resolve_embed_model,
 };
@@ -69,18 +63,6 @@ pub struct Context {
     pub root: PathBuf,
     pub store: Store,
     pub init: IndexSummary,
-}
-
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
-
-fn usage(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Usage, message)
-}
-
-fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
 }
 
 fn not_found_or_no_match(exact: bool, message: String) -> CliError {
@@ -200,7 +182,7 @@ fn envelope(
     }
 }
 
-/// `parseKindFlags` (second half): validates the kind names the front end already split, trimmed
+/// Validates the kind names the front end already split, trimmed
 /// and lower-cased (`--kinds` is split on `,`; `--kind` is not).
 fn parse_kinds(names: &[String]) -> Result<Vec<SymbolKind>, CliError> {
     let mut kinds = Vec::new();
@@ -219,34 +201,9 @@ fn parse_kinds(names: &[String]) -> Result<Vec<SymbolKind>, CliError> {
     Ok(kinds)
 }
 
-/// `Number.parseInt(raw, 10)`: leading whitespace, an optional sign, then digits.
-fn parse_int(raw: &str) -> Option<i64> {
-    let text = js_trim(raw);
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let end = digits
-        .bytes()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(digits.len());
-    if end == 0 {
-        return None;
-    }
-    let value: i64 = digits[..end].parse().unwrap_or(i64::MAX);
-    Some(if negative { -value } else { value })
-}
-
-/// `parseMax`: absent or empty is `fallback` (20 for search and locate, 5 for query); otherwise
-/// a positive integer.
-///
-/// Deviation `A50`: absent is `fallback`; otherwise the trimmed value must be all ASCII digits
-/// and positive (`--max=`, `3x`, `+3` are usage errors).
+/// `--max`: absent is `fallback` (20 for search and locate, 5 for query); otherwise the trimmed
+/// value must be all ASCII digits and positive (`--max=`, `3x`, `+3` are usage errors).
 fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
-    if !deviation::active(Deviation::A50) {
-        return oracle_parse_max(raw, fallback);
-    }
     let Some(raw) = raw else {
         return Ok(fallback);
     };
@@ -257,25 +214,10 @@ fn parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
     {
         return Ok(text.parse().unwrap_or(usize::MAX));
     }
-    if oracle_parse_max(Some(raw), fallback).is_ok() {
-        deviation::fired(Deviation::A50);
-    }
     Err(usage(format!("Invalid --max value: {raw}")))
 }
 
-/// The oracle's `parseMax` (`Number.parseInt` prefix rules, empty is absent).
-fn oracle_parse_max(raw: Option<&str>, fallback: usize) -> Result<usize, CliError> {
-    let Some(raw) = raw.filter(|text| !text.is_empty()) else {
-        return Ok(fallback);
-    };
-    match parse_int(raw) {
-        Some(value) if value > 0 => Ok(usize::try_from(value).unwrap_or(usize::MAX)),
-        _ => Err(usage(format!("Invalid --max value: {raw}"))),
-    }
-}
-
-/// `resolveFrom`: `relative(root, resolve(root, from))`, absent when empty.
-/// Deviation `W1`: `--in` values as one matcher over relative paths. A value without wildcards is a
+/// `--in` values as one matcher over relative paths. A value without wildcards is a
 /// path prefix (`crates/core`, `src/a.rs`); one without `/` also matches any path component
 /// (`tests`). `*` matches within one segment, `**` across segments, `?` one character, as in
 /// `rg -g` (`*.rs`, `crates/**/tests`). A path matches when any value does.
@@ -283,7 +225,7 @@ struct PathFilter(Vec<regex::Regex>);
 
 impl PathFilter {
     fn new(values: &[String]) -> Result<Option<Self>, CliError> {
-        if values.is_empty() || !deviation::active(Deviation::W1) {
+        if values.is_empty() {
             return Ok(None);
         }
         let mut out = Vec::new();
@@ -321,7 +263,6 @@ impl PathFilter {
                     .map_err(|error| usage(format!("Invalid --in pattern {value:?}: {error}")))?,
             );
         }
-        deviation::fired(Deviation::W1);
         Ok(Some(Self(out)))
     }
 
@@ -334,7 +275,7 @@ fn keeps(filter: &Option<PathFilter>, path: &str) -> bool {
     filter.as_ref().is_none_or(|filter| filter.keeps(path))
 }
 
-/// `W1`: how many matches `--in` hid, so a too-narrow filter is visible.
+/// How many matches `--in` hid, so a too-narrow filter is visible.
 fn outside_in(stats: &mut Value, hidden: usize) {
     if hidden > 0 {
         stats["outsideIn"] = json!(hidden);
@@ -350,11 +291,12 @@ fn hidden_suffix(hidden: usize) -> String {
 }
 
 fn insert_within(map: &mut Map<String, Value>, within: &[String]) {
-    if !within.is_empty() && deviation::active(Deviation::W1) {
+    if !within.is_empty() {
         map.insert("in".into(), json!(within));
     }
 }
 
+/// The `--from` path resolved against `root` and made relative to it; absent when empty.
 fn resolve_from(root: &Path, from: Option<&str>) -> Option<String> {
     let from = from.filter(|text| !text.is_empty())?;
     Some(node_relative(root, &resolve_against(root, from)))
@@ -377,10 +319,9 @@ fn required<'a>(value: &'a Option<String>, message: &str) -> Result<&'a str, Cli
 
 const SEARCH_USAGE: &str = "Usage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path] [--json] [--quiet]";
 
-/// Deviation `C2`: `stats.more`, the results `--max` left out, when there are any.
+/// `stats.more`, the results `--max` left out, when there are any.
 fn insert_more(stats: &mut Value, more: usize) {
-    if more > 0 && deviation::active(Deviation::C2) {
-        deviation::fired(Deviation::C2);
+    if more > 0 {
         stats["more"] = json!(more);
     }
 }
@@ -408,21 +349,19 @@ fn cmd_search(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
             .filter(|result| !keeps(&within, &result.relative_path))
             .cloned()
             .collect();
-        if deviation::active(Deviation::S1) && !request.all {
+        if !request.all {
             ranking::trim_to_exact_matches(&mut outside);
         }
         hidden = outside.len();
         results.retain(|result| keeps(&within, &result.relative_path));
     }
-    // `S1`: a whole-name hit answers the question; `--all` keeps the long tail.
-    let mut trimmed = 0;
-    if deviation::active(Deviation::S1) && !request.all {
-        trimmed = ranking::trim_to_exact_matches(&mut results);
-        if trimmed > 0 {
-            deviation::fired(Deviation::S1);
-        }
-    }
-    // `C2`: how many ranked results `--max` left out, reported so the cut is visible.
+    // A whole-name hit answers the question; `--all` keeps the long tail.
+    let trimmed = if request.all {
+        0
+    } else {
+        ranking::trim_to_exact_matches(&mut results)
+    };
+    // How many ranked results `--max` left out, reported so the cut is visible.
     let ranked = results.len();
     results.truncate(parse_max(request.max.as_deref(), 20)?);
     let more = ranked - results.len();
@@ -575,7 +514,7 @@ const GREP_USAGE: &str =
 /// Files `grep` skips: larger than this, or with a NUL byte in their first 8 KiB.
 const GREP_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Deviation `R3`: whole-word occurrences of `name` in the indexed text files, leaving out the lines
+/// Whole-word occurrences of `name` in the indexed text files, leaving out the lines
 /// in `definitions` (each one's first hit, its own name): `(occurrences, files)`. Backs "No references" with a text check.
 fn word_occurrences(
     context: &Context,
@@ -625,10 +564,14 @@ fn word_occurrences(
 /// Longest line `grep` shows, in characters.
 const GREP_TEXT_CHARS: usize = 200;
 
-/// Deviation `T1`: every line of the indexed files that holds the text (or matches `--regex`), in
+/// Every line of the indexed files that holds the text (or matches `--regex`), in
 /// path order (files under `--from` first), each with its innermost enclosing symbol from the
 /// index, so "where is this text, and in which function" is one call. `--max` (default 50) caps
 /// the lines shown; `stats.total` and `stats.files` count all of them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "written before the 100-line limit reached this branch; split it when it is next changed"
+)]
 fn cmd_grep(
     context: &Context,
     request: &ace_core::request::GrepRequest,
@@ -719,13 +662,11 @@ fn cmd_grep(
                 );
                 map.insert("symbolLine".into(), json!(symbol.line_start));
                 map.insert("symbolEnd".into(), json!(symbol.line_end));
-                // `T3`: the definition itself, so its line needs no check.
-                if deviation::active(Deviation::T3) {
-                    map.insert(
-                        "symbolSignature".into(),
-                        Value::String(symbol.signature.clone()),
-                    );
-                }
+                // The definition itself, so its line needs no check.
+                map.insert(
+                    "symbolSignature".into(),
+                    Value::String(symbol.signature.clone()),
+                );
             }
             results.push(Value::Object(map));
         }
@@ -739,7 +680,6 @@ fn cmd_grep(
             ),
         ));
     }
-    deviation::fired(Deviation::T1);
     let shown = results.len();
     let mut data = Map::new();
     data.insert("pattern".into(), Value::String(text.to_string()));
@@ -761,10 +701,10 @@ fn cmd_grep(
     ))
 }
 
-/// Longest source line `refs` shows for a reference (deviation `R1`), in characters.
+/// Longest source line `refs` shows for a reference, in characters.
 const REFS_TEXT_CHARS: usize = 160;
 
-/// Source lines of the files `refs` reports, read once per file (deviation `R1`).
+/// Source lines of the files `refs` reports, read once per file.
 struct SourceLines<'a> {
     root: &'a Path,
     files: HashMap<String, Option<Vec<String>>>,
@@ -778,8 +718,8 @@ impl<'a> SourceLines<'a> {
         }
     }
 
-    /// The 1-based `line` of `relative_path` as written (deviation `R4` reads the text before a
-    /// reference's column).
+    /// The 1-based `line` of `relative_path` as written (owner filtering reads the text before
+    /// a reference's column).
     fn raw(&mut self, relative_path: &str, line: u32) -> Option<String> {
         let root = self.root;
         self.files
@@ -832,7 +772,7 @@ impl<'a> SourceLines<'a> {
 const REFS_USAGE: &str =
     "Usage: ace refs <symbol> [--exact] [--all] [--from path] [--json] [--quiet]";
 
-/// Deviation `R3`: `refs a b c` runs `refs` once per name; `data.names` holds each name's data and
+/// `refs a b c` runs `refs` once per name; `data.names` holds each name's data and
 /// stats, or its not-found message, so one missing name does not fail the others.
 fn cmd_refs_many(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
     let first = required(&request.symbol, REFS_USAGE)?;
@@ -855,7 +795,6 @@ fn cmd_refs_many(context: &Context, request: &RefsRequest) -> Result<Envelope, C
             Err(error) => return Err(error),
         }
     }
-    deviation::fired(Deviation::R3);
     let count = names.len();
     Ok(envelope(
         context,
@@ -866,11 +805,8 @@ fn cmd_refs_many(context: &Context, request: &RefsRequest) -> Result<Envelope, C
     ))
 }
 
-/// Deviation `R4`: `Owner::name` (or `Owner.name`) as its two identifiers.
+/// `Owner::name` (or `Owner.name`) as its two identifiers.
 fn qualified_parts(symbol: &str) -> Option<(&str, &str)> {
-    if !deviation::active(Deviation::R4) {
-        return None;
-    }
     let (owner, base) = symbol
         .rsplit_once("::")
         .or_else(|| symbol.rsplit_once('.'))?;
@@ -952,10 +888,14 @@ fn receiver_of(before: &str, previous: Option<&str>) -> Option<String> {
     Some("(expr)".to_string())
 }
 
-/// Deviation `R4`: keep the definitions of `base` whose parent is `owner`, and the references that
+/// Keep the definitions of `base` whose parent is `owner`, and the references that
 /// name `owner` before `base` (`Owner::base`, `Owner.base`), call it on `self`/`Self`/`this` inside
 /// `owner`'s own blocks, or call it on a receiver named like `owner` (`runtime.close()` for
 /// `StateRuntime::close`; counted in `guessed`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "written before the 100-line limit reached this branch; split it when it is next changed"
+)]
 fn keep_owner_members(
     context: &Context,
     grouped: &mut ranking::Grouped,
@@ -1296,6 +1236,10 @@ fn declared_type(
     None
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliError> {
     let symbol = required(&request.symbol, REFS_USAGE)?;
     let exact = request.exact;
@@ -1349,14 +1293,13 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             filter.possible,
         );
         (typed, other_typed) = (filter.typed, filter.other_typed);
-        deviation::fired(Deviation::R4);
     }
     let symbol_for_trim = ranked_name;
     let within = PathFilter::new(&request.within)?;
     let mut hidden = 0;
     if within.is_some() {
         let mut outside = grouped.clone();
-        if deviation::active(Deviation::R2) && !exact && !request.all {
+        if !exact && !request.all {
             ranking::trim_references_to_exact(&mut outside, symbol_for_trim);
         }
         hidden = outside
@@ -1391,13 +1334,11 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             group.retain(|entry| keeps(&within, &entry.relative_path));
         }
     }
-    let mut trimmed = 0;
-    if deviation::active(Deviation::R2) && !exact && !request.all {
-        trimmed = ranking::trim_references_to_exact(&mut grouped, symbol_for_trim);
-        if trimmed > 0 {
-            deviation::fired(Deviation::R2);
-        }
-    }
+    let trimmed = if !exact && !request.all {
+        ranking::trim_references_to_exact(&mut grouped, symbol_for_trim)
+    } else {
+        0
+    };
     let total = grouped.definitions.len()
         + grouped.exports.len()
         + grouped.imports.len()
@@ -1413,9 +1354,8 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
             ),
         ));
     }
-    // `R3`: only definitions matched and nothing was filtered away: check the name as text too.
-    let text_check = if deviation::active(Deviation::R3)
-        && owner_target.is_none()
+    // Only definitions matched and nothing was filtered away: check the name as text too.
+    let text_check = if owner_target.is_none()
         && hidden == 0
         && !grouped.definitions.is_empty()
         && grouped.exports.is_empty()
@@ -1438,8 +1378,7 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
     } else {
         None
     };
-    // `R1`: each reference carries its source line, so callers read as they would in grep output.
-    let with_text = deviation::active(Deviation::R1);
+    // Each reference carries its source line, so callers read as they would in grep output.
     let mut lines = SourceLines::new(&context.root);
     let mut entries = |group: &[ranking::RefEntry]| -> Value {
         Value::Array(
@@ -1465,11 +1404,7 @@ fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envelope, CliErr
                         );
                     }
                     map.insert("score".into(), json!(entry.score));
-                    if let Some(text) = with_text
-                        .then(|| lines.line(&entry.relative_path, entry.reference.line))
-                        .flatten()
-                    {
-                        deviation::fired(Deviation::R1);
+                    if let Some(text) = lines.line(&entry.relative_path, entry.reference.line) {
                         map.insert("text".into(), Value::String(text));
                     }
                     Value::Object(map)
@@ -1578,7 +1513,7 @@ const QUERY_USAGE: &str = "Usage: ace query <text> [--max N] [--kinds class,meth
 /// Written to stderr (unless `--quiet`) when the gate finds no usable vectors.
 const EMBED_NOTICE: &str = "ace: run \"ace embed\" to enable semantic results";
 
-/// Deviation `Q11`: for each symbol result that matched a query word only in its body, the line of
+/// For each symbol result that matched a query word only in its body, the line of
 /// the symbol with the most matched query words (first on a tie) and its text, so the answer to "where
 /// is this text" needs no read.
 fn body_match_lines(
@@ -1586,9 +1521,6 @@ fn body_match_lines(
     results: &[ace_core::envelope::QueryMatch],
 ) -> Vec<Option<(u32, String)>> {
     let mut out = vec![None; results.len()];
-    if !deviation::active(Deviation::Q11) {
-        return out;
-    }
     let mut lines = SourceLines::new(&context.root);
     for (slot, result) in out.iter_mut().zip(results) {
         let (Some(start), Some(name)) = (result.line, result.symbol.as_deref()) else {
@@ -1630,18 +1562,13 @@ fn body_match_lines(
     out
 }
 
-/// Index meta key set once the embed notice has been shown for this index (deviation `Q10`).
+/// Index meta key set once the embed notice has been shown for this index.
 const META_EMBED_NOTICE_SHOWN: &str = "embedNoticeShown";
 
-/// Whether the "run ace embed" notice should be written. Deviation `Q10`: only the first time per
-/// index that it reaches the user (an agent that runs `query` many times reads it once); the oracle
-/// writes it on every query.
+/// Whether the "run ace embed" notice should be written: only the first time per index that it
+/// reaches the user (an agent that runs `query` many times reads it once).
 fn embed_notice_due(store: &mut Store, hooks: &dyn IndexHooks) -> bool {
-    if !deviation::active(Deviation::Q10) {
-        return true;
-    }
     if matches!(store.get_meta(META_EMBED_NOTICE_SHOWN), Ok(Some(_))) {
-        deviation::fired(Deviation::Q10);
         return false;
     }
     if hooks.shows_notices() {
@@ -1677,9 +1604,12 @@ fn embed_query_text(
     embedder.embed_query(query)
 }
 
-/// The query gate (`embeddings.md` 7.1): the mode and the dense hits, or the `--embed-only`
+/// The query gate: the mode and the dense hits, or the `--embed-only`
 /// failures; notices go through `hooks`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
+)]
 fn dense_gate(
     root: &Path,
     store: &mut Store,
@@ -1731,21 +1661,17 @@ fn dense_gate(
                 EmbedError::Unavailable { .. } => {
                     embed::embed_unavailable_error(&error, &env.embed.cache_dir)
                 }
-                // Deviation `E-D1`: a stored model outside the registry (e.g. `fake` queried
-                // without `ACE_EMBEDDER=fake`) is unavailable, not an internal error (the
-                // oracle's defect D1, runs M01 and M02).
-                EmbedError::UnknownModel(name) if deviation::active(Deviation::ED1) => {
-                    deviation::fired(Deviation::ED1);
-                    CliError::new(
-                        ErrorCode::EmbedUnavailable,
-                        format!(
-                            "{} {name} could not be loaded (run \"ace embed\" to embed the index \
+                // A stored model outside the registry (e.g. `fake` queried without
+                // `ACE_EMBEDDER=fake`) is unavailable, not an internal error.
+                EmbedError::UnknownModel(name) => CliError::new(
+                    ErrorCode::EmbedUnavailable,
+                    format!(
+                        "{} {name} could not be loaded (run \"ace embed\" to embed the index \
                              with a supported model): {}",
-                            ace_embed::EMBED_MODEL_UNAVAILABLE,
-                            error.message()
-                        ),
-                    )
-                }
+                        ace_embed::EMBED_MODEL_UNAVAILABLE,
+                        error.message()
+                    ),
+                ),
                 _ => return Err(internal(error.message())),
             };
             if request.embed_only {
@@ -1776,8 +1702,7 @@ fn dense_gate(
     Ok((mode, dense))
 }
 
-/// `cmdQuery` (`engine.ts:738-855`, contracts `query.md` and `embeddings.md` 7-8). Validation
-/// order is the oracle's.
+/// `ace query`: validates the request in a fixed order, then seeds, scores and orders the results.
 fn cmd_query(
     context: &mut Context,
     request: &QueryTextRequest,
@@ -1801,8 +1726,7 @@ fn cmd_query(
             "--exact is a lexical match; it cannot be combined with --embed-only.",
         ));
     }
-    // `--max=` is explicit (no score cutoff) although its value falls back to 5 (oracle); under
-    // `A50` it is a usage error, so explicit always means a valid `--max` was given.
+    // `--max=` is a usage error, so an explicit `--max` is always a valid one.
     let max_explicit = request.max.is_some();
     let max = parse_max(request.max.as_deref(), 5)?;
     let (mode, dense) = dense_gate(
@@ -1856,7 +1780,6 @@ fn cmd_query(
     if let Some(array) = results_value.as_array_mut() {
         for (result, found) in array.iter_mut().zip(match_lines) {
             if let (Some((line, text)), Some(map)) = (found, result.as_object_mut()) {
-                deviation::fired(Deviation::Q11);
                 map.insert("matchLine".into(), json!(line));
                 map.insert("matchText".into(), Value::String(text));
             }
@@ -1883,7 +1806,7 @@ const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--device name] [--dt
 
 const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N] [--json] [--quiet]";
 
-/// `cmdEmbed` (`embeddings.md` 6.2): the index is already up to date; validates, loads the
+/// `ace embed`: the index is already up to date; validates, loads the
 /// embedder (downloads allowed) and embeds every pending symbol.
 fn cmd_embed(
     context: &mut Context,
@@ -1919,14 +1842,9 @@ fn cmd_embed(
     };
 
     let start = std::time::Instant::now();
-    // Deviation `E-download`: one stderr line per downloaded file, through the command's hooks.
+    // One stderr line per downloaded file, through the command's hooks.
     let hooks_cell = std::cell::RefCell::new(&mut *hooks);
-    let announce = |line: &str| {
-        if deviation::active(Deviation::EDownload) {
-            deviation::fired(Deviation::EDownload);
-            hooks_cell.borrow_mut().notice(line);
-        }
-    };
+    let announce = |line: &str| hooks_cell.borrow_mut().notice(line);
     let loaded = loader.load(&LoadRequest {
         model,
         fake: env.embed.fake,
@@ -2002,7 +1920,7 @@ fn cmd_embed(
     ))
 }
 
-/// Splits `--device` / `--dtype` / `--batch-size` values on commas and whitespace (`getFlagList`).
+/// Splits `--device` / `--dtype` / `--batch-size` values on commas and whitespace.
 fn flag_list(values: &[String]) -> Vec<String> {
     values
         .iter()
@@ -2027,7 +1945,7 @@ fn dedupe<T: PartialEq + Copy>(items: Vec<T>) -> Vec<T> {
     out
 }
 
-/// `getEmbeddingSample`: evenly spaced symbol texts, shortest first.
+/// Evenly spaced symbol texts, shortest first.
 fn embedding_sample(
     store: &Store,
     limit: usize,
@@ -2055,8 +1973,12 @@ fn embedding_sample(
     Ok(sample)
 }
 
-/// `cmdBenchmark`: times every device x dtype x batch size on one sample, without touching the
+/// Times every device x dtype x batch size on one sample, without touching the
 /// stored vectors. A combination that fails is a row with an `error`, not a command failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 fn cmd_benchmark(
     context: &Context,
     request: &BenchmarkRequest,
@@ -2455,7 +2377,7 @@ fn cmd_inspect(
         ));
     }
 
-    // Everything past validation is reported as an internal error, as `cmdInspect` does.
+    // Everything past validation is reported as an internal error.
     let inspected = (|| -> Result<(String, Value, u32), CliError> {
         let validated = indexer::validate_file(
             &context.root,
@@ -2508,7 +2430,7 @@ fn cmd_inspect(
 // ── debug dump-index ─────────────────────────────────────────────
 
 /// `ace debug dump-index`: brings the index up to date, then returns the `ace-index-dump/1` text
-/// of `scripts/dump-index.mjs` (header line, then one JSON line per file in code-point path order).
+/// (header line, then one JSON line per file in code-point path order).
 pub fn dump_index(
     request: &Request,
     cwd: &Path,
@@ -2601,60 +2523,26 @@ pub fn dump_index(
 mod tests {
     use super::*;
 
+    /// Only all-digit positive values; `--max=` is an error, absent falls back.
     #[test]
-    fn max_follows_parse_int() {
-        deviation::scoped(deviation::ALL, max_follows_parse_int_oracle);
-    }
-
-    fn max_follows_parse_int_oracle() {
+    fn max_must_be_a_positive_integer() {
+        let message = |raw: &str| parse_max(Some(raw), 20).err().map(|e| e.message);
         assert_eq!(parse_max(None, 20).ok(), Some(20));
-        assert_eq!(parse_max(Some(""), 20).ok(), Some(20));
-        assert_eq!(parse_max(Some(""), 5).ok(), Some(5));
+        assert_eq!(parse_max(None, 5).ok(), Some(5));
         assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
-        assert_eq!(parse_max(Some(" 7x"), 20).ok(), Some(7));
-        assert!(parse_max(Some("0"), 5).is_err());
-        assert!(parse_max(Some("-3"), 20).is_err());
+        assert_eq!(parse_max(Some(" 7 "), 20).ok(), Some(7));
+        assert_eq!(parse_max(Some("007"), 20).ok(), Some(7));
         assert_eq!(
-            parse_max(Some("abc"), 20).err().map(|e| e.message),
-            Some("Invalid --max value: abc".to_string())
+            parse_max(Some("99999999999999999999999"), 20).ok(),
+            Some(usize::MAX)
         );
-    }
-
-    /// Deviation `A50`: only all-digit positive values; `--max=` is an error, absent falls back.
-    #[test]
-    fn max_must_be_a_positive_integer_under_a50() {
-        let only = deviation::ALL & !Deviation::A50.bit();
-        deviation::scoped(only, || {
-            let message = |raw: &str| parse_max(Some(raw), 20).err().map(|e| e.message);
-            assert_eq!(parse_max(None, 20).ok(), Some(20));
-            assert_eq!(parse_max(None, 5).ok(), Some(5));
-            assert_eq!(parse_max(Some("5"), 20).ok(), Some(5));
-            assert_eq!(parse_max(Some(" 7 "), 20).ok(), Some(7));
-            assert_eq!(parse_max(Some("007"), 20).ok(), Some(7));
-            assert_eq!(
-                parse_max(Some("99999999999999999999999"), 20).ok(),
-                Some(usize::MAX)
-            );
-            assert_eq!(message(""), Some("Invalid --max value: ".to_string()));
-            assert_eq!(message("3x"), Some("Invalid --max value: 3x".to_string()));
-            assert_eq!(message(" 7x"), Some("Invalid --max value:  7x".to_string()));
-            assert_eq!(message("+3"), Some("Invalid --max value: +3".to_string()));
-            assert_eq!(message("0"), Some("Invalid --max value: 0".to_string()));
-            assert_eq!(message("-3"), Some("Invalid --max value: -3".to_string()));
-            assert_eq!(message("abc"), Some("Invalid --max value: abc".to_string()));
-        });
-        // Fires only where the oracle would have accepted the value.
-        let fires = |raw: &str| {
-            deviation::capture(|| deviation::scoped(only, || parse_max(Some(raw), 20)))
-                .1
-                .len()
-        };
-        assert_eq!(fires("3x"), 1);
-        assert_eq!(fires(""), 1);
-        assert_eq!(fires("+3"), 1);
-        assert_eq!(fires("abc"), 0);
-        assert_eq!(fires("0"), 0);
-        assert_eq!(fires("3"), 0);
+        assert_eq!(message(""), Some("Invalid --max value: ".to_string()));
+        assert_eq!(message("3x"), Some("Invalid --max value: 3x".to_string()));
+        assert_eq!(message(" 7x"), Some("Invalid --max value:  7x".to_string()));
+        assert_eq!(message("+3"), Some("Invalid --max value: +3".to_string()));
+        assert_eq!(message("0"), Some("Invalid --max value: 0".to_string()));
+        assert_eq!(message("-3"), Some("Invalid --max value: -3".to_string()));
+        assert_eq!(message("abc"), Some("Invalid --max value: abc".to_string()));
     }
 
     #[test]

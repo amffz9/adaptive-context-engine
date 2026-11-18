@@ -1,28 +1,31 @@
-//! `ace query` end to end on the contract's q1 fixture: the 61 recorded oracle runs of
-//! `plans/rust-port/contracts/examples/query/lexical-q1.json` and 60 more recorded the same way
-//! (`fixtures/query-extra.json`: unicode, stopwords, quoting, very long queries, flag
-//! combinations, `--explain` text). stdout (JSON key order included), stderr and the exit code
-//! must equal the oracle's (run with `ACE_COMPAT=all`).
+//! `ace query` end to end on the q1 fixture: the recorded runs in `fixtures/query-q1.json` (which
+//! also holds the fixture tree) and `fixtures/query-extra.json` (unicode, stopwords, quoting,
+//! very long queries, flag combinations, `--explain` text). stdout (JSON key order included),
+//! stderr and the exit code must equal the recording.
 //!
-//! The fixed-mode tests at the end run one query deviation at a time (`ACE_COMPAT` = every id
-//! but that one, so the index is the oracle's extraction) against hand-worked expectations from
-//! `plans/rust-port/defect-fixes-design.md` section 4, and check the fire trace.
+//! After an intended change to query output, `ACE_BLESS=1 cargo test -p ace-cli --test query`
+//! re-records both files. Review the resulting diff before committing it.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
-use ace_core::deviation::{self, Deviation};
-
-const EXAMPLES: &str =
-    include_str!("../../../plans/rust-port/contracts/examples/query/lexical-q1.json");
-const EXTRA: &str = include_str!("fixtures/query-extra.json");
-const FIXED_Q1: &str =
-    include_str!("../../../plans/rust-port/contracts/examples/query/fixed-q1.json");
-/// The root the oracle runs were recorded with.
+const Q1: &str = "query-q1.json";
+const EXTRA: &str = "query-extra.json";
+/// The root the runs are recorded with.
 const RECORDED_ROOT: &str = "/tmp/q1";
+
+fn recording(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn read_recording(name: &str) -> Value {
+    let text = std::fs::read_to_string(recording(name)).expect("recording");
+    serde_json::from_str(&text).expect("recording JSON")
+}
 
 struct Fixture {
     root: PathBuf,
@@ -37,7 +40,7 @@ fn fixture() -> &'static Fixture {
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("q1");
         let index = base.join("index");
-        let examples: Value = serde_json::from_str(EXAMPLES).expect("examples JSON");
+        let examples = read_recording(Q1);
         for (relative, text) in examples["fixture"].as_object().expect("fixture files") {
             let path = root.join(relative);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -54,31 +57,15 @@ fn fixture() -> &'static Fixture {
 }
 
 fn run(fixture: &Fixture, args: &[&str]) -> (Option<i32>, String, String) {
-    run_with(fixture, args, "all", None)
-}
-
-/// `ace` on the fixture with `ACE_COMPAT=compat`, writing the fire trace to `trace` when given.
-fn run_with(
-    fixture: &Fixture,
-    args: &[&str],
-    compat: &str,
-    trace: Option<&Path>,
-) -> (Option<i32>, String, String) {
     let root = fixture.root.to_string_lossy().into_owned();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
-    command
+    let output = Command::new(env!("CARGO_BIN_EXE_ace"))
         .args(["--root", root.as_str()])
         .args(args)
         .current_dir(&fixture.root)
         .env("ACE_INDEX_DIR", &fixture.index)
-        .env("ACE_NO_DAEMON", "1")
         .env_remove("ACE_ROOT")
-        .env("ACE_COMPAT", compat)
-        .env_remove("ACE_DEVIATION_TRACE");
-    if let Some(trace) = trace {
-        command.env("ACE_DEVIATION_TRACE", trace);
-    }
-    let output = command.output().expect("runs ace");
+        .output()
+        .expect("runs ace");
     (
         output.status.code(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -86,81 +73,87 @@ fn run_with(
     )
 }
 
-/// The Rust envelope without `schemaVersion` (a registered deviation), root as recorded.
-fn normalise(text: &str, root: &Path) -> Option<String> {
+/// The envelope with the root as recorded; `None` when `text` is not a JSON object.
+fn normalise(text: &str, root: &Path) -> Option<Value> {
     let mut value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object_mut()?;
-    object.shift_remove("schemaVersion");
     if object.get("root").and_then(Value::as_str) == Some(root.to_string_lossy().as_ref()) {
         object.insert("root".into(), Value::String(RECORDED_ROOT.into()));
     }
-    Some(value.to_string())
+    Some(value)
 }
 
-/// Runs every recorded example; returns the differences.
-fn compare(recorded: &str, skip: &[&str]) -> (usize, Vec<String>) {
-    compare_with(recorded, skip, "all")
-}
-
-/// [`compare`] with `ACE_COMPAT=compat`.
-fn compare_with(recorded: &str, skip: &[&str], compat: &str) -> (usize, Vec<String>) {
+/// Runs every recorded example; returns how many ran and the differences. With `ACE_BLESS` set
+/// the recording is rewritten with what the binary printed and nothing differs.
+fn compare(name: &str) -> (usize, Vec<String>) {
     let fixture = fixture();
-    let spec: Value = serde_json::from_str(recorded).expect("recorded JSON");
+    let mut spec = read_recording(name);
+    let bless = std::env::var_os("ACE_BLESS").is_some_and(|value| !value.is_empty());
     let mut differences = Vec::new();
     let mut compared = 0;
-    for example in spec["examples"].as_array().expect("examples") {
-        let id = example["id"].as_str().unwrap_or("?");
-        if skip.contains(&id) {
-            continue;
-        }
+    for example in spec["examples"].as_array_mut().expect("examples") {
+        let id = example["id"].as_str().unwrap_or("?").to_string();
         compared += 1;
-        let args: Vec<&str> = example["args"]
+        let args: Vec<String> = example["args"]
             .as_array()
             .expect("args")
             .iter()
             .filter_map(Value::as_str)
+            .map(str::to_string)
             .collect();
         let mut full = vec!["query"];
-        full.extend(&args);
-        let (code, stdout, stderr) = run_with(fixture, &full, compat, None);
+        full.extend(args.iter().map(String::as_str));
+        let (code, stdout, stderr) = run(fixture, &full);
+        // JSON output is recorded as a value, text output as a string.
+        let printed = normalise(&stdout, &fixture.root).unwrap_or(Value::String(stdout));
+        if bless {
+            example["exit"] = code.map_or(Value::Null, Value::from);
+            example["stderr"] = Value::String(stderr);
+            example["stdout"] = printed;
+            continue;
+        }
         let mut problems = Vec::new();
         if code.map(i64::from) != example["exit"].as_i64() {
-            problems.push(format!("exit {code:?}, oracle {}", example["exit"]));
+            problems.push(format!("exit {code:?}, recorded {}", example["exit"]));
         }
         if stderr != example["stderr"].as_str().unwrap_or("") {
             problems.push(format!("stderr {stderr:?}"));
         }
-        match &example["stdout"] {
-            Value::String(text) => {
-                if &stdout != text {
-                    problems.push(format!("text\n{stdout}\noracle\n{text}"));
-                }
-            }
-            want => {
-                let got = normalise(&stdout, &fixture.root);
-                if got.as_deref() != Some(want.to_string().as_str()) {
-                    problems.push(format!("json\n{got:?}\noracle\n{want}"));
-                }
-            }
+        if printed != example["stdout"] {
+            problems.push(format!(
+                "stdout\n{printed}\nrecorded\n{}",
+                example["stdout"]
+            ));
         }
         if !problems.is_empty() {
             differences.push(format!("{id} {args:?}: {}", problems.join("; ")));
         }
     }
+    if bless {
+        // serde_json's pretty output with its two-space indent halved.
+        let text: String = serde_json::to_string_pretty(&spec)
+            .expect("serialises")
+            .lines()
+            .map(|line| {
+                let indent = line.len() - line.trim_start_matches(' ').len();
+                format!("{}{}\n", " ".repeat(indent / 2), &line[indent..])
+            })
+            .collect();
+        std::fs::write(recording(name), text).expect("writes the recording");
+    }
     (compared, differences)
 }
 
 #[test]
-fn contract_examples_equal_the_oracle() {
-    // Q02 passes two positionals: the oracle ignores the second, Rust rejects it (registered).
-    let (compared, differences) = compare(EXAMPLES, &["Q02"]);
-    assert_eq!(compared, 60);
+fn q1_runs_equal_the_recording() {
+    let (compared, differences) = compare(Q1);
+    assert_eq!(compared, 63);
     assert!(differences.is_empty(), "{}", differences.join("\n\n"));
 }
 
 #[test]
-fn extra_cases_equal_the_oracle() {
-    let (compared, differences) = compare(EXTRA, &[]);
+fn extra_runs_equal_the_recording() {
+    let (compared, differences) = compare(EXTRA);
     assert_eq!(compared, 60);
     assert!(differences.is_empty(), "{}", differences.join("\n\n"));
 }
@@ -190,41 +183,6 @@ fn query_alias_and_per_command_help() {
     assert!(stdout.contains("--no-embed forces lexical-only"));
 }
 
-// ── fixed mode (registered deviations) ───────────────────────────
-
-/// `ACE_COMPAT` that leaves only `active` on (every extraction id stays off, so the index is
-/// the one the oracle comparisons use).
-fn only(active: Deviation) -> String {
-    deviation::ALL_DEVIATIONS
-        .into_iter()
-        .filter(|d| *d != active)
-        .map(Deviation::id)
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-/// Runs `args` with only `active` on; returns exit, stdout, stderr and the fired ids.
-fn run_fixed(active: Deviation, args: &[&str]) -> (Option<i32>, String, String, Vec<String>) {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let fixture = fixture();
-    let trace = fixture.index.with_file_name(format!(
-        "trace-{}-{}.jsonl",
-        active.id(),
-        COUNTER.fetch_add(1, AtomicOrdering::Relaxed)
-    ));
-    let _ = std::fs::remove_file(&trace);
-    let (code, stdout, stderr) = run_with(fixture, args, &only(active), Some(&trace));
-    let fired = std::fs::read_to_string(&trace)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| {
-            let value: Value = serde_json::from_str(line).expect("trace line");
-            value["deviation"].as_str().expect("id").to_string()
-        })
-        .collect();
-    (code, stdout, stderr, fired)
-}
-
 /// `file[:symbol] score primaryReason` per result.
 fn brief(stdout: &str) -> Vec<String> {
     let value: Value = serde_json::from_str(stdout).expect("JSON");
@@ -247,27 +205,15 @@ fn brief(stdout: &str) -> Vec<String> {
 }
 
 #[test]
-fn q1_symbol_name_seeds_are_added() {
-    let (compared, differences) = compare_with(FIXED_Q1, &[], &only(Deviation::Q1));
-    assert_eq!(compared, 2);
-    assert!(differences.is_empty(), "{}", differences.join("\n\n"));
-    let (_, _, _, fired) = run_fixed(Deviation::Q1, &["query", "getUsers", "--json", "--quiet"]);
-    assert_eq!(fired, ["Q1"]);
-    // `user`: nothing else seeds, the all-files fallback runs, Q1 adds nothing.
-    let (_, _, _, fired) = run_fixed(Deviation::Q1, &["query", "user", "--json", "--quiet"]);
-    assert!(fired.is_empty(), "{fired:?}");
-}
-
-#[test]
 fn q2_stopword_only_queries_score_their_raw_tokens() {
-    let (code, stdout, stderr, fired) =
-        run_fixed(Deviation::Q2, &["query", "the", "--json", "--quiet"]);
+    let (code, stdout, stderr) = run(fixture(), &["query", "the", "--json", "--quiet"]);
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     // Files 260 are skipped: their own symbols are selected.
     assert_eq!(
         brief(&stdout),
         [
             "lib/tuner.ts:scanAll 310 doc",
+            "src/services/capture.ts:CaptureService 310 doc",
             "src/util/paths.ts:canonicalRoot 310 doc",
         ]
     );
@@ -287,36 +233,28 @@ fn q2_stopword_only_queries_score_their_raw_tokens() {
         ),
         (&serde_json::json!(1), &serde_json::json!(1))
     );
-    assert_eq!(fired, ["Q2"]);
 
-    let (code, stdout, _, _) = run_fixed(Deviation::Q2, &["query", "the", "--quiet"]);
+    let (code, stdout, _) = run(fixture(), &["query", "the", "--quiet"]);
     assert_eq!(code, Some(0));
     assert_eq!(
         stdout,
-        "lib/tuner.ts:2  function scanAll  [doc 1/1]\nsrc/util/paths.ts:2  function canonicalRoot  [doc 1/1]\n"
+        "lib/tuner.ts:2  function scanAll  [doc 1/1]\nsrc/services/capture.ts:3  class CaptureService  [doc 1/1]\nsrc/util/paths.ts:2  function canonicalRoot  [doc 1/1]\n"
     );
 
     // No token at all: not found.
-    let (code, stdout, _, fired) = run_fixed(Deviation::Q2, &["query", "!!!", "--quiet"]);
+    let (code, stdout, _) = run(fixture(), &["query", "!!!", "--quiet"]);
     assert_eq!(code, Some(3));
     assert_eq!(stdout, "No query results for \"!!!\".\n");
-    assert_eq!(fired, ["Q2"]);
-    let (code, stdout, _, _) = run_fixed(Deviation::Q2, &["query", "!!!", "--json", "--quiet"]);
+    let (code, stdout, _) = run(fixture(), &["query", "!!!", "--json", "--quiet"]);
     assert_eq!(code, Some(3));
     let value: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["error"]["code"], "not_found");
-
-    // `$` is a semantic token already: unchanged, nothing fired.
-    let (_, fixed, _, fired) = run_fixed(Deviation::Q2, &["query", "$", "--json", "--quiet"]);
-    let (_, oracle, _) = run(fixture(), &["query", "$", "--json", "--quiet"]);
-    assert_eq!(fixed, oracle);
-    assert!(fired.is_empty(), "{fired:?}");
 }
 
 #[test]
 fn q5_kinds_filter_file_results() {
-    let (code, stdout, _, fired) = run_fixed(
-        Deviation::Q5,
+    let (code, stdout, _) = run(
+        fixture(),
         &[
             "query", "capture", "--kinds", "function", "--json", "--quiet",
         ],
@@ -324,12 +262,15 @@ fn q5_kinds_filter_file_results() {
     assert_eq!(code, Some(0));
     assert_eq!(
         brief(&stdout),
-        ["src/services/capture.ts:captureFrame 1435 prefix"]
+        [
+            "src/services/capture.ts:captureFrame 1435 prefix",
+            // A function whose body mentions the word.
+            "src/app.ts:main 135 body",
+        ]
     );
-    assert_eq!(fired, ["Q5"]);
 
-    let (code, stdout, _, _) = run_fixed(
-        Deviation::Q5,
+    let (code, stdout, _) = run(
+        fixture(),
         &[
             "query",
             "capture",
@@ -341,7 +282,13 @@ fn q5_kinds_filter_file_results() {
         ],
     );
     assert_eq!(code, Some(0));
-    assert_eq!(brief(&stdout), ["src/services/capture.ts 1355 prefix"]);
+    assert_eq!(
+        brief(&stdout),
+        [
+            "src/services/capture.ts 1355 prefix",
+            "src/app.ts 55 candidate"
+        ]
+    );
     let value: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         value["data"]["results"][0]["reasons"],
@@ -353,33 +300,26 @@ fn q5_kinds_filter_file_results() {
             "symbol-derived"
         ])
     );
-
-    // Without `--kinds`, nothing changes and nothing fires.
-    let (_, fixed, _, fired) = run_fixed(Deviation::Q5, &["query", "capture", "--json", "--quiet"]);
-    let (_, oracle, _) = run(fixture(), &["query", "capture", "--json", "--quiet"]);
-    assert_eq!(fixed, oracle);
-    assert!(fired.is_empty(), "{fired:?}");
 }
 
 #[test]
 fn q7_the_cutoff_keeps_ties() {
-    let (code, stdout, _, fired) =
-        run_fixed(Deviation::Q7, &["query", "root", "--json", "--quiet"]);
+    let (code, stdout, _) = run(fixture(), &["query", "root", "--json", "--quiet"]);
     assert_eq!(code, Some(0));
     assert_eq!(
         brief(&stdout),
         [
             "src/util/paths.ts:rootA 1315 prefix",
             "src/util/paths.ts:rootB 1315 prefix",
-            "src/app.ts 290 import",
-            "src/services/capture.ts 290 import",
+            "src/app.ts 320 import",
+            "src/services/capture.ts 320 import",
         ]
     );
-    assert_eq!(fired, ["Q7"]);
-    // Equal to what `--max 10` (no cutoff) lists.
+    // The start of what `--max 10` (no cutoff) lists; the cutoff drops only the weaker entries.
     let (_, explicit, _) = run(
         fixture(),
         &["query", "root", "--max", "10", "--json", "--quiet"],
     );
-    assert_eq!(brief(&explicit), brief(&stdout));
+    assert!(brief(&explicit).starts_with(&brief(&stdout)));
+    assert!(brief(&explicit).len() > brief(&stdout).len());
 }

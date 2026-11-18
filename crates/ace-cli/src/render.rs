@@ -1,7 +1,5 @@
-//! JSON and text renderers for envelopes. Packet P8.
-//! Contract: `plans/rust-port/contracts/front-end.md`; oracle: `src/render.ts`.
+//! JSON and text renderers for envelopes.
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{Envelope, whole_float};
 use ace_core::text::{js_to_fixed, js_trim_end};
 use serde_json::Value;
@@ -18,7 +16,7 @@ pub fn render_json(envelope: &Envelope) -> String {
 
 /// Text output for a command's envelope, trimmed and newline-terminated.
 ///
-/// A failed envelope prints its message unchanged (the oracle returns it before trimming).
+/// A failed envelope prints its message unchanged, before any trimming.
 pub fn render_text(envelope: &Envelope) -> String {
     if !envelope.ok {
         let message = envelope
@@ -46,9 +44,8 @@ pub fn render_text(envelope: &Envelope) -> String {
     format!("{}\n", js_trim_end(&body))
 }
 
-/// `cache` text plus one line per envelope warning (deviation `M23`: a repo-local `cache clear`
-/// says why it removed nothing). Under `ACE_COMPAT` the `cache` envelope has no warnings, so the
-/// text is the oracle's.
+/// `cache` text plus one line per envelope warning (a repo-local `cache clear` says why it
+/// removed nothing).
 fn cache_text(envelope: &Envelope) -> String {
     let mut text = ace_engine::maintenance::render_cache_text(&envelope.data);
     for warning in &envelope.warnings {
@@ -106,30 +103,11 @@ fn render_search(data: &Value, stats: &Value) -> String {
             field(data, "query")
         ));
     }
-    let compact = deviation::active(Deviation::C1);
     for result in array(data, "results") {
-        if compact {
-            deviation::fired(Deviation::C1);
-            lines.push(compact_symbol_line(result, ""));
-            continue;
-        }
-        let export = if result.get("exported").and_then(Value::as_bool) == Some(true) {
-            "export "
-        } else {
-            ""
-        };
-        lines.push(format!(
-            "{}:{}  {}{} {}",
-            field(result, "file"),
-            field(result, "lineStart"),
-            export,
-            field(result, "kind"),
-            field(result, "name")
-        ));
-        lines.push(format!("  {}", field(result, "signature")));
+        lines.push(compact_symbol_line(result, ""));
     }
     push_more_line(&mut lines, stats);
-    // Deviation `S1`: only present when an exact-name hit hid weaker matches.
+    // Only present when an exact-name hit hid weaker matches.
     if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
         lines.push(format!(
             "({trimmed} weaker matches hidden because the name matched exactly; --all shows them)"
@@ -139,9 +117,9 @@ fn render_search(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
-/// Deviation `C1`: one line per symbol, `<indent><file>:<line>  [export ]<signature>`. The
-/// signature already names the symbol (and usually its kind: `function f(..)`, `class A`, `pub fn
-/// f(..)`), so the old kind/name line is dropped. `export ` is added for an exported symbol unless
+/// One line per symbol, `<indent><file>:<line>  [export ]<signature>`. The signature already
+/// names the symbol (and usually its kind: `function f(..)`, `class A`, `pub fn f(..)`), so
+/// there is no separate kind/name line. `export ` is added for an exported symbol unless
 /// the signature already opens with a visibility word (`export`, `pub`, `public`). A signature that
 /// is empty or does not contain the symbol's name falls back to `<kind> <name>` plus the signature.
 fn compact_symbol_line(symbol: &Value, indent: &str) -> String {
@@ -180,14 +158,14 @@ fn render_locate(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
-/// Deviation `C2`: `(<K> more; --max N shows more)` when `--max` cut the list.
+/// `(<K> more; --max N shows more)` when `--max` cut the list.
 fn push_more_line(lines: &mut Vec<String>, stats: &Value) {
     if let Some(more) = stats.get("more").and_then(Value::as_u64) {
         lines.push(format!("({more} more; --max N shows more)"));
     }
 }
 
-/// Deviation `R1`: one heading line per file (in first-appearance order, so the ranking holds),
+/// One heading line per file (in first-appearance order, so the ranking holds),
 /// then `line  source text` per reference, with the enclosing symbol or import source after it.
 fn push_grouped_refs(lines: &mut Vec<String>, label: &str, entries: &[Value]) {
     let mut files: Vec<(&str, Vec<&Value>)> = Vec::new();
@@ -239,7 +217,7 @@ fn push_grouped_refs(lines: &mut Vec<String>, label: &str, entries: &[Value]) {
     }
 }
 
-/// References shown per run of one enclosing symbol before the rest collapse (deviation `R1`).
+/// References shown per run of one enclosing symbol before the rest collapse.
 const RUN_SHOWN: usize = 2;
 
 /// The enclosing symbol of a usage or member reference.
@@ -260,18 +238,15 @@ fn grouped_ref_line(entry: &Value) -> String {
     format!("    {}: {text}{suffix}", field(entry, "line"))
 }
 
-/// Deviation `T3`: the longest definition signature printed over grep hits, in characters.
+/// The longest definition signature printed over grep hits, in characters.
 const GREP_SIGNATURE_CHARS: usize = 200;
 
-/// Deviation `T1`: matches grouped by file, `  <line>: <text>  [in <symbol> <start>-<end>]`, then a
-/// closing line when `--max` cut the list.
+/// Matches grouped by file and enclosing definition, then a closing line when `--max` cut the list.
 fn render_grep(data: &Value, stats: &Value) -> String {
-    deviation::fired(Deviation::T1);
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
-    // Deviation `T3`: hits sit under their enclosing definition, printed once as
-    // `  <start>-<end>  <signature>`, so the definition line is shown rather than implied.
-    let grouped = deviation::active(Deviation::T3);
+    // Hits sit under their enclosing definition, printed once as `  <start>-<end>  <signature>`,
+    // so the definition line is shown rather than implied.
     let mut current_symbol: Option<(String, String)> = None;
     for result in array(data, "results") {
         let file = field(result, "file");
@@ -280,49 +255,32 @@ fn render_grep(data: &Value, stats: &Value) -> String {
             current = file;
             current_symbol = None;
         }
-        if grouped {
-            let key = truthy_str(result, "symbol")
-                .map(|name| (name.to_string(), field(result, "symbolLine")));
-            match &key {
-                Some(key) if current_symbol.as_ref() != Some(key) => {
-                    deviation::fired(Deviation::T3);
-                    let signature = truthy_str(result, "symbolSignature")
-                        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| format!("{} {}", field(result, "symbolKind"), key.0));
-                    let signature = if signature.chars().count() > GREP_SIGNATURE_CHARS {
-                        let cut: String = signature.chars().take(GREP_SIGNATURE_CHARS).collect();
-                        format!("{}…", cut.trim_end())
-                    } else {
-                        signature
-                    };
-                    lines.push(format!(
-                        "  {}-{}  {signature}",
-                        field(result, "symbolLine"),
-                        field(result, "symbolEnd")
-                    ));
-                }
-                _ => {}
+        let key = truthy_str(result, "symbol")
+            .map(|name| (name.to_string(), field(result, "symbolLine")));
+        match &key {
+            Some(key) if current_symbol.as_ref() != Some(key) => {
+                let signature = truthy_str(result, "symbolSignature")
+                    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("{} {}", field(result, "symbolKind"), key.0));
+                let signature = if signature.chars().count() > GREP_SIGNATURE_CHARS {
+                    let cut: String = signature.chars().take(GREP_SIGNATURE_CHARS).collect();
+                    format!("{}…", cut.trim_end())
+                } else {
+                    signature
+                };
+                lines.push(format!(
+                    "  {}-{}  {signature}",
+                    field(result, "symbolLine"),
+                    field(result, "symbolEnd")
+                ));
             }
-            let indent = if key.is_some() { "    " } else { "  " };
-            current_symbol = key;
-            lines.push(format!(
-                "{indent}{}: {}",
-                field(result, "line"),
-                field(result, "text")
-            ));
-            continue;
+            _ => {}
         }
-        let symbol = match truthy_str(result, "symbol") {
-            Some(symbol) => format!(
-                "  [in {symbol} {}-{}]",
-                field(result, "symbolLine"),
-                field(result, "symbolEnd")
-            ),
-            None => String::new(),
-        };
+        let indent = if key.is_some() { "    " } else { "  " };
+        current_symbol = key;
         lines.push(format!(
-            "  {}: {}{symbol}",
+            "{indent}{}: {}",
             field(result, "line"),
             field(result, "text")
         ));
@@ -343,7 +301,7 @@ fn render_grep(data: &Value, stats: &Value) -> String {
 /// Receivers listed after an `R4` lookup.
 const RECEIVERS_SHOWN: usize = 15;
 
-/// Deviation `R4`: how many kept references were kept only for their receiver's name.
+/// How many kept references were kept only for their receiver's name.
 fn push_guessed(lines: &mut Vec<String>, stats: &Value) {
     if let Some(count) = stats.get("receiverTyped").and_then(Value::as_u64) {
         let owner = field(stats, "owner");
@@ -370,7 +328,7 @@ fn push_guessed(lines: &mut Vec<String>, stats: &Value) {
     }
 }
 
-/// Deviation `R4`: references to the bare name that were neither kept nor listed as possible.
+/// References to the bare name that were neither kept nor listed as possible.
 fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
     if let Some(count) = stats.get("unattributed").and_then(Value::as_u64) {
         let owner = field(stats, "owner");
@@ -410,7 +368,7 @@ fn push_unattributed(lines: &mut Vec<String>, stats: &Value) {
 /// Possible calls listed after an `R4` lookup.
 const POSSIBLE_SHOWN: usize = 12;
 
-/// Deviation `R4`: calls whose receiver is not resolved but that are likely enough to show: in a
+/// Calls whose receiver is not resolved but that are likely enough to show: in a
 /// file that names the owner, or on a receiver named like it.
 fn push_possible(lines: &mut Vec<String>, data: &Value, stats: &Value) {
     let entries = array(data, "possible");
@@ -442,7 +400,7 @@ fn push_possible(lines: &mut Vec<String>, data: &Value, stats: &Value) {
     ));
 }
 
-/// Deviation `W1`: matches the `--in` filter hid.
+/// Matches the `--in` filter hid.
 fn push_outside_in(lines: &mut Vec<String>, stats: &Value) {
     if let Some(hidden) = stats.get("outsideIn").and_then(Value::as_u64) {
         lines.push(format!("({hidden} more matches outside --in)"));
@@ -452,9 +410,8 @@ fn push_outside_in(lines: &mut Vec<String>, stats: &Value) {
 const REFS_HEADER: &str = "Name-based reference candidates (binding identity is not resolved).";
 
 fn render_refs(data: &Value, stats: &Value) -> String {
-    // Deviation `R3`: one section per name.
+    // One section per name.
     if let Some(names) = data.get("names").and_then(Value::as_array) {
-        deviation::fired(Deviation::R3);
         let mut out = vec![REFS_HEADER.to_string()];
         for entry in names {
             out.push(String::new());
@@ -535,21 +492,8 @@ fn refs_body(data: &Value, stats: &Value) -> String {
     let definitions = array(data, "definitions");
     if !definitions.is_empty() {
         lines.push("Definitions:".to_string());
-        let compact = deviation::active(Deviation::C1);
         for definition in definitions {
-            if compact {
-                deviation::fired(Deviation::C1);
-                lines.push(compact_symbol_line(definition, "  "));
-                continue;
-            }
-            lines.push(format!(
-                "  {}:{}  {} {}",
-                field(definition, "file"),
-                field(definition, "lineStart"),
-                field(definition, "kind"),
-                field(definition, "name")
-            ));
-            lines.push(format!("  {}", field(definition, "signature")));
+            lines.push(compact_symbol_line(definition, "  "));
         }
     }
     for (label, key) in [
@@ -562,9 +506,8 @@ fn refs_body(data: &Value, stats: &Value) -> String {
         if entries.is_empty() {
             continue;
         }
-        // `R1`: the engine attached each reference's source line; group by file like `rg --heading`.
+        // The engine attached each reference's source line; group by file like `rg --heading`.
         if entries.iter().any(|entry| entry.get("text").is_some()) {
-            deviation::fired(Deviation::R1);
             push_grouped_refs(&mut lines, label, entries);
             continue;
         }
@@ -590,17 +533,15 @@ fn refs_body(data: &Value, stats: &Value) -> String {
             ));
         }
     }
-    // Deviation `R3`: say so when only definitions matched, so absence needs no second check.
-    // Not when `R4` or `--in` filtered references away: then absence is not known.
-    if deviation::active(Deviation::R3)
-        && !definitions.is_empty()
+    // Say so when only definitions matched, so absence needs no second check.
+    // Not when an owner or `--in` filtered references away: then absence is not known.
+    if !definitions.is_empty()
         && stats.get("unattributed").is_none()
         && stats.get("outsideIn").is_none()
         && ["exports", "imports", "usages", "members", "possible"]
             .iter()
             .all(|key| array(data, key).is_empty())
     {
-        deviation::fired(Deviation::R3);
         let symbol = field(data, "symbol");
         lines.push(
             match stats.get("textOccurrences").and_then(Value::as_u64) {
@@ -613,7 +554,7 @@ fn refs_body(data: &Value, stats: &Value) -> String {
             },
         );
     }
-    // Deviation `R2`: only present when exact-name entries hid partial-name ones.
+    // Only present when exact-name entries hid partial-name ones.
     if let Some(trimmed) = stats.get("trimmed").and_then(Value::as_u64) {
         lines.push(format!(
             "({trimmed} partial-name matches hidden because the name matched exactly; --all shows them)"
@@ -626,8 +567,8 @@ fn refs_body(data: &Value, stats: &Value) -> String {
     lines.join("\n")
 }
 
-/// `renderEmbed` (contract `embeddings.md` section 6.3): the seconds use `toFixed(1)`, so 250 ms
-/// prints `0.3s` (round half up on the exact double), not Rust's `{:.1}`.
+/// Text for an `embed` envelope. The seconds follow JavaScript `toFixed(1)` (round half up on the
+/// exact double), so 250 ms prints `0.3s`, not Rust's `{:.1}`.
 fn render_embed(data: &Value) -> String {
     let elapsed = data.get("elapsedMs").and_then(Value::as_f64).unwrap_or(0.0);
     let summary = format!(
@@ -690,7 +631,8 @@ fn render_embed(data: &Value) -> String {
     format!("{summary}\n{timing}{trials}")
 }
 
-/// `renderBenchmark`: a table of every device, dtype and batch size, then the fastest.
+/// Text for a `benchmark` envelope: a table of every device, dtype and batch size, then the
+/// fastest.
 fn render_benchmark(data: &Value) -> String {
     let mut lines = vec![
         format!(
@@ -735,8 +677,9 @@ fn render_benchmark(data: &Value) -> String {
     lines.join("\n")
 }
 
-/// `renderQuery`: an optional `query "<q>" (<mode>)` header, then per result a head line with the
-/// primary-reason label and coverage, and under `--explain` a line of matched tokens and reasons.
+/// Text for a `query` envelope: an optional `query "<q>" (<mode>)` header, then per result a head
+/// line with the primary-reason label and coverage, and under `--explain` a line of matched tokens
+/// and reasons.
 fn render_query(data: &Value) -> String {
     let explain = data.get("explain").and_then(Value::as_bool) == Some(true);
     let mut lines: Vec<String> = Vec::new();
@@ -787,9 +730,8 @@ fn render_query(data: &Value) -> String {
         } else {
             lines.push(format!("{head}  [{reason}{coverage}]"));
         }
-        // Deviation `Q11`: the body line the query words were found on.
+        // The body line the query words were found on.
         if let Some(text) = truthy_str(result, "matchText") {
-            deviation::fired(Deviation::Q11);
             lines.push(format!("    {}: {text}", field(result, "matchLine")));
         }
         if explain {
@@ -1048,19 +990,10 @@ mod tests {
             "/r",
             json!({"query": "foo", "nameMatched": true, "results": results}),
         );
-        // Oracle layout (deviation `C1` off): a kind/name line, then the signature.
-        deviation::scoped(deviation::ALL, || {
-            assert_eq!(
-                render_text(&matched),
-                "a.ts:3  export function foo\n  function foo(): void\nb/c.ts:10  method bar\n  bar()\n"
-            );
-        });
-        deviation::scoped(deviation::NONE, || {
-            assert_eq!(
-                render_text(&matched),
-                "a.ts:3  export function foo(): void\nb/c.ts:10  bar()\n"
-            );
-        });
+        assert_eq!(
+            render_text(&matched),
+            "a.ts:3  export function foo(): void\nb/c.ts:10  bar()\n"
+        );
         let partial = envelope(
             "search",
             "/r",
@@ -1154,20 +1087,11 @@ mod tests {
             ],
             "members": [{"file": "c.ts", "line": 2, "kind": "member", "name": "foo", "contextSymbol": "go"}]
         });
-        // Fixtures `refs_oracle.txt` / `refs_compact.txt`: the same refs data rendered with `C1` off
-        // (kind/name line plus signature line) and on (one definition line); hand-written.
-        deviation::scoped(deviation::ALL, || {
-            assert_eq!(
-                render_text(&envelope("refs", "/r", data.clone())),
-                include_str!("../tests/fixtures/refs_oracle.txt"),
-            );
-        });
-        deviation::scoped(deviation::NONE, || {
-            assert_eq!(
-                render_text(&envelope("refs", "/r", data)),
-                include_str!("../tests/fixtures/refs_compact.txt"),
-            );
-        });
+        // Hand-written fixture.
+        assert_eq!(
+            render_text(&envelope("refs", "/r", data)),
+            include_str!("../tests/fixtures/refs_compact.txt"),
+        );
     }
 
     #[test]
@@ -1307,7 +1231,6 @@ mod tests {
             json!({"model": "fake", "dtype": "q8", "device": "cpu", "batchSize": 1, "dim": 16, "embedded": 39, "reused": 0, "total": 39,
                    "elapsedMs": elapsed})
         };
-        // E01.
         assert_eq!(
             render_text(&envelope("embed", "/r", data(2.0))),
             "Embedded 39 symbols (0 reused from cache) with fake [q8, dim 16, device cpu, batch 1] in 0.0s\n"
@@ -1350,7 +1273,7 @@ mod tests {
 
     #[test]
     fn query_explain_prints_ranks_and_dense_sim_with_to_fixed() {
-        // D07 (the first two lines) and H15's file line; `0.125` checks round half up.
+        // `0.125` checks round half up.
         let results = json!([
             {"file": "src/services/capture.ts", "line": 4, "kind": "method", "symbol": "start",
              "score": 299.9112260633847, "matchType": "symbol", "primaryReason": "dense",

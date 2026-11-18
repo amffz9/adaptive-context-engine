@@ -1,4 +1,4 @@
-//! Row conversion between `ace-core` types and SQL rows (`index-store.ts:639-674`).
+//! Row conversion between `ace-core` types and SQL rows.
 
 use ace_core::{FileIndex, ImportBinding, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind};
 use rusqlite::Row;
@@ -33,7 +33,7 @@ fn json_strings(row: &Row<'_>, column: usize) -> rusqlite::Result<Vec<String>> {
 
 fn json_bindings(row: &Row<'_>, column: usize) -> rusqlite::Result<Vec<ImportBinding>> {
     let text: String = row.get(column)?;
-    // The oracle reads an empty bindings column as `[]` (`row.bindings || "[]"`).
+    // An empty bindings column reads as `[]`.
     let text = if text.is_empty() { "[]" } else { text.as_str() };
     serde_json::from_str(text).map_err(|error| bad_column(column, format!("invalid JSON: {error}")))
 }
@@ -58,7 +58,7 @@ pub(crate) fn symbol_from_row(row: &Row<'_>) -> rusqlite::Result<SymbolInfo> {
     })
 }
 
-/// Bindings always come back as a list (the oracle stores `bindings ?? []`).
+/// Bindings always come back as a list.
 pub(crate) fn import_from_row(row: &Row<'_>) -> rusqlite::Result<ImportInfo> {
     Ok(ImportInfo {
         source: row.get(0)?,

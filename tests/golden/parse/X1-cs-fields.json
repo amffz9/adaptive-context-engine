@@ -1,0 +1,128 @@
+{
+ "path": "input.cs",
+ "source": "class D {\n  public static int a, b = 2;\n  [Obsolete] private string name;\n  public event Action Started, Stopped;\n}\nrecord struct P(int X) { public int Y; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "D",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 5,
+    "signature": "class D",
+    "tokens": 33,
+    "signatureTokens": 2,
+    "children": [
+     "a",
+     "b",
+     "name",
+     "Started",
+     "Stopped"
+    ],
+    "exported": false
+   },
+   {
+    "name": "a",
+    "kind": "property",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "public static int a",
+    "tokens": 8,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "D"
+   },
+   {
+    "name": "b",
+    "kind": "property",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "public static int b = 2",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "D"
+   },
+   {
+    "name": "name",
+    "kind": "property",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "[Obsolete] private string name",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "D"
+   },
+   {
+    "name": "Started",
+    "kind": "property",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "public event Action Started",
+    "tokens": 11,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "D"
+   },
+   {
+    "name": "Stopped",
+    "kind": "property",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "public event Action Stopped",
+    "tokens": 11,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "D"
+   },
+   {
+    "name": "P",
+    "kind": "class",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "record struct P(int X)",
+    "tokens": 12,
+    "signatureTokens": 7,
+    "children": [
+     "Y"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Y",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "public int Y",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "P"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Obsolete",
+    "line": 3,
+    "column": 4,
+    "contextSymbol": "name"
+   },
+   {
+    "kind": "usage",
+    "name": "Action",
+    "line": 4,
+    "column": 16,
+    "contextSymbol": "Stopped"
+   }
+  ]
+ }
+}

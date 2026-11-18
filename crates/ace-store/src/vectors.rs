@@ -1,7 +1,5 @@
 //! Vector rows (`vector_cache`, `symbol_vectors`, schema `ace-rs-3`), relinking on symbol insert
-//! and the exact nearest-vector scan. Contract: `plans/rust-port/contracts/embeddings.md`
-//! section 4; oracle `src/index-store.ts` (`relinkCachedVector`, `currentEmbedModel`..
-//! `denseCandidates`).
+//! and the exact nearest-vector scan.
 //!
 //! `EmbeddingStatus` and `Store::embedding_status` stay in `lib.rs`.
 
@@ -16,7 +14,7 @@ use std::collections::HashMap;
 /// xxh3-128 of an embed text's UTF-8 bytes (16 bytes, the `textHash` column).
 pub type TextHash = [u8; 16];
 
-/// Meta keys (the oracle's names).
+/// Meta keys.
 pub(crate) const META_EMBED_MODEL: &str = "embedModel";
 pub(crate) const META_EMBED_DIM: &str = "embedDim";
 pub(crate) const META_EMBED_DTYPE: &str = "embedDtype";
@@ -92,7 +90,7 @@ pub fn blob_to_vector(blob: &[u8]) -> Option<Vec<f32>> {
     )
 }
 
-/// The oracle's `dot`: products of two f32 values (exact in f64) summed sequentially from 0.
+/// Dot product: products of two f32 values (exact in f64) summed sequentially from 0.
 fn dot(query: &[f32], row: &[f32]) -> f64 {
     let mut sum = 0.0f64;
     for (q, r) in query.iter().zip(row) {
@@ -101,7 +99,7 @@ fn dot(query: &[f32], row: &[f32]) -> f64 {
     sum
 }
 
-/// Similarity descending (`-0 == 0`, as the oracle's subtraction compares), then symbol id
+/// Similarity descending (`-0 == 0`), then symbol id
 /// ascending. A NaN similarity sorts after every number.
 fn hit_order(a: &DenseHit, b: &DenseHit) -> Ordering {
     let by_similarity = if a.similarity == b.similarity {
@@ -117,7 +115,7 @@ fn hit_order(a: &DenseHit, b: &DenseHit) -> Ordering {
     by_similarity.then(a.symbol_id.cmp(&b.symbol_id))
 }
 
-/// The exact scan (section 4.4): similarity summed sequentially in f64, ordered by similarity
+/// The exact scan: similarity summed sequentially in f64, ordered by similarity
 /// descending then symbol id ascending, first `k`, `rank = position + 1`. Empty when `k` is 0,
 /// the matrix has no rows, or `query` is not `matrix.dim` wide (the engine reports that first).
 pub fn nearest(matrix: &VectorMatrix, query: &[f32], k: usize) -> Vec<DenseHit> {
@@ -144,8 +142,8 @@ pub fn nearest(matrix: &VectorMatrix, query: &[f32], k: usize) -> Vec<DenseHit> 
     hits
 }
 
-/// What relinking needs (`vectorRelinkConfig`): the current model, its width as stored (parsed
-/// with `js_number`, compared numerically as the oracle binds it) and the text limit.
+/// What relinking needs: the current model, its width as stored (parsed with `js_number`, compared
+/// numerically) and the text limit.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RelinkConfig {
     model: String,
@@ -162,7 +160,7 @@ pub(crate) struct Relinker {
 }
 
 /// A JavaScript number used as a `String.prototype.slice` end: truncated toward zero; negative
-/// limits (never written by Rust or Node) keep nothing.
+/// limits (never written by `ace`) keep nothing.
 fn js_limit(value: f64) -> usize {
     if value.is_nan() || value <= 0.0 {
         0
@@ -177,7 +175,7 @@ fn hash_from_column(blob: &[u8]) -> Option<TextHash> {
 }
 
 impl Store {
-    /// `currentEmbedModel`: `embedModel` and `embedDim` (`js_number`, `None` unless finite).
+    /// `embedModel` and `embedDim` (`js_number`, `None` unless finite).
     pub(crate) fn current_embed_model(&self) -> StoreResult<(Option<String>, Option<f64>)> {
         let model = self.get_meta(META_EMBED_MODEL)?;
         let dim = self
@@ -237,7 +235,7 @@ impl Store {
         Ok(config)
     }
 
-    /// Forgets the cached relink configuration (the oracle's `invalidateCaches`).
+    /// Forgets the cached relink configuration.
     pub(crate) fn invalidate_relink(&self) {
         *self.relink.borrow_mut() = None;
     }
@@ -274,7 +272,7 @@ impl Store {
         }))
     }
 
-    /// `relinkCachedVector`: links the just-inserted symbol `symbol_id` to the cached vector of its
+    /// Links the just-inserted symbol `symbol_id` to the cached vector of its
     /// current embed text, when there is one.
     pub(crate) fn relink_symbol(
         &self,
@@ -309,8 +307,9 @@ impl Store {
         Ok(())
     }
 
-    /// `ensureEmbedModel` and the `embedMaxChars` write, in one transaction: a different model or
-    /// width drops every `symbol_vectors` row (other models' cached vectors stay, never read).
+    /// Sets the embed model and the `embedMaxChars` meta value in one transaction: a different
+    /// model or width drops every `symbol_vectors` row (other models' cached vectors stay, never
+    /// read).
     pub fn ensure_embed_model(&mut self, model: &str, dim: u32, max_chars: u32) -> StoreResult<()> {
         self.ensure_embed_model_dtype(model, "q8", dim, max_chars)
     }

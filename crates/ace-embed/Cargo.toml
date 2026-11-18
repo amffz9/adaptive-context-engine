@@ -8,11 +8,10 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Section 15.1 of `plans/rust-port/contracts/embeddings.md`. The library default is `download`
-# only (the fake embedder and the default test build stay free of heavy dependencies); the `ace`
-# binary turns `runtime-ort` on (owner decision: ONNX Runtime is the default runtime).
-# `runtime-tract`, `runtime-candle`, `runtime-ort-tract` and `runtime-ort-candle` were not built
-# (the bake-off measured `ort` only, see `plans/rust-port/bakeoff-m3.md`).
+# The library default is `download` only (the fake embedder and the default test build stay free
+# of heavy dependencies); the `ace` binary turns `runtime-ort` on (ONNX Runtime is the default
+# runtime). `runtime-tract`, `runtime-candle`, `runtime-ort-tract` and `runtime-ort-candle` are not
+# built; only `ort` is.
 default = ["download"]
 download = ["dep:ureq"]
 # Tokenizer, input building, pooling and the `Runtime` trait every backend implements.

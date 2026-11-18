@@ -49,9 +49,9 @@
     "kind": "method",
     "lineStart": 9,
     "lineEnd": 9,
-    "signature": "open fun describe(): String = name",
+    "signature": "open fun describe(): String",
     "tokens": 10,
-    "signatureTokens": 10,
+    "signatureTokens": 8,
     "children": [],
     "exported": false,
     "parent": "Planet"
@@ -216,9 +216,9 @@
     "kind": "method",
     "lineStart": 28,
     "lineEnd": 28,
-    "signature": "override fun find(id: Int): String? = null",
+    "signature": "override fun find(id: Int): String?",
     "tokens": 12,
-    "signatureTokens": 12,
+    "signatureTokens": 10,
     "children": [],
     "exported": false,
     "parent": "Impl"

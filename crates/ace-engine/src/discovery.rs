@@ -1,6 +1,4 @@
-//! File discovery and change detection. Packet P5.
-//! Contract: `plans/rust-port/contracts/discovery-location.md`.
-//! Oracle: `src/file-discovery.ts` and the stat sweep in `src/index-store.ts` (`indexProject`).
+//! File discovery and change detection.
 
 use ace_core::text::{compare_code_points, js_lower};
 use rayon::prelude::*;
@@ -41,7 +39,7 @@ const MINIFIED_AVERAGE_LINE_CHARS: f64 = 500.0;
 
 /// Every file under `root` that is not hidden, generated or inside an ignored directory, sorted by
 /// code point of the whole path. Unsupported types are candidates too: they are indexed for their
-/// token count only (oracle commit `ebfa18c`, `discoverSourceFiles(root, null)`).
+/// token count only.
 pub fn discover(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     discover_filtered(root, None)
 }
@@ -55,7 +53,7 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
     discover_filtered(root, Some(extensions))
 }
 
-/// `discover`, honouring the project's ignore files the way ripgrep does (deviation `G1`): nested
+/// `discover`, honouring the project's ignore files the way ripgrep does: nested
 /// `.gitignore` files with negations, `.git/info/exclude` and the user's global ignore file
 /// (`core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`), all only inside a Git work tree.
 /// The built-in skips (dot entries, `IGNORED_DIRECTORY_NAMES`, generated names) apply on top.
@@ -140,13 +138,9 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
 /// Environment switch that turns ignore-file handling off (any value but empty, `0`, `false`).
 pub const NO_GITIGNORE_ENV: &str = "ACE_NO_GITIGNORE";
 
-/// Whether discovery should honour ignore files for `root`: deviation `G1` is active, and neither
-/// `ACE_NO_GITIGNORE` nor `"respectGitignore": false` in `<root>/.ace.json` opts out. Call on the
-/// command's thread (the deviation mask is thread-local).
+/// Whether discovery should honour ignore files for `root`: neither `ACE_NO_GITIGNORE` nor
+/// `"respectGitignore": false` in `<root>/.ace.json` opts out.
 pub fn respects_ignore_files(root: &Path) -> bool {
-    if !ace_core::deviation::active(ace_core::deviation::Deviation::G1) {
-        return false;
-    }
     let opted_out_by_env = std::env::var(NO_GITIGNORE_ENV)
         .is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false"));
     if opted_out_by_env {
@@ -253,7 +247,7 @@ pub fn is_ignored_directory(name: &str) -> bool {
     IGNORED_DIRECTORY_NAMES.contains(&name)
 }
 
-/// Node `extname(name).slice(1)`: text after the last `.`, empty when the only dot is the first
+/// The extension of `name`: text after the last `.`, empty when the only dot is the first
 /// character or there is none.
 fn extension_of_name(name: &str) -> &str {
     match name.rfind('.') {
@@ -295,7 +289,7 @@ pub fn is_discoverable_path(root: &Path, file_path: &Path, extensions: &[&str]) 
     has_supported_extension(name, extensions) && !is_generated_name(name)
 }
 
-/// Node `path.resolve` for one path: absolute, `.` and `..` folded, no trailing separator. A
+/// Resolves one path: absolute, `.` and `..` folded, no trailing separator. A
 /// relative path is taken against the process working directory.
 pub(crate) fn resolve_path(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
@@ -331,7 +325,7 @@ pub fn stat_sweep(paths: &[PathBuf]) -> Vec<FileStat> {
 fn stat_one(path: &Path) -> FileStat {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => FileStat::File {
-            // Node: `sec * 1000 + nsec / 1e6`, in doubles.
+            // `sec * 1000 + nsec / 1e6`, in doubles.
             mtime_ms: crate::platform::mtime_ms(&metadata),
             size: metadata.len(),
         },
@@ -341,7 +335,7 @@ fn stat_one(path: &Path) -> FileStat {
     }
 }
 
-/// An error text in the shape of Node's: `EACCES: permission denied, stat '/path'`.
+/// An error text in the shape `EACCES: permission denied, stat '/path'`.
 fn node_style_message(error: &std::io::Error, syscall: &str, path: &Path) -> String {
     let described = crate::platform::os_error_code(error);
     match described {

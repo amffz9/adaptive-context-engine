@@ -1,14 +1,11 @@
-//! The oracle's shared node-kind tables (`parser.ts`), kept verbatim. Packet P3 (unit B).
-//!
-//! The oracle shares one set of tables across every grammar; a kind that a grammar does not
-//! define simply never matches, so the tables are kept whole rather than split per language.
+//! The node-kind tables, shared across every grammar; a kind that a grammar does not define
+//! simply never matches, so the tables are kept whole rather than split per language.
 
 use ace_core::SymbolKind;
-use ace_core::deviation::Deviation;
 
 use crate::tree::Grammar;
 
-/// `symbolKindMap` (`parser.ts:78`).
+/// The symbol kind a node type declares in the shared table, if any.
 pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
     use SymbolKind::*;
     Some(match node_type {
@@ -62,28 +59,24 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
     })
 }
 
-/// Node kinds `symbol_kind_for` misses that registered deviations map to a symbol kind, per
-/// grammar, with the deviation that gates them (`defect-fixes-design.md` items 38, 39, 40, 42,
-/// 43). The caller checks `deviation::active` and fires.
-pub(crate) fn fixed_symbol_kind_for(
-    grammar: Grammar,
-    node_type: &str,
-) -> Option<(SymbolKind, Deviation)> {
+/// Node kinds that are a symbol in one grammar only, which the shared `symbol_kind_for` table
+/// cannot hold.
+pub(crate) fn fixed_symbol_kind_for(grammar: Grammar, node_type: &str) -> Option<SymbolKind> {
     use SymbolKind::*;
     Some(match (grammar, node_type) {
-        (Grammar::Java, "annotation_type_element_declaration") => (Method, Deviation::X1Java),
-        (Grammar::CSharp, "indexer_declaration") => (Method, Deviation::X1Cs),
-        (Grammar::CSharp, "operator_declaration") => (Method, Deviation::X1Cs),
-        (Grammar::CSharp, "destructor_declaration") => (Method, Deviation::X1Cs),
-        (Grammar::Rust, "function_signature_item") => (Function, Deviation::X1Rs),
-        (Grammar::Rust, "macro_definition") => (Macro, Deviation::X1Rs),
-        (Grammar::Php, "enum_case") => (Constant, Deviation::X1Php),
-        (Grammar::Python, "type_alias_statement") => (Type, Deviation::X1Py),
+        (Grammar::Java, "annotation_type_element_declaration") => Method,
+        (Grammar::CSharp, "indexer_declaration") => Method,
+        (Grammar::CSharp, "operator_declaration") => Method,
+        (Grammar::CSharp, "destructor_declaration") => Method,
+        (Grammar::Rust, "function_signature_item") => Function,
+        (Grammar::Rust, "macro_definition") => Macro,
+        (Grammar::Php, "enum_case") => Constant,
+        (Grammar::Python, "type_alias_statement") => Type,
         _ => return None,
     })
 }
 
-/// `bodyFieldNames`.
+/// Field names that hold a declaration's body.
 pub(crate) const BODY_FIELD_NAMES: &[&str] = &[
     "body",
     "block",
@@ -92,7 +85,7 @@ pub(crate) const BODY_FIELD_NAMES: &[&str] = &[
     "compound_statement",
 ];
 
-/// `wrapperTypes`.
+/// Statement types that wrap a declaration (exports, decorators).
 pub(crate) const WRAPPER_TYPES: &[&str] = &[
     "export_statement",
     "export_declaration",
@@ -109,7 +102,7 @@ pub(crate) const WRAPPER_TYPES: &[&str] = &[
     "enum_body_declarations",
 ];
 
-/// `recursiveContainerTypes`.
+/// Container node types whose children are searched for symbols too.
 pub(crate) const RECURSIVE_CONTAINER_TYPES: &[&str] = &[
     "block",
     "media_statement",
@@ -118,7 +111,7 @@ pub(crate) const RECURSIVE_CONTAINER_TYPES: &[&str] = &[
     "element",
 ];
 
-/// `cDeclaratorWrapperTypes`.
+/// C/C++ declarator types that wrap another declarator.
 pub(crate) const C_DECLARATOR_WRAPPER_TYPES: &[&str] = &[
     "pointer_declarator",
     "reference_declarator",
@@ -128,7 +121,7 @@ pub(crate) const C_DECLARATOR_WRAPPER_TYPES: &[&str] = &[
     "init_declarator",
 ];
 
-/// `cDeclaratorLeafTypes`.
+/// C/C++ declarator types that name the declared entity.
 pub(crate) const C_DECLARATOR_LEAF_TYPES: &[&str] = &[
     "identifier",
     "field_identifier",
@@ -140,7 +133,7 @@ pub(crate) const C_DECLARATOR_LEAF_TYPES: &[&str] = &[
     "template_method",
 ];
 
-/// `cTypeSpecifierTypes`.
+/// C/C++ type specifiers (`class`, `struct`, `union`, `enum`).
 pub(crate) const C_TYPE_SPECIFIER_TYPES: &[&str] = &[
     "class_specifier",
     "struct_specifier",
@@ -148,10 +141,10 @@ pub(crate) const C_TYPE_SPECIFIER_TYPES: &[&str] = &[
     "enum_specifier",
 ];
 
-/// `guardedBlockTypes`.
+/// Block node types that hold the branches of a guarded `if`.
 pub(crate) const GUARDED_BLOCK_TYPES: &[&str] = &["statement_block", "compound_statement", "block"];
 
-/// `guardedDefinitionKinds`.
+/// Symbol kinds taken from guarded blocks.
 pub(crate) const GUARDED_DEFINITION_KINDS: &[SymbolKind] = &[
     SymbolKind::Function,
     SymbolKind::Method,
@@ -160,7 +153,7 @@ pub(crate) const GUARDED_DEFINITION_KINDS: &[SymbolKind] = &[
     SymbolKind::Trait,
 ];
 
-/// `referenceIdentifierTypes`.
+/// Node types that are identifiers a reference can name.
 pub(crate) const REFERENCE_IDENTIFIER_TYPES: &[&str] = &[
     "identifier",
     "property_identifier",
@@ -172,7 +165,7 @@ pub(crate) const REFERENCE_IDENTIFIER_TYPES: &[&str] = &[
     "function_name",
 ];
 
-/// `memberAccessFields`.
+/// The field that holds the member name for a member-access parent type, if it is one.
 pub(crate) fn member_access_field(parent_type: &str) -> Option<&'static str> {
     Some(match parent_type {
         "member_expression" => "property",
@@ -186,7 +179,7 @@ pub(crate) fn member_access_field(parent_type: &str) -> Option<&'static str> {
     })
 }
 
-/// `referenceSkipParentTypes`.
+/// Parent types whose children are never references.
 pub(crate) const REFERENCE_SKIP_PARENT_TYPES: &[&str] = &[
     "import_specifier",
     "import_clause",
@@ -218,7 +211,7 @@ pub(crate) const REFERENCE_SKIP_PARENT_TYPES: &[&str] = &[
     "operator_name",
 ];
 
-/// `namedDeclarationTypes`.
+/// Declaration types whose `name` children are declaration names, not usages.
 pub(crate) const NAMED_DECLARATION_TYPES: &[&str] = &[
     "function_declaration",
     "generator_function_declaration",
@@ -268,7 +261,7 @@ pub(crate) const NAMED_DECLARATION_TYPES: &[&str] = &[
     "function_statement",
 ];
 
-/// `importNodeTypes`.
+/// Node types that are imports.
 pub(crate) const IMPORT_NODE_TYPES: &[&str] = &[
     "import_statement",
     "import_from_statement",
@@ -276,7 +269,7 @@ pub(crate) const IMPORT_NODE_TYPES: &[&str] = &[
     "namespace_use_declaration",
 ];
 
-/// `CALLABLE_SIGNATURE_MAX_CHARS` / `VALUE_SIGNATURE_MAX_CHARS` / `callableKinds`.
+/// The signature cap in UTF-16 units: 1000 for callables, classes and interfaces, else 200.
 pub(crate) fn signature_cap(kind: SymbolKind) -> usize {
     match kind {
         SymbolKind::Function | SymbolKind::Method | SymbolKind::Class | SymbolKind::Interface => {

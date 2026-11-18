@@ -1,5 +1,5 @@
 //! Typed requests: what the front end hands to the commands. Values are kept raw (strings) so the
-//! commands validate them in the oracle's order and produce the oracle's error messages.
+//! commands validate them in a fixed order and produce their own error messages.
 
 /// Flags that apply to every command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,18 +29,17 @@ pub struct InspectRequest {
 pub struct QueryRequest {
     pub query: Option<String>,
     pub exact: bool,
-    /// `search --all` (deviation `S1`): keep the weak matches an exact-name hit would hide.
+    /// `search --all`: keep the weak matches an exact-name hit would hide.
     pub all: bool,
     pub from: Option<String>,
     pub kinds: Vec<String>,
     /// Raw `--max`; the command validates it (default 20).
     pub max: Option<String>,
-    /// `--in` values (deviation `W1`): keep only results under these paths or matching these globs.
+    /// `--in` values: keep only results under these paths or matching these globs.
     pub within: Vec<String>,
 }
 
-/// `query <text>` (contract `query.md` section 1). Values stay raw; the command validates them in
-/// the oracle's order.
+/// `query <text>`. Values stay raw; the command validates them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueryTextRequest {
     /// First positional; `""` counts as absent.
@@ -68,15 +67,15 @@ pub struct RefsRequest {
     pub symbol: Option<String>,
     pub exact: bool,
     pub from: Option<String>,
-    /// `--all` (deviation `R2`): keep partial-name matches when exact-name ones exist.
+    /// `--all`: keep partial-name matches when exact-name ones exist.
     pub all: bool,
-    /// `--in` values (deviation `W1`).
+    /// `--in` values.
     pub within: Vec<String>,
-    /// Names after the first (deviation `R3`): each gets its own section.
+    /// Names after the first: each gets its own section.
     pub more: Vec<String>,
 }
 
-/// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]` (deviation `T1`): lines of the
+/// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]`: lines of the
 /// indexed files holding the text, each with its enclosing symbol.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrepRequest {
@@ -85,7 +84,7 @@ pub struct GrepRequest {
     pub ignore_case: bool,
     pub max: Option<String>,
     pub from: Option<String>,
-    /// `--in` values (deviation `W1`).
+    /// `--in` values.
     pub within: Vec<String>,
 }
 
@@ -96,9 +95,8 @@ pub struct LsRequest {
     pub tree: bool,
 }
 
-/// `cache <action> [--all] [--older-than <N>d] [--root <path>]` (contract `maintenance.md`
-/// section 3). Values stay raw: the command validates them in the oracle's order with the
-/// oracle's messages.
+/// `cache <action> [--all] [--older-than <N>d] [--root <path>]`. Values stay raw: the command
+/// validates them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CacheRequest {
     /// Every positional after `cache` (exactly one is valid).
@@ -111,8 +109,8 @@ pub struct CacheRequest {
     pub root: Option<String>,
 }
 
-/// `embed [--model <name>] [--force]` (contract `embeddings.md` section 6.1). Positionals are
-/// kept so the command rejects them after indexing (oracle order, run E09).
+/// `embed [--model <name>] [--force]`. Positionals are kept so the command rejects them after
+/// indexing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EmbedRequest {
     /// Every positional after `embed` (none is valid).
@@ -121,7 +119,7 @@ pub struct EmbedRequest {
     pub model: Option<String>,
     /// `--force` (`hasFlag`: present and the last value is not `"false"`).
     pub force: bool,
-    /// The last `--device` value (oracle commit ebfa18c), raw.
+    /// The last `--device` value, raw.
     pub device: Option<String>,
     /// The last `--dtype` value, raw.
     pub dtype: Option<String>,
@@ -157,7 +155,7 @@ pub enum Command {
     Locate(QueryRequest),
     Search(QueryRequest),
     Refs(RefsRequest),
-    /// Deviation `T1`: `grep <text>`.
+    /// `grep <text>`.
     Grep(GrepRequest),
     Query(QueryTextRequest),
     Ls(LsRequest),

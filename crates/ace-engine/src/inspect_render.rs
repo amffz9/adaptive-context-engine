@@ -1,9 +1,7 @@
-//! Rendering one file at detail levels L0 to L3. Pure. Packet P7.
-//! Contract: `plans/rust-port/contracts/inspect-render.md`; flow: `src/retrieval.ts`.
+//! Rendering one file at detail levels L0 to L3. Pure.
 
 use std::collections::HashSet;
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::relevance::last_qualified_segment;
 use ace_core::text::{js_lower, js_trim_end};
@@ -140,17 +138,12 @@ fn format_l0_symbol_name(symbol: &SymbolInfo, local: &HashSet<&str>, file: &File
     format!("{parent}{separator}{}", symbol.name)
 }
 
-/// `I1`: the `L<line> ` prefix of an L0 or L1 entry (the symbol's first line); empty under the
-/// oracle. Fires once per prefix written.
+/// The `L<line> ` prefix of an L0 or L1 entry (the symbol's first line).
 fn line_prefix(symbol: &SymbolInfo) -> String {
-    if !deviation::active(Deviation::I1) {
-        return String::new();
-    }
-    deviation::fired(Deviation::I1);
     format!("L{} ", symbol.line_start)
 }
 
-/// `-> { a, b }`; under `I1` each member that has a symbol in the file carries its line:
+/// `-> { a, b }`, where each member that has a symbol in the file carries its line:
 /// `-> { L12 a, L20 b }`.
 fn children_suffix(file: &FileIndex, symbol: &SymbolInfo) -> String {
     if symbol.children.is_empty() {

@@ -55,28 +55,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "$name",
-    "line": 6,
-    "column": 42,
-    "contextSymbol": "Select"
-   },
-   {
-    "kind": "usage",
-    "name": "$options",
-    "line": 6,
-    "column": 55,
-    "contextSymbol": "Select"
-   },
-   {
-    "kind": "usage",
-    "name": "$name",
-    "line": 7,
-    "column": 41,
-    "contextSymbol": "Field"
-   }
-  ]
+  "references": []
  }
 }

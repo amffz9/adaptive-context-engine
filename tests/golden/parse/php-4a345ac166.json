@@ -58,20 +58,6 @@
   "references": [
    {
     "kind": "usage",
-    "name": "$query",
-    "line": 6,
-    "column": 43,
-    "contextSymbol": "db_fetchAll"
-   },
-   {
-    "kind": "usage",
-    "name": "$bindings",
-    "line": 6,
-    "column": 51,
-    "contextSymbol": "db_fetchAll"
-   },
-   {
-    "kind": "usage",
     "name": "$connection",
     "line": 7,
     "column": 12,

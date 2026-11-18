@@ -1,0 +1,131 @@
+{
+ "path": "input.php",
+ "source": "<?php\nfunction f(Typ $t, $u = 1, &$v, ...$w) { return $t; }\n$c = function ($x) use ($y) { return $x; };\n$a = fn($z) => $z;\nclass K { function __construct(private int $p) {} }\ntry {} catch (E $e) { throw $e; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "f",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "function f(Typ $t, $u = 1, &$v, ...$w)",
+    "tokens": 16,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "$c",
+    "kind": "variable",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "$c = function ($x) use ($y)",
+    "tokens": 12,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "$a",
+    "kind": "variable",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "$a = fn($z)",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "K",
+    "kind": "class",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "class K",
+    "tokens": 15,
+    "signatureTokens": 2,
+    "children": [
+     "__construct"
+    ],
+    "exported": false
+   },
+   {
+    "name": "__construct",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "function __construct(private int $p)",
+    "tokens": 12,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "K"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Typ",
+    "line": 2,
+    "column": 12,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "$t",
+    "line": 2,
+    "column": 49,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "$c",
+    "line": 3,
+    "column": 1,
+    "contextSymbol": "$c"
+   },
+   {
+    "kind": "usage",
+    "name": "$y",
+    "line": 3,
+    "column": 25,
+    "contextSymbol": "$c"
+   },
+   {
+    "kind": "usage",
+    "name": "$x",
+    "line": 3,
+    "column": 38,
+    "contextSymbol": "$c"
+   },
+   {
+    "kind": "usage",
+    "name": "$a",
+    "line": 4,
+    "column": 1,
+    "contextSymbol": "$a"
+   },
+   {
+    "kind": "usage",
+    "name": "$z",
+    "line": 4,
+    "column": 16,
+    "contextSymbol": "$a"
+   },
+   {
+    "kind": "usage",
+    "name": "E",
+    "line": 6,
+    "column": 15
+   },
+   {
+    "kind": "usage",
+    "name": "$e",
+    "line": 6,
+    "column": 29
+   }
+  ]
+ }
+}

@@ -1,15 +1,13 @@
-//! Kotlin extraction on `tests/fixtures/kotlin-project/com/example/Widget.kt`, mirroring
-//! `tests/parser-kotlin.test.mjs` (the oracle's Kotlin suite). The fixture is read with LF line
-//! endings so a CRLF checkout gives the same documentation comment.
+//! Kotlin extraction on `tests/fixtures/kotlin-project/com/example/Widget.kt`. The fixture is read
+//! with LF line endings so a CRLF checkout gives the same documentation comment.
 
-use ace_core::deviation;
 use ace_core::{SymbolInfo, SymbolKind};
 use ace_lang::{Extraction, extract};
 
 const FIXTURE: &str = include_str!("../../../tests/fixtures/kotlin-project/com/example/Widget.kt");
 
 fn extraction(source: &str, extension: &str) -> Extraction {
-    deviation::scoped(deviation::ALL, || extract(extension, source, &[])).expect("Kotlin extracts")
+    extract(extension, source, &[]).expect("Kotlin extracts")
 }
 
 fn fixture() -> Extraction {
@@ -135,7 +133,7 @@ fn script_extension_and_top_level_declarations() {
     }
 }
 
-// Deviation X5-kt: `open` as a name and `; private set` no longer swallow the rest of the file
+// `open` as a name and `; private set` no longer swallow the rest of the file
 // (two Kotlin files in the agent trial).
 const X5_KT: &str = "\
 class Channel(private val key: ByteArray) {
@@ -153,15 +151,9 @@ class Channel(private val key: ByteArray) {
 open class Base
 ";
 
-fn x5(mask: u64) -> (Extraction, Vec<(deviation::Deviation, String)>) {
-    deviation::capture(|| {
-        deviation::scoped(mask, || extract("kt", X5_KT, &[]).expect("Kotlin extracts"))
-    })
-}
-
 #[test]
 fn x5_kt_open_as_a_name_and_one_line_setters_parse() {
-    let (e, fires) = x5(deviation::NONE);
+    let e = extraction(X5_KT, "kt");
     let symbols: Vec<(&str, Option<&str>)> = e
         .symbols
         .iter()
@@ -199,31 +191,14 @@ fn x5_kt_open_as_a_name_and_one_line_setters_parse() {
         e.references
     );
     assert!(!format!("{e:?}").contains("opeN"));
-    assert!(fires.iter().any(|(d, _)| *d == deviation::Deviation::X5Kt));
 }
 
-#[test]
-fn x5_kt_off_parses_like_the_oracle() {
-    let (e, fires) = x5(deviation::Deviation::X5Kt.bit());
-    assert!(
-        !e.symbols.iter().any(|s| s.name == "derive"),
-        "{:?}",
-        e.symbols
-    );
-    assert!(fires.iter().all(|(d, _)| *d != deviation::Deviation::X5Kt));
-}
-
-/// Deviation `X6-kt`: a Kotlin signature runs to the body, so wrapped parameters and expression
+/// A Kotlin signature runs to the body, so wrapped parameters and expression
 /// bodies keep the whole head.
 #[test]
 fn x6_kt_signatures_run_to_the_body() {
     const SRC: &str = "object Text {\n    fun render(\n        r: Recipe,\n        servings: Double?,\n    ): String {\n        return \"\"\n    }\n    fun scale(r: Recipe, s: Double?): Double =\n        1.0\n}\n";
-    let run = |mask| {
-        deviation::capture(|| {
-            deviation::scoped(mask, || extract("kt", SRC, &[]).expect("Kotlin extracts"))
-        })
-    };
-    let (e, fires) = run(deviation::NONE);
+    let e = extraction(SRC, "kt");
     assert_eq!(
         pick(&e.symbols, "render", Some("Text")).signature,
         "fun render( r: Recipe, servings: Double?, ): String"
@@ -231,15 +206,5 @@ fn x6_kt_signatures_run_to_the_body() {
     assert_eq!(
         pick(&e.symbols, "scale", Some("Text")).signature,
         "fun scale(r: Recipe, s: Double?): Double"
-    );
-    assert!(fires.iter().any(|(d, _)| *d == deviation::Deviation::X6Kt));
-    let (e, _) = run(deviation::Deviation::X6Kt.bit());
-    assert_eq!(
-        pick(&e.symbols, "render", Some("Text")).signature,
-        "fun render("
-    );
-    assert_eq!(
-        pick(&e.symbols, "scale", Some("Text")).signature,
-        "fun scale(r: Recipe, s: Double?): Double ="
     );
 }

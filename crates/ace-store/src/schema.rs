@@ -1,7 +1,7 @@
-//! Schema DDL. The logical layout is the oracle's (`src/index-store.ts:51-155`), with the vector
-//! tables of `ace-rs-3` (contract `embeddings.md` section 4.1, deviation 2: xxh3-128 text hash,
-//! vectors referenced by id, no sign bits, cache keyed by `(model, dim, textHash)`). Tables, secondary indexes and FTS triggers are kept apart so a
-//! bulk build can load rows with no secondary index or trigger live and create them at the end.
+//! Schema DDL. The vector tables of `ace-rs-3` use an xxh3-128 text hash, vectors referenced by
+//! id, no sign bits, and a cache keyed by `(model, dim, textHash)`. Tables, secondary indexes and
+//! FTS triggers are kept apart so a bulk build can load rows with no secondary index or trigger
+//! live and create them at the end.
 
 /// Stored under meta key `version`. A different value drops and recreates every table.
 pub const SCHEMA_VERSION: &str = "ace-rs-3";
@@ -90,8 +90,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
 );
 ";
 
-/// Deviation `X4-body`: the words of each symbol's own lines (rowid = symbol id) and of the lines no
-/// symbol owns (rowid = -file id). Contentless: only the words are searchable, nothing is stored.
+/// The words of each symbol's own lines (rowid = symbol id) and of the lines no symbol owns
+/// (rowid = -file id). Contentless: only the words are searchable, nothing is stored.
 /// Created apart from `TABLES` so indexes made before it existed gain it without a rebuild.
 pub(crate) const BODY_TABLE: &str = "
 CREATE VIRTUAL TABLE IF NOT EXISTS body_fts USING fts5(
@@ -151,7 +151,7 @@ DROP TRIGGER IF EXISTS body_sym_ad;
 DROP TRIGGER IF EXISTS body_file_ad;
 ";
 
-/// Everything a schema mismatch removes (children before parents, as the oracle does), including
+/// Everything a schema mismatch removes (children before parents), including
 /// the per-reference `refs` table of schema `ace-rs-1`.
 pub(crate) const DROP_ALL: &str = "
 DROP TRIGGER IF EXISTS sym_ai;

@@ -1,0 +1,85 @@
+{
+ "path": "input.cs",
+ "source": "class C {\n  int M(int a, ref int b, params int[] c, int d = 1) => a;\n  void L() { Func<int,int> f = x => x; try {} catch (Exception ex) { throw ex; } }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "C",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 4,
+    "signature": "class C",
+    "tokens": 44,
+    "signatureTokens": 2,
+    "children": [
+     "M",
+     "L"
+    ],
+    "exported": false
+   },
+   {
+    "name": "M",
+    "kind": "method",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "int M(int a, ref int b, params int[] c, int d = 1)",
+    "tokens": 16,
+    "signatureTokens": 15,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "L",
+    "kind": "method",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "void L()",
+    "tokens": 23,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 2,
+    "column": 57,
+    "contextSymbol": "M"
+   },
+   {
+    "kind": "usage",
+    "name": "Func",
+    "line": 3,
+    "column": 14,
+    "contextSymbol": "L"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 3,
+    "column": 37,
+    "contextSymbol": "L"
+   },
+   {
+    "kind": "usage",
+    "name": "Exception",
+    "line": 3,
+    "column": 54,
+    "contextSymbol": "L"
+   },
+   {
+    "kind": "usage",
+    "name": "ex",
+    "line": 3,
+    "column": 76,
+    "contextSymbol": "L"
+   }
+  ]
+ }
+}

@@ -1,7 +1,6 @@
-//! Deviation `X5-pp`: conditional groups whose branches each open a brace keep only their first
+//! Conditional groups whose branches each open a brace keep only their first
 //! branch, so definitions after the group are still extracted (CppCorpus `AIPathfind.cpp`).
 
-use ace_core::deviation::{self, Deviation};
 use ace_lang::extract;
 
 const SOURCE: &str = "\
@@ -34,7 +33,7 @@ fn names() -> Vec<String> {
 
 #[test]
 fn definitions_after_an_unbalanced_group_are_extracted() {
-    let (names, fires) = deviation::capture(|| deviation::scoped(deviation::NONE, names));
+    let names = names();
     assert!(
         names.iter().any(|n| n == "Zones::getBlockZone"),
         "{names:?}"
@@ -43,32 +42,17 @@ fn definitions_after_an_unbalanced_group_are_extracted() {
         names.iter().any(|n| n == "Zones::getEffectiveZone"),
         "{names:?}"
     );
-    assert!(
-        fires.iter().any(|(d, _)| *d == Deviation::X5Pp),
-        "{fires:?}"
-    );
 }
 
 #[test]
-fn compat_mode_parses_every_branch_like_the_oracle() {
-    let (names, fires) = deviation::capture(|| deviation::scoped(Deviation::X5Pp.bit(), names));
-    assert!(
-        !names.iter().any(|n| n == "Zones::getEffectiveZone"),
-        "{names:?}"
-    );
-    assert!(
-        fires.iter().all(|(d, _)| *d != Deviation::X5Pp),
-        "{fires:?}"
-    );
-}
-
-#[test]
-fn balanced_groups_do_not_fire() {
+fn balanced_groups_keep_every_branch() {
     let source = "#if A\nvoid f() {}\n#else\nvoid g() {}\n#endif\n";
-    let (_, fires) =
-        deviation::capture(|| deviation::scoped(deviation::NONE, || extract("cpp", source, &[])));
-    assert!(
-        fires.iter().all(|(d, _)| *d != Deviation::X5Pp),
-        "{fires:?}"
-    );
+    let names: Vec<String> = extract("cpp", source, &[])
+        .expect("C++ extracts")
+        .symbols
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    assert!(names.iter().any(|n| n == "f"), "{names:?}");
+    assert!(names.iter().any(|n| n == "g"), "{names:?}");
 }

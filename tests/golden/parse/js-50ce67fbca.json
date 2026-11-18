@@ -35,13 +35,6 @@
     "kind": "usage",
     "name": "id",
     "line": 2,
-    "column": 30,
-    "contextSymbol": "markSelected"
-   },
-   {
-    "kind": "usage",
-    "name": "id",
-    "line": 2,
     "column": 43,
     "contextSymbol": "markSelected"
    }

@@ -17,14 +17,6 @@
    }
   ],
   "imports": [],
-  "references": [
-   {
-    "kind": "usage",
-    "name": "value",
-    "line": 1,
-    "column": 29,
-    "contextSymbol": "replacedDuringEmbed"
-   }
-  ]
+  "references": []
  }
 }

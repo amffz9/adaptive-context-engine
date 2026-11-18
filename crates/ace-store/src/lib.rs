@@ -1,9 +1,12 @@
-//! Store (boundary part: SQLite). Calls nothing but `ace-core`. Packet P4.
-//! Contract: `plans/rust-port/contracts/store.md`; oracle `src/index-store.ts`.
+//! Store (boundary part: SQLite). Calls nothing but `ace-core`.
 //!
 //! Every statement is prepared lazily through the connection's statement cache, so a warm
 //! command prepares only what it runs. Rows of one file come back in insertion (row-id) order,
 //! which is extraction order.
+
+// Library code returns errors and leaves printing to the front end (docs/code-standards.md).
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![warn(clippy::print_stdout, clippy::print_stderr)]
 
 mod lean;
 mod lock;
@@ -73,7 +76,7 @@ pub struct FileRecord {
     pub last_indexed: i64,
     /// False when no language extracts symbols from the file (indexed for its tokens only).
     pub parsed: bool,
-    /// Deviation `X4-body`: the words of the file's lines for the body index; `None` stores none.
+    /// The words of the file's lines for the body index; `None` stores none.
     pub body: Option<ace_core::body::FileBody>,
 }
 
@@ -97,7 +100,7 @@ pub struct SymbolHit {
 /// A reference with its identity (the merge key for name and source matches) and file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReferenceHit {
-    /// `(fileId << 32) | position in the file`: sorts as the oracle's reference row ids do.
+    /// `(fileId << 32) | position in the file`: sorts by file id, then extraction order.
     pub row_id: i64,
     pub relative_path: String,
     pub reference: ReferenceInfo,
@@ -124,7 +127,7 @@ pub struct StoreStats {
     pub relative_paths: Vec<String>,
 }
 
-/// What `ace query`'s FTS seeding reads about one symbol row (`symbolSeedInfoById`).
+/// What `ace query`'s FTS seeding reads about one symbol row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolSeed {
     pub file_id: i64,
@@ -162,7 +165,7 @@ pub struct CandidateFile {
     pub imports: Vec<CandidateImport>,
 }
 
-/// How much of the index has vectors (`getEmbeddingStatus`).
+/// How much of the index has vectors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbeddingStatus {
     pub model: Option<String>,
@@ -181,7 +184,7 @@ pub struct Store {
     path: PathBuf,
     /// Distinct statements this connection has prepared (the warm-command check).
     prepared: RefCell<BTreeSet<&'static str>>,
-    /// The relink configuration of the current write session (`vectorRelinkConfig`): `None`
+    /// The relink configuration of the current write session: `None`
     /// until read; reset when a transaction starts and after every vector write.
     relink: RefCell<Option<Option<vectors::RelinkConfig>>>,
 }
@@ -203,8 +206,8 @@ fn is_busy(error: &StoreError) -> bool {
     matches!(error, StoreError::Sqlite(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
 }
 
-/// `"t1" OR "t2"` with embedded quotes doubled (`index-store.ts:1584`).
-fn fts_query(tokens: &[String]) -> String {
+/// `"t1" OR "t2"` with embedded quotes doubled.
+pub fn fts_query(tokens: &[String]) -> String {
     tokens
         .iter()
         .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
@@ -508,7 +511,7 @@ impl Store {
         writer.store.conn.execute_batch(schema::DROP_TRIGGERS)?;
         writer.store.conn.execute_batch(refs_blob::DELETE_ALL)?;
         // `symbol_vectors` goes with the symbol rows; `vector_cache` and the embed meta keys stay,
-        // so unchanged texts relink as the rows are inserted again (oracle `rebuildProject`).
+        // so unchanged texts relink as the rows are inserted again.
         writer.store.conn.execute_batch(
             "INSERT INTO symbols_fts(symbols_fts) VALUES('delete-all');
              INSERT INTO body_fts(body_fts) VALUES('delete-all');
@@ -651,8 +654,7 @@ impl Store {
         })
     }
 
-    /// Updates stored mtime and size (content hash unchanged), and `lastIndexed` to now, as the
-    /// oracle's `updateFileTouch` does.
+    /// Updates stored mtime and size (content hash unchanged), and `lastIndexed` to now.
     pub fn touch_file(&mut self, id: i64, mtime_ms: f64, size: u64) -> StoreResult<()> {
         self.write(|store| {
             store.stmt(sql::TOUCH_FILE)?.execute(params![
@@ -732,8 +734,8 @@ impl Store {
         Ok(Some(row.into_index(symbols, imports, Vec::new())))
     }
 
-    /// The oracle's `ftsMatch` statement: `(rowid, bm25 rank)` for an FTS5 query string, best
-    /// first, at most `limit` rows. Syntax errors are returned, not swallowed.
+    /// `(rowid, bm25 rank)` for an FTS5 query string, best first, at most `limit` rows. Syntax
+    /// errors are returned, not swallowed.
     pub fn fts_symbol_matches(
         &self,
         fts_query: &str,
@@ -747,9 +749,9 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Deviation `X4-body`: `(rowid, file id)` of the body rows matching an FTS5 query, best first,
-    /// at most `limit`. A positive rowid is a symbol id, a negative one is minus the id of the file
-    /// whose unowned lines it holds. Rows of symbols that no longer exist are skipped.
+    /// `(rowid, file id)` of the body rows matching an FTS5 query, best first, at most `limit`. A
+    /// positive rowid is a symbol id, a negative one is minus the id of the file whose unowned
+    /// lines it holds. Rows of symbols that no longer exist are skipped.
     pub fn body_matches(&self, fts_query: &str, limit: usize) -> StoreResult<Vec<(i64, i64)>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.stmt(sql::BODY_MATCH)?;
@@ -789,7 +791,7 @@ impl Store {
     }
 
     /// Distinct file ids with an import whose `source` or stored `names` JSON text is `LIKE pattern
-    /// COLLATE NOCASE` (no `ESCAPE`), in id order (`fileIdsByImportLike`).
+    /// COLLATE NOCASE` (no `ESCAPE`), in id order.
     pub fn file_ids_by_import_like(&self, pattern: &str) -> StoreResult<Vec<i64>> {
         let mut statement = self.stmt(sql::FILE_IDS_BY_IMPORT_LIKE)?;
         let rows = statement.query_map([pattern], |row| row.get::<_, i64>(0))?;
@@ -798,7 +800,7 @@ impl Store {
 
     /// Distinct file ids with a symbol whose name is `LIKE pattern ESCAPE '\' COLLATE NOCASE`, in
     /// id order: the statement [`Store::search_candidates`] runs with `%escaped query%` (query
-    /// seeds, deviation `Q1`).
+    /// seeds).
     pub fn file_ids_by_symbol_name_like(&self, pattern: &str) -> StoreResult<Vec<i64>> {
         let mut statement = self.stmt(sql::FILE_IDS_BY_SYMBOL_NAME_LIKE)?;
         let rows = statement.query_map([pattern], |row| row.get::<_, i64>(0))?;
@@ -824,8 +826,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// One file by row id with its symbols and imports in row-id order, no references (the
-    /// oracle's `reconstructFile(row, false)`).
+    /// One file by row id with its symbols and imports in row-id order, no references.
     pub fn file_by_id(&self, id: i64) -> StoreResult<Option<FileIndex>> {
         let Some(row) = self.file_row_by_id(id)? else {
             return Ok(None);
@@ -838,7 +839,8 @@ impl Store {
     /// For each of `tokens`, the distinct file ids (ascending) whose relative path contains it,
     /// ASCII case-insensitively: [`Store::file_ids_by_path_like`] with `%token%`, in one pass over
     /// the files. A token holding anything but `[a-z0-9$]` (a `LIKE` wildcard, upper case,
-    /// non-ASCII) goes through the `LIKE` statement instead, so the result is always the oracle's.
+    /// non-ASCII) goes through the `LIKE` statement instead, so the result is always the `LIKE`
+    /// statement's.
     pub fn file_ids_by_path_tokens(&self, tokens: &[String]) -> StoreResult<Vec<Vec<i64>>> {
         let mut found: Vec<Vec<i64>> = vec![Vec::new(); tokens.len()];
         let plain: Vec<bool> = tokens.iter().map(|t| is_plain_token(t)).collect();
@@ -1010,7 +1012,7 @@ impl Store {
             .collect())
     }
 
-    /// `getEmbeddingStatus`: `model` and `dim` from meta (`dim` parsed with `js_number`, `None`
+    /// `model` and `dim` from meta (`dim` parsed with `js_number`, `None`
     /// unless finite and a `u32`); `total` is the symbol count; `embedded` the linked symbols, 0
     /// when either is absent.
     pub fn embedding_status(&self) -> StoreResult<EmbeddingStatus> {
@@ -1040,7 +1042,7 @@ impl Store {
         })
     }
 
-    /// Every file with symbols and imports, the oracle's `getAllFiles(false)`: files in id order,
+    /// Every file with symbols and imports: files in id order,
     /// symbols by `lineStart` then row id, imports by `line` then row id.
     pub fn all_files_without_references(&self) -> StoreResult<Vec<FileIndex>> {
         let files: Vec<FileRow> = {
@@ -1086,7 +1088,7 @@ impl Store {
             .collect())
     }
 
-    /// Files that may contain a symbol matching `query` (`getCandidateFilesForSymbolSearch`):
+    /// Files that may contain a symbol matching `query`:
     /// files of the best 500 FTS rows for `"t1" OR "t2"` over `tokens` (FTS errors are ignored),
     /// then files with a symbol name `LIKE %lower(query)%` (escaped, ASCII case folding), then
     /// files whose path contains a token; every file when none matched. `tokens` is
@@ -1144,11 +1146,11 @@ impl Store {
         self.lean_files_by_ids(&ids)
     }
 
-    /// Relative paths for `locate`'s prefilter (`searchFilesDetailed`): paths `LIKE
+    /// Relative paths for `locate`'s prefilter: paths `LIKE
     /// %normalize_path(query)%` with **no** `ESCAPE` (so `_` and `%` are wildcards), then paths
-    /// `LIKE %token% COLLATE NOCASE` for each of `tokens` (the oracle's `pathQueryTokens`), without
-    /// duplicates. When scoring these finds nothing and `--exact` is off, the oracle scores every
-    /// file: the caller does that with [`Store::all_files`].
+    /// `LIKE %token% COLLATE NOCASE` for each of `tokens`, without duplicates.
+    /// When scoring these finds nothing and `--exact` is off, every file is scored: the caller
+    /// does that with [`Store::all_files`].
     pub fn locate_candidates(&self, query: &str, tokens: &[String]) -> StoreResult<Vec<String>> {
         let mut seen: HashSet<i64> = HashSet::new();
         let mut paths = Vec::new();
@@ -1182,7 +1184,7 @@ impl Store {
         Ok(paths)
     }
 
-    /// Symbols and references that may match `query` for `refs` (`findReferencesDetailed`'s SQL),
+    /// Symbols and references that may match `query` for `refs`,
     /// with `q = normalize_text(query)`:
     /// - symbols: `name = q COLLATE NOCASE OR baseName = q COLLATE NOCASE` (exact), else
     ///   `name LIKE %escape(q)% ESCAPE '\' COLLATE NOCASE`; in row-id order;
@@ -1190,7 +1192,7 @@ impl Store {
     ///   matched only by `source` (`= q COLLATE NOCASE` or `LIKE`, on `ref_sources`), merged by
     ///   identity, each part in identity order (file id, then extraction order).
     ///
-    /// The JavaScript-side filter (`matchesReference`) and sorting are the caller's.
+    /// The name filter and sorting are the caller's.
     pub fn reference_candidates(
         &self,
         query: &str,
@@ -1224,9 +1226,9 @@ impl Store {
 
     /// Files under the directory `prefix` (a root-relative path without a trailing `/`; `""` for
     /// the root), at any depth, sorted by code point, with the symbol fields `ls` prints (kind,
-    /// name, exported; imports and references empty). The SQL prefilter is the oracle's `relativePath LIKE 'prefix/%'` with no `ESCAPE`; the
-    /// oracle's `relative(dir, filePath)` containment check then keeps exact prefixes only, and
-    /// drops files outside the root when listing the root.
+    /// name, exported; imports and references empty). The SQL prefilter is
+    /// `relativePath LIKE 'prefix/%'` with no `ESCAPE`; a containment check then keeps exact
+    /// prefixes only, and drops files outside the root when listing the root.
     pub fn list_directory(&self, prefix: &str) -> StoreResult<Vec<FileIndex>> {
         let (pattern, required) = if prefix.is_empty() {
             ("%".to_string(), String::new())

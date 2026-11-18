@@ -1,4 +1,4 @@
-//! Alternate preprocessor branches (deviation `X5-pp`).
+//! Alternate preprocessor branches.
 //!
 //! tree-sitter parses every branch of a `#if`/`#elif`/`#else` group as code. When each branch opens
 //! a brace that one shared `}` after `#endif` closes (`#if A` `if (x) {` `#else` `if (y) {` `#endif`),

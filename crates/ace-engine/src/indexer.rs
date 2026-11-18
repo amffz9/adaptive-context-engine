@@ -1,7 +1,4 @@
-//! Keeps the store equal to the tree. Packet P9.
-//! Contract: `plans/rust-port/contracts/indexer-commands.md`.
-//! Oracle: `src/index-store.ts` (`ensureMacroRules` 1014-1112, `indexProject` 1118-1225,
-//! `indexFileContent` 1272-1446, `validateFile` 2381-2407).
+//! Keeps the store equal to the tree.
 //!
 //! Flow of one `index_project` run: discover, stat sweep, then a *plan* from the committed state
 //! (removed rows, macro-rule pass, which files changed). A plan with nothing to write returns
@@ -12,15 +9,14 @@
 //! change) is one bulk transaction; an incremental update commits one transaction per chunk.
 
 use ace_core::body::FileBody;
-use ace_core::deviation::{self, Deviation};
-use ace_core::envelope::{CliError, ErrorCode};
+use ace_core::envelope::CliError;
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
 use ace_lang::macros::{
     MacroRule, format_macro_spec, load_macro_config, macro_rules_key, merge_macro_rules,
     parse_macro_spec, seed_macro_rules,
 };
-use ace_store::{FileRecord, FileStamp, Store, StoreError};
+use ace_store::{FileRecord, FileStamp, Store};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -29,22 +25,13 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use crate::discovery::{self, FileStat};
+use crate::errors::{internal, store_error};
+use crate::location::now_ms;
 
-/// Meta value for `referenceExtractorVersion` (this build's own constant; `ace.db` is its own file).
+/// Meta value for `referenceExtractorVersion`.
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "7";
 /// Meta value for `symbolExtractorVersion`.
 pub const SYMBOL_EXTRACTOR_VERSION: &str = "9";
-
-/// The reference extractor version recorded and compared for the current compatibility mode
-/// (`<base>+compat:<mask>` when an extraction deviation is off, so the modes never share rows).
-fn reference_version() -> String {
-    deviation::extractor_version(REFERENCE_EXTRACTOR_VERSION)
-}
-
-/// The symbol extractor version for the current compatibility mode.
-fn symbol_version() -> String {
-    deviation::extractor_version(SYMBOL_EXTRACTOR_VERSION)
-}
 
 const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
@@ -96,7 +83,7 @@ fn is_known_dropped(dropped: &Dropped, candidate: &Candidate) -> bool {
         })
 }
 
-/// The 8,000-byte NUL sniff (`fileLooksBinary`).
+/// The 8,000-byte NUL sniff.
 const BINARY_SNIFF_BYTES: usize = 8000;
 
 /// What one `index_project` run did.
@@ -104,14 +91,14 @@ const BINARY_SNIFF_BYTES: usize = 8000;
 pub struct IndexSummary {
     /// Files (re-)extracted and written.
     pub indexed: usize,
-    /// File rows before the run (the oracle's `cachedCount`, printed as `(C cached)`). Deviation
-    /// `M32`: the files whose stored row was reused without re-extraction (unchanged, or only
-    /// their mtime and size refreshed); for a rebuild, those a normal run would have reused.
+    /// The files whose stored row was reused without re-extraction (unchanged, or only their
+    /// mtime and size refreshed), printed as `(C cached)`; for a rebuild, those a normal run
+    /// would have reused.
     pub cached: usize,
     /// Files a normal run would have (re-)extracted: equal to `indexed` for [`IndexMode::Normal`];
     /// for [`IndexMode::Rebuild`] the files that were new or changed against the previous index
     /// (all of them when the previous index was invalidated), so `reindex` can report the
-    /// oracle's first-pass `[ace] indexed N files` line without indexing twice.
+    /// first-pass `[ace] indexed N files` line without indexing twice.
     pub changed: usize,
     pub skipped: usize,
     pub removed: usize,
@@ -122,7 +109,7 @@ pub struct IndexSummary {
 
 /// Progress and notices go through this, so the front end decides what reaches stderr.
 pub trait IndexHooks {
-    /// Called before each file a full validation checks (`onIndexProgress`).
+    /// Called before each file a full validation checks.
     fn progress(&mut self, done: usize, total: usize);
     /// Another process holds the writer lock; this one waits.
     fn writer_wait(&mut self);
@@ -131,6 +118,10 @@ pub trait IndexHooks {
     /// A command's index run finished with `indexed > 0` (`[ace] indexed N files (C cached) in Tms`).
     fn indexed(&mut self, _summary: &IndexSummary) {}
     /// One `ACE_TRACE_STAGES` line.
+    #[expect(
+        clippy::print_stderr,
+        reason = "the default sink for trace lines; a front end overrides it to redirect them"
+    )]
     fn trace(&mut self, line: &str) {
         eprintln!("{line}");
     }
@@ -138,7 +129,7 @@ pub trait IndexHooks {
     /// under `--quiet` by the implementation. Default: dropped.
     fn notice(&mut self, _line: &str) {}
     /// Whether [`IndexHooks::notice`] lines reach the user (`false` under `--quiet`). Commands that
-    /// show a notice only once (deviation `Q10`) record it as shown only when this is true.
+    /// show a notice only once record it as shown only when this is true.
     fn shows_notices(&self) -> bool {
         false
     }
@@ -150,9 +141,9 @@ pub trait IndexHooks {
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for `embed` progress (indexing uses 5000).
 pub const EMBED_PROGRESS_FALLBACK_MS: f64 = 2000.0;
 
-/// The stderr lines of a command (`indexProgress` and `getStore` in `src/engine.ts`): throttled
-/// progress, the `indexed` summary, the writer-wait notice and trace lines. `--quiet` suppresses
-/// all but the `ACE_TRACE_STAGES` line. One value per process: both passes share the throttle.
+/// The stderr lines of a command: throttled progress, the `indexed` summary, the writer-wait notice
+/// and trace lines. `--quiet` suppresses all but the `ACE_TRACE_STAGES` line. One value per
+/// process: both passes share the throttle.
 #[derive(Debug)]
 pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     quiet: bool,
@@ -160,7 +151,7 @@ pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     pub label: Option<String>,
     interval: std::time::Duration,
     last: Instant,
-    /// `embed` progress throttle; the first line always prints (the oracle's `lastReport = 0`).
+    /// `embed` progress throttle; the first line always prints.
     embed_interval: std::time::Duration,
     embed_last: Option<Instant>,
     out: W,
@@ -174,7 +165,7 @@ impl StderrHooks<std::io::Stderr> {
 }
 
 impl<W: std::io::Write> StderrHooks<W> {
-    /// The throttle clock starts now (the oracle starts it when the hooks are made).
+    /// The throttle clock starts now.
     pub fn new(quiet: bool, interval: std::time::Duration, out: W) -> Self {
         StderrHooks {
             quiet,
@@ -272,8 +263,8 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
     }
 }
 
-/// `progressInterval`: `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when
-/// set, finite and at least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
+/// `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when set, finite and at
+/// least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
 pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> std::time::Duration {
     let ms = value
         .map(ace_core::text::js_number)
@@ -329,26 +320,11 @@ impl Default for IndexOptions {
     }
 }
 
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
-
-fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
 fn millis(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
-/// Node `path.relative(from, to)` for two absolute, normalised paths, with `/` separators.
+/// The relative path from `from` to `to` for two absolute, normalised paths, with `/` separators.
 pub(crate) fn node_relative(from: &Path, to: &Path) -> String {
     let parts = |path: &Path| -> Vec<String> {
         path.components()
@@ -394,13 +370,8 @@ fn discovered_relative(root: &Path, path: &Path, root_prefix: &[u8]) -> String {
     node_relative(root, path)
 }
 
-/// `resolve(root, input)`: absolute, `.` and `..` folded (no symlinks resolved).
-pub(crate) fn resolve_against(root: &Path, input: &str) -> PathBuf {
-    discovery::resolve_path(&root.join(input))
-}
-
-/// `canonicalFilePath`: a path under the root is kept; anything else has its directory
-/// canonicalised (a file symlink keeps its own name).
+/// A path under the root is kept; anything else has its directory canonicalised (a file symlink
+/// keeps its own name).
 pub(crate) fn canonical_file_path(root: &Path, file: &Path) -> PathBuf {
     let absolute = discovery::resolve_path(file);
     if absolute.starts_with(root) {
@@ -418,12 +389,8 @@ fn is_c_family(extension: &str) -> bool {
     C_FAMILY_EXTENSIONS.contains(&extension)
 }
 
-/// Deviation `X4-body`: the words of the file's lines for the body index.
+/// The words of the file's lines for the body index.
 fn body_text(content: &str, symbols: Option<&[SymbolInfo]>) -> Option<FileBody> {
-    if !deviation::active(Deviation::X4Body) {
-        return None;
-    }
-    deviation::fired(Deviation::X4Body);
     Some(ace_core::body::file_body(content, symbols.unwrap_or(&[])))
 }
 
@@ -431,7 +398,7 @@ fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Content hash (a registered deviation: not the oracle's MD5 prefix).
+/// Content hash: the xxh3-64 of the text as 16 lower-case hex digits.
 fn hash_content(text: &str) -> String {
     format!("{:016x}", xxhash_rust::xxh3::xxh3_64(text.as_bytes()))
 }
@@ -482,8 +449,8 @@ struct MacroPass {
     snapshot_text: String,
 }
 
-/// `ensureMacroRules`: configured rules merged with the rules seeded from every C-family file's
-/// `#define`s; headers whose mtime and size match the stored snapshot are not re-read.
+/// Configured rules merged with the rules seeded from every C-family file's `#define`s; headers
+/// whose mtime and size match the stored snapshot are not re-read.
 fn macro_pass(
     root: &Path,
     candidates: &[Candidate],
@@ -585,8 +552,6 @@ struct Plan {
     dropped: Dropped,
     /// The stored text of that map.
     dropped_text: Option<String>,
-    /// The calling thread's deviation state, carried into each extraction work item.
-    deviations: deviation::Context,
 }
 
 impl Plan {
@@ -625,12 +590,12 @@ fn make_plan(
         .get_meta(META_REFERENCE_VERSION)
         .map_err(store_error)?
         .as_deref()
-        == Some(reference_version().as_str())
+        == Some(REFERENCE_EXTRACTOR_VERSION)
         && store
             .get_meta(META_SYMBOL_VERSION)
             .map_err(store_error)?
             .as_deref()
-            == Some(symbol_version().as_str());
+            == Some(SYMBOL_EXTRACTOR_VERSION);
     let macros = macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?;
     let snapshot_changed = stored_snapshot.as_deref() != Some(macros.snapshot_text.as_str());
     let key_changed = stored_key.as_deref() != Some(macros.key.as_str());
@@ -657,7 +622,6 @@ fn make_plan(
         files_dirty,
         dropped,
         dropped_text,
-        deviations: deviation::context(),
     })
 }
 
@@ -715,7 +679,6 @@ fn process_file(
     force: bool,
     macro_rules: &[MacroRule],
     known_dropped: bool,
-    deviations: &deviation::Context,
 ) -> (Outcome, WorkTimes) {
     let mut times = WorkTimes::default();
     if !force
@@ -760,11 +723,8 @@ fn process_file(
     } else {
         &[]
     };
-    let (extraction, body) = deviation::within(deviations, &candidate.relative, || {
-        let extraction = ace_lang::extract(&candidate.extension, &content, rules);
-        let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
-        (extraction, body)
-    });
+    let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+    let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
     times.parse_extract = millis(started);
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();
@@ -860,6 +820,10 @@ pub fn index_project_with(
 /// [`index_project_with`] in the given mode. `Rebuild` has the same discovery, stat sweep,
 /// macro-rule pass, per-file filters, progress calls and meta rows as `Normal`, but always takes
 /// the writer lock and writes every candidate again; per-file errors never fail it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub fn index_project_mode(
     root: &Path,
     store: &mut Store,
@@ -878,8 +842,7 @@ pub fn index_project_mode(
     let t = Instant::now();
     let respect_ignore_files = discovery::respects_ignore_files(root);
     if respect_ignore_files && discovery::inside_git_work_tree(root) {
-        // `G1`: ignore files may have hidden files the oracle would have indexed.
-        deviation::fired(Deviation::G1);
+        // Ignore files may hide files that would otherwise be indexed.
     }
     let discovered = pool
         .install(|| {
@@ -962,8 +925,7 @@ pub fn index_project_mode(
     }
     summary.removed = plan.removed.len();
     summary.macro_rules = plan.macros.rules.clone();
-    // `M32`: from here `cached` counts reused rows; the oracle's row count is restored below.
-    let oracle_cached = summary.cached;
+    // From here `cached` counts reused rows.
     summary.cached = 0;
 
     let mut new_dropped = Dropped::new();
@@ -1027,21 +989,16 @@ pub fn index_project_mode(
         }
         if !plan.versions_ok {
             store
-                .set_meta(META_REFERENCE_VERSION, &reference_version())
+                .set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)
                 .map_err(store_error)?;
             store
-                .set_meta(META_SYMBOL_VERSION, &symbol_version())
+                .set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)
                 .map_err(store_error)?;
         }
         trace.commit += millis(t);
     }
     drop(lock);
 
-    if !deviation::active(Deviation::M32) {
-        summary.cached = oracle_cached;
-    } else if summary.cached != oracle_cached {
-        deviation::fired(Deviation::M32);
-    }
     summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if options.trace {
         hooks.trace(&trace.line(trace_mode, options.threads, total, summary.indexed));
@@ -1071,20 +1028,16 @@ fn process_chunk(
                     plan.stamps.get(&candidate.relative)
                 };
                 let known = !force && is_known_dropped(&plan.dropped, candidate);
-                process_file(
-                    candidate,
-                    existing,
-                    force,
-                    &plan.macros.rules,
-                    known,
-                    &plan.deviations,
-                )
+                process_file(candidate, existing, force, &plan.macros.rules, known)
             })
             .collect()
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
+)]
 fn run_bulk(
     store: &mut Store,
     candidates: &[Candidate],
@@ -1104,16 +1057,7 @@ fn run_bulk(
         pool,
         threads,
         candidates,
-        &|candidate| {
-            process_file(
-                candidate,
-                None,
-                true,
-                &plan.macros.rules,
-                false,
-                &plan.deviations,
-            )
-        },
+        &|candidate| process_file(candidate, None, true, &plan.macros.rules, false),
         &mut |index, (outcome, times): (Outcome, WorkTimes)| {
             hooks.progress(index, total);
             trace.read_hash += times.read_hash;
@@ -1199,7 +1143,10 @@ fn refresh_failure(failures: &[String]) -> CliError {
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
+)]
 fn run_incremental(
     store: &mut Store,
     candidates: &[Candidate],
@@ -1380,8 +1327,11 @@ pub fn validate_file(
     )))
 }
 
-/// `indexFileContent` with supplied content.
-#[allow(clippy::too_many_arguments)]
+/// Indexes one file from supplied content.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the 7-parameter limit; group the parameters when the function is next changed"
+)]
 fn index_supplied(
     store: &mut Store,
     hooks: &mut dyn IndexHooks,
@@ -1399,12 +1349,12 @@ fn index_supplied(
         .get_meta(META_REFERENCE_VERSION)
         .map_err(store_error)?
         .as_deref()
-        == Some(reference_version().as_str())
+        == Some(REFERENCE_EXTRACTOR_VERSION)
         && store
             .get_meta(META_SYMBOL_VERSION)
             .map_err(store_error)?
             .as_deref()
-            == Some(symbol_version().as_str());
+            == Some(SYMBOL_EXTRACTOR_VERSION);
     let refresh = !versions_ok && had_rows;
 
     if discovery::looks_binary_text(source)
@@ -1424,7 +1374,7 @@ fn index_supplied(
         && stamp.file_hash == hash
         && !refresh
     {
-        // `lastIndexed` is the only other effect of the oracle's touch; skip the write when
+        // `lastIndexed` is the only other effect of the touch; skip the write when
         // nothing it stores would change.
         if stamp.mtime_ms != stat.mtime_ms || stamp.size != stat.size {
             let _lock = store
@@ -1441,11 +1391,8 @@ fn index_supplied(
     } else {
         &[]
     };
-    let (extraction, body) = deviation::within(&deviation::context(), relative, || {
-        let extraction = ace_lang::extract(extension, source, rules);
-        let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
-        (extraction, body)
-    });
+    let extraction = ace_lang::extract(extension, source, rules);
+    let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();
     let extraction = extraction.unwrap_or_default();
@@ -1473,8 +1420,8 @@ fn index_supplied(
             )?;
             if !had_rows {
                 // A first row in a fresh index: record the extractor versions it was made with.
-                store.set_meta(META_REFERENCE_VERSION, &reference_version())?;
-                store.set_meta(META_SYMBOL_VERSION, &symbol_version())?;
+                store.set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)?;
+                store.set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)?;
             }
             Ok(())
         })
@@ -1510,39 +1457,5 @@ mod tests {
         assert_eq!(entry.rules.len(), 3);
         assert!(parse_snapshot(Some("not json")).is_empty());
         assert!(parse_snapshot(None).is_empty());
-    }
-
-    /// An index built with extraction deviations off is re-extracted when they are on, and back.
-    #[test]
-    fn compatibility_mode_is_part_of_the_extractor_version() {
-        let base = std::env::temp_dir().join(format!("ace-indexer-compat-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let root = base.join("root");
-        std::fs::create_dir_all(&root).expect("mkdir");
-        std::fs::write(root.join("a.ts"), "export function a() {}\n").expect("write");
-        let root = crate::platform::canonicalize(&root).expect("canonical");
-        let mut store = Store::open(&base.join("ace.db")).expect("open store");
-        let options = IndexOptions {
-            threads: 2,
-            trace: false,
-        };
-        let mut run = |mask: u64| {
-            deviation::scoped(mask, || {
-                index_project_with(&root, &mut store, &mut NoHooks, &options)
-                    .expect("index")
-                    .indexed
-            })
-        };
-        assert_eq!(run(deviation::NONE), 1);
-        assert_eq!(run(deviation::NONE), 0);
-        // Command deviations do not touch stored rows.
-        assert_eq!(run(deviation::ALL & !deviation::EXTRACTION), 0);
-        assert_eq!(run(deviation::ALL), 1);
-        assert_eq!(run(deviation::ALL), 0);
-        assert_eq!(run(deviation::NONE), 1);
-        let version = store.get_meta(META_SYMBOL_VERSION).expect("meta");
-        assert_eq!(version.as_deref(), Some(SYMBOL_EXTRACTOR_VERSION));
-        drop(store);
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

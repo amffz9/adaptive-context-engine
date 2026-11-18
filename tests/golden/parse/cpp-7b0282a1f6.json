@@ -233,31 +233,10 @@
    },
    {
     "kind": "usage",
-    "name": "id",
-    "line": 12,
-    "column": 14,
-    "contextSymbol": "Widget"
-   },
-   {
-    "kind": "usage",
-    "name": "node",
-    "line": 13,
-    "column": 18,
-    "contextSymbol": "mount"
-   },
-   {
-    "kind": "usage",
     "name": "id_",
     "line": 16,
     "column": 7,
     "contextSymbol": "id_"
-   },
-   {
-    "kind": "usage",
-    "name": "id",
-    "line": 19,
-    "column": 20,
-    "contextSymbol": "Widget::Widget"
    },
    {
     "kind": "usage",
@@ -272,13 +251,6 @@
     "line": 19,
     "column": 30,
     "contextSymbol": "Widget::Widget"
-   },
-   {
-    "kind": "usage",
-    "name": "node",
-    "line": 21,
-    "column": 24,
-    "contextSymbol": "Widget::mount"
    },
    {
     "kind": "usage",
@@ -310,23 +282,9 @@
    },
    {
     "kind": "usage",
-    "name": "a",
-    "line": 26,
-    "column": 9,
-    "contextSymbol": "add"
-   },
-   {
-    "kind": "usage",
     "name": "T",
     "line": 26,
     "column": 12,
-    "contextSymbol": "add"
-   },
-   {
-    "kind": "usage",
-    "name": "b",
-    "line": 26,
-    "column": 14,
     "contextSymbol": "add"
    },
    {

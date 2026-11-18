@@ -1,9 +1,7 @@
-//! Query and path relevance helpers (`src/relevance.ts`, `index-store.ts:183-195`).
-//! Contract: `plans/rust-port/contracts/core-text.md`. Packet P1.
+//! Query and path relevance helpers.
 
 use std::collections::HashSet;
 
-use crate::deviation::{self, Deviation};
 use crate::text::{js_lower, js_trim, utf16_len};
 
 /// Words dropped from a query's semantic tokens (`QUERY_STOPWORDS`).
@@ -12,7 +10,7 @@ const QUERY_STOPWORDS: [&str; 25] = [
     "or", "the", "to", "was", "were", "what", "when", "where", "which", "why", "with",
 ];
 
-/// Tokens of a query, as the oracle builds them.
+/// Tokens of a query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryTerms {
     pub raw_query: String,
@@ -21,7 +19,7 @@ pub struct QueryTerms {
     pub semantic_tokens: Vec<String>,
 }
 
-/// `toLowerCase`.
+/// Lower-cases like JavaScript `toLowerCase`.
 pub fn normalize_text(text: &str) -> String {
     js_lower(text)
 }
@@ -94,8 +92,8 @@ enum WordChar {
     },
 }
 
-/// The oracle's token characters are `[A-Za-z0-9$]`; with deviation `Q14` any Unicode
-/// alphanumeric character is one too (camelCase by Unicode case). ASCII never reads the switch.
+/// Token characters are `[A-Za-z0-9$]` and any Unicode alphanumeric character (camelCase by Unicode
+/// case). ASCII characters are classified without the Unicode tables.
 #[inline]
 fn classify_word_char(c: char) -> WordChar {
     if c.is_ascii() {
@@ -108,8 +106,7 @@ fn classify_word_char(c: char) -> WordChar {
         } else {
             WordChar::Separator
         }
-    } else if c.is_alphanumeric() && deviation::active(Deviation::Q14) {
-        deviation::fired(Deviation::Q14);
+    } else if c.is_alphanumeric() {
         WordChar::Token {
             upper: c.is_uppercase(),
             lower_or_digit: c.is_lowercase() || c.is_numeric(),
@@ -121,7 +118,7 @@ fn classify_word_char(c: char) -> WordChar {
 }
 
 /// Lower-cases a word in place: ASCII characters were pushed lower-cased already, so only a word
-/// holding a non-ASCII character (deviation `Q14`) needs JavaScript `toLowerCase`.
+/// holding a non-ASCII character needs JavaScript `toLowerCase`.
 #[inline]
 fn finish_word(word: &mut String, non_ascii: bool) {
     if non_ascii {
@@ -129,9 +126,9 @@ fn finish_word(word: &mut String, non_ascii: bool) {
     }
 }
 
-/// Words of `text`: camelCase boundaries split, non-`[A-Za-z0-9$]` runs separate, lower-cased,
-/// de-duplicated keeping the first occurrence. With deviation `Q14`, Unicode letters and digits
-/// are token characters too.
+/// Words of `text`: camelCase boundaries split, runs of other characters separate, lower-cased,
+/// de-duplicated keeping the first occurrence. Token characters are `[A-Za-z0-9$]` and Unicode
+/// letters and digits.
 pub fn tokenize_text(text: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -241,10 +238,9 @@ pub fn build_query_terms(query: &str) -> QueryTerms {
         .filter(|token| !QUERY_STOPWORDS.contains(&token.as_str()) && !ignored.contains(*token))
         .cloned()
         .collect();
-    // Deviation `Q2`: a query of stopwords (or extension-looking tokens) only scores its raw
-    // tokens instead of matching every candidate with nothing.
-    if semantic_tokens.is_empty() && !raw_tokens.is_empty() && deviation::active(Deviation::Q2) {
-        deviation::fired(Deviation::Q2);
+    // A query of stopwords (or extension-looking tokens) only scores its raw tokens instead of
+    // matching every candidate with nothing.
+    if semantic_tokens.is_empty() && !raw_tokens.is_empty() {
         semantic_tokens = raw_tokens.clone();
     }
     QueryTerms {
@@ -372,57 +368,37 @@ mod tests {
         assert_eq!(tokenize_text("  --  "), Vec::<String>::new());
         assert_eq!(tokenize_text("$"), strs(&["$"]));
         assert_eq!(tokenize_text("a\u{1F600}b"), strs(&["a", "b"]));
-        // Oracle: non-ASCII characters are separators.
-        deviation::scoped(deviation::ALL, || {
-            assert_eq!(tokenize_text("caf\u{E9}Bar"), strs(&["caf", "bar"]));
-            assert_eq!(tokenize_text("na\u{EF}ve"), strs(&["na", "ve"]));
-        });
     }
 
     #[test]
-    fn q14_unicode_letters_are_token_characters() {
-        let (tokens, fires) = deviation::capture(|| {
-            deviation::scoped(deviation::ALL & !Deviation::Q14.bit(), || {
-                tokenize_text("caf\u{E9}Order na\u{EF}veSort")
-            })
-        });
-        assert_eq!(tokens, strs(&["caf\u{E9}", "order", "na\u{EF}ve", "sort"]));
-        assert_eq!(fires, [(Deviation::Q14, "-".to_string())]);
-        deviation::scoped(deviation::ALL & !Deviation::Q14.bit(), || {
-            // Unicode case: upper-case non-ASCII letters are lower-cased and start a camelCase
-            // word after a lower-case letter; `\u{E9}` (lower) before `B` splits as well.
-            assert_eq!(tokenize_text("CAF\u{C9}"), strs(&["caf\u{E9}"]));
-            assert_eq!(
-                tokenize_text("caf\u{E9}\u{C9}x"),
-                strs(&["caf\u{E9}", "\u{E9}x"])
-            );
-            assert_eq!(tokenize_text("\u{E9}B"), strs(&["\u{E9}", "b"]));
-            assert_eq!(
-                tokenize_text("\u{3B1}\u{3B2}\u{3B3}"),
-                strs(&["\u{3B1}\u{3B2}\u{3B3}"])
-            );
-            // Emoji and other symbols still separate.
-            assert_eq!(tokenize_text("a\u{1F600}b"), strs(&["a", "b"]));
-            // Word scans agree with the tokenizer.
-            assert_eq!(
-                matching_words(&strs(&["caf\u{E9}"]), "function caf\u{E9}Order()"),
-                strs(&["caf\u{E9}"])
-            );
-            assert_eq!(
-                matching_words(&strs(&["caf\u{E9}"]), "cafeteria"),
-                Vec::<String>::new()
-            );
-        });
-        // ASCII text never fires.
-        let (_, fires) = deviation::capture(|| tokenize_text("plain ascii"));
-        assert!(fires.is_empty());
-        // Oracle word scans split at the accent.
-        deviation::scoped(deviation::ALL, || {
-            assert_eq!(
-                matching_words(&strs(&["caf"]), "function caf\u{E9}Order()"),
-                strs(&["caf"])
-            );
-        });
+    fn unicode_letters_are_token_characters() {
+        assert_eq!(
+            tokenize_text("caf\u{E9}Order na\u{EF}veSort"),
+            strs(&["caf\u{E9}", "order", "na\u{EF}ve", "sort"])
+        );
+        // Unicode case: upper-case non-ASCII letters are lower-cased and start a camelCase
+        // word after a lower-case letter; `\u{E9}` (lower) before `B` splits as well.
+        assert_eq!(tokenize_text("CAF\u{C9}"), strs(&["caf\u{E9}"]));
+        assert_eq!(
+            tokenize_text("caf\u{E9}\u{C9}x"),
+            strs(&["caf\u{E9}", "\u{E9}x"])
+        );
+        assert_eq!(tokenize_text("\u{E9}B"), strs(&["\u{E9}", "b"]));
+        assert_eq!(
+            tokenize_text("\u{3B1}\u{3B2}\u{3B3}"),
+            strs(&["\u{3B1}\u{3B2}\u{3B3}"])
+        );
+        // Emoji and other symbols still separate.
+        assert_eq!(tokenize_text("a\u{1F600}b"), strs(&["a", "b"]));
+        // Word scans agree with the tokenizer.
+        assert_eq!(
+            matching_words(&strs(&["caf\u{E9}"]), "function caf\u{E9}Order()"),
+            strs(&["caf\u{E9}"])
+        );
+        assert_eq!(
+            matching_words(&strs(&["caf\u{E9}"]), "cafeteria"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -531,33 +507,22 @@ mod tests {
     fn stopword_list_is_the_oracle_list() {
         assert_eq!(QUERY_STOPWORDS.len(), 25);
         let text = "a an and are does do by for from how in is of on or the to was were what when where which why with";
-        let terms = deviation::scoped(deviation::ALL, || build_query_terms(text));
-        assert!(terms.semantic_tokens.is_empty());
+        let terms = build_query_terms(text);
+        // A stopword-only query scores its raw tokens.
+        assert_eq!(terms.semantic_tokens, terms.raw_tokens);
         assert_eq!(terms.raw_tokens.len(), 25);
     }
 
     #[test]
-    fn q2_stopword_only_queries_score_their_raw_tokens() {
-        let only_q2 = deviation::ALL & !Deviation::Q2.bit();
-        let (terms, fires) =
-            deviation::capture(|| deviation::scoped(only_q2, || build_query_terms("the")));
-        assert_eq!(terms.semantic_tokens, strs(&["the"]));
-        assert_eq!(fires, [(Deviation::Q2, "-".to_string())]);
+    fn stopword_only_queries_score_their_raw_tokens() {
+        assert_eq!(build_query_terms("the").semantic_tokens, strs(&["the"]));
         // Extension-only queries too; queries with a semantic token and token-less ones unchanged.
-        deviation::scoped(only_q2, || {
-            assert_eq!(build_query_terms(".ts").semantic_tokens, strs(&["ts"]));
-            assert_eq!(
-                build_query_terms("the user").semantic_tokens,
-                strs(&["user"])
-            );
-            assert!(build_query_terms("!!!").semantic_tokens.is_empty());
-        });
-        let (_, fires) =
-            deviation::capture(|| deviation::scoped(only_q2, || build_query_terms("the user")));
-        assert!(fires.is_empty());
-        deviation::scoped(deviation::ALL, || {
-            assert!(build_query_terms("the").semantic_tokens.is_empty());
-        });
+        assert_eq!(build_query_terms(".ts").semantic_tokens, strs(&["ts"]));
+        assert_eq!(
+            build_query_terms("the user").semantic_tokens,
+            strs(&["user"])
+        );
+        assert!(build_query_terms("!!!").semantic_tokens.is_empty());
     }
 
     #[test]

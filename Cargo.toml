@@ -12,7 +12,7 @@ members = [
 default-members = ["crates/ace-cli"]
 
 [workspace.package]
-version = "3.0.0-dev"
+version = "3.0.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -57,8 +57,19 @@ ureq = { version = "3", default-features = false }
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 
+unused_qualifications = "warn"
+
+# The rules behind these are in docs/code-standards.md; thresholds are in clippy.toml.
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Leftovers that must not be merged.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every suppression says why.
+allow_attributes_without_reason = "warn"
+# Functions over 100 lines need an `#[expect]` with a reason.
+too_many_lines = "warn"
 
 [patch.crates-io]
 tree-sitter-scss = { path = "vendor/tree-sitter-scss" }

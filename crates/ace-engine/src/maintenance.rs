@@ -1,19 +1,16 @@
-//! `ace reindex` and `ace cache list | prune | clear`. Packet M2a.
-//! Contract: `plans/rust-port/contracts/maintenance.md` (sections 2, 3, 5, 8), with the owner's
-//! milestone 2 decisions: `reindex` builds once (under the writer lock, one bulk transaction);
-//! `cache` never removes anything from the working directory by accident.
-//! Oracle: `src/engine.ts` (`cmdReindex` 728-736, the `cache` branch of `runAce` 1102-1134),
-//! `src/render.ts` (`renderText` `cache`, `renderReindex`), `src/index-location.ts`.
+//! `ace reindex` and `ace cache list | prune | clear`. `reindex` builds once (under the writer
+//! lock, one bulk transaction); `cache` never removes anything from the working directory by
+//! accident.
 //!
 //! The command functions are pure in the same sense as the others in [`crate::commands`]: a plain
 //! request in, an envelope out; the front end converts its parsed command into these requests,
 //! renders the envelope with [`render_reindex_text`] / [`render_cache_text`] (text) or as JSON.
 
 use crate::commands::RunEnv;
+use crate::errors::{internal, usage};
 use crate::indexer::{self, IndexHooks, IndexMode, IndexSummary};
 use crate::location::{self, CacheEntry, Env};
-use ace_core::deviation::{self, Deviation};
-use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
+use ace_core::envelope::{CliError, Envelope, SCHEMA_VERSION};
 use ace_core::text::js_number;
 use ace_store::Store;
 use serde_json::{Map, Value, json};
@@ -37,7 +34,7 @@ pub const CACHE_USAGE: &str =
 const ALL_USAGE: &str = "--all is only valid for cache clear, without --root";
 const OLDER_THAN_USAGE: &str =
     "--older-than requires a non-negative integer followed by d, for cache prune";
-/// Registered deviation (owner decision (a)): with `ACE_INDEX_DIR` empty (or unset while the
+/// With `ACE_INDEX_DIR` empty (or unset while the
 /// working directory is the cache base), `prune` and `clear` refuse instead of deleting
 /// directories from the working directory.
 pub const CWD_BASE_REFUSAL: &str = "ACE_INDEX_DIR is empty, so the index directory is the current directory; refusing to remove cached indexes from it (set ACE_INDEX_DIR to the index directory, e.g. ACE_INDEX_DIR=.)";
@@ -47,14 +44,6 @@ const DEFAULT_PRUNE_DAYS: f64 = 30.0;
 const DAY_MS: f64 = 86_400_000.0;
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
-fn usage(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Usage, message)
-}
-
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
 
 fn io_error(error: &std::io::Error) -> CliError {
     internal(error.to_string())
@@ -80,9 +69,8 @@ fn ok_envelope(root: &Path, command: &str, data: Value) -> Envelope {
 /// then rebuild the whole index once, under the writer lock, in one bulk transaction.
 ///
 /// stderr through `hooks`: progress before each candidate; then, when the rebuild found new or
-/// changed files against the previous index, the oracle's first-pass line
-/// `[ace] indexed N files (C cached) in Tms` with N those files and C the rows before (the oracle
-/// builds twice and prints it for its first pass; see deviation (b)).
+/// changed files against the previous index, the line `[ace] indexed N files (C cached) in Tms`
+/// with N those files and C the rows before.
 /// Envelope `data`: `{indexed, elapsedMs}`, `indexed` = files written by the rebuild.
 pub fn cmd_reindex(
     request: &ReindexRequest,
@@ -226,13 +214,9 @@ pub fn run_cache(
                     !entry.root_exists
                         || match location::parse_date_ms(&entry.last_used_at) {
                             Some(used) => (used as f64) < cutoff,
-                            // `M28`: an unparseable `lastUsedAt` is older than any cutoff (the
+                            // An unparseable `lastUsedAt` is older than any cutoff (the
                             // next use of a live root rewrites it, so only unused roots keep it).
-                            None if deviation::active(Deviation::M28) => {
-                                deviation::fired(Deviation::M28);
-                                true
-                            }
-                            None => false,
+                            None => true,
                         }
                 })
                 .collect();
@@ -245,14 +229,11 @@ pub fn run_cache(
         CacheAction::Clear => {
             let index = location::index_location(&root, cwd, env)?;
             let selected: Vec<CacheEntry> = if index.repo_local {
-                // `M23`: say why nothing is removed (owner decision A2: warn, delete nothing).
-                if deviation::active(Deviation::M23) {
-                    deviation::fired(Deviation::M23);
-                    warnings.push(format!(
-                        "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
-                        index.db_path.to_string_lossy()
-                    ));
-                }
+                // Say why nothing is removed.
+                warnings.push(format!(
+                    "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
+                    index.db_path.to_string_lossy()
+                ));
                 Vec::new()
             } else {
                 let directory = index.db_path.parent().map(Path::to_path_buf);

@@ -1,5 +1,4 @@
-//! The real-model pipeline every ONNX backend shares (contract
-//! `plans/rust-port/contracts/embeddings.md` section 3.4): prefix, UTF-16 truncation, tokenisation
+//! The real-model pipeline every ONNX backend shares: prefix, UTF-16 truncation, tokenisation
 //! (padded per batch), one model call per batch, pooling, L2 normalisation and Matryoshka
 //! truncation. A backend only implements [`Runtime`].
 
@@ -118,7 +117,7 @@ impl TextEncoder for HfEncoder {
     }
 }
 
-/// L2-normalises in place: sums in f64, values stored as f32 (section 3.4 step 5).
+/// L2-normalises in place: sums in f64, values stored as f32.
 pub fn normalize(vector: &mut [f32]) {
     let sum: f64 = vector.iter().map(|&v| f64::from(v) * f64::from(v)).sum();
     let norm = sum.sqrt();
@@ -394,7 +393,6 @@ mod tests {
         (pipeline, spy)
     }
 
-    // embeddings.test.mjs "spy pipeline: arctic-xs uses q8, cls pooling, and query prefix".
     #[test]
     fn arctic_uses_cls_pooling_and_the_query_prefix() {
         // Row 0 of each sequence is (3, 4, 0, ...): the vector is its normalisation.

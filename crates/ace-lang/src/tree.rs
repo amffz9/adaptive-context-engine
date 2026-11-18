@@ -1,11 +1,9 @@
-//! Tree adapter: the node-tree-sitter accessors the oracle uses (`children`, `namedChildren`,
-//! `childForFieldName`, `childrenForFieldName`, `text`, positions), over the Rust bindings.
-//! Packet P3. Contract: `plans/rust-port/contracts/extraction.md` (unit K).
+//! Tree adapter: the node accessors the extractors use (children, named children, children by
+//! field name, text, positions), over the Rust bindings.
 //!
-//! The oracle (node-tree-sitter) parses UTF-16, and tree-sitter's error-recovery costs count
-//! bytes, so a UTF-8 parse recovers differently on malformed input. The Rust build therefore
-//! parses the same UTF-16 code units: node byte offsets and columns are UTF-16 bytes (two per
-//! code unit), mapped back to UTF-8 byte offsets for slicing the `&str` source.
+//! The source is parsed as UTF-16 code units: tree-sitter's error-recovery costs count bytes, so a
+//! UTF-8 parse recovers differently on malformed input. Node byte offsets and columns are UTF-16
+//! bytes (two per code unit), mapped back to UTF-8 byte offsets for slicing the `&str` source.
 
 use std::rc::Rc;
 
@@ -26,9 +24,9 @@ pub(crate) struct KindTable {
     grammar: Grammar,
 }
 
-/// The grammars whose extraction has a registered deviation (`ace_core::deviation`, ids `X1-*`)
-/// that must not apply to another grammar defining the same node kind (`record_declaration` in
-/// Java and C#, `field_declaration`, `at_rule`, `declaration`). `Other` for every other grammar.
+/// The grammars whose extraction rules must not apply to another grammar defining the same node
+/// kind (`record_declaration` in Java and C#, `field_declaration`, `at_rule`, `declaration`).
+/// `Other` for every other grammar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grammar {
     Java,
@@ -81,7 +79,7 @@ pub(crate) const IS_REFERENCE_IDENTIFIER: u8 = 2;
 pub(crate) const IS_SKIP_PARENT: u8 = 4;
 /// The kind is in `NAMED_DECLARATION_TYPES`.
 pub(crate) const IS_NAMED_DECLARATION: u8 = 8;
-/// The kind extends a C++ qualified name (`isPartOfDefinitionName`'s chain).
+/// The kind extends a C++ qualified name (the chain `is_part_of_definition_name` walks).
 pub(crate) const IS_NAME_CHAIN: u8 = 16;
 
 /// The `IS_*` flags of a kind name.
@@ -130,8 +128,7 @@ impl KindTable {
     }
 }
 
-/// The source text, its UTF-16 code units (what is parsed), and its lines split the way the
-/// oracle splits them (`/\r?\n/`).
+/// The source text, its UTF-16 code units (what is parsed), and its lines split on `\r?\n`.
 #[derive(Debug)]
 pub(crate) struct Ctx<'s> {
     pub src: &'s str,
@@ -280,7 +277,7 @@ pub(crate) fn find_child<'t>(node: Node<'t>, types: &[&str]) -> Option<Node<'t>>
         .find(|c| types.contains(&c.kind()))
 }
 
-/// `findDescendants(node, types)`: every descendant (not the node itself) in pre-order whose
+/// Every descendant (not the node itself) in pre-order whose
 /// type is in `types`. Iterative, so deep trees cannot overflow the stack.
 pub(crate) fn find_descendants<'t>(node: Node<'t>, types: &[&str]) -> Vec<Node<'t>> {
     let mut matches = Vec::new();

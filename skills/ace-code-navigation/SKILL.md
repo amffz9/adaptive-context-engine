@@ -1,6 +1,6 @@
 ---
 name: "ace-code-navigation"
-description: "Use when a repository has the `ace` CLI installed and the task involves exploring code, locating definitions, tracing references, or reading only the parts of files needed to complete coding work. Also use when an `ace` command fails with EACCES, EPERM, operation not permitted, unable to open database file, or a readonly database error naming a path under ~/.cache/ace."
+description: "Use when a repository has the `ace` CLI installed and the task involves exploring code, locating definitions, tracing references, or reading only the parts of files needed to complete coding work. Also use when an `ace` command fails with Permission denied (os error 13), Operation not permitted, unable to open database file, or attempt to write a readonly database."
 ---
 
 # ACE Code Navigation
@@ -27,7 +27,7 @@ Use `ace` as the default navigation tool for supported code files instead of bro
 
 ## Blocked by a sandbox
 
-An `ace` command that fails with `EACCES`, `EPERM`, `operation not permitted`, `unable to open database file`, `SQLITE_READONLY`, `SQLITE_CANTOPEN`, or `attempt to write a readonly database`, naming a path under `~/.cache/ace` (or `%LOCALAPPDATA%\ace`), has hit the sandbox's write policy. The index is fine. Every `ace` command, read-only ones included, writes to that cache, and writing it is not a change to the repository.
+An `ace` command that fails with `[ace] error: Permission denied (os error 13)`, `Operation not permitted (os error 1)`, `sqlite: unable to open database file`, or `sqlite: attempt to write a readonly database` has hit the sandbox's write policy on ACE's cache, `~/.cache/ace` (or `%LOCALAPPDATA%\ace`). The message may not name the path. The index is fine. Every `ace` command, read-only ones included, writes to that cache, and writing it is not a change to the repository.
 
 1. Rerun the same command with the harness's unsandboxed retry: `dangerouslyDisableSandbox` in Claude Code, an escalated-permissions request in Codex. Say that `ace` needs to write its index cache. One retry, same command.
 2. Finish the task with `ace`. Do not substitute grep or whole-file reads, and do not delete or move the cache.

@@ -1,5 +1,5 @@
-//! ONNX Runtime backend (`runtime-ort`, contract section 15.1): the [`Runtime`] of `pipeline.rs`
-//! over the `ort` crate, with execution-provider selection for `--device`.
+//! ONNX Runtime backend (`runtime-ort`): the [`Runtime`] of `pipeline.rs` over the `ort` crate,
+//! with execution-provider selection for `--device`.
 //!
 //! Devices: `cpu` is the CPU provider; `dml` (compiled in on Windows), `cuda` (feature
 //! `ort-cuda`) and `coreml` (macOS only) require their provider; `gpu` tries the
@@ -32,7 +32,11 @@ impl std::fmt::Debug for OrtRuntime {
 }
 
 /// GPU providers compiled into this build, in preference order.
-#[allow(unused_mut, clippy::vec_init_then_push)]
+#[allow(
+    unused_mut,
+    clippy::vec_init_then_push,
+    reason = "which providers are pushed depends on the enabled Cargo features"
+)]
 fn gpu_providers() -> Vec<ExecutionProviderDispatch> {
     let mut providers: Vec<ExecutionProviderDispatch> = Vec::new();
     #[cfg(feature = "ort-cuda")]
@@ -160,8 +164,8 @@ impl OrtRuntime {
             .iter()
             .map(|input| input.name().to_string())
             .collect();
-        // transformers.js: `last_hidden_state ?? logits ?? token_embeddings`; the first output
-        // when none of them exists.
+        // The first of `last_hidden_state`, `logits`, `token_embeddings` that exists; the first
+        // output when none of them exists.
         let outputs: Vec<String> = session
             .outputs()
             .iter()

@@ -1,4 +1,4 @@
-//! Kotlin grammar workarounds (deviation `X5-kt`).
+//! Kotlin grammar workarounds.
 //!
 //! The Kotlin grammar fails on two common forms, and its error recovery then swallows the rest of
 //! the file (in the trial's Kotlin corpus, 11 of 147 files lost most of their symbols):
@@ -116,7 +116,7 @@ pub fn rewrite(text: &str) -> Option<String> {
         }
     }
     // Only ASCII bytes were replaced by ASCII bytes, so the text is still UTF-8.
-    changed.then(|| String::from_utf8(out).expect("ASCII-for-ASCII rewrite keeps UTF-8"))
+    changed.then(|| String::from_utf8(out).ok()).flatten()
 }
 
 /// Maps the placeholder back in everything extraction produced from the rewritten text.

@@ -1,10 +1,10 @@
-//! The result envelope and error types (`src/contracts.ts`). Contract: `front-end.md`, `core-text.md`.
-//! Packet P1. Key order is the declared field order; optional fields are omitted when absent.
+//! The result envelope and error types. Key order is the declared field order; optional fields
+//! are omitted when absent.
 
 use serde::Serialize;
 use serde_json::Value;
 
-/// Version of the envelope shape (a registered deviation from the oracle).
+/// Version of the envelope shape.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// Machine-readable failure class with its process exit code.
@@ -110,7 +110,7 @@ pub struct Envelope {
     pub schema_version: u32,
 }
 
-/// How `ace query` ranked its results (`data.mode`). Milestone 2 only produces `Lexical`.
+/// How `ace query` ranked its results (`data.mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QueryMode {
@@ -137,14 +137,13 @@ pub enum MatchType {
     File,
 }
 
-/// One `ace query` result (`QueryMatch` in `src/contracts.ts`), serialised in the oracle's key
-/// order with every absent field omitted. Lexical scores are whole numbers held as `f64` (the
-/// JSON renderer prints them without a decimal point); hybrid scores (milestone 3) are fractional.
+/// One `ace query` result, serialised in a fixed key order with every absent field omitted.
+/// Lexical scores are whole numbers held as `f64` (the JSON renderer prints them without a decimal
+/// point); hybrid scores are fractional.
 ///
-/// The optional rank keys follow the oracle's two object insertion orders (contract
-/// `embeddings.md` section 9.7): symbol matches `lexicalScore, denseRank, denseSimilarity,
-/// lexicalRank`; file matches (scored and collapsed) `lexicalScore, lexicalRank, denseRank,
-/// denseSimilarity`.
+/// The optional rank keys come in two orders: symbol matches `lexicalScore, denseRank,
+/// denseSimilarity, lexicalRank`; file matches (scored and collapsed) `lexicalScore, lexicalRank,
+/// denseRank, denseSimilarity`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueryMatch {
     pub file: String,
@@ -259,7 +258,7 @@ struct EnvelopeView<'a> {
 
 /// `serde_json`'s pretty formatter (2-space indent) with floats printed as JavaScript's
 /// `Number.prototype.toString` ([`crate::text::js_number_string`]): ryu prints `1e-5` where
-/// JavaScript prints `0.00001` (contract `embeddings.md` section 9.6).
+/// JavaScript prints `0.00001`.
 struct JsPrettyFormatter<'a>(serde_json::ser::PrettyFormatter<'a>);
 
 impl serde_json::ser::Formatter for JsPrettyFormatter<'_> {
@@ -425,7 +424,7 @@ mod tests {
 
     #[test]
     fn query_match_rank_keys_follow_the_oracle_orders() {
-        // H02 symbol `start`: `..., lexicalScore, denseRank, denseSimilarity, lexicalRank`.
+        // Symbol `start`: `..., lexicalScore, denseRank, denseSimilarity, lexicalRank`.
         let symbol = QueryMatch {
             file: "src/services/capture.ts".into(),
             line: Some(4),
@@ -470,8 +469,8 @@ mod tests {
                 "lexicalRank"
             ]
         );
-        // H10 scored file: `lexicalScore, lexicalRank`; collapsed file (D05 shape with a
-        // lexical score, all four): `lexicalScore, lexicalRank, denseRank, denseSimilarity`.
+        // Scored file: `lexicalScore, lexicalRank`; collapsed file (with a lexical score, all
+        // four): `lexicalScore, lexicalRank, denseRank, denseSimilarity`.
         let file = QueryMatch {
             file: "src/services/capture.ts".into(),
             line: None,

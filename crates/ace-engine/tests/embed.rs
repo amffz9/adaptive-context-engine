@@ -1,9 +1,7 @@
-//! `ace embed` and hybrid / embed-only `query` through the engine (contract `embeddings.md`
-//! sections 6-8): `embed_project` counts, progress and locking, the translated
-//! `tests/query-dense.test.mjs` cases, the query gate (with deviation `E-D1`) and the `StderrHooks`
-//! embed throttle. Only the fake embedder runs.
+//! `ace embed` and hybrid / embed-only `query` through the engine: `embed_project` counts,
+//! progress and locking, the dense query cases, the query gate and the `StderrHooks` embed
+//! throttle. Only the fake embedder runs.
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::envelope::{CliError, ErrorCode, QueryMatch, QueryMode};
 use ace_core::relevance::build_query_terms;
 use ace_core::request::{Command, EmbedRequest, GlobalOptions, QueryTextRequest, Request};
@@ -92,13 +90,11 @@ fn options() -> IndexOptions {
     }
 }
 
-/// A root with the q1 fixture of `examples/query/lexical-q1.json` (the embeddings examples' root).
+/// A root with the q1 fixture of the CLI query recordings.
 fn q1_root() -> Temp {
     let root = Temp::new("q1");
-    let text = std::fs::read_to_string(
-        repo().join("plans/rust-port/contracts/examples/query/lexical-q1.json"),
-    )
-    .expect("q1 fixture");
+    let text = std::fs::read_to_string(repo().join("crates/ace-cli/tests/fixtures/query-q1.json"))
+        .expect("q1 fixture");
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     for (path, content) in parsed["fixture"].as_object().unwrap() {
         root.write(path, content.as_str().unwrap());
@@ -106,7 +102,7 @@ fn q1_root() -> Temp {
     root
 }
 
-/// A root with `tests/fixtures/cpp-project` plus `extra` files (`copyCppFixture`).
+/// A root with `tests/fixtures/cpp-project` plus `extra` files.
 fn cpp_root(extra: &[(&str, &str)]) -> Temp {
     let root = Temp::new("cpp");
     let fixture = repo().join("tests/fixtures/cpp-project");
@@ -150,7 +146,7 @@ fn embed_project_reproduces_the_recorded_counts_and_progress() {
     let db = Temp::new("q1-db");
     let mut store = open_indexed(root.path(), &db.path().join("index.db"));
 
-    // E01: every symbol, progress after phase 1 and after each batch of 32 groups.
+    // Every symbol, progress after phase 1 and after each batch of 32 groups.
     let (first, hooks) = embed(&mut store, false);
     assert_eq!(first, outcome(39, 0, 39));
     assert_eq!(hooks.progress, [(0, 39), (32, 39), (39, 39)]);
@@ -165,12 +161,12 @@ fn embed_project_reproduces_the_recorded_counts_and_progress() {
         (Some("fake"), Some(16), 39, 39)
     );
 
-    // E02: nothing pending still reports `0/0`.
+    // Nothing pending still reports `0/0`.
     let (again, hooks) = embed(&mut store, false);
     assert_eq!(again, outcome(0, 0, 0));
     assert_eq!(hooks.progress, [(0, 0)]);
 
-    // E05: one symbol added; the file's unchanged symbols were relinked while indexing.
+    // One symbol added; the file's unchanged symbols were relinked while indexing.
     root.write(
         "lib/data.ts",
         "export function getUsers() { return []; }\nfunction loadAccounts() { return []; }\nexport function saveAccounts() {}\n",
@@ -186,7 +182,7 @@ fn embed_project_reproduces_the_recorded_counts_and_progress() {
     assert_eq!(edited, outcome(1, 0, 1));
     assert_eq!(hooks.progress, [(0, 1), (1, 1)]);
 
-    // E06: `--force` embeds everything again.
+    // `--force` embeds everything again.
     let (forced, _) = embed(&mut store, true);
     assert_eq!(forced, outcome(40, 0, 40));
     assert_eq!(store.embedding_status().unwrap().embedded, 40);
@@ -217,41 +213,6 @@ fn a_removed_and_restored_symbol_relinks_from_the_cache() {
         &options(),
     )
     .unwrap();
-    let status = store.embedding_status().unwrap();
-    assert_eq!((status.embedded, status.total), (1, 1));
-    assert_eq!(embed(&mut store, false).0, outcome(0, 0, 0));
-}
-
-/// Deviation `X4-body` changes what the index stores, so switching it rebuilds the index; the
-/// vectors of unchanged symbols are relinked from the cache and nothing needs embedding again.
-#[test]
-fn vectors_survive_the_rebuild_that_adds_body_text() {
-    let root = Temp::new("body-vectors");
-    root.write("a.ts", "export function alpha() {\n  return pelican;\n}\n");
-    let db = Temp::new("body-vectors-db");
-    let path = db.path().join("index.db");
-    let mut store = Store::open(&path).expect("open store");
-    deviation::scoped(deviation::ALL, || {
-        index_project_with(
-            root.path(),
-            &mut store,
-            &mut Recorder::default(),
-            &options(),
-        )
-        .expect("oracle index");
-    });
-    assert!(store.body_matches("\"pelican\"", 10).unwrap().is_empty());
-    assert_eq!(embed(&mut store, false).0, outcome(1, 0, 1));
-    deviation::scoped(deviation::NONE, || {
-        index_project_with(
-            root.path(),
-            &mut store,
-            &mut Recorder::default(),
-            &options(),
-        )
-        .expect("index with body text");
-    });
-    assert_eq!(store.body_matches("\"pelican\"", 10).unwrap().len(), 1);
     let status = store.embedding_status().unwrap();
     assert_eq!((status.embedded, status.total), (1, 1));
     assert_eq!(embed(&mut store, false).0, outcome(0, 0, 0));
@@ -332,7 +293,7 @@ fn stderr_hooks_throttle_embed_progress() {
         }
         String::from_utf8(hooks.into_inner()).unwrap()
     };
-    // E01 (interval 0): every line; E06b (default 2000 ms): the first and the last.
+    // Interval 0: every line; default 2000 ms: the first and the last.
     assert_eq!(
         lines(false, Duration::ZERO),
         "Embedding 0/40\u{2026}\nEmbedding 32/40\u{2026}\nEmbedding 40/40\u{2026}\n"
@@ -352,7 +313,7 @@ fn stderr_hooks_throttle_embed_progress() {
     );
 }
 
-// ── query-dense.test.mjs ────────────────────────────────────────
+// ── dense query ─────────────────────────────────────────────────
 
 struct Project {
     _root: Temp,
@@ -445,14 +406,9 @@ const DOCUMENTED: &str = "#pragma once\n/// zebra quokka wombat platypus\nint ge
 
 #[test]
 fn hybrid_surfaces_a_symbol_with_zero_lexical_overlap_via_its_dense_rank() {
-    // Oracle extraction: under deviation `X3-doc` the doc comment after `#pragma once` is kept, so
-    // the symbol would also match lexically.
-    deviation::scoped(deviation::ALL, zero_lexical_overlap);
-}
-
-fn zero_lexical_overlap() {
     let project = make_project(&[("documented.h", DOCUMENTED)]);
-    let q = "zebra quokka wombat platypus";
+    // None of these words is in the file, its doc comment included.
+    let q = "heron osprey kestrel";
     assert!(!dense_for(&project.store, q).is_empty());
     let results = query(&project.store, q, opts(QueryMode::Hybrid));
     let hit = results
@@ -796,7 +752,7 @@ fn embed_then_query_through_the_commands() {
         (1, vec![true])
     );
 
-    // H02: hybrid, nothing on stderr (H20), the query loaded once without downloads.
+    // Hybrid: nothing on stderr, the query loaded once without downloads.
     let mut hooks = Recorder::default();
     let result = commands::run_with(
         &query_request(root.path(), "capture", false),
@@ -812,7 +768,7 @@ fn embed_then_query_through_the_commands() {
     assert_eq!(first["score"].as_f64(), Some(27.348425709081447));
     assert_eq!(*loader.downloads.borrow(), [true, false]);
 
-    // D02: embed-only.
+    // Embed-only.
     let result = commands::run_with(
         &query_request(root.path(), "capture", true),
         root.path(),
@@ -826,7 +782,7 @@ fn embed_then_query_through_the_commands() {
         Some(299.9112260633847)
     );
 
-    // `stats.vectors` from the store (E03).
+    // `stats.vectors` from the store.
     let stats = commands::run_with(
         &request(root.path(), Command::Stats),
         root.path(),
@@ -842,7 +798,7 @@ fn embed_then_query_through_the_commands() {
 }
 
 #[test]
-fn an_unknown_stored_model_is_internal_for_the_oracle_and_unavailable_under_e_d1() {
+fn an_unknown_stored_model_is_unavailable() {
     let root = q1_root();
     let idx = Temp::new("d1-idx");
     let cache = Temp::new("d1-cache");
@@ -858,59 +814,35 @@ fn an_unknown_stored_model_is_internal_for_the_oracle_and_unavailable_under_e_d1
     let env = run_env(idx.path(), false, cache.path());
     let supported = "Unknown embedding model \"fake\". Supported: Snowflake/snowflake-arctic-embed-xs, BAAI/bge-small-en-v1.5, nomic-ai/nomic-embed-text-v1.5, jinaai/jina-embeddings-v2-base-code";
 
-    // M01, M02 (oracle).
-    deviation::scoped(deviation::ALL, || {
-        for embed_only in [false, true] {
-            let error = commands::run_with(
-                &query_request(root.path(), "capture", embed_only),
-                root.path(),
-                &env,
-                &DefaultLoader,
-                &mut Recorder::default(),
-            )
-            .expect_err("internal");
-            assert_eq!(
-                (error.code, error.message.as_str()),
-                (ErrorCode::Internal, supported)
-            );
-        }
-    });
-
-    // `E-D1`: notice and lexical results, or `embed_unavailable` under `--embed-only`.
-    let only = deviation::ALL & !Deviation::ED1.bit();
-    let ((), fires) = deviation::capture(|| {
-        deviation::scoped(only, || {
-            let mut hooks = Recorder::default();
-            let result = commands::run_with(
-                &query_request(root.path(), "capture", false),
-                root.path(),
-                &env,
-                &DefaultLoader,
-                &mut hooks,
-            );
-            assert_eq!(mode_of(&result), "lexical");
-            assert_eq!(
-                hooks.notices,
-                ["ace: embedding model unavailable, using lexical search (run \"ace embed\")"]
-            );
-            let error = commands::run_with(
-                &query_request(root.path(), "capture", true),
-                root.path(),
-                &env,
-                &DefaultLoader,
-                &mut Recorder::default(),
-            )
-            .expect_err("unavailable");
-            assert_eq!(error.code, ErrorCode::EmbedUnavailable);
-            assert!(
-                error
-                    .message
-                    .starts_with("embed_model_unavailable: fake could not be loaded")
-            );
-            assert!(error.message.ends_with(supported));
-        })
-    });
-    assert_eq!(fires, [(Deviation::ED1, "-".to_string())]);
+    // Notice and lexical results, or `embed_unavailable` under `--embed-only`.
+    let mut hooks = Recorder::default();
+    let result = commands::run_with(
+        &query_request(root.path(), "capture", false),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut hooks,
+    );
+    assert_eq!(mode_of(&result), "lexical");
+    assert_eq!(
+        hooks.notices,
+        ["ace: embedding model unavailable, using lexical search (run \"ace embed\")"]
+    );
+    let error = commands::run_with(
+        &query_request(root.path(), "capture", true),
+        root.path(),
+        &env,
+        &DefaultLoader,
+        &mut Recorder::default(),
+    )
+    .expect_err("unavailable");
+    assert_eq!(error.code, ErrorCode::EmbedUnavailable);
+    assert!(
+        error
+            .message
+            .starts_with("embed_model_unavailable: fake could not be loaded")
+    );
+    assert!(error.message.ends_with(supported));
 }
 
 #[test]
@@ -935,7 +867,7 @@ fn an_unavailable_model_falls_back_to_lexical_or_fails_under_embed_only() {
         }),
         ..CountingLoader::default()
     };
-    // R01: notice, lexical.
+    // Notice, lexical.
     let mut hooks = Recorder::default();
     let result = commands::run_with(
         &query_request(root.path(), "capture", false),
@@ -946,7 +878,7 @@ fn an_unavailable_model_falls_back_to_lexical_or_fails_under_embed_only() {
     );
     assert_eq!(mode_of(&result), "lexical");
     assert_eq!(hooks.notices.len(), 1);
-    // R03: exit 5 with the hint naming the cache directory.
+    // Exit 5 with the hint naming the cache directory.
     let error = commands::run_with(
         &query_request(root.path(), "capture", true),
         root.path(),
@@ -1015,7 +947,7 @@ fn half_embedded_is_hybrid_and_less_is_lexical_with_a_notice() {
         &mut Recorder::default(),
     );
     assert_eq!(mode_of(&result), "hybrid");
-    // 2 of 5: lexical, the "run ace embed" notice, and the `--embed-only` failure text (P02, P03).
+    // 2 of 5: lexical, the "run ace embed" notice, and the `--embed-only` failure text.
     root.write("c.ts", "export function epsilon() {}\n");
     let mut hooks = Recorder::default();
     let result = commands::run_with(

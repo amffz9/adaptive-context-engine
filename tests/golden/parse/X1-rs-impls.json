@@ -1,0 +1,168 @@
+{
+ "path": "input.rs",
+ "source": "struct Circle;\ntrait Shape { fn area(&self) -> f64; fn name(&self) -> u8 { 1 } }\nimpl Shape for Circle { fn area(&self) -> f64 { 1.0 } }\nstruct Wrapper<T>(T);\nimpl<T> Wrapper<T> { fn get(&self) -> u8 { 0 } }\nmacro_rules! sq { ($x:expr) => { $x * $x }; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Circle",
+    "kind": "struct",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "struct Circle;",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [
+     "area"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Shape",
+    "kind": "trait",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "trait Shape",
+    "tokens": 19,
+    "signatureTokens": 4,
+    "children": [
+     "area",
+     "name"
+    ],
+    "exported": false
+   },
+   {
+    "name": "area",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "fn area(&self) -> f64;",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "name",
+    "kind": "function",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "fn name(&self) -> u8",
+    "tokens": 8,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Shape"
+   },
+   {
+    "name": "Circle",
+    "kind": "impl",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "impl Shape for Circle",
+    "tokens": 16,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "area",
+    "kind": "function",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "fn area(&self) -> f64",
+    "tokens": 9,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Circle"
+   },
+   {
+    "name": "Wrapper",
+    "kind": "struct",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "struct Wrapper<T>",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [
+     "get"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Wrapper",
+    "kind": "impl",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "impl<T> Wrapper<T>",
+    "tokens": 14,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "get",
+    "kind": "function",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "fn get(&self) -> u8",
+    "tokens": 8,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Wrapper"
+   },
+   {
+    "name": "sq",
+    "kind": "macro",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "macro_rules! sq",
+    "tokens": 13,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Shape",
+    "line": 3,
+    "column": 6,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "Circle",
+    "line": 3,
+    "column": 16,
+    "contextSymbol": "area"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 4,
+    "column": 19,
+    "contextSymbol": "Wrapper"
+   },
+   {
+    "kind": "usage",
+    "name": "Wrapper",
+    "line": 5,
+    "column": 9,
+    "contextSymbol": "get"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 5,
+    "column": 17,
+    "contextSymbol": "get"
+   }
+  ]
+ }
+}

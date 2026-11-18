@@ -1,9 +1,7 @@
 //! `ace embed`'s engine half: `embed_project`, the `.ace.json` `embedModel` key and the embedder
-//! settings the front end builds from the environment. Contract:
-//! `plans/rust-port/contracts/embeddings.md` sections 6, 7.3 and 9.2; oracle `src/engine.ts`
-//! (`loadEmbedModelConfig`, `embedUnavailableError`, `cmdEmbed`) and `src/index-store.ts`
-//! (`embedProject`).
+//! settings the front end builds from the environment.
 
+use crate::errors::{internal, store_error, usage};
 use crate::indexer::IndexHooks;
 use crate::location::password_database_home;
 use ace_core::embedding::{
@@ -12,7 +10,7 @@ use ace_core::embedding::{
     resolve_embed_device, resolve_embed_dtype, select_auto_batch_size, vector_cache_model,
 };
 use ace_core::envelope::{CliError, ErrorCode};
-use ace_core::text::js_trim;
+use ace_core::text::{js_trim, utf16_len};
 use ace_embed::{EmbedError, Embedder};
 use ace_store::vectors::{TextHash, VectorGroup, embed_text_hash};
 use ace_store::{Store, StoreError};
@@ -31,7 +29,7 @@ pub struct EmbedOutcome {
     pub total: u64,
 }
 
-/// What the front end reads from the request environment for the loader (section 9.2). The
+/// What the front end reads from the request environment for the loader. The
 /// progress interval stays with `StderrHooks`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EmbedSettings {
@@ -39,7 +37,7 @@ pub struct EmbedSettings {
     pub fake: bool,
     /// `ACE_EMBED_MODEL`, raw.
     pub env_model: Option<String>,
-    /// `model_cache_dir` (section 2.3), already resolved.
+    /// The model cache directory, already resolved.
     pub cache_dir: PathBuf,
     /// `ACE_THREADS` when set and a positive integer.
     pub threads: Option<usize>,
@@ -93,15 +91,7 @@ impl EmbedSettings {
     }
 }
 
-fn internal(message: impl Into<String>) -> CliError {
-    CliError::new(ErrorCode::Internal, message)
-}
-
-fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
-}
-
-/// `embedUnavailableError` (section 7.3): `embed_unavailable` (exit 5) with the loader's message
+/// `embed_unavailable` (exit 5) with the loader's message
 /// and the cache-directory hint.
 pub fn embed_unavailable_error(error: &EmbedError, cache_dir: &Path) -> CliError {
     CliError::new(
@@ -125,7 +115,7 @@ pub fn embed_error(error: &EmbedError, cache_dir: &Path) -> CliError {
 }
 
 /// A value under `key` of `<root>/.ace.json`: `None` when the file is missing, unreadable or not
-/// JSON, or the key is absent or `null` (`loadEmbedConfigValue`).
+/// JSON, or the key is absent or `null`.
 fn load_embed_config_value(root: &Path, key: &str) -> Option<serde_json::Value> {
     let bytes = std::fs::read(root.join(".ace.json")).ok()?;
     let parsed =
@@ -136,8 +126,7 @@ fn load_embed_config_value(root: &Path, key: &str) -> Option<serde_json::Value> 
     }
 }
 
-/// `loadEmbedStringConfigValue`: the trimmed string under `key`, a usage error when the value is
-/// not a string or trims to empty.
+/// The trimmed string under `key`, a usage error when the value is not a string or trims to empty.
 pub fn load_embed_string_config(root: &Path, key: &str) -> Result<Option<String>, CliError> {
     match load_embed_config_value(root, key) {
         None => Ok(None),
@@ -162,10 +151,6 @@ pub struct EmbedChoices {
     pub write_batch: usize,
 }
 
-fn usage(message: String) -> CliError {
-    CliError::new(ErrorCode::Usage, message)
-}
-
 /// The textual form of a `.ace.json` value for `Number(String(value))` parsing.
 fn config_text(value: &serde_json::Value) -> String {
     match value {
@@ -174,7 +159,7 @@ fn config_text(value: &serde_json::Value) -> String {
     }
 }
 
-/// `resolveCliEmbedDevice`.
+/// The inference device: `--device`, else `embedDevice` in `.ace.json`, else `ACE_EMBED_DEVICE`.
 pub fn resolve_device(
     root: &Path,
     flag: Option<&str>,
@@ -185,7 +170,7 @@ pub fn resolve_device(
     resolve_embed_device(requested.as_deref(), settings.env_device.as_deref()).map_err(usage)
 }
 
-/// `resolveCliEmbedDtype`.
+/// The model precision: `--dtype`, else `embedDtype` in `.ace.json`, else `ACE_EMBED_DTYPE`.
 pub fn resolve_dtype(
     root: &Path,
     flag: Option<&str>,
@@ -196,7 +181,7 @@ pub fn resolve_dtype(
     resolve_embed_dtype(requested.as_deref(), settings.env_dtype.as_deref()).map_err(usage)
 }
 
-/// `resolveCliBatchSize` and `resolveCliWriteBatchSize` together.
+/// The device, dtype, batch size and write batch size together.
 pub fn resolve_choices(
     root: &Path,
     device: Option<&str>,
@@ -231,9 +216,9 @@ pub fn resolve_choices(
     })
 }
 
-/// `loadEmbedModelConfig` (section 6.2 step 3): the trimmed `embedModel` of `<root>/.ace.json`;
-/// `None` when the file is missing, unreadable or not JSON, or the key is absent or `null`; a
-/// usage error when the value is not a string or trims to empty.
+/// The trimmed `embedModel` of `<root>/.ace.json`; `None` when the file is missing, unreadable or
+/// not JSON, or the key is absent or `null`; a usage error when the value is not a string or trims
+/// to empty.
 pub fn load_embed_model_config(root: &Path) -> Result<Option<String>, CliError> {
     let Ok(bytes) = std::fs::read(root.join(".ace.json")) else {
         return Ok(None);
@@ -254,8 +239,8 @@ pub fn load_embed_model_config(root: &Path) -> Result<Option<String>, CliError> 
     }
 }
 
-/// Runs one store write under the root's writer lock (section 6.5, deviation 5): the lock is
-/// taken for this transaction only, never across a model call.
+/// Runs one store write under the root's writer lock: the lock is taken for this transaction
+/// only, never across a model call.
 fn locked<T>(
     store: &mut Store,
     hooks: &mut dyn IndexHooks,
@@ -278,20 +263,20 @@ struct Group {
     symbol_ids: Vec<i64>,
 }
 
-/// How `embed_project_with` batches its work (oracle commit ebfa18c).
+/// How `embed_project_with` batches its work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmbedOptions {
     /// Texts per model call (`--batch-size`).
     pub batch: BatchSize,
     /// Groups per write transaction and per progress report (`--write-batch-size`).
     pub write_batch: usize,
-    /// Embed uncached texts shortest first, so a padded batch wastes less (the oracle always does).
+    /// Embed uncached texts shortest first, so a padded batch wastes less.
     pub sort_by_length: bool,
 }
 
 impl EmbedOptions {
-    /// The contract's original behaviour: 32 groups per model call and per transaction, first-seen
-    /// order (what [`embed_project`] uses).
+    /// 32 groups per model call and per transaction, first-seen order (what [`embed_project`]
+    /// uses).
     pub const LEGACY: EmbedOptions = EmbedOptions {
         batch: BatchSize::Fixed(EMBED_STORE_BATCH),
         write_batch: EMBED_STORE_BATCH,
@@ -344,7 +329,7 @@ fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
-/// The oracle's out-of-memory test on a runtime's message.
+/// Whether a runtime's message reports an out-of-memory failure.
 fn is_oom(message: &str) -> bool {
     let lower = message.to_lowercase();
     [
@@ -357,11 +342,7 @@ fn is_oom(message: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-/// `embedProject` (section 6.4) with the original 32-group batching.
+/// Embeds with the 32-group batching of [`EmbedOptions::LEGACY`].
 pub fn embed_project(
     store: &mut Store,
     embedder: &mut dyn Embedder,
@@ -371,9 +352,13 @@ pub fn embed_project(
     embed_project_with(store, embedder, force, &EmbedOptions::LEGACY, hooks).map(|r| r.outcome)
 }
 
-/// `embedProject` with batch size, write batch and length sorting: phase 1 links cached texts;
-/// phase 2 embeds the rest in length order, `batch` texts per model call (an out-of-memory error
-/// halves the batch and retries), and writes every `write_batch` groups.
+/// Embeds with batch size, write batch and length sorting: phase 1 links cached texts; phase 2
+/// embeds the rest in length order, `batch` texts per model call (an out-of-memory error halves the
+/// batch and retries), and writes every `write_batch` groups.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub fn embed_project_with(
     store: &mut Store,
     embedder: &mut dyn Embedder,

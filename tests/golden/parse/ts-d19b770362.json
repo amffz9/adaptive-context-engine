@@ -20,6 +20,7 @@
     "kind": "function",
     "lineStart": 3,
     "lineEnd": 3,
+    "docComment": "/** refresh token flow */",
     "signature": "function refreshTokenFlow()",
     "tokens": 9,
     "signatureTokens": 8,

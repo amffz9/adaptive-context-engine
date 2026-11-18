@@ -1,17 +1,14 @@
-//! The imports-and-references pass. Packet P3 (unit H). Oracle: `parser.ts:1477-1749`
-//! (classification) and `1879-2161` (`extractImportsAndReferences`).
+//! The imports-and-references pass.
 //!
-//! The oracle's `visit` recurses; this is the same pre-order walk with an explicit stack, carrying
-//! the same `(parent, inImport, inDeclarationName)` state. The parent and its type are carried
-//! down the stack (`Node::parent` searches from the root in tree-sitter), node types are read from
-//! the grammar's kind table (`tree.rs`), and the de-duplication key is a tuple, not a string;
-//! longer upward checks (C++ qualified names) still use `Node::parent`, as the oracle's `.parent`
-//! does.
+//! A pre-order walk with an explicit stack, carrying the parent, `in_import` and
+//! `in_declaration_name` state. The parent and its type are carried down the stack (`Node::parent`
+//! searches from the root in tree-sitter), node types are read from the grammar's kind table
+//! (`tree.rs`), and the de-duplication key is a tuple, not a string; longer upward checks (C++
+//! qualified names) still use `Node::parent`.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::{ImportInfo, ReferenceInfo, ReferenceKind, SymbolInfo};
 use tree_sitter::Node;
 
@@ -25,8 +22,8 @@ use crate::tree::{
     find_descendants, named_children, start_line,
 };
 
-/// `findEnclosingSymbol`, cached per line: the smallest line span containing the line, ties to
-/// the later symbol in array order.
+/// The enclosing symbol of a line, cached per line: the smallest line span containing the line,
+/// ties to the later symbol in array order.
 struct Enclosing<'a> {
     symbols: &'a [SymbolInfo],
     cache: HashMap<u32, Option<usize>>,
@@ -59,7 +56,7 @@ impl<'a> Enclosing<'a> {
     }
 }
 
-/// `memberAccessRole`: true when `node` is the member side of a member access or scoped call.
+/// True when `node` is the member side of a member access or scoped call.
 /// `kind` is the node's type; `parent_kind` the type of `parent`.
 fn is_member_access(
     ctx: &Ctx,
@@ -92,8 +89,8 @@ fn is_member_access(
         && !is_part_of_definition_name(node, Some(parent), parent_kind)
 }
 
-/// How the children of one node relate to `childIsDeclarationName`, worked out once per parent
-/// (the oracle repeats the parent's type tests and field lookups for every child).
+/// How the children of one node relate to declaration names, worked out once per parent (the
+/// parent's type tests and field lookups are not repeated for every child).
 enum ChildNames {
     /// No child is a declaration name.
     None,
@@ -137,7 +134,7 @@ impl ChildNames {
         )
     }
 
-    /// `childIsDeclarationName` for one child (the inherited case is the caller's).
+    /// Whether one child is a declaration name (the inherited case is the caller's).
     fn contains(&self, ctx: &Ctx, child: Node) -> bool {
         match self {
             ChildNames::None => false,
@@ -148,7 +145,9 @@ impl ChildNames {
     }
 }
 
-/// `shouldSkipUsageNode`.
+/// True when `node` is not recorded as a usage: not a reference identifier, `prototype`, a child
+/// of a skip-listed parent type, part of a definition name, or inside an import or a declaration
+/// name.
 fn should_skip_usage_node(
     ctx: &Ctx,
     node: Node,
@@ -175,9 +174,9 @@ fn should_skip_usage_node(
     in_import || in_declaration_name
 }
 
-/// Deviation `X2-php`: a PHP class name used in `extends`, `implements`, a type hint, or as the
-/// class of `X::f()`, `X::$p` or `X::C` (a `name`, or the last segment of a qualified or relative
-/// name). `self`, `static` and `parent` name no class.
+/// A PHP class name used in `extends`, `implements`, a type hint, or as the class of `X::f()`,
+/// `X::$p` or `X::C` (a `name`, or the last segment of a qualified or relative name). `self`,
+/// `static` and `parent` name no class.
 fn is_php_class_name(ctx: &Ctx, node: Node, kind: &str, parent: Node, parent_kind: &str) -> bool {
     if kind != "name" || node.is_missing() {
         return false;
@@ -206,7 +205,7 @@ fn is_php_class_name(ctx: &Ctx, node: Node, kind: &str, parent: Node, parent_kin
     }
 }
 
-/// Deviation `X2-scss`: a usage or member name with no letter, digit, `_` or `$` (SCSS's `-`).
+/// A usage or member name with no letter, digit, `_` or `$` (SCSS's `-`).
 fn has_no_name_character(name: &str) -> bool {
     !name
         .chars()
@@ -234,11 +233,10 @@ impl AssignedSymbols<'_> {
     }
 }
 
-/// Deviation `X2-decl`: `node` (an identifier the oracle records as a usage) names a declaration,
-/// not a use: a parameter name in any grammar (function, method, lambda, closure, `catch`, and
-/// JavaScript destructuring parameters), a Python keyword argument's name, a Python assignment
-/// target at module or class level that produced a symbol, a Go `var`/`const` spec name, or
-/// Java's `var` type.
+/// True when `node` (an identifier) names a declaration, not a use: a parameter name in any grammar
+/// (function, method, lambda, closure, `catch`, and JavaScript destructuring parameters), a Python
+/// keyword argument's name, a Python assignment target at module or class level that produced a
+/// symbol, a Go `var`/`const` spec name, or Java's `var` type.
 fn is_declaration_name(
     ctx: &Ctx,
     node: Node,
@@ -335,7 +333,11 @@ fn is_js_parameter_pattern(ctx: &Ctx, node: Node, parent: Node) -> bool {
     }
 }
 
-/// `extractImportsAndReferences`.
+/// Extracts the import records and references of a parsed file.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub(crate) fn extract_imports_and_references(
     ctx: &Ctx,
     root: Node,
@@ -416,9 +418,7 @@ pub(crate) fn extract_imports_and_references(
             && !in_declaration_name
             && let Some(p) = parent
             && is_php_class_name(ctx, current, current_type, p, parent_kind)
-            && deviation::active(Deviation::X2Php)
         {
-            deviation::fired(Deviation::X2Php);
             record = true;
         }
         if record
@@ -426,16 +426,10 @@ pub(crate) fn extract_imports_and_references(
             && !member
             && let Some(p) = parent
             && is_declaration_name(ctx, current, current_type, p, parent_kind, &mut assigned)
-            && deviation::active(Deviation::X2Decl)
         {
-            deviation::fired(Deviation::X2Decl);
             record = false;
         }
-        if record
-            && has_no_name_character(ctx.text(current))
-            && deviation::active(Deviation::X2Scss)
-        {
-            deviation::fired(Deviation::X2Scss);
+        if record && has_no_name_character(ctx.text(current)) {
             record = false;
         }
         if record {
@@ -477,7 +471,7 @@ pub(crate) fn extract_imports_and_references(
         }
     }
 
-    // The oracle's de-duplication key, `kind:name:line:column:source:contextSymbol`, compared as a
+    // The de-duplication key, `kind:name:line:column:source:contextSymbol`, compared as a
     // tuple (no per-reference string) with a cheap hash; the first occurrence of each key stays.
     let keep: Vec<bool> = {
         let mut seen: HashSet<DedupKey<'_>, BuildHasherDefault<FxHasher>> =
@@ -521,6 +515,10 @@ impl FxHasher {
 }
 
 impl Hasher for FxHasher {
+    #[expect(
+        clippy::expect_used,
+        reason = "chunks_exact(8) yields only 8-byte slices"
+    )]
     fn write(&mut self, bytes: &[u8]) {
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {

@@ -1,38 +1,14 @@
-//! Tests for `ace_engine::inspect_render`. Expected strings come from the Node build
-//! (`node dist/cli.js inspect <file> --level Lx --root <dir>`) on the fixtures reproduced below.
+//! Tests for `ace_engine::inspect_render`. Expected strings are the rendered output for the
+//! fixtures reproduced below.
 
 use RetrievalLevel::{L0, L1, L2, L3};
-use ace_core::deviation::{self, Deviation};
 use ace_core::{FileIndex, ImportInfo, RetrievalLevel, SymbolInfo, SymbolKind};
-use ace_engine::inspect_render::{estimated_tokens, render as render_active};
+use ace_engine::inspect_render::{estimated_tokens, render};
 
-/// The recorded oracle expectations below run with every deviation off (`ACE_COMPAT=all`).
-fn render(
-    level: RetrievalLevel,
-    file: &FileIndex,
-    source: &str,
-    symbols: &[String],
-    kinds: &[SymbolKind],
-) -> String {
-    deviation::scoped(deviation::ALL, || {
-        render_active(level, file, source, symbols, kinds)
-    })
-}
-
-/// Only `I1` active: L0 and L1 entries carry the line the symbol starts on.
-fn render_i1(
-    level: RetrievalLevel,
-    file: &FileIndex,
-    source: &str,
-    symbols: &[String],
-    kinds: &[SymbolKind],
-) -> String {
-    deviation::scoped(deviation::ALL & !Deviation::I1.bit(), || {
-        render_active(level, file, source, symbols, kinds)
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test fixture builder with one parameter per field"
+)]
 fn sym(
     name: &str,
     kind: SymbolKind,
@@ -250,7 +226,7 @@ fn w_cpp() -> FileIndex {
 fn l0_ts_default() {
     assert_eq!(
         render(L0, &app_ts(), APP_TS, &[], &[]),
-        "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  class Greeter [exported] -> { name, greet }\n  function helper [exported]\n\nImports: ./a, b"
+        "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  L5 class Greeter [exported] -> { L6 name, L7 greet }\n  L12 function helper [exported]\n\nImports: ./a, b"
     );
 }
 
@@ -264,11 +240,11 @@ fn l0_kinds_filter_shows_children_only_for_parentless() {
             &[],
             &[SymbolKind::Method, SymbolKind::Class]
         ),
-        "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  class Greeter [exported] -> { name, greet }\n  method Greeter.greet [exported]\n\nImports: ./a, b"
+        "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  L5 class Greeter [exported] -> { L6 name, L7 greet }\n  L7 method Greeter.greet [exported]\n\nImports: ./a, b"
     );
     assert_eq!(
         render(L0, &app_ts(), APP_TS, &[], &[SymbolKind::Function]),
-        "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  function helper [exported]\n\nImports: ./a, b"
+        "app.ts  (~66 tokens, 4 symbols)\n\nSymbols:\n  L12 function helper [exported]\n\nImports: ./a, b"
     );
 }
 
@@ -276,7 +252,7 @@ fn l0_kinds_filter_shows_children_only_for_parentless() {
 fn l0_unresolved_owner_section_and_prototype_name() {
     assert_eq!(
         render(L0, &builtins_js(), BUILTINS_JS, &[], &[]),
-        "builtins.js  (~31 tokens, 3 symbols)\n\nSymbols:\n  function local -> { run }\n\nSymbols with owners not defined in this file:\n  method Array.prototype.sum"
+        "builtins.js  (~31 tokens, 3 symbols)\n\nSymbols:\n  L2 function local -> { L3 run }\n\nSymbols with owners not defined in this file:\n  L1 method Array.prototype.sum"
     );
 }
 
@@ -284,7 +260,7 @@ fn l0_unresolved_owner_section_and_prototype_name() {
 fn l0_kinds_mix_of_local_and_non_local_parents() {
     assert_eq!(
         render(L0, &builtins_js(), BUILTINS_JS, &[], &[SymbolKind::Method]),
-        "builtins.js  (~31 tokens, 3 symbols)\n\nSymbols:\n  method Array.prototype.sum\n  method local.run"
+        "builtins.js  (~31 tokens, 3 symbols)\n\nSymbols:\n  L1 method Array.prototype.sum\n  L3 method local.run"
     );
 }
 
@@ -292,7 +268,7 @@ fn l0_kinds_mix_of_local_and_non_local_parents() {
 fn l0_cpp_uses_double_colon_and_nested_containers() {
     assert_eq!(
         render(L0, &w_cpp(), W_CPP, &[], &[]),
-        "w.cpp  (~34 tokens, 5 symbols)\n\nSymbols:\n  namespace ui -> { Widget }\n  class ui::Widget -> { draw }\n  function Widget::draw\n  function Other::go"
+        "w.cpp  (~34 tokens, 5 symbols)\n\nSymbols:\n  L1 namespace ui -> { L2 Widget }\n  L2 class ui::Widget -> { L4 draw }\n  L7 function Widget::draw\n  L10 function Other::go"
     );
     assert_eq!(
         render(
@@ -302,7 +278,7 @@ fn l0_cpp_uses_double_colon_and_nested_containers() {
             &[],
             &[SymbolKind::Class, SymbolKind::Function]
         ),
-        "w.cpp  (~34 tokens, 5 symbols)\n\nSymbols:\n  class ui::Widget\n  function Widget::draw\n  function Other::go"
+        "w.cpp  (~34 tokens, 5 symbols)\n\nSymbols:\n  L2 class ui::Widget\n  L7 function Widget::draw\n  L10 function Other::go"
     );
 }
 
@@ -326,7 +302,7 @@ fn l0_non_local_parent_separator_by_extension_and_kind() {
     );
     assert_eq!(
         render(L0, &cpp, "", &[], &[]),
-        "a.hpp  (~5 tokens, 1 symbols)\n\nSymbols:\n\nSymbols with owners not defined in this file:\n  method Other::go"
+        "a.hpp  (~5 tokens, 1 symbols)\n\nSymbols:\n\nSymbols with owners not defined in this file:\n  L1 method Other::go"
     );
     let ts = file(
         "a.ts",
@@ -348,7 +324,7 @@ fn l0_non_local_parent_separator_by_extension_and_kind() {
     );
     assert_eq!(
         render(L0, &ts, "", &[], &[]),
-        "a.ts  (~5 tokens, 2 symbols)\n\nSymbols:\n\nSymbols with owners not defined in this file:\n  method Other.prototype.go [exported]\n  property Other.x"
+        "a.ts  (~5 tokens, 2 symbols)\n\nSymbols:\n\nSymbols with owners not defined in this file:\n  L1 method Other.prototype.go [exported]\n  L2 property Other.x"
     );
 }
 
@@ -370,7 +346,7 @@ fn l0_dotted_parent_prototype_name() {
         )],
         &[],
     );
-    assert!(render(L0, &f, "", &[], &[]).ends_with("  method Namespace.Widget.prototype.mount"));
+    assert!(render(L0, &f, "", &[], &[]).ends_with("  L1 method Namespace.Widget.prototype.mount"));
 }
 
 #[test]
@@ -397,7 +373,7 @@ fn l0_imports_only_and_duplicates_kept() {
 fn l1_ts_default_renders_members() {
     assert_eq!(
         render(L1, &app_ts(), APP_TS, &[], &[]),
-        "app.ts  (~66 tokens full)\n\nexport class Greeter\n  name: string\n  greet(who: string): string\n\nexport function helper(x: number): number"
+        "app.ts  (~66 tokens full)\n\nL5 export class Greeter\n  L6 name: string\n  L7 greet(who: string): string\n\nL12 export function helper(x: number): number"
     );
 }
 
@@ -405,11 +381,11 @@ fn l1_ts_default_renders_members() {
 fn l1_symbol_filter_is_flat_and_exported_prefixed() {
     assert_eq!(
         render(L1, &app_ts(), APP_TS, &names(&["greet"]), &[]),
-        "app.ts  (~66 tokens full)\n\nexport greet(who: string): string"
+        "app.ts  (~66 tokens full)\n\nL7 export greet(who: string): string"
     );
     assert_eq!(
         render(L1, &app_ts(), APP_TS, &names(&["HELPER"]), &[]),
-        "app.ts  (~66 tokens full)\n\nexport function helper(x: number): number"
+        "app.ts  (~66 tokens full)\n\nL12 export function helper(x: number): number"
     );
 }
 
@@ -417,11 +393,11 @@ fn l1_symbol_filter_is_flat_and_exported_prefixed() {
 fn l1_unresolved_owner_note() {
     assert_eq!(
         render(L1, &builtins_js(), BUILTINS_JS, &[], &[]),
-        "builtins.js  (~31 tokens full)\n\nArray.prototype.sum = function () [owner not defined in this file: Array]\n\nfunction local()\n  local.prototype.run = function ()"
+        "builtins.js  (~31 tokens full)\n\nL1 Array.prototype.sum = function () [owner not defined in this file: Array]\n\nL2 function local()\n  L3 local.prototype.run = function ()"
     );
     assert_eq!(
         render(L1, &builtins_js(), BUILTINS_JS, &[], &[SymbolKind::Method]),
-        "builtins.js  (~31 tokens full)\n\nArray.prototype.sum = function () [owner not defined in this file: Array]\n\nlocal.prototype.run = function ()"
+        "builtins.js  (~31 tokens full)\n\nL1 Array.prototype.sum = function () [owner not defined in this file: Array]\n\nL3 local.prototype.run = function ()"
     );
 }
 
@@ -429,11 +405,11 @@ fn l1_unresolved_owner_note() {
 fn l1_nested_containers_indent_two_spaces_per_depth() {
     assert_eq!(
         render(L1, &w_cpp(), W_CPP, &[], &[]),
-        "w.cpp  (~34 tokens full)\n\nnamespace ui\n  class Widget\n    void draw()\n\nvoid Widget::draw()\n\nvoid Other::go()"
+        "w.cpp  (~34 tokens full)\n\nL1 namespace ui\n  L2 class Widget\n    L4 void draw()\n\nL7 void Widget::draw()\n\nL10 void Other::go()"
     );
     assert_eq!(
         render(L1, &w_cpp(), W_CPP, &names(&["widget"]), &[]),
-        "w.cpp  (~34 tokens full)\n\nclass Widget"
+        "w.cpp  (~34 tokens full)\n\nL2 class Widget"
     );
 }
 
@@ -463,7 +439,7 @@ fn l1_trim_end_is_javascript_trim_end() {
     );
     assert_eq!(
         render(L1, &f, "", &[], &[]),
-        "a.ts  (~1 tokens full)\n\nfunction f()"
+        "a.ts  (~1 tokens full)\n\nL1 function f()"
     );
     let g = file(
         "a.ts",
@@ -482,7 +458,7 @@ fn l1_trim_end_is_javascript_trim_end() {
     );
     assert_eq!(
         render(L1, &g, "", &[], &[]),
-        "a.ts  (~1 tokens full)\n\nfunction f()\u{85}"
+        "a.ts  (~1 tokens full)\n\nL1 function f()\u{85}"
     );
 }
 
@@ -531,7 +507,7 @@ fn l1_member_cycle_terminates() {
     let out = render(L1, &f, "", &[], &[]);
     assert_eq!(
         out,
-        "c.ts  (~1 tokens full)\n\nclass T\n  class A\n    class B\n      class T2"
+        "c.ts  (~1 tokens full)\n\nL1 class T\n  L2 class A\n    L3 class B\n      L4 class T2"
     );
 }
 
@@ -698,12 +674,12 @@ fn estimated_tokens_uses_utf16_length() {
     assert_eq!(estimated_tokens("\u{1F600}\u{1F600}\u{1F600}\u{1F600}"), 3);
 }
 
-// ---- I1: line numbers at L0 and L1 ----
+// ---- line numbers at L0 and L1 ----
 
 #[test]
 fn i1_l0_entries_and_members_carry_their_line() {
     assert_eq!(
-        render_i1(L0, &app_ts(), APP_TS, &[], &[]),
+        render(L0, &app_ts(), APP_TS, &[], &[]),
         "app.ts  (~66 tokens, 4 symbols)
 
 Symbols:
@@ -717,7 +693,7 @@ Imports: ./a, b"
 #[test]
 fn i1_l1_top_level_and_nested_entries_carry_their_line() {
     assert_eq!(
-        render_i1(L1, &app_ts(), APP_TS, &[], &[]),
+        render(L1, &app_ts(), APP_TS, &[], &[]),
         "app.ts  (~66 tokens full)
 
 L5 export class Greeter
@@ -727,7 +703,7 @@ L5 export class Greeter
 L12 export function helper(x: number): number"
     );
     assert_eq!(
-        render_i1(L1, &w_cpp(), W_CPP, &[], &[]),
+        render(L1, &w_cpp(), W_CPP, &[], &[]),
         "w.cpp  (~34 tokens full)
 
 L1 namespace ui
@@ -743,13 +719,13 @@ L10 void Other::go()"
 #[test]
 fn i1_filtered_l1_is_flat_with_lines_and_l2_is_unchanged() {
     assert_eq!(
-        render_i1(L1, &app_ts(), APP_TS, &names(&["helper"]), &[]),
+        render(L1, &app_ts(), APP_TS, &names(&["helper"]), &[]),
         "app.ts  (~66 tokens full)
 
 L12 export function helper(x: number): number"
     );
     assert_eq!(
-        render_i1(L2, &app_ts(), APP_TS, &names(&["helper"]), &[]),
+        render(L2, &app_ts(), APP_TS, &names(&["helper"]), &[]),
         render(L2, &app_ts(), APP_TS, &names(&["helper"]), &[])
     );
 }

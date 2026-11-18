@@ -1,4 +1,4 @@
-//! `ace mcp` (deviation `T2`): ace's lookups as Model Context Protocol tools over stdio.
+//! `ace mcp`: ace's lookups as Model Context Protocol tools over stdio.
 //!
 //! The transport is newline-delimited JSON-RPC 2.0 on stdin/stdout. The server answers
 //! `initialize`, `ping`, `tools/list` and `tools/call`; notifications get no reply. Each tool call

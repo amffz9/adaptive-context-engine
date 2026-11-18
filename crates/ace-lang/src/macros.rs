@@ -1,11 +1,12 @@
-//! C/C++ macro rules. Packet P2. Contract: `plans/rust-port/contracts/macros.md`.
-//! Oracle: `src/macros.ts`.
+//! C/C++ macro rules.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ace_core::text::{JS_WHITESPACE_CLASS, compare_code_points, js_trim, js_trim_end, utf16_len};
+use ace_core::text::{
+    JS_WHITESPACE_CLASS, compare_code_points, is_js_whitespace, js_trim, js_trim_end, utf16_len,
+};
 use regex::Regex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,7 +25,8 @@ pub struct MacroRule {
     pub mode: MacroMode,
 }
 
-/// `.ace.json` could not be used (invalid JSON, wrong shape, or a bad entry); the message is the oracle's.
+/// `.ace.json` could not be used (invalid JSON, wrong shape, or a bad entry); the message describes
+/// the problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError(pub String);
 
@@ -287,11 +289,7 @@ fn is_define_prefix(prefix: &str) -> bool {
 }
 
 fn skip_ws(text: &str) -> &str {
-    text.trim_start_matches(is_js_ws)
-}
-
-fn is_js_ws(c: char) -> bool {
-    js_trim(c.encode_utf8(&mut [0u8; 4])).is_empty()
+    text.trim_start_matches(is_js_whitespace)
 }
 
 fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -313,7 +311,7 @@ pub fn strip_macros(source: &str, rules: &[MacroRule]) -> String {
     let mut result: Vec<u8> = source.as_bytes().to_vec();
     for rule in rules {
         let name = rule.name.as_bytes();
-        // A match of the empty name never advances in the oracle; nothing sensible to strip.
+        // A match of the empty name never advances; there is nothing sensible to strip.
         if name.is_empty() {
             continue;
         }

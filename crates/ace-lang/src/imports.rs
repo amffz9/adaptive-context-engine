@@ -1,11 +1,8 @@
-//! Import and re-export records. Packet P3 (unit I). Oracle: `parser.ts:1453-1459`,
-//! `1753-1877`, and the import branches of `visit` (`1903-2084`): JavaScript/TypeScript imports
-//! and re-exports, Python `import`/`from ... import`, Go and Java `import_declaration`, PHP `use`,
-//! and C/C++ `#include`.
+//! Import and re-export records: JavaScript/TypeScript imports and re-exports, Python
+//! `import`/`from ... import`, Go and Java `import_declaration`, PHP `use`, and C/C++ `#include`.
 
 use std::sync::LazyLock;
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::relevance::last_qualified_segment;
 use ace_core::{ImportBinding, ImportBindingKind, ImportInfo, ReferenceInfo, ReferenceKind};
 use regex::Regex;
@@ -17,19 +14,20 @@ use crate::tree::{
     Ctx, children, field, fields, find_child, find_descendants, named_children, start_line,
 };
 
-/// `stripStringQuotes`: one leading and one trailing quote, backquote included.
+/// Strips one leading and one trailing quote, backquote included.
 pub(crate) fn strip_string_quotes(text: &str) -> &str {
     let text = text.strip_prefix(['\'', '"', '`']).unwrap_or(text);
     text.strip_suffix(['\'', '"', '`']).unwrap_or(text)
 }
 
-/// `stripIncludeDelimiters`.
+/// Strips a leading `"` or `<` and a trailing `"` or `>`.
 fn strip_include_delimiters(text: &str) -> &str {
     let text = text.strip_prefix(['"', '<']).unwrap_or(text);
     text.strip_suffix(['"', '>']).unwrap_or(text)
 }
 
-/// `bindingAt`.
+/// An import binding positioned at `node`, with the local name positioned at `local_node` when
+/// that is a different node.
 fn binding_at(
     ctx: &Ctx,
     node: Node,
@@ -52,7 +50,7 @@ fn binding_at(
     }
 }
 
-/// `uniqueBindingNames`: imported then local for each binding, de-duplicated in insertion order.
+/// Imported then local name for each binding, de-duplicated in insertion order.
 pub(crate) fn unique_binding_names(bindings: &[ImportBinding]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for binding in bindings {
@@ -65,7 +63,7 @@ pub(crate) fn unique_binding_names(bindings: &[ImportBinding]) -> Vec<String> {
     names
 }
 
-/// `bindingName`.
+/// The text of a specifier name; a string name loses its quotes.
 fn binding_name(ctx: &Ctx, node: Node) -> String {
     if node.kind() == "string" {
         strip_string_quotes(ctx.text(node)).to_owned()
@@ -94,7 +92,8 @@ fn has_type_keyword(node: Node) -> bool {
         .any(|child| !child.is_named() && child.kind() == "type")
 }
 
-/// `extractJsImportBindings`.
+/// The bindings of a JavaScript/TypeScript `import` statement; a bare import is one side-effect
+/// binding.
 fn extract_js_import_bindings(ctx: &Ctx, current: Node) -> Vec<ImportBinding> {
     let Some(clause) = find_child(current, &["import_clause"]) else {
         return vec![binding_at(
@@ -160,7 +159,7 @@ fn extract_js_import_bindings(ctx: &Ctx, current: Node) -> Vec<ImportBinding> {
     bindings
 }
 
-/// `extractJsReexportBindings`.
+/// The bindings of a JavaScript/TypeScript `export { ... }` re-export.
 pub(crate) fn extract_js_reexport_bindings(ctx: &Ctx, current: Node) -> Vec<ImportBinding> {
     let Some(clause) = find_child(current, &["export_clause"]) else {
         return Vec::new();
@@ -189,7 +188,8 @@ pub(crate) fn extract_js_reexport_bindings(ctx: &Ctx, current: Node) -> Vec<Impo
     bindings
 }
 
-/// `addImportReferences`.
+/// Adds import references: the imported name, then the local name when it differs, for each
+/// binding, or one per name for an import without bindings.
 fn add_import_references(references: &mut Vec<ReferenceInfo>, import: &ImportInfo) {
     let reference = |name: &str, line: u32, column: u32| ReferenceInfo {
         kind: ReferenceKind::Import,
@@ -219,7 +219,7 @@ fn add_import_references(references: &mut Vec<ReferenceInfo>, import: &ImportInf
     }
 }
 
-/// Pushes an import record and its references (`recordImport`).
+/// Pushes an import record and its references.
 fn record_import(
     imports: &mut Vec<ImportInfo>,
     references: &mut Vec<ReferenceInfo>,
@@ -403,12 +403,9 @@ fn visit_namespace_use_declaration(
         else {
             continue;
         };
-        // Deviation `X2-php`: a trailing comma in a group use (`use A\{B, C,};`) leaves a clause
-        // whose name is MISSING; the oracle records it as an import of `A\` named "".
-        if (imported_node.is_missing() || ctx.text(imported_node).is_empty())
-            && deviation::active(Deviation::X2Php)
-        {
-            deviation::fired(Deviation::X2Php);
+        // A trailing comma in a group use (`use A\{B, C,};`) leaves a clause whose name is
+        // MISSING; it is no import.
+        if imported_node.is_missing() || ctx.text(imported_node).is_empty() {
             continue;
         }
         let imported_leaf = if imported_node.kind() == "name" {
@@ -449,6 +446,10 @@ fn visit_namespace_use_declaration(
 }
 
 /// The import and re-export branches of `visit` for one node.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
 pub(crate) fn visit_imports(
     ctx: &Ctx,
     current: Node,

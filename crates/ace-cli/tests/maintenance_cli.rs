@@ -1,6 +1,5 @@
-//! `ace reindex` and `ace cache list | prune | clear` end to end through the binary (contract
-//! `plans/rust-port/contracts/maintenance.md` sections 2, 3, 5, 6, 7): usage errors, exit codes,
-//! JSON envelopes and text output on temporary directories.
+//! `ace reindex` and `ace cache list | prune | clear` end to end through the binary: usage
+//! errors, exit codes, JSON envelopes and text output on temporary directories.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -66,7 +65,6 @@ impl Scratch {
             .env("ACE_INDEX_DIR", &self.index)
             .env("ACE_NO_DAEMON", "1")
             .env_remove("ACE_ROOT")
-            .env("ACE_COMPAT", "all")
             .env_remove("ACE_PROGRESS_INTERVAL_MS")
             .env_remove("ACE_TRACE_STAGES");
         for (key, value) in vars {
@@ -588,7 +586,7 @@ fn cache_clear_removes_the_current_root_only() {
     assert_eq!(value["data"]["indexes"], serde_json::json!([]));
     let removed = value["data"]["removed"].as_array().expect("removed");
     assert_eq!(removed.len(), 1);
-    assert!(std::path::Path::new(removed[0].as_str().expect("path")).ends_with("ace.db"));
+    assert!(Path::new(removed[0].as_str().expect("path")).ends_with("ace.db"));
     assert_eq!(scratch.cache_dirs().len(), 1);
 
     let again = scratch.run(&["cache", "clear"]);
@@ -610,7 +608,6 @@ fn cache_clear_leaves_repo_local_indexes_alone() {
     let status = command
         .args(["stats", "--quiet"])
         .current_dir(&scratch.root)
-        .env("ACE_COMPAT", "all")
         .env_remove("ACE_INDEX_DIR")
         .env("HOME", &scratch.base)
         .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
@@ -623,7 +620,6 @@ fn cache_clear_leaves_repo_local_indexes_alone() {
     let output = Command::new(env!("CARGO_BIN_EXE_ace"))
         .args(["cache", "clear", "--json"])
         .current_dir(&scratch.root)
-        .env("ACE_COMPAT", "all")
         .env_remove("ACE_INDEX_DIR")
         .env("HOME", &scratch.base)
         .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
@@ -749,34 +745,33 @@ fn query_embed_notice_goes_to_stderr_unless_quiet() {
     let quiet = scratch.run(&["query", "alpha", "--quiet"]);
     assert_eq!(quiet.stdout, loud.stdout);
     assert_eq!(quiet.stderr, "");
-    let json = scratch.run(&["query", "alpha", "--json"]);
-    assert_eq!(
-        json.stderr,
-        "ace: run \"ace embed\" to enable semantic results\n"
+    // The notice shows once per index, so the JSON run gets an index of its own.
+    let fresh = Scratch::two_files();
+    let json = fresh.run(&["query", "alpha", "--json"]);
+    assert!(
+        json.stderr
+            .ends_with("ace: run \"ace embed\" to enable semantic results\n"),
+        "{json:?}"
     );
 }
 
-/// Deviation `Q10`: the first query whose notice reaches the user records it; later queries skip
-/// it, a `--quiet` run neither shows nor records it, and `ACE_COMPAT=Q10` shows it every time.
+/// The first query whose notice reaches the user records it; later queries skip it, and a
+/// `--quiet` run neither shows nor records it.
 #[test]
 fn query_embed_notice_shows_once_per_index_q10() {
     let scratch = Scratch::two_files();
-    let on = [("ACE_COMPAT", "")];
     let notice = "ace: run \"ace embed\" to enable semantic results
 ";
-    let quiet = scratch.run_with(&scratch.root, &["query", "alpha", "--quiet"], &on);
+    let quiet = scratch.run(&["query", "alpha", "--quiet"]);
     assert_eq!(quiet.stderr, "");
-    let first = scratch.run_with(&scratch.root, &["query", "alpha"], &on);
+    let first = scratch.run(&["query", "alpha"]);
     assert!(first.stderr.ends_with(notice), "{first:?}");
-    let second = scratch.run_with(&scratch.root, &["query", "beta"], &on);
+    let second = scratch.run(&["query", "beta"]);
     assert!(!second.stderr.contains("ace embed"), "{second:?}");
-    let off = scratch.run_with(&scratch.root, &["query", "beta"], &[("ACE_COMPAT", "Q10")]);
-    assert!(off.stderr.ends_with(notice), "{off:?}");
 }
 
-/// Deviations `R1` and `R2`: `refs` shows each call's source line grouped by file, hides
-/// partial-name matches once the exact name matched (`--all` keeps them), and collapses a long run
-/// of calls in one function; `ACE_COMPAT=R1,R2` gives the oracle's lines.
+/// `refs` shows each call's source line grouped by file, hides partial-name matches once the exact
+/// name matched (`--all` keeps them), and collapses a long run of calls in one function.
 #[test]
 fn refs_shows_call_text_grouped_by_file_r1_r2() {
     let scratch = Scratch::new(&[
@@ -799,8 +794,7 @@ export function main() {
 ",
         ),
     ]);
-    let on = [("ACE_COMPAT", "")];
-    let out = scratch.run_with(&scratch.root, &["refs", "render"], &on);
+    let out = scratch.run(&["refs", "render"]);
     assert_eq!(out.code, Some(0), "{out:?}");
     assert!(
         out.stdout.contains(
@@ -829,38 +823,17 @@ export function main() {
         "{}",
         out.stdout
     );
-    let all = scratch.run_with(&scratch.root, &["refs", "render", "--all"], &on);
+    let all = scratch.run(&["refs", "render", "--all"]);
     assert!(
         all.stdout.contains("… 3 more in main: lines 5, 6, 7"),
         "{}",
         all.stdout
     );
-    let json = scratch.run_with(&scratch.root, &["refs", "render", "--json"], &on);
+    let json = scratch.run(&["refs", "render", "--json"]);
     assert_eq!(json.json()["data"]["usages"][0]["text"], "render();");
-    let off = scratch.run_with(
-        &scratch.root,
-        &["refs", "render"],
-        &[("ACE_COMPAT", "R1,R2")],
-    );
-    assert!(
-        off.stdout.contains(
-            "  b.ts:3  usage render used in main
-"
-        ),
-        "{}",
-        off.stdout
-    );
-    assert!(off.stdout.contains("prerender"), "{}", off.stdout);
-    let flag = scratch.run_with(
-        &scratch.root,
-        &["refs", "render", "--all"],
-        &[("ACE_COMPAT", "R2")],
-    );
-    assert_ne!(flag.code, Some(0), "{flag:?}");
 }
 
-/// Deviation `Q11`: a query result found through its body shows the body line with the most
-/// matched words; `ACE_COMPAT=Q11` drops it.
+/// A query result found through its body shows the body line with the most matched words.
 #[test]
 fn query_shows_the_matched_body_line_q11() {
     let scratch = Scratch::new(&[(
@@ -872,8 +845,7 @@ fn query_shows_the_matched_body_line_q11() {
 }
 ",
     )]);
-    let on = [("ACE_COMPAT", "")];
-    let out = scratch.run_with(&scratch.root, &["query", "widget cache", "--quiet"], &on);
+    let out = scratch.run(&["query", "widget cache", "--quiet"]);
     assert!(
         out.stdout.contains(
             "
@@ -882,23 +854,12 @@ fn query_shows_the_matched_body_line_q11() {
         "{}",
         out.stdout
     );
-    let json = scratch.run_with(
-        &scratch.root,
-        &["query", "widget cache", "--json", "--quiet"],
-        &on,
-    );
+    let json = scratch.run(&["query", "widget cache", "--json", "--quiet"]);
     assert_eq!(json.json()["data"]["results"][0]["matchLine"], 4);
-    let off = scratch.run_with(
-        &scratch.root,
-        &["query", "widget cache", "--quiet"],
-        &[("ACE_COMPAT", "Q11")],
-    );
-    assert!(!off.stdout.contains("throw new Error"), "{}", off.stdout);
 }
 
-/// Deviation `T1`: `grep` lists the lines holding a text with their enclosing symbol, `--regex`
-/// and `--ignore-case` widen it, `--max` cuts with a closing line, and `ACE_COMPAT=T1` has no
-/// `grep` command.
+/// `grep` lists the lines holding a text under their enclosing symbol, `--regex` and
+/// `--ignore-case` widen it, and `--max` cuts with a closing line.
 #[test]
 fn grep_lists_lines_with_their_enclosing_symbol_t1() {
     let scratch = Scratch::new(&[
@@ -911,40 +872,27 @@ fn grep_lists_lines_with_their_enclosing_symbol_t1() {
             "// cannot open cache here either\nexport const y = 2;\n",
         ),
     ]);
-    let on = [("ACE_COMPAT", "")];
-    let out = scratch.run_with(
-        &scratch.root,
-        &["grep", "Cannot open cache", "--quiet"],
-        &[("ACE_COMPAT", "T3")],
-    );
+    let out = scratch.run(&["grep", "Cannot open cache", "--quiet"]);
     assert_eq!(out.code, Some(0), "{out:?}");
     assert_eq!(
         out.stdout,
-        "a.ts\n  3: throw new Error('Cannot open cache');  [in load 1-4]\n"
+        "a.ts\n  1-4  function load()\n    3: throw new Error('Cannot open cache');\n"
     );
-    let wide = scratch.run_with(
-        &scratch.root,
-        &["grep", "cannot open cache", "--ignore-case", "--quiet"],
-        &on,
-    );
+    let wide = scratch.run(&["grep", "cannot open cache", "--ignore-case", "--quiet"]);
     assert!(
         wide.stdout
             .contains("b.ts\n  1: // cannot open cache here either\n"),
         "{}",
         wide.stdout
     );
-    let regex = scratch.run_with(
-        &scratch.root,
-        &[
-            "grep",
-            "open (cache|file)",
-            "--regex",
-            "--max",
-            "1",
-            "--quiet",
-        ],
-        &on,
-    );
+    let regex = scratch.run(&[
+        "grep",
+        "open (cache|file)",
+        "--regex",
+        "--max",
+        "1",
+        "--quiet",
+    ]);
     assert!(
         regex
             .stdout
@@ -952,23 +900,13 @@ fn grep_lists_lines_with_their_enclosing_symbol_t1() {
         "{}",
         regex.stdout
     );
-    let json = scratch.run_with(
-        &scratch.root,
-        &["grep", "Cannot open cache", "--json", "--quiet"],
-        &on,
-    );
+    let json = scratch.run(&["grep", "Cannot open cache", "--json", "--quiet"]);
     assert_eq!(json.json()["data"]["results"][0]["symbolLine"], 1);
-    let none = scratch.run_with(&scratch.root, &["grep", "absent text", "--quiet"], &on);
+    let none = scratch.run(&["grep", "absent text", "--quiet"]);
     assert_ne!(none.code, Some(0), "{none:?}");
-    let off = scratch.run_with(
-        &scratch.root,
-        &["grep", "Cannot open cache", "--quiet"],
-        &[("ACE_COMPAT", "T1")],
-    );
-    assert_ne!(off.code, Some(0), "{off:?}");
 }
 
-/// Deviation `C2`: `search` and `locate` end with the count `--max` left out; `ACE_COMPAT=C2` does not.
+/// `search` and `locate` end with the count `--max` left out.
 #[test]
 fn search_and_locate_say_how_many_more_c2() {
     let scratch = Scratch::new(&[
@@ -978,67 +916,44 @@ fn search_and_locate_say_how_many_more_c2() {
         ),
         ("widget_b.ts", "export function widgetThree() {}\n"),
     ]);
-    let on = [("ACE_COMPAT", "")];
-    let search = scratch.run_with(
-        &scratch.root,
-        &["search", "widget", "--max", "1", "--quiet"],
-        &on,
-    );
+    let search = scratch.run(&["search", "widget", "--max", "1", "--quiet"]);
     assert!(
         search.stdout.contains("(2 more; --max N shows more)"),
         "{}",
         search.stdout
     );
-    let locate = scratch.run_with(
-        &scratch.root,
-        &["locate", "widget", "--max", "1", "--quiet"],
-        &on,
-    );
+    let locate = scratch.run(&["locate", "widget", "--max", "1", "--quiet"]);
     assert!(
         locate.stdout.ends_with("(1 more; --max N shows more)\n"),
         "{}",
         locate.stdout
     );
-    let all = scratch.run_with(&scratch.root, &["locate", "widget", "--quiet"], &on);
+    let all = scratch.run(&["locate", "widget", "--quiet"]);
     assert!(!all.stdout.contains("more;"), "{}", all.stdout);
-    let off = scratch.run_with(
-        &scratch.root,
-        &["locate", "widget", "--max", "1", "--quiet"],
-        &[("ACE_COMPAT", "C2")],
-    );
-    assert!(!off.stdout.contains("more;"), "{}", off.stdout);
 }
 
-/// Deviation `T3`: `ace grep` prints each enclosing definition once, with its hits under it.
+/// `ace grep` prints each enclosing definition once, with its hits under it.
 #[test]
 fn grep_groups_hits_under_their_definition_t3() {
     let scratch = Scratch::new(&[(
         "a.rs",
         "pub fn load(path: &str) -> u8 {\n    log(\"cache miss\");\n    log(\"cache miss again\");\n    0\n}\n// cache miss at top level\n",
     )]);
-    let out = scratch.run_with(
-        &scratch.root,
-        &["grep", "cache miss", "--quiet"],
-        &[("ACE_COMPAT", "")],
-    );
+    let out = scratch.run(&["grep", "cache miss", "--quiet"]);
     assert_eq!(
         out.stdout,
         "a.rs\n  1-5  pub fn load(path: &str) -> u8\n    2: log(\"cache miss\");\n    3: log(\"cache miss again\");\n  6: // cache miss at top level\n",
         "{}",
         out.stdout
     );
-    let json = scratch.run_with(
-        &scratch.root,
-        &["grep", "cache miss", "--quiet", "--json"],
-        &[("ACE_COMPAT", "")],
-    );
+    let json = scratch.run(&["grep", "cache miss", "--quiet", "--json"]);
     assert_eq!(
         json.json()["data"]["results"][0]["symbolSignature"],
         "pub fn load(path: &str) -> u8"
     );
 }
 
-/// Deviation `R4`: `refs Owner::name` keeps what belongs to `Owner`.
+/// `refs Owner::name` keeps what belongs to `Owner`.
 #[test]
 fn refs_owner_member_r4() {
     let scratch = Scratch::new(&[(
@@ -1047,8 +962,7 @@ fn refs_owner_member_r4() {
          pub struct B;\nimpl B {\n    pub fn new() -> B { B }\n}\n\
          fn make() { let _a = A::new(); let _b = B::new(); }\n",
     )]);
-    let on = [("ACE_COMPAT", "")];
-    let out = scratch.run_with(&scratch.root, &["refs", "A::new", "--quiet"], &on);
+    let out = scratch.run(&["refs", "A::new", "--quiet"]);
     assert_eq!(out.code, Some(0), "{out:?}");
     let text = &out.stdout;
     assert!(text.contains("a.rs:3"), "{text}");
@@ -1064,7 +978,7 @@ fn refs_owner_member_r4() {
         ),
         ("c.rs", "fn h(pool: P) { pool.close(); pool.close(); }\n"),
     ]);
-    let out = recv.run_with(&recv.root, &["refs", "Rt::close", "--quiet"], &on);
+    let out = recv.run(&["refs", "Rt::close", "--quiet"]);
     assert!(out.stdout.contains("by receiver: pool 2"), "{}", out.stdout);
     assert!(out.stdout.contains("receiver named rt"), "{}", out.stdout);
     // Receivers declared as `&Arc<Rt>` (parameter) or built from `Arc::new(Rt::new())` (a `let`
@@ -1093,27 +1007,16 @@ fn refs_owner_member_r4() {
     let possible = out.stdout.split("Possible calls").nth(1).unwrap_or("");
     assert!(possible.contains("6: fn g(x: X)"), "{}", out.stdout);
     assert!(possible.contains("(1 in 1 file)"), "{}", out.stdout);
-    let off = scratch.run_with(
-        &scratch.root,
-        &["refs", "A::new", "--quiet"],
-        &[("ACE_COMPAT", "R4")],
-    );
-    assert_ne!(off.code, Some(0), "{off:?}");
 }
 
-/// Deviation `R3`: `refs` takes several names and says when one has no references.
+/// `refs` takes several names and says when one has no references.
 #[test]
 fn refs_takes_several_names_r3() {
     let scratch = Scratch::new(&[(
         "a.rs",
         "pub fn used() {}\npub fn unused() {}\nfn caller() { used(); }\n",
     )]);
-    let on = [("ACE_COMPAT", "")];
-    let out = scratch.run_with(
-        &scratch.root,
-        &["refs", "used", "unused", "missing_name", "--quiet"],
-        &on,
-    );
+    let out = scratch.run(&["refs", "used", "unused", "missing_name", "--quiet"]);
     assert_eq!(out.code, Some(0), "{out:?}");
     let text = &out.stdout;
     let (used, rest) = text.split_once("== unused ==").expect("unused section");
@@ -1136,7 +1039,7 @@ fn refs_takes_several_names_r3() {
         "a.rs",
         &format!("pub fn used() {{}}\npub fn other() {{}}\n{many}"),
     )]);
-    let capped = busy.run_with(&busy.root, &["refs", "used", "other", "--quiet"], &on);
+    let capped = busy.run(&["refs", "used", "other", "--quiet"]);
     assert!(
         capped.stdout.contains("4 more references in 1 files"),
         "{}",
@@ -1147,21 +1050,15 @@ fn refs_takes_several_names_r3() {
         "a.rs",
         "pub fn lonely() {}\nfn other() { let s = \"lonely\"; }\n",
     )]);
-    let out = texty.run_with(&texty.root, &["refs", "lonely", "--quiet"], &on);
+    let out = texty.run(&["refs", "lonely", "--quiet"]);
     assert!(
         out.stdout.contains("appears 1 more times as text"),
         "{}",
         out.stdout
     );
-    let off = scratch.run_with(
-        &scratch.root,
-        &["refs", "used", "unused", "--quiet"],
-        &[("ACE_COMPAT", "R3")],
-    );
-    assert_ne!(off.code, Some(0), "{off:?}");
 }
 
-/// Deviation `W1`: `--in` keeps only results under a path or matching a glob.
+/// `--in` keeps only results under a path or matching a glob.
 #[test]
 fn in_keeps_results_under_a_path_w1() {
     let scratch = Scratch::new(&[
@@ -1172,44 +1069,27 @@ fn in_keeps_results_under_a_path_w1() {
         ("app/b.rs", "pub fn shared() {}\nfn use_b() { shared(); }\n"),
         ("app/c.ts", "export function shared() {}\n"),
     ]);
-    let on = [("ACE_COMPAT", "")];
-    let search = scratch.run_with(
-        &scratch.root,
-        &["search", "shared", "--in", "core", "--quiet"],
-        &on,
-    );
+    let search = scratch.run(&["search", "shared", "--in", "core", "--quiet"]);
     assert!(
         search.stdout.contains("core/a.rs") && !search.stdout.contains("app/"),
         "{}",
         search.stdout
     );
-    let glob = scratch.run_with(
-        &scratch.root,
-        &["search", "shared", "--in", "*.ts", "--quiet"],
-        &on,
-    );
+    let glob = scratch.run(&["search", "shared", "--in", "*.ts", "--quiet"]);
     assert!(
         glob.stdout.contains("app/c.ts") && !glob.stdout.contains(".rs"),
         "{}",
         glob.stdout
     );
-    let refs = scratch.run_with(
-        &scratch.root,
-        &["refs", "shared", "--in", "app/**", "--quiet"],
-        &on,
-    );
+    let refs = scratch.run(&["refs", "shared", "--in", "app/**", "--quiet"]);
     assert!(
         refs.stdout.contains("app/b.rs") && !refs.stdout.contains("core/"),
         "{}",
         refs.stdout
     );
-    let grep = scratch.run_with(
-        &scratch.root,
-        &[
-            "grep", "shared()", "--in", "core", "--in", "app/c.ts", "--quiet",
-        ],
-        &on,
-    );
+    let grep = scratch.run(&[
+        "grep", "shared()", "--in", "core", "--in", "app/c.ts", "--quiet",
+    ]);
     assert!(
         grep.stdout.contains("core/a.rs")
             && grep.stdout.contains("app/c.ts")
@@ -1217,25 +1097,15 @@ fn in_keeps_results_under_a_path_w1() {
         "{}",
         grep.stdout
     );
-    let narrow = scratch.run_with(
-        &scratch.root,
-        &["refs", "shared", "--in", "core", "--quiet"],
-        &on,
-    );
+    let narrow = scratch.run(&["refs", "shared", "--in", "core", "--quiet"]);
     assert!(
         narrow.stdout.contains("more matches outside --in"),
         "{}",
         narrow.stdout
     );
-    let off = scratch.run_with(
-        &scratch.root,
-        &["search", "shared", "--in", "core", "--quiet"],
-        &[("ACE_COMPAT", "W1")],
-    );
-    assert_ne!(off.code, Some(0), "{off:?}");
 }
 
-/// Deviation `T2`: `ace mcp` answers initialize, tools/list and tools/call over stdio.
+/// `ace mcp` answers initialize, tools/list and tools/call over stdio.
 #[test]
 fn mcp_serves_tools_over_stdio_t2() {
     use std::io::Write as _;
@@ -1244,7 +1114,6 @@ fn mcp_serves_tools_over_stdio_t2() {
         .args(["mcp", "--root", &scratch.root_text()])
         .env("ACE_INDEX_DIR", &scratch.index)
         .env("ACE_NO_DAEMON", "1")
-        .env("ACE_COMPAT", "")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -1268,7 +1137,7 @@ fn mcp_serves_tools_over_stdio_t2() {
         .write_all(input.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
-    let replies: Vec<serde_json::Value> = String::from_utf8_lossy(&output.stdout)
+    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -1281,21 +1150,19 @@ fn mcp_serves_tools_over_stdio_t2() {
     assert_eq!(replies[3]["result"]["isError"], true);
 }
 
-/// Deviation `M23` (owner decision A2): repo-local `cache clear` warns and deletes nothing.
-/// `ACE_COMPAT=""` (empty) runs with every deviation active.
+/// Repo-local `cache clear` warns and deletes nothing.
 #[test]
-fn repo_local_cache_clear_warns_m23() {
+fn repo_local_cache_clear_warns() {
     let scratch = Scratch::new(&[
         ("a.ts", "export const a = 1;\n"),
         (".ace.json", "{\"indexDir\": \".\"}\n"),
     ]);
     let xdg = scratch.base.join("xdg").to_string_lossy().into_owned();
     let home = scratch.base.to_string_lossy().into_owned();
-    let run = |args: &[&str], compat: &str| {
+    let run = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_ace"))
             .args(args)
             .current_dir(&scratch.root)
-            .env("ACE_COMPAT", compat)
             .env_remove("ACE_INDEX_DIR")
             .env("HOME", &home)
             .env("XDG_CACHE_HOME", &xdg)
@@ -1305,10 +1172,10 @@ fn repo_local_cache_clear_warns_m23() {
         assert_eq!(output.status.code(), Some(0), "{args:?}");
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
-    run(&["stats", "--quiet"], "");
+    run(&["stats", "--quiet"]);
     let local = scratch.root.join(".ace.db");
     assert!(local.exists());
-    let value: Value = serde_json::from_str(&run(&["cache", "clear", "--json"], "")).expect("json");
+    let value: Value = serde_json::from_str(&run(&["cache", "clear", "--json"])).expect("json");
     assert_eq!(value["data"]["removed"], serde_json::json!([]));
     assert_eq!(
         value["warnings"],
@@ -1318,16 +1185,12 @@ fn repo_local_cache_clear_warns_m23() {
         )])
     );
     assert!(local.exists());
-    // `ACE_COMPAT=M23` restores the oracle's silent envelope.
-    let value: Value =
-        serde_json::from_str(&run(&["cache", "clear", "--json"], "M23")).expect("json");
-    assert_eq!(value["warnings"], serde_json::json!([]));
 }
 
-/// Deviation `M25` (recorded run D2): a relative `XDG_CACHE_HOME` is ignored, so the index goes
-/// under `$HOME/.cache`, not into the project, and `locate g` finds only `g.ts`.
+/// A relative `XDG_CACHE_HOME` is ignored, so the index goes under `$HOME/.cache`, not into the
+/// project, and `locate g` finds only `g.ts`.
 #[test]
-fn relative_xdg_cache_home_is_ignored_m25() {
+fn relative_xdg_cache_home_is_ignored() {
     let scratch = Scratch::new(&[("g.ts", "export const g = 1;\n")]);
     let home = scratch.base.join("home");
     std::fs::create_dir_all(&home).expect("home");
@@ -1336,7 +1199,6 @@ fn relative_xdg_cache_home_is_ignored_m25() {
     let output = command
         .args(["locate", "g", "--quiet"])
         .current_dir(&scratch.root)
-        .env("ACE_COMPAT", "")
         .env_remove("ACE_INDEX_DIR")
         .env("HOME", &home_text)
         .env("XDG_CACHE_HOME", "xdg")

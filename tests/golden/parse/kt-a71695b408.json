@@ -152,9 +152,9 @@
     "kind": "method",
     "lineStart": 35,
     "lineEnd": 35,
-    "signature": "fun ping() {}",
+    "signature": "fun ping()",
     "tokens": 4,
-    "signatureTokens": 4,
+    "signatureTokens": 3,
     "children": [],
     "exported": false,
     "parent": "Singleton"
@@ -216,9 +216,9 @@
     "kind": "method",
     "lineStart": 41,
     "lineEnd": 41,
-    "signature": "fun isPrimary(): Boolean = true",
+    "signature": "fun isPrimary(): Boolean",
     "tokens": 9,
-    "signatureTokens": 9,
+    "signatureTokens": 7,
     "children": [],
     "exported": false,
     "parent": "Color"

@@ -1,5 +1,4 @@
-//! JavaScript-compatible text helpers. Contract: `plans/rust-port/contracts/core-text.md`.
-//! Owned by packet P1. Public signatures are fixed; fill the bodies and add tests.
+//! JavaScript-compatible text helpers.
 
 use std::cmp::Ordering;
 
@@ -7,7 +6,7 @@ use std::cmp::Ordering;
 pub const JS_WHITESPACE_CLASS: &str = "\\t\\n\\x0B\\x0C\\r \\u{A0}\\u{1680}\\u{2000}-\\u{200A}\\u{2028}\\u{2029}\\u{202F}\\u{205F}\\u{3000}\\u{FEFF}";
 
 /// True for the characters JavaScript's `trim` strips (U+FEFF yes, U+0085 no).
-fn is_js_whitespace(c: char) -> bool {
+pub fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
@@ -173,7 +172,6 @@ fn power_of_two_radix(digits: &str, bits: u32) -> Option<f64> {
 
 /// JavaScript `Number.prototype.toString()` (radix 10): shortest round-trip digits, decimal
 /// notation when `1e-7 <= |x| < 1e21`, else exponent form (`1e-7`, `1.5e+21`). `-0` prints `0`.
-/// Contract `embeddings.md` section 9.6.
 pub fn js_number_string(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_string();
@@ -213,10 +211,9 @@ pub fn js_number_string(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// JavaScript `Number.prototype.toFixed(digits)` (contract `embeddings.md` section 9.5): the
-/// exact value of the double rounded half up (away from zero) at `digits` decimals; a negative
-/// value gets `-` (so `-0.001` gives `-0.00` while `-0` gives `0.00`); `|x| >= 1e21` prints as
-/// [`js_number_string`].
+/// JavaScript `Number.prototype.toFixed(digits)`: the exact value of the double rounded half up
+/// (away from zero) at `digits` decimals; a negative value gets `-` (so `-0.001` gives `-0.00`
+/// while `-0` gives `0.00`); `|x| >= 1e21` prints as [`js_number_string`].
 pub fn js_to_fixed(value: f64, digits: u32) -> String {
     if value.is_nan() {
         return "NaN".to_string();

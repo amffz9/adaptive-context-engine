@@ -1,0 +1,149 @@
+{
+ "path": "input.cs",
+ "source": "class C { int count; event EventHandler Changed; public int this[int i] => i; public static C operator +(C a, C b) => a; ~C() {} }\nrecord R(int X);\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "C",
+    "kind": "class",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "class C",
+    "tokens": 38,
+    "signatureTokens": 2,
+    "children": [
+     "count",
+     "Changed",
+     "this",
+     "operator +",
+     "~C"
+    ],
+    "exported": false
+   },
+   {
+    "name": "count",
+    "kind": "property",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "int count",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "Changed",
+    "kind": "property",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "event EventHandler Changed",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "this",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "public int this[int i] => i;",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "operator +",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "public static C operator +(C a, C b)",
+    "tokens": 12,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "~C",
+    "kind": "method",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "~C()",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "C"
+   },
+   {
+    "name": "R",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "record R(int X);",
+    "tokens": 5,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "EventHandler",
+    "line": 1,
+    "column": 28,
+    "contextSymbol": "~C"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 1,
+    "column": 76,
+    "contextSymbol": "~C"
+   },
+   {
+    "kind": "usage",
+    "name": "C",
+    "line": 1,
+    "column": 93,
+    "contextSymbol": "~C"
+   },
+   {
+    "kind": "usage",
+    "name": "C",
+    "line": 1,
+    "column": 106,
+    "contextSymbol": "~C"
+   },
+   {
+    "kind": "usage",
+    "name": "C",
+    "line": 1,
+    "column": 111,
+    "contextSymbol": "~C"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 1,
+    "column": 119,
+    "contextSymbol": "~C"
+   },
+   {
+    "kind": "usage",
+    "name": "C",
+    "line": 1,
+    "column": 123,
+    "contextSymbol": "~C"
+   }
+  ]
+ }
+}

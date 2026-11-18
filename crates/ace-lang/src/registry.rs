@@ -1,10 +1,8 @@
-//! Language registry and the `extract` entry point. Packet P3 (unit A).
-//! Contract: `plans/rust-port/contracts/extraction.md`. Oracle: `parser.ts:2187-2220` (`parseFile`).
+//! Language registry and the `extract` entry point.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::extensions::C_FAMILY_EXTENSIONS;
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 use tree_sitter::{Language, Parser};
@@ -153,63 +151,8 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
         }
         let parser = slot.as_mut()?;
         parser.reset();
-        if deviation::active(Deviation::X3Chunk) {
-            if units.len() > ORACLE_CHUNK_UNITS && has_surrogate(units) {
-                deviation::fired(Deviation::X3Chunk);
-            }
-            parser.parse_utf16_le(units, None)
-        } else {
-            parser.parse_utf16_le_with_options(&mut |i, _| oracle_chunk(units, i), None, None)
-        }
+        parser.parse_utf16_le(units, None)
     })
-}
-
-/// Whether `units` contain a surrogate (the fire test of deviation `X3-chunk`: over-approximates
-/// "a pair lands on a chunk boundary").
-fn has_surrogate(units: &[u16]) -> bool {
-    units.iter().any(|&u| (0xD800..0xE000).contains(&u))
-}
-
-/// Deviation `X3-chunk` off (oracle behaviour; removed at cutover): the oracle's Node binding hands
-/// tree-sitter the text in chunks of at most 32,767 UTF-16 units
-/// (a 32,768-unit buffer filled by `napi_get_value_string_utf16`, which writes a NUL after the
-/// copied units), each starting where tree-sitter asks.
-const ORACLE_CHUNK_UNITS: usize = 32 * 1024 - 1;
-
-/// One input chunk as the oracle's binding produces it. tree-sitter's UTF-16 decoder compares a
-/// unit index with a byte length, so for a chunk that ends in a lead surrogate it reads one unit
-/// past the chunk: the binding's NUL there, not the trail surrogate. Such a chunk is copied with a
-/// trailing NUL so the pair splits the same way (oracle defect, reproduced; found on
-/// `regex-syntax`'s `sentence_break.rs`, a pair at code unit 32,766).
-enum Chunk<'a> {
-    Borrowed(&'a [u16]),
-    /// The chunk followed by one NUL unit that is not part of it.
-    Terminated(Vec<u16>),
-}
-
-impl AsRef<[u16]> for Chunk<'_> {
-    fn as_ref(&self) -> &[u16] {
-        match self {
-            Chunk::Borrowed(units) => units,
-            Chunk::Terminated(units) => &units[..units.len().saturating_sub(1)],
-        }
-    }
-}
-
-fn oracle_chunk(units: &[u16], start: usize) -> Chunk<'_> {
-    let Some(rest) = units.get(start..) else {
-        return Chunk::Borrowed(&[]);
-    };
-    let chunk = &rest[..rest.len().min(ORACLE_CHUNK_UNITS)];
-    match chunk.last() {
-        Some(&last) if chunk.len() < rest.len() && (0xD800..0xDC00).contains(&last) => {
-            let mut copy = Vec::with_capacity(chunk.len() + 1);
-            copy.extend_from_slice(chunk);
-            copy.push(0);
-            Chunk::Terminated(copy)
-        }
-        _ => Chunk::Borrowed(chunk),
-    }
 }
 
 /// Extracts one file. `None` for an extension with no language. `macro_rules` apply only to C-family
@@ -228,24 +171,21 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
         text
     };
     let unbranched;
-    let content =
-        match C_FAMILY_EXTENSIONS.contains(&extension) && deviation::active(Deviation::X5Pp) {
-            true => match blank_alternate_branches(content) {
-                Some(blanked) => {
-                    deviation::fired(Deviation::X5Pp);
-                    unbranched = blanked;
-                    unbranched.as_str()
-                }
-                None => content,
-            },
-            false => content,
-        };
+    let content = match C_FAMILY_EXTENSIONS.contains(&extension) {
+        true => match blank_alternate_branches(content) {
+            Some(blanked) => {
+                unbranched = blanked;
+                unbranched.as_str()
+            }
+            None => content,
+        },
+        false => content,
+    };
     let kotlin_rewritten;
     let mut kotlin_restore = false;
-    let content = match language == LanguageId::Kotlin && deviation::active(Deviation::X5Kt) {
+    let content = match language == LanguageId::Kotlin {
         true => match kotlin_soft::rewrite(content) {
             Some(rewritten) => {
-                deviation::fired(Deviation::X5Kt);
                 kotlin_restore = true;
                 kotlin_rewritten = rewritten;
                 kotlin_rewritten.as_str()
@@ -281,9 +221,8 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
 mod tests {
     use super::*;
 
-    /// The oracle's tree-sitter core (node-tree-sitter 0.25.1's vendored C source) is the core of
-    /// the `tree-sitter` 0.25.10 crate, not 0.25.1: error recovery differs (found on binary `.ts`
-    /// files in WebCorpus; minimized). The oracle reads `[~x<F;` as `(~x) < F`.
+    /// Error recovery of the `tree-sitter` 0.25.10 crate's core on `[~x<F;` (minimized from binary
+    /// `.ts` files in WebCorpus): it reads the text as `(~x) < F` in an array with a missing `]`.
     #[test]
     fn error_recovery_matches_the_oracle_core() {
         let ctx = Ctx::new("[~x<F;");
@@ -297,54 +236,22 @@ mod tests {
         );
     }
 
-    /// Deviation `X3-chunk` (design item 48): a surrogate pair starting at code unit 32,766 sits
-    /// on the oracle's chunk boundary. Parsed whole, the char literal lexes and the astral
-    /// character is no usage; the oracle path keeps the bogus `usage:𝑥@2:18`.
+    /// A long text is parsed whole, so a surrogate pair far into it (here at code unit 32,766) is
+    /// one character: the char literal lexes and the astral character is no usage.
     #[test]
-    fn surrogate_pair_on_the_chunk_boundary_parses_whole() {
-        use ace_core::deviation::{ALL, capture, scoped};
+    fn surrogate_pair_deep_in_a_long_text_parses_whole() {
         let source = format!(
             "{}\nconst C: char = '\u{1D465}'; pub fn g() -> char {{ f(C) }}\n",
             "/".repeat(32748)
         );
         assert_eq!(source.encode_utf16().position(|u| u == 0xD835), Some(32766));
-        let refs = |extraction: Extraction| -> Vec<(String, u32, u32)> {
-            extraction
-                .references
-                .into_iter()
-                .map(|r| (r.name, r.line, r.column))
-                .collect()
-        };
-        let only_chunk = ALL & !Deviation::X3Chunk.bit();
-        let (fixed, fires) = capture(|| scoped(only_chunk, || extract("rs", &source, &[])));
-        assert_eq!(
-            refs(fixed.unwrap()),
-            [("f".to_owned(), 2, 44), ("C".to_owned(), 2, 46)]
-        );
-        assert_eq!(fires, [(Deviation::X3Chunk, "-".to_owned())]);
-        let oracle = scoped(ALL, || extract("rs", &source, &[])).unwrap();
-        assert_eq!(
-            refs(oracle),
-            [
-                ("\u{1D465}".to_owned(), 2, 18),
-                ("f".to_owned(), 2, 44),
-                ("C".to_owned(), 2, 46)
-            ]
-        );
-    }
-
-    /// Below the chunk size, or with no surrogate, `X3-chunk` changes nothing and does not fire.
-    #[test]
-    fn whole_text_parse_fires_only_for_long_text_with_surrogates() {
-        use ace_core::deviation::{ALL, capture, scoped};
-        let only_chunk = ALL & !Deviation::X3Chunk.bit();
-        let short = "const S: &str = \"\u{1F600}\"; fn f() {}\n".to_owned();
-        let long = format!("{}\nfn f() {{}}\n", "/".repeat(40000));
-        for source in [short, long] {
-            let (fixed, fires) = capture(|| scoped(only_chunk, || extract("rs", &source, &[])));
-            assert!(fires.is_empty(), "{fires:?}");
-            assert_eq!(fixed, scoped(ALL, || extract("rs", &source, &[])));
-        }
+        let refs: Vec<(String, u32, u32)> = extract("rs", &source, &[])
+            .unwrap()
+            .references
+            .into_iter()
+            .map(|r| (r.name, r.line, r.column))
+            .collect();
+        assert_eq!(refs, [("f".to_owned(), 2, 44), ("C".to_owned(), 2, 46)]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! `ace` end to end on the Kotlin fixture, mirroring `tests/cli-kotlin.test.mjs`.
+//! `ace` end to end on the Kotlin fixture.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -26,7 +26,7 @@ impl Root {
         }
     }
 
-    /// Runs `ace --quiet <args>` with the oracle's extraction; returns (exit code, stdout).
+    /// Runs `ace --quiet <args>`; returns (exit code, stdout).
     fn ace(&self, args: &[&str]) -> (Option<i32>, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_ace"))
             .args(["--root", self.root.to_string_lossy().as_ref()])
@@ -36,7 +36,6 @@ impl Root {
             .env("ACE_INDEX_DIR", &self.index)
             .env("ACE_NO_DAEMON", "1")
             .env_remove("ACE_ROOT")
-            .env("ACE_COMPAT", "all")
             .output()
             .expect("runs ace");
         (
@@ -61,20 +60,20 @@ fn inspect_l0_and_l1_nest_kotlin_members() {
     let (code, l0) = root.ace(&["inspect", "com/example/Widget.kt", "--level", "L0"]);
     assert_eq!(code, Some(0), "{l0}");
     for line in [
-        "class Widget -> { Companion, size, Widget, draw }",
-        "class Widget.Companion -> { MAX_SIZE }",
-        "interface Drawable -> { defaultSize, draw, reset }",
-        "class Singleton -> { ping }",
-        "enum Color -> { RED, GREEN, BLUE, isPrimary }",
+        "L10 class Widget -> { L11 Companion, L15 size, L17 Widget, L19 draw }",
+        "L11 class Widget.Companion -> { L12 MAX_SIZE }",
+        "L24 interface Drawable -> { L25 defaultSize, L27 draw, L29 reset }",
+        "L34 class Singleton -> { L35 ping }",
+        "L38 enum Color -> { L39 RED, L39 GREEN, L39 BLUE, L41 isPrimary }",
     ] {
         assert!(l0.contains(line), "missing {line:?} in:\n{l0}");
     }
 
     let (_, l1) = root.ace(&["inspect", "com/example/Widget.kt"]);
     for block in [
-        "class Widget(val name: String) : Drawable\n  companion object\n    const val MAX_SIZE = 100",
-        "interface Drawable\n  val defaultSize: Int",
-        "enum class Color\n  RED",
+        "L10 class Widget(val name: String) : Drawable\n  L11 companion object\n    L12 const val MAX_SIZE = 100",
+        "L24 interface Drawable\n  L25 val defaultSize: Int",
+        "L38 enum class Color\n  L39 RED",
     ] {
         assert!(
             l1.starts_with(block) || l1.contains(&format!("\n{block}")),
@@ -116,7 +115,7 @@ fn search_exact_finds_a_kotlin_class() {
 fn refs_exact_finds_both_interface_and_implementation_of_a_method() {
     let root = Root::new("refs");
     let (_, out) = root.ace(&["refs", "draw", "--exact"]);
-    assert_eq!(out.matches("method draw").count(), 2, "{out}");
+    assert_eq!(out.matches("  fun draw()").count(), 2, "{out}");
 }
 
 #[test]

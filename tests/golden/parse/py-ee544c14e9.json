@@ -22,13 +22,6 @@
    {
     "kind": "usage",
     "name": "name",
-    "line": 3,
-    "column": 20,
-    "contextSymbol": "normalize_name"
-   },
-   {
-    "kind": "usage",
-    "name": "name",
     "line": 4,
     "column": 12,
     "contextSymbol": "normalize_name"

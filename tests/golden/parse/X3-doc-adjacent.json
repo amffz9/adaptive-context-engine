@@ -1,0 +1,127 @@
+{
+ "path": "input.ts",
+ "source": "export const A = 1;\n\n/** Doc for b. */\nexport function b() {}\n/** Doc for c. */\nexport function c() {}\nconst d = 2;\n/** Doc for e. */\nfunction e() {}\nclass K {\n  x = 1;\n  /** Doc m. */\n  m() {}\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "A",
+    "kind": "constant",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "const A = 1",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "b",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "docComment": "/** Doc for b. */",
+    "signature": "function b()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "c",
+    "kind": "function",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "docComment": "/** Doc for c. */",
+    "signature": "function c()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "d",
+    "kind": "constant",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "const d = 2",
+    "tokens": 2,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "e",
+    "kind": "function",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "docComment": "/** Doc for e. */",
+    "signature": "function e()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "K",
+    "kind": "class",
+    "lineStart": 10,
+    "lineEnd": 14,
+    "signature": "class K",
+    "tokens": 13,
+    "signatureTokens": 2,
+    "children": [
+     "x",
+     "m"
+    ],
+    "exported": false
+   },
+   {
+    "name": "x",
+    "kind": "property",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "x = 1",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "K"
+   },
+   {
+    "name": "m",
+    "kind": "method",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "docComment": "  /** Doc m. */",
+    "signature": "m()",
+    "tokens": 2,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "K"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "A",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "b",
+    "line": 4,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "c",
+    "line": 6,
+    "column": 1
+   }
+  ]
+ }
+}

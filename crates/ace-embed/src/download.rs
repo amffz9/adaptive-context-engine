@@ -1,10 +1,8 @@
-//! Model download (contract `plans/rust-port/contracts/embeddings.md` section 3.5; feature
-//! `download`). Only `ace embed` downloads. Files come from
-//! `https://huggingface.co/<repo>/resolve/main/<file>` into `<cache>/<repo>/<file>` (the layout
-//! transformers.js uses), written as `<file>.part-<pid>` and renamed into place so an interrupted
-//! download never looks complete. A file that is already present is not fetched again. Proxy
-//! settings come from the environment (`ALL_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), TLS trust from the
-//! platform's root store.
+//! Model download (feature `download`). Only `ace embed` downloads. Files come from
+//! `https://huggingface.co/<repo>/resolve/main/<file>` into `<cache>/<repo>/<file>`, written as
+//! `<file>.part-<pid>` and renamed into place so an interrupted download never looks complete. A
+//! file that is already present is not fetched again. Proxy settings come from the environment
+//! (`ALL_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), TLS trust from the platform's root store.
 
 use crate::files::model_file_path;
 use ace_core::embedding::EmbedModel;

@@ -1,10 +1,7 @@
-//! Signatures and names. Packet P3 (unit D). Oracle: `parser.ts:256-282` (`extractSignature`),
-//! `426-463` (`getNodeName`), `469-502` (`extractAssignmentSignature`), `535-557`
-//! (`declarationPrefix`, `declarationSignature`), `2180-2185` (`capSignature`).
+//! Signatures and names.
 
 use std::sync::LazyLock;
 
-use ace_core::deviation::{self, Deviation};
 use ace_core::text::{js_trim, js_trim_end, utf16_len};
 use ace_core::{SymbolInfo, estimate_tokens};
 use regex::Regex;
@@ -34,12 +31,14 @@ pub(crate) fn strip_trailing_arrow(text: &str) -> String {
     remove_first(&TRAILING_ARROW, text)
 }
 
-/// `normalizeWhitespace(node.text.replace(/\s*;\s*$/, ""))`.
+/// The node text without a trailing `;`, whitespace-normalised.
 pub(crate) fn statement_signature(ctx: &Ctx, node: Node) -> String {
     normalize_whitespace(&strip_trailing_semicolon(ctx.text(node)))
 }
 
-/// `extractSignature`.
+/// The signature of a declaration: the text from the node start up to its body (a body-like
+/// field, else the first block-like child), whitespace-collapsed and without a trailing `{` or
+/// `:`. With no body, the first line of the text.
 pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
     for field_name in BODY_FIELD_NAMES {
         if let Some(body) = field(node, field_name) {
@@ -60,25 +59,22 @@ pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
     let text = ctx.text(node);
     let first_line = text.split('\n').next().unwrap_or("");
     let first = js_trim(&strip_trailing_brace(first_line)).to_owned();
-    // Deviation `X6-kt`: a Kotlin function's body is an unnamed `function_body` child (block or
-    // `= expression`), so the oracle keeps only the first line: a parameter list that wraps is cut
-    // and an expression body leaves a trailing `=`. The signature runs to the body instead.
-    if deviation::active(Deviation::X6Kt)
-        && let Some(body) = children(node)
-            .into_iter()
-            .find(|c| c.kind() == "function_body")
+    // A Kotlin function's body is an unnamed `function_body` child (block or `= expression`), so
+    // the first line alone would cut a wrapped parameter list and leave an expression body's
+    // trailing `=`. The signature runs to the body instead.
+    if let Some(body) = children(node)
+        .into_iter()
+        .find(|c| c.kind() == "function_body")
     {
         let head = js_trim(ctx.slice(node.start_byte(), body.start_byte()));
-        let sig = collapse_whitespace(&strip_trailing_brace(head));
-        if sig != first {
-            deviation::fired(Deviation::X6Kt);
-        }
-        return sig;
+        return collapse_whitespace(&strip_trailing_brace(head));
     }
     first
 }
 
-/// `extractAssignmentSignature`.
+/// The signature of an assignment: the text up to the body of its right-hand side, without a
+/// trailing `=>` or `{`, whitespace-normalised. With no body, the first line of the text without a
+/// trailing `;`, `{` or `:`.
 pub(crate) fn extract_assignment_signature(ctx: &Ctx, node: Node) -> String {
     if let Some(right) = field(node, "right") {
         for field_name in BODY_FIELD_NAMES {
@@ -102,7 +98,8 @@ pub(crate) fn extract_assignment_signature(ctx: &Ctx, node: Node) -> String {
     normalize_whitespace(&strip_trailing_brace(&strip_trailing_semicolon(first_line)))
 }
 
-/// `getNodeName`.
+/// The declared name of `node`: its `name` or `declarator` field (a nested `name` first), else the
+/// name of a `type_spec` child, else the first identifier-like child. `<anonymous>` when none.
 pub(crate) fn get_node_name(ctx: &Ctx, node: Node) -> String {
     for field_name in ["name", "declarator"] {
         if let Some(name_node) = field(node, field_name) {
@@ -137,7 +134,7 @@ pub(crate) fn get_node_name(ctx: &Ctx, node: Node) -> String {
     "<anonymous>".to_owned()
 }
 
-/// The name of a Rust `impl_item` under deviation `X1-rs` (item 40): the base name of its `type`
+/// The name of a Rust `impl_item`: the base name of its `type`
 /// field (`impl Shape for Circle` and `impl<T> Wrapper<T>` give `Circle` and `Wrapper`), never the
 /// `trait` field. `None` when the node has no `type` field.
 pub(crate) fn rust_impl_type_name(ctx: &Ctx, node: Node) -> Option<String> {
@@ -156,7 +153,7 @@ pub(crate) fn rust_impl_type_name(ctx: &Ctx, node: Node) -> Option<String> {
     Some(normalize_whitespace(ctx.text(current)))
 }
 
-/// The name of a Go embedded struct field (item 41, `X1-go`): the last identifier of its type
+/// The name of a Go embedded struct field: the last identifier of its type
 /// (`sync.Mutex` and `*pkg.List[T]` give `Mutex` and `List`).
 pub(crate) fn go_embedded_field_name(ctx: &Ctx, node: Node) -> Option<String> {
     let mut current = field(node, "type")?;
@@ -175,7 +172,8 @@ pub(crate) fn go_embedded_field_name(ctx: &Ctx, node: Node) -> Option<String> {
     Some(normalize_whitespace(ctx.text(current)))
 }
 
-/// `declarationPrefix(node, new Set([elementType]))`.
+/// The text of the children of `node` before the first child of type `element_type`, without `,`
+/// and `;`, whitespace-normalised.
 pub(crate) fn declaration_prefix(ctx: &Ctx, node: Node, element_type: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for child in children(node) {
@@ -190,7 +188,8 @@ pub(crate) fn declaration_prefix(ctx: &Ctx, node: Node, element_type: &str) -> S
     normalize_whitespace(&parts.join(" "))
 }
 
-/// `declarationSignature(node, element)`.
+/// A declaration's prefix followed by the text of one element (a declarator or spec), without a
+/// trailing `;`, whitespace-normalised.
 pub(crate) fn declaration_signature(ctx: &Ctx, node: Node, element: Node) -> String {
     let prefix = declaration_prefix(ctx, node, element.kind());
     let text = normalize_whitespace(&strip_trailing_semicolon(ctx.text(element)));
@@ -201,43 +200,12 @@ pub(crate) fn declaration_signature(ctx: &Ctx, node: Node, element: Node) -> Str
     normalize_whitespace(&joined.join(" "))
 }
 
-/// `lastQualifiedSegment` (`relevance.ts:41`): split on `.`, `\` or `::`, drop empty parts, last.
-pub(crate) fn last_qualified_segment(text: &str) -> &str {
-    let mut last: Option<&str> = None;
-    let mut rest = text;
-    loop {
-        let next = [rest.find('.'), rest.find('\\'), rest.find("::")]
-            .into_iter()
-            .flatten()
-            .min();
-        match next {
-            Some(index) => {
-                let part = &rest[..index];
-                if !part.is_empty() {
-                    last = Some(part);
-                }
-                let sep_len = if rest[index..].starts_with("::") {
-                    2
-                } else {
-                    1
-                };
-                rest = &rest[index + sep_len..];
-            }
-            None => {
-                if !rest.is_empty() {
-                    last = Some(rest);
-                }
-                break;
-            }
-        }
-    }
-    last.unwrap_or(text)
-}
+pub(crate) use ace_core::relevance::last_qualified_segment;
 
-/// `capSignature`: 1000 UTF-16 units for callables, 200 otherwise.
+/// Caps a signature at 1000 UTF-16 units for callables, 200 otherwise.
 ///
-/// The oracle's `slice` can split a surrogate pair and keep a lone high surrogate, which a Rust
-/// `String` cannot hold; it becomes U+FFFD (also one UTF-16 unit, so `signatureTokens` agree).
+/// A cut can split a surrogate pair and leave a lone high surrogate, which a Rust `String` cannot
+/// hold; it becomes U+FFFD (also one UTF-16 unit, so `signatureTokens` agree).
 pub(crate) fn cap_signature(mut symbol: SymbolInfo) -> SymbolInfo {
     let max = signature_cap(symbol.kind);
     if utf16_len(&symbol.signature) <= max {

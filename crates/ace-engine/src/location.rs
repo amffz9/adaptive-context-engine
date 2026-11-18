@@ -1,9 +1,7 @@
-//! Root resolution and index location. Packet P5.
-//! Contract: `plans/rust-port/contracts/discovery-location.md`.
-//! Oracle: `src/engine.ts:181-267` (root and Git work tree), `src/index-location.ts`.
+//! Root resolution and index location.
 
 use crate::discovery::resolve_path;
-use ace_core::deviation::{self, Deviation};
+use crate::errors::usage;
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::{compare_code_points, js_trim};
 use serde_json::{Map, Value};
@@ -45,13 +43,6 @@ pub enum GitProbe {
 /// Same-process one-hour window after which `root.json` is rewritten.
 const METADATA_REFRESH_MS: i64 = 3_600_000;
 
-fn usage(message: String) -> CliError {
-    CliError {
-        code: ErrorCode::Usage,
-        message,
-    }
-}
-
 fn internal(error: &std::io::Error) -> CliError {
     CliError {
         code: ErrorCode::Internal,
@@ -59,8 +50,8 @@ fn internal(error: &std::io::Error) -> CliError {
     }
 }
 
-/// `resolve(cwd, path)`.
-fn resolve_against(cwd: &Path, path: &str) -> PathBuf {
+/// `resolve(cwd, path)`: absolute, `.` and `..` folded (no symlinks resolved).
+pub(crate) fn resolve_against(cwd: &Path, path: &str) -> PathBuf {
     resolve_path(&cwd.join(path))
 }
 
@@ -70,7 +61,7 @@ pub fn canonical_root(root: &Path) -> PathBuf {
     crate::platform::canonicalize(&absolute).unwrap_or(absolute)
 }
 
-/// `ensureDirectory`: the resolved path must exist and be a directory.
+/// The resolved path must exist and be a directory.
 fn ensure_directory(path: &str, source: &str, cwd: &Path) -> Result<PathBuf, CliError> {
     let root = resolve_against(cwd, path);
     match std::fs::metadata(&root) {
@@ -86,7 +77,7 @@ fn ensure_directory(path: &str, source: &str, cwd: &Path) -> Result<PathBuf, Cli
     }
 }
 
-/// The enclosing Git work tree, found by walking up to a `.git` entry (`findGitWorkTree`).
+/// The enclosing Git work tree, found by walking up to a `.git` entry.
 pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
     if env.any_git_var {
         return GitProbe::Unknown;
@@ -125,7 +116,7 @@ pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
     }
 }
 
-/// `detectGitRoot`: the walk, then `git rev-parse --show-toplevel` when the walk cannot decide.
+/// The walk, then `git rev-parse --show-toplevel` when the walk cannot decide.
 fn detect_git_root(cwd: &Path, env: &Env) -> Option<PathBuf> {
     match find_git_work_tree(cwd, env) {
         GitProbe::Found(root) => Some(root),
@@ -151,7 +142,7 @@ fn detect_git_root(cwd: &Path, env: &Env) -> Option<PathBuf> {
 }
 
 /// `--root`, then `ACE_ROOT`, then the Git work tree, then `cwd`; returns the canonical root.
-/// Usage errors carry the oracle's messages (`--root does not exist: <abs>` ...).
+/// Usage errors read like `--root does not exist: <abs>`.
 pub fn resolve_root(cwd: &Path, env: &Env, root_arg: Option<&str>) -> Result<PathBuf, CliError> {
     if let Some(flag) = root_arg.filter(|value| !value.is_empty()) {
         return ensure_directory(flag, "--root", cwd).map(|root| canonical_root(&root));
@@ -167,15 +158,14 @@ pub fn resolve_root(cwd: &Path, env: &Env, root_arg: Option<&str>) -> Result<Pat
 pub const INDEX_FILE_NAME: &str = "ace.db";
 /// The Rust index file at the root in repo-local mode.
 pub const REPO_LOCAL_FILE_NAME: &str = ".ace.db";
-/// The Node build's index file in the same per-root cache directory.
+/// The `index.db` file name that cache listing counts and cache directories are recognised by.
 pub const NODE_INDEX_FILE_NAME: &str = "index.db";
 /// Siblings SQLite and the writer lock keep beside an index file (the file itself is `""`).
 const INDEX_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-lock"];
 
-/// The directory that holds every per-root index directory (`cacheDirectory`).
+/// The directory that holds every per-root index directory.
 ///
-/// Deviation `M25`: a relative `XDG_CACHE_HOME` is ignored (XDG Base Directory spec); the oracle
-/// resolves it from `cwd`.
+/// A relative `XDG_CACHE_HOME` is ignored (XDG Base Directory spec).
 pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
     if let Some(dir) = &env.ace_index_dir {
         return resolve_against(cwd, dir);
@@ -184,13 +174,8 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
         .xdg_cache_home
         .as_deref()
         .filter(|value| !value.is_empty())
-        .filter(|value| {
-            if !deviation::active(Deviation::M25) || Path::new(value).is_absolute() {
-                return true;
-            }
-            deviation::fired(Deviation::M25);
-            false
-        }) {
+        .filter(|value| Path::new(value).is_absolute())
+    {
         Some(xdg) => PathBuf::from(xdg),
         None => {
             // `options.home ?? os.homedir()`: the request's HOME, else the process's HOME, else
@@ -213,7 +198,7 @@ pub fn password_database_home() -> Option<String> {
     crate::platform::password_database_home()
 }
 
-/// First 16 hex digits of the SHA-256 of the canonical root path (`rootKey`).
+/// First 16 hex digits of the SHA-256 of the canonical root path.
 pub fn root_key(root: &Path) -> String {
     let canonical = canonical_root(root);
     let digest = sha256::digest(canonical.to_string_lossy().as_bytes());
@@ -228,7 +213,7 @@ pub fn index_directory(root: &Path, cwd: &Path, env: &Env) -> PathBuf {
     cache_directory(cwd, env).join(root_key(root))
 }
 
-/// Computes where the index for `root` lives (`resolveIndexLocation`), touching nothing.
+/// Computes where the index for `root` lives, touching nothing.
 ///
 /// `.ace.json` missing, unreadable or invalid JSON means no setting (the macro loader reports bad
 /// JSON); a present `indexDir` other than the string `"."` (including `null`) is a usage error.
@@ -266,7 +251,7 @@ pub fn index_location(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocatio
 }
 
 /// Outside repo-local mode: creates the index directory (recursively, mode 0700) and keeps
-/// `root.json` (`prepareIndexLocation` without the legacy move, which is not ported).
+/// `root.json`.
 pub fn prepare_index_location(location: &IndexLocation, now_ms: i64) -> std::io::Result<()> {
     if location.repo_local {
         return Ok(());
@@ -295,9 +280,9 @@ pub struct CacheEntry {
     pub root: String,
     pub created_at: String,
     pub last_used_at: String,
-    /// `<directory>/ace.db` (the oracle reports `<directory>/index.db`).
+    /// `<directory>/ace.db`.
     pub index_path: PathBuf,
-    /// Bytes of both builds' index files and their `-wal`, `-shm` and `-lock` siblings.
+    /// Bytes of the `index.db` and `ace.db` files and their `-wal`, `-shm` and `-lock` siblings.
     pub size_bytes: u64,
     /// The `root` path exists (any file type, symlinks followed).
     pub root_exists: bool,
@@ -333,7 +318,7 @@ fn is_cache_directory_entry(entry: &std::fs::DirEntry) -> bool {
         && entry.file_type().is_ok_and(|kind| kind.is_dir())
 }
 
-/// The base directory's entries, or none when it does not exist (`existsSync(base)` false).
+/// The base directory's entries, or none when it does not exist.
 fn read_base(base: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
     match std::fs::read_dir(base) {
         Ok(entries) => entries.collect(),
@@ -342,7 +327,7 @@ fn read_base(base: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
     }
 }
 
-/// `existsSync(path)`: follows symlinks; a relative path is taken from `cwd`; `""` is false.
+/// Whether `path` exists: follows symlinks; a relative path is taken from `cwd`; `""` is false.
 fn path_exists(cwd: &Path, path: &str) -> bool {
     !path.is_empty() && cwd.join(path).exists()
 }
@@ -393,9 +378,9 @@ fn cache_entry(directory: PathBuf, cwd: &Path) -> Option<CacheEntry> {
     })
 }
 
-/// `listCachedIndexes`: every complete ACE cache directory in `base`, sorted by `root` in
-/// code-point order, ties by directory name. A missing base gives no entries; a base that cannot be
-/// read as a directory is an error. `cwd` resolves relative `root` values for `rootExists`.
+/// Every complete ACE cache directory in `base`, sorted by `root` in code-point order, ties by
+/// directory name. A missing base gives no entries; a base that cannot be read as a directory is an
+/// error. `cwd` resolves relative `root` values for `rootExists`.
 pub fn list_cached_indexes(base: &Path, cwd: &Path) -> std::io::Result<Vec<CacheEntry>> {
     let mut entries: Vec<CacheEntry> = read_base(base)?
         .iter()
@@ -408,7 +393,7 @@ pub fn list_cached_indexes(base: &Path, cwd: &Path) -> std::io::Result<Vec<Cache
     Ok(entries)
 }
 
-/// `rmSync(dir, {recursive: true, force: true})`: a missing directory is not an error.
+/// Removes a directory recursively; a missing directory is not an error.
 fn remove_directory(directory: &Path) -> std::io::Result<()> {
     match std::fs::remove_dir_all(directory) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -416,8 +401,8 @@ fn remove_directory(directory: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `removeCachedIndexes`: removes each entry's directory with everything in it. Stops at the first
-/// failure; directories already removed stay removed.
+/// Removes each entry's directory with everything in it. Stops at the first failure; directories
+/// already removed stay removed.
 pub fn remove_cached_indexes(entries: &[CacheEntry]) -> std::io::Result<()> {
     for entry in entries {
         remove_directory(&entry.directory)?;
@@ -425,10 +410,10 @@ pub fn remove_cached_indexes(entries: &[CacheEntry]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `clearAllCachedIndexes`: removes every 16-lower-hex directory in `base` (complete or not) and
+/// Removes every 16-lower-hex directory in `base` (complete or not) and
 /// returns `<dir>/ace.db` for each, in code-point order. Symlinks and other names are left alone.
 ///
-/// Deviation `M17`: a hex directory holding none of `root.json`, `ace.db` and `index.db` (any file
+/// A hex directory holding none of `root.json`, `ace.db` and `index.db` (any file
 /// type, not following symlinks) is not identifiable as a cache directory and is left alone.
 pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
@@ -437,8 +422,7 @@ pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
             continue;
         }
         let directory = base.join(entry.file_name());
-        if deviation::active(Deviation::M17) && !holds_cache_marker(&directory) {
-            deviation::fired(Deviation::M17);
+        if !holds_cache_marker(&directory) {
             continue;
         }
         remove_directory(&directory)?;
@@ -463,11 +447,10 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Keeps `root.json` (`touchRootMetadata`): written only when missing or unreadable, for another
+/// Keeps `root.json`: written only when missing or unreadable, for another
 /// root, or when `lastUsedAt` is an hour old or unparseable. Repo-local mode writes nothing.
 ///
-/// Deviation `M29`: rewritten for another root (stored `root` absent or different), `createdAt`
-/// is `now` too; the oracle keeps the previous `createdAt`.
+/// When rewritten for another root (stored `root` absent or different), `createdAt` is `now` too.
 pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Result<()> {
     if location.repo_local {
         return Ok(());
@@ -498,8 +481,7 @@ pub fn touch_root_metadata(location: &IndexLocation, now_ms: i64) -> std::io::Re
     let mut previous_created = previous_object
         .and_then(|map| map.get("createdAt"))
         .filter(|value| !value.is_null());
-    if !same_root && previous_created.is_some() && deviation::active(Deviation::M29) {
-        deviation::fired(Deviation::M29);
+    if !same_root && previous_created.is_some() {
         previous_created = None;
     }
     let created_at = previous_created
@@ -763,7 +745,7 @@ mod tests {
         assert_eq!(crate::platform::home_for_uid(passwd, "42"), None);
         // The real database has an entry for the user running the tests (or none at all).
         if let Some(home) = password_database_home() {
-            assert!(std::path::Path::new(&home).is_absolute(), "{home}");
+            assert!(Path::new(&home).is_absolute(), "{home}");
         }
     }
 
