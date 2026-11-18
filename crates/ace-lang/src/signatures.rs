@@ -58,7 +58,18 @@ pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
     }
     let text = ctx.text(node);
     let first_line = text.split('\n').next().unwrap_or("");
-    js_trim(&strip_trailing_brace(first_line)).to_owned()
+    let first = js_trim(&strip_trailing_brace(first_line)).to_owned();
+    // A Kotlin function's body is an unnamed `function_body` child (block or `= expression`), so
+    // the first line alone would cut a wrapped parameter list and leave an expression body's
+    // trailing `=`. The signature runs to the body instead.
+    if let Some(body) = children(node)
+        .into_iter()
+        .find(|c| c.kind() == "function_body")
+    {
+        let head = js_trim(ctx.slice(node.start_byte(), body.start_byte()));
+        return collapse_whitespace(&strip_trailing_brace(head));
+    }
+    first
 }
 
 /// The signature of an assignment: the text up to the body of its right-hand side, without a

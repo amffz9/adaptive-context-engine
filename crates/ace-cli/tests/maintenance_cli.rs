@@ -745,11 +745,409 @@ fn query_embed_notice_goes_to_stderr_unless_quiet() {
     let quiet = scratch.run(&["query", "alpha", "--quiet"]);
     assert_eq!(quiet.stdout, loud.stdout);
     assert_eq!(quiet.stderr, "");
-    let json = scratch.run(&["query", "alpha", "--json"]);
-    assert_eq!(
-        json.stderr,
-        "ace: run \"ace embed\" to enable semantic results\n"
+    // The notice shows once per index, so the JSON run gets an index of its own.
+    let fresh = Scratch::two_files();
+    let json = fresh.run(&["query", "alpha", "--json"]);
+    assert!(
+        json.stderr
+            .ends_with("ace: run \"ace embed\" to enable semantic results\n"),
+        "{json:?}"
     );
+}
+
+/// The first query whose notice reaches the user records it; later queries skip it, and a
+/// `--quiet` run neither shows nor records it.
+#[test]
+fn query_embed_notice_shows_once_per_index_q10() {
+    let scratch = Scratch::two_files();
+    let notice = "ace: run \"ace embed\" to enable semantic results
+";
+    let quiet = scratch.run(&["query", "alpha", "--quiet"]);
+    assert_eq!(quiet.stderr, "");
+    let first = scratch.run(&["query", "alpha"]);
+    assert!(first.stderr.ends_with(notice), "{first:?}");
+    let second = scratch.run(&["query", "beta"]);
+    assert!(!second.stderr.contains("ace embed"), "{second:?}");
+}
+
+/// `refs` shows each call's source line grouped by file, hides partial-name matches once the exact
+/// name matched (`--all` keeps them), and collapses a long run of calls in one function.
+#[test]
+fn refs_shows_call_text_grouped_by_file_r1_r2() {
+    let scratch = Scratch::new(&[
+        (
+            "a.ts",
+            "export function render() {}
+export function prerender() {}
+",
+        ),
+        (
+            "b.ts",
+            "import { render, prerender } from './a';
+export function main() {
+  render();
+  render();
+  render();
+  render();
+  prerender();
+}
+",
+        ),
+    ]);
+    let out = scratch.run(&["refs", "render"]);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    assert!(
+        out.stdout.contains(
+            "Usages (4 in 1 file):
+  b.ts
+"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(
+            "    3: render();  [in main]
+    4: render();  [in main]
+    … 2 more in main: lines 5, 6
+"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("prerender();"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains(
+            "partial-name matches hidden because the name matched exactly; --all shows them)"
+        ),
+        "{}",
+        out.stdout
+    );
+    let all = scratch.run(&["refs", "render", "--all"]);
+    assert!(
+        all.stdout.contains("… 3 more in main: lines 5, 6, 7"),
+        "{}",
+        all.stdout
+    );
+    let json = scratch.run(&["refs", "render", "--json"]);
+    assert_eq!(json.json()["data"]["usages"][0]["text"], "render();");
+}
+
+/// A query result found through its body shows the body line with the most matched words.
+#[test]
+fn query_shows_the_matched_body_line_q11() {
+    let scratch = Scratch::new(&[(
+        "a.ts",
+        "export function load() {
+  const x = 1;
+  if (!x) log('widget');
+  throw new Error('cannot open widget cache');
+}
+",
+    )]);
+    let out = scratch.run(&["query", "widget cache", "--quiet"]);
+    assert!(
+        out.stdout.contains(
+            "
+    4: throw new Error('cannot open widget cache');"
+        ),
+        "{}",
+        out.stdout
+    );
+    let json = scratch.run(&["query", "widget cache", "--json", "--quiet"]);
+    assert_eq!(json.json()["data"]["results"][0]["matchLine"], 4);
+}
+
+/// `grep` lists the lines holding a text under their enclosing symbol, `--regex` and
+/// `--ignore-case` widen it, and `--max` cuts with a closing line.
+#[test]
+fn grep_lists_lines_with_their_enclosing_symbol_t1() {
+    let scratch = Scratch::new(&[
+        (
+            "a.ts",
+            "export function load() {\n  const x = 1;\n  throw new Error('Cannot open cache');\n}\n",
+        ),
+        (
+            "b.ts",
+            "// cannot open cache here either\nexport const y = 2;\n",
+        ),
+    ]);
+    let out = scratch.run(&["grep", "Cannot open cache", "--quiet"]);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        "a.ts\n  1-4  function load()\n    3: throw new Error('Cannot open cache');\n"
+    );
+    let wide = scratch.run(&["grep", "cannot open cache", "--ignore-case", "--quiet"]);
+    assert!(
+        wide.stdout
+            .contains("b.ts\n  1: // cannot open cache here either\n"),
+        "{}",
+        wide.stdout
+    );
+    let regex = scratch.run(&[
+        "grep",
+        "open (cache|file)",
+        "--regex",
+        "--max",
+        "1",
+        "--quiet",
+    ]);
+    assert!(
+        regex
+            .stdout
+            .ends_with("(1 more matches; 2 in 2 files in all; --max N shows more)\n"),
+        "{}",
+        regex.stdout
+    );
+    let json = scratch.run(&["grep", "Cannot open cache", "--json", "--quiet"]);
+    assert_eq!(json.json()["data"]["results"][0]["symbolLine"], 1);
+    let none = scratch.run(&["grep", "absent text", "--quiet"]);
+    assert_ne!(none.code, Some(0), "{none:?}");
+}
+
+/// `search` and `locate` end with the count `--max` left out.
+#[test]
+fn search_and_locate_say_how_many_more_c2() {
+    let scratch = Scratch::new(&[
+        (
+            "widget_a.ts",
+            "export function widgetOne() {}\nexport function widgetTwo() {}\n",
+        ),
+        ("widget_b.ts", "export function widgetThree() {}\n"),
+    ]);
+    let search = scratch.run(&["search", "widget", "--max", "1", "--quiet"]);
+    assert!(
+        search.stdout.contains("(2 more; --max N shows more)"),
+        "{}",
+        search.stdout
+    );
+    let locate = scratch.run(&["locate", "widget", "--max", "1", "--quiet"]);
+    assert!(
+        locate.stdout.ends_with("(1 more; --max N shows more)\n"),
+        "{}",
+        locate.stdout
+    );
+    let all = scratch.run(&["locate", "widget", "--quiet"]);
+    assert!(!all.stdout.contains("more;"), "{}", all.stdout);
+}
+
+/// `ace grep` prints each enclosing definition once, with its hits under it.
+#[test]
+fn grep_groups_hits_under_their_definition_t3() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub fn load(path: &str) -> u8 {\n    log(\"cache miss\");\n    log(\"cache miss again\");\n    0\n}\n// cache miss at top level\n",
+    )]);
+    let out = scratch.run(&["grep", "cache miss", "--quiet"]);
+    assert_eq!(
+        out.stdout,
+        "a.rs\n  1-5  pub fn load(path: &str) -> u8\n    2: log(\"cache miss\");\n    3: log(\"cache miss again\");\n  6: // cache miss at top level\n",
+        "{}",
+        out.stdout
+    );
+    let json = scratch.run(&["grep", "cache miss", "--quiet", "--json"]);
+    assert_eq!(
+        json.json()["data"]["results"][0]["symbolSignature"],
+        "pub fn load(path: &str) -> u8"
+    );
+}
+
+/// `refs Owner::name` keeps what belongs to `Owner`.
+#[test]
+fn refs_owner_member_r4() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub struct A;\nimpl A {\n    pub fn new() -> A { A }\n    pub fn again() -> A { Self::new() }\n}\n\
+         pub struct B;\nimpl B {\n    pub fn new() -> B { B }\n}\n\
+         fn make() { let _a = A::new(); let _b = B::new(); }\n",
+    )]);
+    let out = scratch.run(&["refs", "A::new", "--quiet"]);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    let text = &out.stdout;
+    assert!(text.contains("a.rs:3"), "{text}");
+    assert!(!text.contains("a.rs:8"), "{text}");
+    assert!(text.contains("4:") && text.contains("10:"), "{text}");
+    assert!(text.contains("not tied to A"), "{text}");
+    assert!(!text.contains("No references"), "{text}");
+    let recv = Scratch::new(&[
+        (
+            "b.rs",
+            "pub struct Rt;\nimpl Rt {\n    pub fn close(&self) {}\n}\nfn f() { let rt = make(); rt.close(); }\nfn g(x: X) { x.close(); let _ = x.close; }\n\
+             fn k(q: Other) { q.close(); }\nfn m(w: &Arc<Rt>) { w.close(); }\nfn n() { let v =\n    Arc::new(Rt::new());\n    v.close(); }\n",
+        ),
+        ("c.rs", "fn h(pool: P) { pool.close(); pool.close(); }\n"),
+    ]);
+    let out = recv.run(&["refs", "Rt::close", "--quiet"]);
+    assert!(out.stdout.contains("by receiver: pool 2"), "{}", out.stdout);
+    assert!(out.stdout.contains("receiver named rt"), "{}", out.stdout);
+    // Receivers declared as `&Arc<Rt>` (parameter) or built from `Arc::new(Rt::new())` (a `let`
+    // whose value is on the next line) are kept; one declared as `Other` is dropped.
+    assert!(
+        out.stdout.contains("8: fn m(w: &Arc<Rt>)"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("11: v.close();"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("2 of these are calls on a receiver declared"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("7: fn k"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("1 of them are on receivers declared as another type"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("No references"), "{}", out.stdout);
+    // A call with an unknown receiver in a file that names `Rt` is listed as possible; a field is not.
+    let possible = out.stdout.split("Possible calls").nth(1).unwrap_or("");
+    assert!(possible.contains("6: fn g(x: X)"), "{}", out.stdout);
+    assert!(possible.contains("(1 in 1 file)"), "{}", out.stdout);
+}
+
+/// `refs` takes several names and says when one has no references.
+#[test]
+fn refs_takes_several_names_r3() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub fn used() {}\npub fn unused() {}\nfn caller() { used(); }\n",
+    )]);
+    let out = scratch.run(&["refs", "used", "unused", "missing_name", "--quiet"]);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    let text = &out.stdout;
+    let (used, rest) = text.split_once("== unused ==").expect("unused section");
+    assert!(
+        used.contains("== used ==") && used.contains("3:") && !used.contains("No references"),
+        "{text}"
+    );
+    let (unused, missing) = rest
+        .split_once("== missing_name ==")
+        .expect("missing section");
+    assert!(unused.contains("No references"), "{text}");
+    assert!(
+        missing.contains("No definitions or references found"),
+        "{text}"
+    );
+    let many: String = (0..12)
+        .map(|n| format!("fn c{n}() {{ used(); }}\n"))
+        .collect();
+    let busy = Scratch::new(&[(
+        "a.rs",
+        &format!("pub fn used() {{}}\npub fn other() {{}}\n{many}"),
+    )]);
+    let capped = busy.run(&["refs", "used", "other", "--quiet"]);
+    assert!(
+        capped.stdout.contains("4 more references in 1 files"),
+        "{}",
+        capped.stdout
+    );
+    assert!(unused.contains("text checked"), "{text}");
+    let texty = Scratch::new(&[(
+        "a.rs",
+        "pub fn lonely() {}\nfn other() { let s = \"lonely\"; }\n",
+    )]);
+    let out = texty.run(&["refs", "lonely", "--quiet"]);
+    assert!(
+        out.stdout.contains("appears 1 more times as text"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// `--in` keeps only results under a path or matching a glob.
+#[test]
+fn in_keeps_results_under_a_path_w1() {
+    let scratch = Scratch::new(&[
+        (
+            "core/a.rs",
+            "pub fn shared() {}\nfn use_a() { shared(); }\n",
+        ),
+        ("app/b.rs", "pub fn shared() {}\nfn use_b() { shared(); }\n"),
+        ("app/c.ts", "export function shared() {}\n"),
+    ]);
+    let search = scratch.run(&["search", "shared", "--in", "core", "--quiet"]);
+    assert!(
+        search.stdout.contains("core/a.rs") && !search.stdout.contains("app/"),
+        "{}",
+        search.stdout
+    );
+    let glob = scratch.run(&["search", "shared", "--in", "*.ts", "--quiet"]);
+    assert!(
+        glob.stdout.contains("app/c.ts") && !glob.stdout.contains(".rs"),
+        "{}",
+        glob.stdout
+    );
+    let refs = scratch.run(&["refs", "shared", "--in", "app/**", "--quiet"]);
+    assert!(
+        refs.stdout.contains("app/b.rs") && !refs.stdout.contains("core/"),
+        "{}",
+        refs.stdout
+    );
+    let grep = scratch.run(&[
+        "grep", "shared()", "--in", "core", "--in", "app/c.ts", "--quiet",
+    ]);
+    assert!(
+        grep.stdout.contains("core/a.rs")
+            && grep.stdout.contains("app/c.ts")
+            && !grep.stdout.contains("app/b.rs"),
+        "{}",
+        grep.stdout
+    );
+    let narrow = scratch.run(&["refs", "shared", "--in", "core", "--quiet"]);
+    assert!(
+        narrow.stdout.contains("more matches outside --in"),
+        "{}",
+        narrow.stdout
+    );
+}
+
+/// `ace mcp` answers initialize, tools/list and tools/call over stdio.
+#[test]
+fn mcp_serves_tools_over_stdio_t2() {
+    use std::io::Write as _;
+    let scratch = Scratch::two_files();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ace"))
+        .args(["mcp", "--root", &scratch.root_text()])
+        .env("ACE_INDEX_DIR", &scratch.index)
+        .env("ACE_NO_DAEMON", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("runs ace mcp");
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ace_search","arguments":{"name":"alpha"}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ace_refs","arguments":{"name":"nothing_here"}}}"#,
+        "\n",
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ace");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    let text = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("a.ts:1"), "{text}");
+    assert_eq!(replies[2]["result"]["isError"], false);
+    assert_eq!(replies[3]["result"]["isError"], true);
 }
 
 /// Repo-local `cache clear` warns and deletes nothing.

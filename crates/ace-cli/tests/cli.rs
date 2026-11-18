@@ -235,7 +235,8 @@ fn max_must_be_a_positive_integer() {
     assert_eq!(
         stdout(&project.run(&["--quiet", "search", "capture", "--max", "2"]))
             .lines()
-            .filter(|line| !line.starts_with(' '))
+            // Result heads only: not signature lines, nor the `C2` "(N more ...)" line.
+            .filter(|line| !line.starts_with(' ') && !line.starts_with('('))
             .count(),
         2
     );

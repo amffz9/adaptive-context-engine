@@ -35,6 +35,8 @@ pub struct QueryRequest {
     pub kinds: Vec<String>,
     /// Raw `--max`; the command validates it (default 20).
     pub max: Option<String>,
+    /// `--in` values: keep only results under these paths or matching these globs.
+    pub within: Vec<String>,
 }
 
 /// `query <text>`. Values stay raw; the command validates them.
@@ -65,6 +67,25 @@ pub struct RefsRequest {
     pub symbol: Option<String>,
     pub exact: bool,
     pub from: Option<String>,
+    /// `--all`: keep partial-name matches when exact-name ones exist.
+    pub all: bool,
+    /// `--in` values.
+    pub within: Vec<String>,
+    /// Names after the first: each gets its own section.
+    pub more: Vec<String>,
+}
+
+/// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]`: lines of the
+/// indexed files holding the text, each with its enclosing symbol.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrepRequest {
+    pub pattern: Option<String>,
+    pub regex: bool,
+    pub ignore_case: bool,
+    pub max: Option<String>,
+    pub from: Option<String>,
+    /// `--in` values.
+    pub within: Vec<String>,
 }
 
 /// `ls [dir] [--tree]`
@@ -134,6 +155,8 @@ pub enum Command {
     Locate(QueryRequest),
     Search(QueryRequest),
     Refs(RefsRequest),
+    /// `grep <text>`.
+    Grep(GrepRequest),
     Query(QueryTextRequest),
     Ls(LsRequest),
     Stats,

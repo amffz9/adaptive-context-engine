@@ -132,3 +132,79 @@ fn script_extension_and_top_level_declarations() {
         assert_eq!(pick(&symbols, "f", None).kind, SymbolKind::Function);
     }
 }
+
+// `open` as a name and `; private set` no longer swallow the rest of the file
+// (two Kotlin files in the agent trial).
+const X5_KT: &str = "\
+class Channel(private val key: ByteArray) {
+    var open = true
+    var saving by mutableStateOf(false); private set
+    fun receive(ct: ByteArray): ByteArray {
+        val r = runCatching {
+            open(key, 1, ct)
+        }
+        return r.getOrThrow()
+    }
+    private fun open(k: ByteArray, n: Int, ct: ByteArray): ByteArray = ct
+    fun derive(hash: ByteArray) = Crypto.hkdf(hash, key, \"i2r\")
+}
+open class Base
+";
+
+#[test]
+fn x5_kt_open_as_a_name_and_one_line_setters_parse() {
+    let e = extraction(X5_KT, "kt");
+    let symbols: Vec<(&str, Option<&str>)> = e
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.parent.as_deref()))
+        .collect();
+    for (name, parent) in [
+        ("open", Some("Channel")),
+        ("saving", Some("Channel")),
+        ("receive", Some("Channel")),
+        ("derive", Some("Channel")),
+        ("Base", None),
+    ] {
+        assert!(symbols.contains(&(name, parent)), "{name}: {symbols:?}");
+    }
+    let open_fn = e
+        .symbols
+        .iter()
+        .find(|s| s.name == "open" && s.line_start == 10)
+        .expect("fun open");
+    assert!(
+        open_fn.signature.contains("fun open("),
+        "{}",
+        open_fn.signature
+    );
+    assert!(
+        e.references
+            .iter()
+            .any(|r| r.name == "hkdf" && r.line == 11),
+        "{:?}",
+        e.references
+    );
+    assert!(
+        e.references.iter().any(|r| r.name == "open" && r.line == 6),
+        "{:?}",
+        e.references
+    );
+    assert!(!format!("{e:?}").contains("opeN"));
+}
+
+/// A Kotlin signature runs to the body, so wrapped parameters and expression
+/// bodies keep the whole head.
+#[test]
+fn x6_kt_signatures_run_to_the_body() {
+    const SRC: &str = "object Text {\n    fun render(\n        r: Recipe,\n        servings: Double?,\n    ): String {\n        return \"\"\n    }\n    fun scale(r: Recipe, s: Double?): Double =\n        1.0\n}\n";
+    let e = extraction(SRC, "kt");
+    assert_eq!(
+        pick(&e.symbols, "render", Some("Text")).signature,
+        "fun render( r: Recipe, servings: Double?, ): String"
+    );
+    assert_eq!(
+        pick(&e.symbols, "scale", Some("Text")).signature,
+        "fun scale(r: Recipe, s: Double?): Double"
+    );
+}

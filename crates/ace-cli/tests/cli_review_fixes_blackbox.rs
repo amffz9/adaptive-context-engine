@@ -39,12 +39,14 @@ fn ace_refs_declares_name_based_candidate_semantics_in_text_and_json() {
         text.stdout
     );
     assert!(
-        text.stdout.contains("member probeTarget"),
+        text.stdout.contains("Member references (")
+            && text.stdout.contains("5: object.probeTarget();"),
         "{}",
         text.stdout
     );
     assert!(
-        text.stdout.contains("usage probeTarget used in unrelated"),
+        text.stdout
+            .contains("return probeTarget(4); }  [in unrelated]"),
         "{}",
         text.stdout
     );

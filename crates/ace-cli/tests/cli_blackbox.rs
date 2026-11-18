@@ -364,13 +364,12 @@ fn ace_refs_finds_ts_re_export_references() {
         "{}",
         result.stdout
     );
-    assert_contains(&result, "Imports:");
-    assert!(
-        support::has_located_at(&result.stdout, "index.ts:1", |rest| {
-            rest.starts_with("import foo from \"./foo\"")
-        }),
-        "{}",
-        result.stdout
+    assert_contains(
+        &result,
+        "Imports (1 in 1 file):
+  index.ts
+    1: export { foo } from \"./foo\"
+",
     );
 }
 
@@ -386,13 +385,12 @@ fn ace_refs_lists_ts_member_accesses_under_member_references() {
 
     let result = scratch.ace(&["refs", "refresh", "--exact"]);
     assert_contains(&result, "Definitions:");
-    assert_contains(&result, "Member references:");
-    assert!(
-        support::has_located_at(&result.stdout, "svc.ts:2", |rest| {
-            rest.starts_with("member refresh used in run")
-        }),
-        "{}",
-        result.stdout
+    assert_contains(
+        &result,
+        "Member references (1 in 1 file):
+  svc.ts
+    2: export function run(svc: Svc) { svc.refresh(); }  [in run]
+",
     );
 
     let json = scratch.ace(&["refs", "refresh", "--exact", "--json"]);
@@ -417,13 +415,12 @@ fn ace_refs_finds_go_import_references() {
     );
 
     let result = scratch.ace(&["refs", "fmt"]);
-    assert_contains(&result, "Imports:");
-    assert!(
-        support::has_located_at(&result.stdout, "main.go:2", |rest| {
-            rest.starts_with("import fmt from \"fmt\"")
-        }),
-        "{}",
-        result.stdout
+    assert_contains(
+        &result,
+        "Imports (1 in 1 file):
+  main.go
+    2: import \"fmt\"
+",
     );
 }
 
@@ -435,13 +432,9 @@ fn ace_refs_finds_php_use_references() {
     );
 
     let result = scratch.ace(&["refs", "Foo"]);
-    assert_contains(&result, "Imports:");
-    assert!(
-        support::has_located_at(&result.stdout, "main.php:2", |rest| {
-            rest.starts_with("import Foo from \"App\\\\Foo\"")
-        }),
-        "{}",
-        result.stdout
+    assert_contains(
+        &result,
+        "Imports (1 in 1 file):\n  main.php\n    2: use App\\\\Foo;\n",
     );
 }
 

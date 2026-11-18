@@ -113,15 +113,22 @@ fn ace_refs_exact_links_cpp_declarations_to_out_of_line_definitions_without_self
         "{out}"
     );
     assert!(!out.contains("used in Widget::draw"), "{out}");
-    assert!(out.contains("Member references:"), "{out}");
     assert!(
-        support::has_located_with(out, "widget.cpp", "member draw used in fileLocal"),
+        out.contains(
+            "Member references (1 in 1 file):
+  widget.cpp
+    36: "
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("w.draw(*(Renderer*)nullptr); }  [in fileLocal]"),
         "{out}"
     );
 
     let type_usage = scratch.ace(&["refs", "Widget", "--exact", "--quiet"]);
     assert!(
-        type_usage.stdout.contains("usage Widget used in fileLocal"),
+        type_usage.stdout.contains("ui::Widget w;") && type_usage.stdout.contains("[in fileLocal]"),
         "{}",
         type_usage.stdout
     );

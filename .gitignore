@@ -5,3 +5,7 @@
 .ace.db-wal
 .ace.db-shm
 __pycache__/
+
+# agent-trial run transcripts and hook logs (large; kept locally)
+bench/agent-trial/results/*/transcripts/
+bench/agent-trial/results/*/enrich/

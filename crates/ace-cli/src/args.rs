@@ -5,8 +5,8 @@
 //! `--help`, and only its own flags and positional counts.
 
 use ace_core::request::{
-    BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, InspectRequest,
-    LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
+    BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, GrepRequest,
+    InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
 };
 use ace_core::text::{js_lower, js_trim};
 
@@ -26,7 +26,7 @@ impl ParseError {
     }
 }
 
-const BOOLEAN_FLAGS: [&str; 14] = [
+const BOOLEAN_FLAGS: [&str; 16] = [
     "json",
     "quiet",
     "exact",
@@ -41,10 +41,13 @@ const BOOLEAN_FLAGS: [&str; 14] = [
     "no-daemon",
     "foreground",
     "profile",
+    "regex",
+    "ignore-case",
 ];
 
-const VALUE_FLAGS: [&str; 15] = [
+const VALUE_FLAGS: [&str; 16] = [
     "max",
+    "in",
     "level",
     "root",
     "from",
@@ -161,7 +164,8 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         "inspect" => &["level", "symbol", "symbols", "kinds", "kind"],
         "locate" => &["max", "exact", "from"],
         "search" => &["max", "kinds", "kind", "exact", "all", "from"],
-        "refs" => &["exact", "from"],
+        "grep" => &["regex", "ignore-case", "max", "from"],
+        "refs" => &["exact", "all", "from"],
         "query" => &[
             "max",
             "kinds",
@@ -197,6 +201,8 @@ fn max_positionals(command: &str) -> usize {
     match command {
         "stats" | "reindex" => 0,
         "cache" | "embed" | "benchmark" => usize::MAX,
+        // Several names in one call.
+        "refs" => usize::MAX,
         _ => 1,
     }
 }
@@ -208,6 +214,7 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "locate" | "f" => Some("locate"),
         "search" | "s" => Some("search"),
         "refs" | "r" => Some("refs"),
+        "grep" | "g" => Some("grep"),
         "query" | "q" => Some("query"),
         "ls" | "l" => Some("ls"),
         "stats" => Some("stats"),
@@ -233,6 +240,10 @@ fn first_positional(scanned: &Scanned) -> Option<String> {
 }
 
 /// Parses `argv` without the program name.
+#[expect(
+    clippy::too_many_lines,
+    reason = "written before the 100-line limit reached this branch; split it when it is next changed"
+)]
 pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     let scanned = scan(argv)?;
     let global = GlobalOptions {
@@ -264,9 +275,11 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     }
 
     let accepted = command_flags(canonical);
+    // `--in` filters search, refs and grep results by path.
+    let takes_in = matches!(canonical, "search" | "refs" | "grep");
     for (key, _) in &scanned.flags {
         let key = key.as_str();
-        if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) {
+        if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) && !(takes_in && key == "in") {
             return Err(ParseError::new(format!(
                 "Flag --{key} is not valid for \"ace {canonical}\""
             )));
@@ -291,6 +304,17 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             symbol: first_positional(&scanned),
             exact: scanned.has("exact"),
             from: scanned.last_non_empty("from"),
+            all: scanned.has("all"),
+            within: within(&scanned),
+            more: scanned.positional.iter().skip(1).cloned().collect(),
+        }),
+        "grep" => Command::Grep(GrepRequest {
+            pattern: first_positional(&scanned),
+            regex: scanned.has("regex"),
+            ignore_case: scanned.has("ignore-case"),
+            max: scanned.last_non_empty("max"),
+            from: scanned.last_non_empty("from"),
+            within: within(&scanned),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),
@@ -344,8 +368,18 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     Ok(Request { global, command })
 }
 
+/// `--in` values, empty ones dropped.
+fn within(scanned: &Scanned) -> Vec<String> {
+    scanned
+        .values("in")
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn query_request(scanned: &Scanned) -> QueryRequest {
     QueryRequest {
+        within: within(scanned),
         query: first_positional(scanned),
         exact: scanned.has("exact"),
         all: scanned.has("all"),

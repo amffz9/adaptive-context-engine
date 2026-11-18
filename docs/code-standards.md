@@ -115,7 +115,7 @@ change.
    `download.rs`), next to an existing `EmbedError`.
 2. **Untyped command output.** Command modules build `serde_json::Value` by hand. Typed structs
    with `Serialize` would catch key and type mistakes at compile time; key order has to be kept.
-3. **Sixteen functions over 100 lines**, marked with `#[expect(clippy::too_many_lines)]`. The
+3. **Nineteen functions over 100 lines**, marked with `#[expect(clippy::too_many_lines)]`. The
    largest are `extract_symbols` (320), `run_query` (266), `embed_project_with` (235) and
    `cmd_benchmark` (214).
 4. **Five functions over seven parameters**, marked with `#[expect(clippy::too_many_arguments)]`;

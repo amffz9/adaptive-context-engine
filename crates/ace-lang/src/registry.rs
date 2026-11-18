@@ -7,7 +7,9 @@ use ace_core::extensions::C_FAMILY_EXTENSIONS;
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 use tree_sitter::{Language, Parser};
 
+use crate::kotlin_soft;
 use crate::macros::{MacroRule, strip_macros};
+use crate::preproc::blank_alternate_branches;
 use crate::references::extract_imports_and_references;
 use crate::signatures::cap_signature;
 use crate::symbols::{attach_child_symbols, extract_symbols};
@@ -168,6 +170,30 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     } else {
         text
     };
+    let unbranched;
+    let content = match C_FAMILY_EXTENSIONS.contains(&extension) {
+        true => match blank_alternate_branches(content) {
+            Some(blanked) => {
+                unbranched = blanked;
+                unbranched.as_str()
+            }
+            None => content,
+        },
+        false => content,
+    };
+    let kotlin_rewritten;
+    let mut kotlin_restore = false;
+    let content = match language == LanguageId::Kotlin {
+        true => match kotlin_soft::rewrite(content) {
+            Some(rewritten) => {
+                kotlin_restore = true;
+                kotlin_rewritten = rewritten;
+                kotlin_rewritten.as_str()
+            }
+            None => content,
+        },
+        false => content,
+    };
     let mut ctx = Ctx::new(content);
     let Some(tree) = parse(language, &ctx.units) else {
         return Some(Extraction::default());
@@ -179,7 +205,11 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     let mut symbols = extract_symbols(&ctx, root, None, false, None);
     attach_child_symbols(&mut symbols);
     let symbols: Vec<SymbolInfo> = symbols.into_iter().map(cap_signature).collect();
-    let (imports, references) = extract_imports_and_references(&ctx, root, &symbols);
+    let (mut imports, mut references) = extract_imports_and_references(&ctx, root, &symbols);
+    let mut symbols = symbols;
+    if kotlin_restore {
+        kotlin_soft::restore(&mut symbols, &mut imports, &mut references);
+    }
     Some(Extraction {
         symbols,
         imports,

@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `ace grep <text>` (`--regex`, `--ignore-case`, `--max`): lines holding a text, listed under
+  their enclosing definition (its line range and signature).
+- `ace mcp [--root path]` serves `search`, `refs`, `grep`, `inspect`, `query` and `locate` as MCP
+  tools over stdio.
+- `--in <path|glob>` (repeatable) on `search`, `refs` and `grep` keeps only results under a path
+  or matching a glob, and says how many matches it hid.
+- `ace refs a b c` checks several names in one call, one section each.
+- `ace refs Owner::name` keeps the definitions and references of `name` that belong to `Owner`.
+
+### Output
+
+- `ace refs` shows each reference's source line, grouped by file, and collapses long runs of
+  calls in one function. Once the exact name matched, partial-name matches are hidden; `--all`
+  shows them. A name with only definitions says whether the word appears elsewhere as text.
+- `ace search` and `ace locate` end with how many results `--max` left out.
+- An `ace query` result found through its body shows the body line it matched (`matchLine`,
+  `matchText` in JSON).
+- `ace query`'s "run ace embed" notice is shown once per index.
+
+### Parsing
+
+- C-family files: an `#if`/`#else` group whose branches leave braces unbalanced keeps only its
+  first branch, so later definitions are no longer lost.
+- Kotlin: `open` used as a name and one-line `; private set` no longer stop extraction; a
+  function's signature runs to its body.
+
 ## 3.0.0
 
 ACE is now a native binary written in Rust. The Node/TypeScript implementation (2.x) is removed,

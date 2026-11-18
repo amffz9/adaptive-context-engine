@@ -9,6 +9,7 @@
 
 mod args;
 mod help;
+mod mcp;
 mod render;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
@@ -108,6 +109,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Locate(_) => "locate",
         Command::Search(_) => "search",
         Command::Refs(_) => "refs",
+        Command::Grep(_) => "grep",
         Command::Query(_) => "query",
         Command::Ls(_) => "ls",
         Command::Stats => "stats",
@@ -193,6 +195,20 @@ fn main() {
         .map(|arg: OsString| arg.to_string_lossy().into_owned())
         .collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    // `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
+    if argv.first().map(String::as_str) == Some("mcp") {
+        let code = match mcp::parse(&argv, &cwd) {
+            Ok(root) => mcp::serve(root.as_deref(), &mut |line: &[String]| {
+                let outcome = execute(line, &cwd);
+                (outcome.stdout, outcome.code)
+            }),
+            Err(message) => {
+                eprintln!("{message}");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
     let outcome = execute(&argv, &cwd);
     std::process::exit(emit(&outcome));
 }

@@ -236,7 +236,7 @@ pub fn macro_rules_key(rules: &[MacroRule]) -> String {
 }
 
 /// Every code unit that is not `\n` becomes one space (an astral character becomes two).
-fn blank(text: &str) -> String {
+pub(crate) fn blank(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch == '\n' {

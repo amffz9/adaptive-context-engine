@@ -63,7 +63,7 @@
     "naïve über straße"
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"naïve über straße\".\n"
   },
   {
@@ -96,7 +96,7 @@
     "日本語 テスト"
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"日本語 テスト\".\n"
   },
   {
@@ -129,7 +129,7 @@
     "   "
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"   \".\n"
   },
   {
@@ -162,7 +162,7 @@
     "how does the index store work"
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"how does the index store work\".\n"
   },
   {
@@ -195,7 +195,7 @@
     "say \"hello\" world"
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"say \"hello\" world\".\n"
   },
   {
@@ -228,7 +228,7 @@
     "OR AND NOT NEAR"
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"OR AND NOT NEAR\".\n"
   },
   {
@@ -448,7 +448,7 @@
     "a.b.c"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "lib/tuner.ts:2  function scanAll  [name 3/3]\nlib/mixed_case.ts:2  method handleRequest  [name 3/3]\nlib/mixed_case.ts:3  method handleResponse  [name 3/3]\nlib/pair.ts:1  constant zebraMoo  [name 3/3]\nlib/pair.ts:1  constant appleMoo  [name 3/3]\n"
   },
   {
@@ -576,7 +576,7 @@
     "src\\util"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "src/util/paths.ts  [path 2/2]\nsrc/app.ts  [path 2/2]\nsrc/services/capture.ts  [path 2/2]\n"
   },
   {
@@ -609,7 +609,7 @@
     "12345"
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"12345\".\n"
   },
   {
@@ -742,7 +742,7 @@
     " , "
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
   },
   {
@@ -815,7 +815,9 @@
        ],
        "matchedSemanticTokens": 1,
        "totalSemanticTokens": 1,
-       "lexicalScore": 135
+       "lexicalScore": 135,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -844,8 +846,8 @@
     "Function"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
-   "stdout": "src/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n"
+   "stderr": "",
+   "stdout": "src/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n    3: export function main() { new CaptureService().start(canonicalRoot(\".\")); }\n"
   },
   {
    "id": "X25",
@@ -947,7 +949,9 @@
        ],
        "matchedSemanticTokens": 1,
        "totalSemanticTokens": 1,
-       "lexicalScore": 135
+       "lexicalScore": 135,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -980,8 +984,8 @@
     "function,class"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
-   "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n"
+   "stderr": "",
+   "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n    3: export function main() { new CaptureService().start(canonicalRoot(\".\")); }\n"
   },
   {
    "id": "X27",
@@ -1114,7 +1118,7 @@
     "../.."
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
   },
   {
@@ -1395,7 +1399,7 @@
     "--explain"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "query \"capture\" (lexical)\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, doc-token, exported\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\nsrc/app.ts  [import 1/1]\n  matched: capture; reasons: seed-body, seed-import, import-token\n"
   },
   {
@@ -1498,7 +1502,9 @@
        ],
        "matchedSemanticTokens": 1,
        "totalSemanticTokens": 1,
-       "lexicalScore": 135
+       "lexicalScore": 135,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -1531,8 +1537,8 @@
     "--symbols-only"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
-   "stdout": "query \"capture\" (lexical)\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, doc-token, exported\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\nsrc/app.ts:3  function main  [body 1/1]\n  matched: capture; reasons: body-token, exported\n"
+   "stderr": "",
+   "stdout": "query \"capture\" (lexical)\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, doc-token, exported\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, exported\nsrc/app.ts:3  function main  [body 1/1]\n    3: export function main() { new CaptureService().start(canonicalRoot(\".\")); }\n  matched: capture; reasons: body-token, exported\n"
   },
   {
    "id": "X41",
@@ -1708,7 +1714,7 @@
     "--explain"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "query \"widget shape resize draw\" (lexical)\nlib/shape.cpp:2  function Widget::resize  [name 3/4]\n  matched: widget, shape, resize; reasons: name-token, path-token, signature-token\nlib/widget.hpp:2  function drawWidget  [name 2/4]\n  matched: widget, draw; reasons: name-token, path-token, signature-token\nlib/widget.hpp:1  struct Widget  [name 1/4]\n  matched: widget; reasons: name-token, path-token, signature-token\n"
   },
   {
@@ -1874,7 +1880,7 @@
     "10"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "query \"paths.ts\" (lexical)\nsrc/util/paths.ts  [exact 1/1]\n  matched: paths; reasons: seed-path, exact-basename\nsrc/util/paths.ts:2  function canonicalRoot  [path 1/1]\n  matched: paths; reasons: path-token, exported\nsrc/util/paths.ts:3  constant rootA  [path 1/1]\n  matched: paths; reasons: path-token, exported\nsrc/app.ts  [import 1/1]\n  matched: paths; reasons: seed-body, seed-import, import-token\nsrc/services/capture.ts  [import 1/1]\n  matched: paths; reasons: seed-body, seed-import, import-token\n"
   },
   {
@@ -1983,7 +1989,7 @@
     "--explain"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "query \"token\" (lexical)\nauth.ts  [prefix 1/1]\n  matched: token; reasons: prefix-name, signature-token, exported, symbol-derived\n"
   },
   {
@@ -2113,7 +2119,7 @@
     "parse the command line arguments and print usage help for every option when the user passes an unknown flag or forgets a required value then exit with a non zero status code so scripts can detect the failure"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "src/util/paths.ts:2  function canonicalRoot  [name 3/27]\nsrc/app.ts  [import 2/27]\nsrc/services/capture.ts  [import 2/27]\n"
   },
   {
@@ -2146,7 +2152,7 @@
     "\"quoted\""
    ],
    "exit": 3,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "No query results for \"\"quoted\"\".\n"
   },
   {
@@ -2208,7 +2214,7 @@
     "json"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "lib/settings.json  [path 1/1]\n"
   },
   {
@@ -2336,7 +2342,7 @@
     "--explain"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "query \"x\" (lexical)\nlib/qux.ts:1  constant zQux  [name 1/1]\n  matched: x; reasons: name-token, path-token, signature-token, exported\nlib/qux.ts:1  constant aQux  [name 1/1]\n  matched: x; reasons: name-token, path-token, signature-token, exported\nlib/mixed_case.ts  [path 1/1]\n  matched: x; reasons: seed-path, path-token\n"
   },
   {

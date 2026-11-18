@@ -1118,7 +1118,9 @@
        ],
        "matchedSemanticTokens": 1,
        "totalSemanticTokens": 1,
-       "lexicalScore": 135
+       "lexicalScore": 135,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -3332,7 +3334,9 @@
        ],
        "matchedSemanticTokens": 1,
        "totalSemanticTokens": 1,
-       "lexicalScore": 135
+       "lexicalScore": 135,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -4229,7 +4233,7 @@
     "capture"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": "src/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/services/capture.ts:7  function captureFrame  [prefix 1/1]\nsrc/app.ts  [import 1/1]\n"
   },
   {
@@ -4250,7 +4254,7 @@
     "--json"
    ],
    "exit": 0,
-   "stderr": "ace: run \"ace embed\" to enable semantic results\n",
+   "stderr": "",
    "stdout": {
     "ok": true,
     "command": "query",

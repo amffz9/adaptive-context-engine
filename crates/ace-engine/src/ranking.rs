@@ -857,6 +857,57 @@ fn compare_entries(a: &RefEntry, b: &RefEntry) -> Ordering {
         })
 }
 
+/// When some definition or reference has the query's exact name (or last qualified
+/// segment), drops the partial-name ones (`ackCommand` also matches `issueAttackCommand`); import
+/// and export entries matched through their module source are kept. Returns how many were dropped;
+/// without an exact-name entry nothing changes.
+pub fn trim_references_to_exact(grouped: &mut Grouped, query: &str) -> usize {
+    let exact_ref = |entry: &RefEntry| matches_exact_name(&entry.reference.name, query);
+    let any_exact = grouped
+        .definitions
+        .iter()
+        .any(|entry| matches_exact_name(&entry.symbol.name, query))
+        || [
+            &grouped.exports,
+            &grouped.imports,
+            &grouped.usages,
+            &grouped.members,
+        ]
+        .iter()
+        .any(|group| group.iter().any(exact_ref));
+    if !any_exact {
+        return 0;
+    }
+    let lower_query = normalize_text(query);
+    let keep = |entry: &RefEntry| {
+        exact_ref(entry)
+            || (!matches_reference(&entry.reference.name, query, false)
+                && entry
+                    .reference
+                    .source
+                    .as_deref()
+                    .is_some_and(|source| normalize_text(source).contains(&lower_query)))
+    };
+    let before = grouped.definitions.len()
+        + grouped.exports.len()
+        + grouped.imports.len()
+        + grouped.usages.len()
+        + grouped.members.len();
+    grouped
+        .definitions
+        .retain(|entry| matches_exact_name(&entry.symbol.name, query));
+    grouped.exports.retain(keep);
+    grouped.imports.retain(keep);
+    grouped.usages.retain(keep);
+    grouped.members.retain(keep);
+    before
+        - (grouped.definitions.len()
+            + grouped.exports.len()
+            + grouped.imports.len()
+            + grouped.usages.len()
+            + grouped.members.len())
+}
+
 /// Groups and orders definitions and references for `refs`. `symbols` are `(relative_path, symbol)`
 /// in per-file order; `references` are `(row_id, relative_path, reference)` from both the name and
 /// the source query (duplicates by `row_id` merged here, first wins). `options.max` and

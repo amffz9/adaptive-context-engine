@@ -22,9 +22,9 @@
     "kind": "method",
     "lineStart": 4,
     "lineEnd": 4,
-    "signature": "fun ok() = 1",
+    "signature": "fun ok()",
     "tokens": 4,
-    "signatureTokens": 4,
+    "signatureTokens": 3,
     "children": [],
     "exported": false,
     "parent": "Fine"

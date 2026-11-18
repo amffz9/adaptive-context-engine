@@ -75,9 +75,9 @@
     "kind": "function",
     "lineStart": 16,
     "lineEnd": 16,
-    "signature": "fun compute(): Int = 1 + 2",
+    "signature": "fun compute(): Int",
     "tokens": 8,
-    "signatureTokens": 8,
+    "signatureTokens": 6,
     "children": [],
     "exported": false
    },
@@ -86,9 +86,9 @@
     "kind": "function",
     "lineStart": 18,
     "lineEnd": 18,
-    "signature": "fun String.shout(): String = this.uppercase() + \"!\"",
+    "signature": "fun String.shout(): String",
     "tokens": 15,
-    "signatureTokens": 15,
+    "signatureTokens": 8,
     "children": [],
     "exported": false
    },

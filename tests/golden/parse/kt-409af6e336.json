@@ -37,9 +37,9 @@
     "kind": "method",
     "lineStart": 5,
     "lineEnd": 5,
-    "signature": "fun go(a: Int): Int = a",
+    "signature": "fun go(a: Int): Int",
     "tokens": 7,
-    "signatureTokens": 7,
+    "signatureTokens": 6,
     "children": [],
     "exported": false,
     "parent": "Inner"
@@ -49,9 +49,9 @@
     "kind": "method",
     "lineStart": 6,
     "lineEnd": 6,
-    "signature": "fun go(a: String): String = a",
+    "signature": "fun go(a: String): String",
     "tokens": 9,
-    "signatureTokens": 9,
+    "signatureTokens": 8,
     "children": [],
     "exported": false,
     "parent": "Inner"
@@ -73,9 +73,9 @@
     "kind": "function",
     "lineStart": 11,
     "lineEnd": 11,
-    "signature": "fun use() = Outer.shared.go(1)",
+    "signature": "fun use()",
     "tokens": 9,
-    "signatureTokens": 9,
+    "signatureTokens": 3,
     "children": [],
     "exported": false
    }

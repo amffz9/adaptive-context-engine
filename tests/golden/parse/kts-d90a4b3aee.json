@@ -46,9 +46,9 @@
     "kind": "function",
     "lineStart": 17,
     "lineEnd": 17,
-    "signature": "fun helper(x: Int) = x + 1",
+    "signature": "fun helper(x: Int)",
     "tokens": 8,
-    "signatureTokens": 8,
+    "signatureTokens": 6,
     "children": [],
     "exported": false
    }
