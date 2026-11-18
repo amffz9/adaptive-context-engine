@@ -385,7 +385,9 @@
        "lexicalScore": 135,
        "denseRank": 25,
        "denseSimilarity": -0.19398992013710137,
-       "lexicalRank": 5
+       "lexicalRank": 5,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -1086,7 +1088,9 @@
        "lexicalScore": 135,
        "denseRank": 4,
        "denseSimilarity": 0.714296227039451,
-       "lexicalRank": 4
+       "lexicalRank": 4,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       },
       {
        "file": "src/util/paths.ts",
@@ -1146,7 +1150,9 @@
        "lexicalScore": 135,
        "denseRank": 33,
        "denseSimilarity": -0.001845476745116453,
-       "lexicalRank": 5
+       "lexicalRank": 5,
+       "matchLine": 4,
+       "matchText": "start(device: string) { return canonicalRoot(device); }"
       }
      ]
     },
@@ -1701,7 +1707,9 @@
        "lexicalScore": 135,
        "denseRank": 25,
        "denseSimilarity": -0.19398992013710137,
-       "lexicalRank": 5
+       "lexicalRank": 5,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       },
       {
        "file": "lib/pair.ts",
@@ -1965,7 +1973,9 @@
        "lexicalScore": 135,
        "denseRank": 25,
        "denseSimilarity": -0.19398992013710137,
-       "lexicalRank": 2
+       "lexicalRank": 2,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       },
       {
        "file": "lib/widget.hpp",
@@ -2132,7 +2142,9 @@
        "lexicalScore": 147,
        "denseRank": 25,
        "denseSimilarity": -0.19398992013710137,
-       "lexicalRank": 5
+       "lexicalRank": 5,
+       "matchLine": 3,
+       "matchText": "export function main() { new CaptureService().start(canonicalRoot(\".\")); }"
       }
      ]
     },
@@ -2187,7 +2199,7 @@
    },
    "exit": 0,
    "stderr": "",
-   "stdout": "query \"capture\" (hybrid)\nsrc/services/capture.ts:4  method start  [path 1/1]\n  matched: capture; reasons: path-token, exported, dense; lexical rank: 3; dense rank: 1; dense sim: 0.30\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, doc-token, exported, dense; lexical rank: 1; dense rank: 4; dense sim: 0.25\nsrc/app.ts:3  function main  [body 1/1]\n  matched: capture; reasons: body-token, exported, dense; lexical rank: 5; dense rank: 25; dense sim: -0.19\n"
+   "stdout": "query \"capture\" (hybrid)\nsrc/services/capture.ts:4  method start  [path 1/1]\n  matched: capture; reasons: path-token, exported, dense; lexical rank: 3; dense rank: 1; dense sim: 0.30\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\n  matched: capture; reasons: prefix-name, path-token, signature-token, doc-token, exported, dense; lexical rank: 1; dense rank: 4; dense sim: 0.25\nsrc/app.ts:3  function main  [body 1/1]\n    3: export function main() { new CaptureService().start(canonicalRoot(\".\")); }\n  matched: capture; reasons: body-token, exported, dense; lexical rank: 5; dense rank: 25; dense sim: -0.19\n"
   },
   {
    "id": "H16",
@@ -3884,7 +3896,7 @@
    },
    "exit": 0,
    "stderr": "",
-   "stdout": "src/services/capture.ts:4  method start  [path 1/1]\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n",
+   "stdout": "src/services/capture.ts:4  method start  [path 1/1]\nsrc/services/capture.ts:3  class CaptureService  [prefix 1/1]\nsrc/app.ts:3  function main  [body 1/1]\n    3: export function main() { new CaptureService().start(canonicalRoot(\".\")); }\n",
    "note": "hybrid, text, no --quiet: no notice"
   },
   {
