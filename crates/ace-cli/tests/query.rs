@@ -162,7 +162,10 @@ fn extra_runs_equal_the_recording() {
 fn an_extra_positional_is_a_usage_error() {
     let (code, stdout, _) = run(fixture(), &["query", "refresh token flow", "and"]);
     assert_eq!(code, Some(2));
-    assert_eq!(stdout, "Unexpected argument for \"ace query\": and\n");
+    assert_eq!(
+        stdout.lines().next(),
+        Some("Unexpected argument for \"ace query\": and")
+    );
 }
 
 #[test]

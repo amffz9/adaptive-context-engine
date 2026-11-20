@@ -121,6 +121,13 @@ const TOOLS: &[Tool] = &[
                 Some("max"),
             ),
             (
+                "context",
+                "integer",
+                "Lines of context around each match (at most 10).",
+                false,
+                Some("context"),
+            ),
+            (
                 "in",
                 "string",
                 "Only results under this path or matching this glob (src/net, tests, *.rs).",

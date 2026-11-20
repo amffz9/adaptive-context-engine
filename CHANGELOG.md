@@ -5,7 +5,12 @@
 ### Added
 
 - `ace grep <text>` (`--regex`, `--ignore-case`, `--max`): lines holding a text, listed under
-  their enclosing definition (its line range and signature).
+  their enclosing definition (its line range and signature). `-C N`, `-A N`, `-B N` (or
+  `--context`, `--after-context`, `--before-context`; at most 10) add context lines around each
+  match, merged where windows overlap; `-i` is `--ignore-case`. The MCP `ace_grep` tool takes
+  `context`.
+- Usage errors for a flag a command does not take now print the command's synopsis, and name the
+  ace equivalent of common grep/ripgrep flags (`-w`, `-E`, `--glob`, `-m`, ...).
 - `ace mcp [--root path]` serves `search`, `refs`, `grep`, `inspect`, `query` and `locate` as MCP
   tools over stdio.
 - `--in <path|glob>` (repeatable) on `search`, `refs` and `grep` keeps only results under a path

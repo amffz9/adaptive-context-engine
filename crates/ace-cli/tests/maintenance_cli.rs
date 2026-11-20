@@ -134,9 +134,11 @@ fn without_digits(text: &str) -> String {
     out
 }
 
+/// A usage error whose first line is `message` (parse errors add the command's synopsis after it).
 fn assert_usage(output: &Output, message: &str) {
     assert_eq!(output.code, Some(2), "{output:?}");
-    assert_eq!(output.stdout, format!("{message}\n"), "{output:?}");
+    assert!(output.stdout.ends_with('\n'), "{output:?}");
+    assert_eq!(output.stdout.lines().next(), Some(message), "{output:?}");
     assert_eq!(output.stderr, "", "{output:?}");
 }
 
@@ -148,7 +150,8 @@ fn assert_usage_envelope(output: &Output, command: &str, root: &str, message: &s
     assert_eq!(value["root"], root);
     assert_eq!(value["data"], Value::Null);
     assert_eq!(value["error"]["code"], "usage");
-    assert_eq!(value["error"]["message"], message);
+    let text = value["error"]["message"].as_str().unwrap_or_default();
+    assert_eq!(text.lines().next(), Some(message), "{text}");
 }
 
 // ── reindex ──────────────────────────────────────────────────────
@@ -951,6 +954,44 @@ fn grep_groups_hits_under_their_definition_t3() {
         json.json()["data"]["results"][0]["symbolSignature"],
         "pub fn load(path: &str) -> u8"
     );
+}
+
+/// `grep -C N` prints context lines as `N- text` around each `N: text` match, merges windows that
+/// touch, marks a gap with `--`, and never shows a later match as context (even one `--max` cut).
+#[test]
+fn grep_context_lines_merge_and_mark_gaps() {
+    let scratch = Scratch::new(&[(
+        "a.rs",
+        "pub fn load(path: &str) -> u8 {\n    let a = 1;\n    log(\"cache miss\");\n    let b = 2;\n    log(\"cache miss again\");\n    let c = 3;\n    let d = 4;\n    let e = 5;\n    log(\"cache miss late\");\n    0\n}\n",
+    )]);
+    let out = scratch.run(&["grep", "cache miss", "-C", "1", "--quiet"]);
+    assert_eq!(out.code, Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        "a.rs\n  1-11  pub fn load(path: &str) -> u8\n    2- let a = 1;\n    3: log(\"cache miss\");\n    4- let b = 2;\n    5: log(\"cache miss again\");\n    6- let c = 3;\n    --\n    8- let e = 5;\n    9: log(\"cache miss late\");\n    10- 0\n",
+        "{}",
+        out.stdout
+    );
+    // `-A` alone, attached count, and `--max` still counting matches, not printed lines.
+    let cut = scratch.run(&["grep", "cache miss", "-A3", "--max", "1", "--quiet"]);
+    assert!(
+        cut.stdout.starts_with(
+            "a.rs\n  1-11  pub fn load(path: &str) -> u8\n    3: log(\"cache miss\");\n    4- let b = 2;\n(2 more matches;"
+        ),
+        "{}",
+        cut.stdout
+    );
+    // Counts above 10 are capped.
+    let json = scratch.run(&["grep", "late", "--context=50", "--json", "--quiet"]);
+    let data = &json.json()["data"];
+    assert_eq!(data["context"]["before"], 10);
+    assert_eq!(
+        data["results"][0]["before"].as_array().map(Vec::len),
+        Some(8)
+    );
+    assert_eq!(data["results"][0]["after"][1]["line"], 11);
+    let bad = scratch.run(&["grep", "late", "-C", "x", "--quiet"]);
+    assert_eq!(bad.code, Some(2), "{bad:?}");
 }
 
 /// `refs Owner::name` keeps what belongs to `Owner`.

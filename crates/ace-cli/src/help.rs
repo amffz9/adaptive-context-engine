@@ -30,9 +30,11 @@ Commands:
       segment. When some name equals the symbol, names that only contain it are hidden
       (stats.trimmed counts them); --all keeps them.
 
-  ace grep <text> [--regex] [--ignore-case] [--max N] [--from path] [--in path]
+  ace grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--max N] [--from path] [--in path]
       Find lines of the indexed files that contain the text (or match --regex), each with its
-      enclosing symbol and that symbol's line range. --max (default 50) caps the lines shown.
+      enclosing symbol and that symbol's line range. --max (default 50) caps the matching lines
+      shown. -C/--context N adds N lines around each match (-A/--after-context after,
+      -B/--before-context before; at most 10), printed as "N- text". -i is --ignore-case.
 
   ace mcp [--root path]
       Serve search, refs, grep, inspect, query and locate as Model Context Protocol tools on
@@ -155,6 +157,17 @@ fn command_blocks(command: &str) -> Vec<&'static str> {
         }
     }
     collected
+}
+
+/// The synopsis lines of `command`'s entries (`ace grep <text> [--regex] ...`), for usage errors.
+pub fn usage_lines(command: &str) -> Vec<&'static str> {
+    command_blocks(command)
+        .into_iter()
+        .filter_map(|line| {
+            line.strip_prefix("  ")
+                .filter(|rest| rest.starts_with("ace "))
+        })
+        .collect()
 }
 
 /// The "Options:" section of the full text, up to the blank line that ends it.

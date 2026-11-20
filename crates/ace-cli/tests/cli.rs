@@ -71,11 +71,14 @@ fn missing_value_is_a_usage_error() {
     }
 }
 
+/// The usage error for `ace search foo --bogus`: the flag, then the command's synopsis.
+const BOGUS: &str = "Unknown flag: --bogus\nUsage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path] [--in path]";
+
 #[test]
 fn unknown_flag_is_a_usage_error() {
     let output = ace(&["search", "foo", "--bogus"]);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "Unknown flag: --bogus\n");
+    assert_eq!(stdout(&output), format!("{BOGUS}\n"));
     assert_eq!(stderr(&output), "");
 }
 
@@ -88,7 +91,7 @@ fn unknown_flag_with_json_emits_an_error_envelope() {
     assert_eq!(envelope["command"], "help");
     assert_eq!(envelope["data"], serde_json::Value::Null);
     assert_eq!(envelope["error"]["code"], "usage");
-    assert_eq!(envelope["error"]["message"], "Unknown flag: --bogus");
+    assert_eq!(envelope["error"]["message"], BOGUS);
     assert_eq!(envelope["warnings"], serde_json::json!([]));
     assert_eq!(envelope["suggestions"], serde_json::json!([]));
     assert_eq!(envelope["stats"], serde_json::json!({}));
@@ -123,7 +126,7 @@ fn unknown_flag_with_json_emits_an_error_envelope() {
 fn only_the_literal_json_flag_selects_json_for_parse_failures() {
     let output = ace(&["search", "foo", "--json=true", "--bogus"]);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "Unknown flag: --bogus\n");
+    assert_eq!(stdout(&output), format!("{BOGUS}\n"));
 }
 
 #[test]

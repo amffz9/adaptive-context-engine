@@ -145,6 +145,8 @@ ace refs OAuthClient --all
 # under the definition that encloses them, shown as its line range and signature
 ace grep "token expired"
 ace grep "retry (after|in)" --regex --ignore-case
+# -C N (or -A / -B) adds up to 10 lines around each match, as "N- text"
+ace grep "CREATE TABLE messages" -C 5
 
 # Get a machine-readable envelope
 ace search authenticate --json
@@ -357,7 +359,7 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
   case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
   Every reference shows its source line and enclosing symbol, so callers usually need no further reads.
-- Use `ace grep <text>` for exact strings, messages and comments; hits are listed under their enclosing definition (its line range and signature).
+- Use `ace grep <text>` for exact strings, messages and comments; hits are listed under their enclosing definition (its line range and signature). `-C N` (`-A`/`-B`) adds context lines around each hit, the cheaper read when the enclosing body is large or there is none.
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
   or `ace inspect <file> --level L2 --symbol name1 --symbol name2`
   when you need to see implementation details of specific functions.

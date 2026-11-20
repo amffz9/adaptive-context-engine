@@ -508,8 +508,7 @@ fn cmd_locate(context: &Context, request: &QueryRequest) -> Result<Envelope, Cli
 
 // ── refs ─────────────────────────────────────────────────────────
 
-const GREP_USAGE: &str =
-    "Usage: ace grep <text> [--regex] [--ignore-case] [--max N] [--from path] [--json] [--quiet]";
+const GREP_USAGE: &str = "Usage: ace grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--max N] [--from path] [--json] [--quiet]";
 
 /// Files `grep` skips: larger than this, or with a NUL byte in their first 8 KiB.
 const GREP_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -564,10 +563,44 @@ fn word_occurrences(
 /// Longest line `grep` shows, in characters.
 const GREP_TEXT_CHARS: usize = 200;
 
+/// Most context lines `grep` shows on either side of a match, so `-C` cannot become a whole-file
+/// read.
+const GREP_CONTEXT_MAX: usize = 10;
+
+/// A `-C`, `-A` or `-B` count: absent is `None`; otherwise the trimmed value must be all ASCII
+/// digits, and is capped at [`GREP_CONTEXT_MAX`].
+fn parse_context(raw: Option<&str>, flag: &str) -> Result<Option<usize>, CliError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let text = js_trim(raw);
+    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        let count = text.parse().unwrap_or(usize::MAX);
+        return Ok(Some(count.min(GREP_CONTEXT_MAX)));
+    }
+    Err(usage(format!(
+        "Invalid {flag} value: {raw} (a number of lines, at most {GREP_CONTEXT_MAX})"
+    )))
+}
+
+/// A line as `grep` shows it: runs of blanks squeezed to one space, cut to [`GREP_TEXT_CHARS`]
+/// with `…`.
+fn grep_text(raw: &str) -> String {
+    let squeezed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if squeezed.chars().count() > GREP_TEXT_CHARS {
+        let cut: String = squeezed.chars().take(GREP_TEXT_CHARS).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        squeezed
+    }
+}
+
 /// Every line of the indexed files that holds the text (or matches `--regex`), in
 /// path order (files under `--from` first), each with its innermost enclosing symbol from the
 /// index, so "where is this text, and in which function" is one call. `--max` (default 50) caps
-/// the lines shown; `stats.total` and `stats.files` count all of them.
+/// the matching lines shown; `stats.total` and `stats.files` count all of them. `-B`/`-A` (or
+/// `-C` for both) add up to that many lines before and after each match as `before` and `after`;
+/// windows that would overlap are merged, so each line is shown once.
 #[expect(
     clippy::too_many_lines,
     reason = "written before the 100-line limit reached this branch; split it when it is next changed"
@@ -578,6 +611,13 @@ fn cmd_grep(
 ) -> Result<Envelope, CliError> {
     let text = required(&request.pattern, GREP_USAGE)?;
     let max = parse_max(request.max.as_deref(), 50)?;
+    let around = parse_context(request.context.as_deref(), "--context")?;
+    let before = parse_context(request.before.as_deref(), "--before-context")?
+        .or(around)
+        .unwrap_or(0) as u32;
+    let after = parse_context(request.after.as_deref(), "--after-context")?
+        .or(around)
+        .unwrap_or(0) as u32;
     let from = resolve_from(&context.root, request.from.as_deref());
     let pattern = if request.regex {
         text.to_string()
@@ -614,8 +654,10 @@ fn cmd_grep(
             continue;
         }
         let content = String::from_utf8_lossy(&bytes);
-        let hits: Vec<(u32, &str)> = content
-            .lines()
+        let lines: Vec<&str> = content.lines().collect();
+        let hits: Vec<(u32, &str)> = lines
+            .iter()
+            .copied()
             .enumerate()
             .filter(|(_, line)| matcher.is_match(line))
             .map(|(index, line)| (index as u32 + 1, line))
@@ -638,22 +680,37 @@ fn cmd_grep(
             .map_err(store_error)?
             .map(|index| index.symbols)
             .unwrap_or_default();
-        for (line, raw) in hits.into_iter().take(max - results.len()) {
+        // The last line shown in this file, so context windows never repeat a line.
+        let mut shown_to = 0u32;
+        let context_lines = |range: std::ops::RangeInclusive<u32>| -> Value {
+            Value::Array(
+                range
+                    .filter_map(|n| {
+                        let text = lines.get((n as usize).checked_sub(1)?)?;
+                        Some(json!({"line": n, "text": grep_text(text)}))
+                    })
+                    .collect(),
+            )
+        };
+        let shown = max - results.len();
+        for (position, &(line, raw)) in hits.iter().take(shown).enumerate() {
             let enclosing = symbols
                 .iter()
                 .filter(|s| s.line_start <= line && line <= s.line_end)
                 .min_by_key(|s| (s.line_end - s.line_start, std::cmp::Reverse(s.line_start)));
-            let squeezed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-            let shown = if squeezed.chars().count() > GREP_TEXT_CHARS {
-                let cut: String = squeezed.chars().take(GREP_TEXT_CHARS).collect();
-                format!("{}…", cut.trim_end())
-            } else {
-                squeezed
-            };
             let mut map = Map::new();
             map.insert("file".into(), Value::String(file.relative_path.clone()));
             map.insert("line".into(), json!(line));
-            map.insert("text".into(), Value::String(shown));
+            map.insert("text".into(), Value::String(grep_text(raw)));
+            if before + after > 0 {
+                let first = line.saturating_sub(before).max(shown_to + 1);
+                // Up to the next match (shown or cut by --max), which is never a context line.
+                let next = hits.get(position + 1).map_or(u32::MAX, |(n, _)| *n);
+                let last = line.saturating_add(after).min(next - 1);
+                map.insert("before".into(), context_lines(first..=line - 1));
+                map.insert("after".into(), context_lines(line + 1..=last));
+                shown_to = last.max(line);
+            }
             if let Some(symbol) = enclosing {
                 map.insert("symbol".into(), Value::String(symbol.name.clone()));
                 map.insert(
@@ -687,6 +744,9 @@ fn cmd_grep(
     data.insert("ignoreCase".into(), Value::Bool(request.ignore_case));
     insert_from(&mut data, &from);
     insert_within(&mut data, &request.within);
+    if before + after > 0 {
+        data.insert("context".into(), json!({"before": before, "after": after}));
+    }
     data.insert("results".into(), Value::Array(results));
     Ok(envelope(
         context,

@@ -10,7 +10,7 @@ use ace_core::request::{
 };
 use ace_core::text::{js_lower, js_trim};
 
-use crate::help::help_text;
+use crate::help::{help_text, usage_lines};
 
 /// A usage error from parsing; becomes an envelope with command `help`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +45,7 @@ const BOOLEAN_FLAGS: [&str; 16] = [
     "ignore-case",
 ];
 
-const VALUE_FLAGS: [&str; 16] = [
+const VALUE_FLAGS: [&str; 19] = [
     "max",
     "in",
     "level",
@@ -62,6 +62,9 @@ const VALUE_FLAGS: [&str; 16] = [
     "batch-size",
     "write-batch-size",
     "sample-size",
+    "context",
+    "before-context",
+    "after-context",
 ];
 
 /// Flags every command accepts (`no-daemon` and `foreground` are accepted and ignored).
@@ -114,6 +117,25 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
         let arg = &argv[index];
         index += 1;
         let Some(body) = arg.strip_prefix("--") else {
+            let is_grep = scanned.command.as_deref().and_then(canonical_command) == Some("grep");
+            if let Some((key, inline)) = is_grep.then(|| grep_short_flag(arg)).flatten() {
+                if key == "ignore-case" {
+                    scanned.flags.push((key.to_string(), "true".to_string()));
+                    continue;
+                }
+                let value = match inline {
+                    Some(value) => value.to_string(),
+                    None => match argv.get(index) {
+                        Some(next) if !next.starts_with("--") => {
+                            index += 1;
+                            next.clone()
+                        }
+                        _ => return Err(ParseError::new(format!("Missing value for {arg}"))),
+                    },
+                };
+                scanned.flags.push((key.to_string(), value));
+                continue;
+            }
             if scanned.command.is_none() {
                 scanned.command = Some(arg.clone());
             } else {
@@ -153,9 +175,80 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
             }
             continue;
         }
-        return Err(ParseError::new(format!("Unknown flag: --{key}")));
+        let message = format!("Unknown flag: --{key}");
+        return Err(
+            match scanned.command.as_deref().and_then(canonical_command) {
+                Some(canonical) => command_error(canonical, &format!("--{key}"), message),
+                None => ParseError::new(message),
+            },
+        );
     }
     Ok(scanned)
+}
+
+/// The short ripgrep flags `ace grep` also takes: `-i`, and `-C`, `-A`, `-B` with a count given
+/// as the next argument or attached (`-C3`). Returns the long flag and an attached value.
+fn grep_short_flag(arg: &str) -> Option<(&'static str, Option<&str>)> {
+    if arg == "-i" {
+        return Some(("ignore-case", None));
+    }
+    let key = match arg.get(..2)? {
+        "-C" => "context",
+        "-A" => "after-context",
+        "-B" => "before-context",
+        _ => return None,
+    };
+    let rest = &arg[2..];
+    if rest.is_empty() {
+        Some((key, None))
+    } else if rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        Some((key, Some(rest)))
+    } else {
+        None
+    }
+}
+
+/// What to use instead of a flag `ace <command>` does not take, for flags agents carry over from
+/// grep, ripgrep and other tools.
+fn flag_hint(command: &str, flag: &str) -> Option<&'static str> {
+    let grep = command == "grep";
+    Some(match flag {
+        "-n" | "--line-number" if grep => "line numbers are always shown",
+        "-w" | "--word-regexp" if grep => r"use --regex with \bword\b",
+        "-E" | "-P" | "-e" | "--regexp" | "--extended-regexp" | "--perl-regexp" if grep => {
+            "use --regex"
+        }
+        "-F" | "--fixed-strings" if grep => "text is matched literally unless --regex is given",
+        "-r" | "-R" | "--recursive" if grep => "grep always searches every indexed file",
+        "-g" | "--glob" | "--include" | "-t" | "--type" if grep => {
+            "use --in <path|glob>, e.g. --in '*.rs' or --in src/net"
+        }
+        "-m" | "--max-count" if grep => "use --max N (it counts matching lines)",
+        "--context" | "--before-context" | "--after-context" | "-C" | "-A" | "-B" => {
+            "context lines are an ace grep option; ace inspect <file> --level L2 --symbol <name> reads a whole body"
+        }
+        "--limit" | "-n" => "use --max N where the command takes it",
+        _ => return None,
+    })
+}
+
+/// A usage error for `ace <command>`: `message`, a hint for `flag` when there is one, and the
+/// command's synopsis from the help text.
+fn command_error(command: &str, flag: &str, message: String) -> ParseError {
+    let mut text = message;
+    if let Some(hint) = flag_hint(command, flag) {
+        text.push_str(&format!(" ({hint})"));
+    }
+    for line in usage_lines(command) {
+        text.push_str(&format!("\nUsage: {line}"));
+    }
+    ParseError::new(text)
+}
+
+/// Whether a positional looks like a short flag (`-w`, `-n`), not a value such as `-5`.
+fn looks_like_short_flag(arg: &str) -> bool {
+    let mut chars = arg.chars();
+    chars.next() == Some('-') && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 /// The flags a command accepts besides the global ones.
@@ -164,7 +257,15 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         "inspect" => &["level", "symbol", "symbols", "kinds", "kind"],
         "locate" => &["max", "exact", "from"],
         "search" => &["max", "kinds", "kind", "exact", "all", "from"],
-        "grep" => &["regex", "ignore-case", "max", "from"],
+        "grep" => &[
+            "regex",
+            "ignore-case",
+            "max",
+            "from",
+            "context",
+            "before-context",
+            "after-context",
+        ],
         "refs" => &["exact", "all", "from"],
         "query" => &[
             "max",
@@ -280,15 +381,34 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     for (key, _) in &scanned.flags {
         let key = key.as_str();
         if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) && !(takes_in && key == "in") {
-            return Err(ParseError::new(format!(
-                "Flag --{key} is not valid for \"ace {canonical}\""
-            )));
+            return Err(command_error(
+                canonical,
+                &format!("--{key}"),
+                format!("Flag --{key} is not valid for \"ace {canonical}\""),
+            ));
         }
     }
-    if let Some(extra) = scanned.positional.get(max_positionals(canonical)) {
-        return Err(ParseError::new(format!(
-            "Unexpected argument for \"ace {canonical}\": {extra}"
-        )));
+    let extra = scanned.positional.get(max_positionals(canonical));
+    // `ace grep -w foo` reads `-w` as the text: report the flag, not `foo`. `refs` takes any
+    // number of names, and no name starts with `-`, so `ace refs x -C 3` is reported too.
+    if (extra.is_some() || canonical == "refs")
+        && let Some(flag) = scanned
+            .positional
+            .iter()
+            .find(|arg| looks_like_short_flag(arg))
+    {
+        return Err(command_error(
+            canonical,
+            flag,
+            format!("Unknown flag for \"ace {canonical}\": {flag}"),
+        ));
+    }
+    if let Some(extra) = extra {
+        return Err(command_error(
+            canonical,
+            extra,
+            format!("Unexpected argument for \"ace {canonical}\": {extra}"),
+        ));
     }
 
     let command = match canonical {
@@ -315,6 +435,9 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             max: scanned.last_non_empty("max"),
             from: scanned.last_non_empty("from"),
             within: within(&scanned),
+            context: scanned.last("context").map(str::to_string),
+            before: scanned.last("before-context").map(str::to_string),
+            after: scanned.last("after-context").map(str::to_string),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),
@@ -442,6 +565,11 @@ mod tests {
         parse(parts).expect_err("fails").message
     }
 
+    /// The first line of a usage error (later lines carry the command's synopsis).
+    fn error_line(parts: &[&str]) -> String {
+        error(parts).lines().next().unwrap_or_default().to_string()
+    }
+
     #[test]
     fn no_command_means_help() {
         assert_eq!(command(&[]), Command::Help { command: None });
@@ -508,14 +636,81 @@ mod tests {
             error(&["search", "foo", "--kinds", "--json"]),
             "Missing value for --kinds"
         );
+        assert_eq!(error(&["grep", "foo", "-C"]), "Missing value for -C");
+    }
+
+    fn grep(parts: &[&str]) -> GrepRequest {
+        match command(parts) {
+            Command::Grep(request) => request,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn grep_takes_ripgrep_short_flags() {
+        let request = grep(&["grep", "foo", "-C", "3", "-i"]);
+        assert_eq!(request.context.as_deref(), Some("3"));
+        assert!(request.ignore_case);
+        let request = grep(&["g", "foo", "-A2", "-B", "1"]);
+        assert_eq!(request.after.as_deref(), Some("2"));
+        assert_eq!(request.before.as_deref(), Some("1"));
+        assert_eq!(
+            grep(&["grep", "foo", "--context=4"]).context.as_deref(),
+            Some("4")
+        );
+        // Only after the command, and only for grep: elsewhere a dash token stays plain.
+        assert_eq!(
+            command(&["search", "-C"]),
+            Command::Search(QueryRequest {
+                query: Some("-C".into()),
+                ..QueryRequest::default()
+            })
+        );
+        // `-Cx` is not a count, so it is the text.
+        assert_eq!(grep(&["grep", "-Cx"]).pattern.as_deref(), Some("-Cx"));
+    }
+
+    #[test]
+    fn unknown_flags_name_a_replacement_and_the_usage() {
+        let message = error(&["grep", "-w", "foo"]);
+        assert_eq!(
+            message.lines().next(),
+            Some(r#"Unknown flag for "ace grep": -w (use --regex with \bword\b)"#)
+        );
+        assert!(
+            message.contains("\nUsage: ace grep <text> [--regex]"),
+            "{message}"
+        );
+        assert!(
+            error(&["grep", "foo", "--glob", "*.rs"])
+                .starts_with("Unknown flag: --glob (use --in <path|glob>")
+        );
+        assert!(error(&["refs", "x", "-C", "3"]).starts_with(
+            "Unknown flag for \"ace refs\": -C (context lines are an ace grep option"
+        ));
+        assert!(
+            error(&["search", "x", "--context", "2"])
+                .starts_with("Flag --context is not valid for \"ace search\" (context lines")
+        );
+        // Every synopsis of a grouped entry is listed.
+        assert_eq!(
+            error(&["cache", "--exact"])
+                .lines()
+                .filter(|l| l.starts_with("Usage: "))
+                .count(),
+            3
+        );
     }
 
     #[test]
     fn unknown_flags_are_usage_errors() {
-        assert_eq!(error(&["search", "x", "--bogus"]), "Unknown flag: --bogus");
-        assert_eq!(error(&["search", "x", "--"]), "Unknown flag: --");
         assert_eq!(
-            error(&["stats", "--help=1", "--nope=2"]),
+            error_line(&["search", "x", "--bogus"]),
+            "Unknown flag: --bogus"
+        );
+        assert_eq!(error_line(&["search", "x", "--"]), "Unknown flag: --");
+        assert_eq!(
+            error_line(&["stats", "--help=1", "--nope=2"]),
             "Unknown flag: --nope"
         );
     }
@@ -710,25 +905,25 @@ mod tests {
 
     #[test]
     fn flag_scan_errors_come_before_unknown_command() {
-        assert_eq!(error(&["bogus", "--nope"]), "Unknown flag: --nope");
+        assert_eq!(error_line(&["bogus", "--nope"]), "Unknown flag: --nope");
     }
 
     #[test]
     fn flags_a_command_does_not_use_are_rejected() {
         assert_eq!(
-            error(&["stats", "--exact"]),
+            error_line(&["stats", "--exact"]),
             "Flag --exact is not valid for \"ace stats\""
         );
         assert_eq!(
-            error(&["refs", "x", "--max", "3"]),
+            error_line(&["refs", "x", "--max", "3"]),
             "Flag --max is not valid for \"ace refs\""
         );
         assert_eq!(
-            error(&["locate", "x", "--kinds", "class"]),
+            error_line(&["locate", "x", "--kinds", "class"]),
             "Flag --kinds is not valid for \"ace locate\""
         );
         assert_eq!(
-            error(&["ls", "--level", "L1"]),
+            error_line(&["ls", "--level", "L1"]),
             "Flag --level is not valid for \"ace ls\""
         );
     }
@@ -760,15 +955,15 @@ mod tests {
     #[test]
     fn extra_positionals_are_rejected() {
         assert_eq!(
-            error(&["search", "a", "b"]),
+            error_line(&["search", "a", "b"]),
             "Unexpected argument for \"ace search\": b"
         );
         assert_eq!(
-            error(&["stats", "x"]),
+            error_line(&["stats", "x"]),
             "Unexpected argument for \"ace stats\": x"
         );
         assert_eq!(
-            error(&["ls", "a", "b"]),
+            error_line(&["ls", "a", "b"]),
             "Unexpected argument for \"ace ls\": b"
         );
     }
@@ -833,11 +1028,11 @@ mod tests {
             })
         );
         assert_eq!(
-            error(&["query", "a", "b"]),
+            error_line(&["query", "a", "b"]),
             "Unexpected argument for \"ace query\": b"
         );
         assert_eq!(
-            error(&["query", "a", "--tree"]),
+            error_line(&["query", "a", "--tree"]),
             "Flag --tree is not valid for \"ace query\""
         );
         assert_eq!(
@@ -856,11 +1051,11 @@ mod tests {
         assert_eq!(parsed.command, Command::Reindex);
         assert_eq!(parsed.global.root.as_deref(), Some("/r"));
         assert_eq!(
-            error(&["reindex", "extra"]),
+            error_line(&["reindex", "extra"]),
             "Unexpected argument for \"ace reindex\": extra"
         );
         assert_eq!(
-            error(&["reindex", "--all"]),
+            error_line(&["reindex", "--all"]),
             "Flag --all is not valid for \"ace reindex\""
         );
         assert_eq!(
@@ -909,7 +1104,7 @@ mod tests {
             })
         );
         assert_eq!(
-            error(&["cache", "list", "--exact"]),
+            error_line(&["cache", "list", "--exact"]),
             "Flag --exact is not valid for \"ace cache\""
         );
         assert_eq!(
@@ -971,7 +1166,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            error(&["embed", "--sample-size", "3"]),
+            error_line(&["embed", "--sample-size", "3"]),
             "Flag --sample-size is not valid for \"ace embed\""
         );
         assert_eq!(
@@ -1014,11 +1209,11 @@ mod tests {
         );
         assert_eq!(error(&["embed", "--model"]), "Missing value for --model");
         assert_eq!(
-            error(&["embed", "--exact"]),
+            error_line(&["embed", "--exact"]),
             "Flag --exact is not valid for \"ace embed\""
         );
         assert_eq!(
-            error(&["query", "x", "--model", "m"]),
+            error_line(&["query", "x", "--model", "m"]),
             "Flag --model is not valid for \"ace query\""
         );
         assert_eq!(

@@ -75,7 +75,7 @@ pub struct RefsRequest {
     pub more: Vec<String>,
 }
 
-/// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]`: lines of the
+/// `grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--max N] [--from path]`: lines of the
 /// indexed files holding the text, each with its enclosing symbol.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrepRequest {
@@ -86,6 +86,11 @@ pub struct GrepRequest {
     pub from: Option<String>,
     /// `--in` values.
     pub within: Vec<String>,
+    /// `-C`/`--context`, `-B`/`--before-context`, `-A`/`--after-context` values, raw: the
+    /// command validates them.
+    pub context: Option<String>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 /// `ls [dir] [--tree]`
