@@ -1082,7 +1082,7 @@ fn refs_takes_several_names_r3() {
     )]);
     let capped = busy.run(&["refs", "used", "other", "--quiet"]);
     assert!(
-        capped.stdout.contains("4 more references in 1 files"),
+        capped.stdout.contains("4 more references in 1 file;"),
         "{}",
         capped.stdout
     );

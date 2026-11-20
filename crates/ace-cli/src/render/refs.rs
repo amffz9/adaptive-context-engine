@@ -190,21 +190,22 @@ pub(super) fn render_refs(data: &Value, stats: &Value) -> String {
             match entry.get("error").and_then(Value::as_str) {
                 Some(message) => out.push(message.to_string()),
                 None => {
-                    let (shown, hidden_defs, hidden_refs, hidden_files) =
-                        cap_refs(entry.get("data").unwrap_or(&Value::Null));
+                    let capped = cap_refs(entry.get("data").unwrap_or(&Value::Null));
                     out.push(refs_body(
-                        &shown,
+                        &capped.shown,
                         entry.get("stats").unwrap_or(&Value::Null),
                     ));
-                    if hidden_defs + hidden_refs > 0 {
+                    if capped.hidden_definitions + capped.hidden_references > 0 {
                         let name = field(entry, "name");
                         let mut parts = Vec::new();
-                        if hidden_defs > 0 {
-                            parts.push(format!("{hidden_defs} more definitions"));
+                        if capped.hidden_definitions > 0 {
+                            parts.push(counted(capped.hidden_definitions, "more definition"));
                         }
-                        if hidden_refs > 0 {
+                        if capped.hidden_references > 0 {
                             parts.push(format!(
-                                "{hidden_refs} more references in {hidden_files} files"
+                                "{} in {}",
+                                counted(capped.hidden_references, "more reference"),
+                                counted(capped.hidden_files, "file")
                             ));
                         }
                         out.push(format!(
@@ -224,38 +225,50 @@ pub(super) fn render_refs(data: &Value, stats: &Value) -> String {
 const MULTI_DEFINITIONS: usize = 3;
 const MULTI_REFERENCES: usize = 8;
 
-/// `R3`: one name's data cut to the multi-name caps, with what was cut: definitions, references and
-/// the files only cut references were in.
-fn cap_refs(data: &Value) -> (Value, usize, usize, usize) {
+/// One name's refs data cut to the multi-name caps, and how much was cut.
+struct Capped {
+    shown: Value,
+    hidden_definitions: usize,
+    hidden_references: usize,
+    /// The files the hidden references are in (a file with some shown counts too).
+    hidden_files: usize,
+}
+
+/// `R3`: cuts one name's data to [`MULTI_DEFINITIONS`] and [`MULTI_REFERENCES`].
+fn cap_refs(data: &Value) -> Capped {
     let mut shown = data.clone();
-    let mut hidden_defs = 0;
+    let mut hidden_definitions = 0;
     if let Some(definitions) = shown.get_mut("definitions").and_then(Value::as_array_mut) {
-        hidden_defs = definitions.len().saturating_sub(MULTI_DEFINITIONS);
+        hidden_definitions = definitions.len().saturating_sub(MULTI_DEFINITIONS);
         definitions.truncate(MULTI_DEFINITIONS);
     }
     let mut budget = MULTI_REFERENCES;
-    let mut hidden_refs = 0;
-    let mut kept_files = std::collections::BTreeSet::new();
+    let mut hidden_references = 0;
     let mut cut_files = std::collections::BTreeSet::new();
     for key in ["exports", "imports", "usages", "members", "possible"] {
         if let Some(entries) = shown.get_mut(key).and_then(Value::as_array_mut) {
             let keep = entries.len().min(budget);
             budget -= keep;
-            for (index, entry) in entries.iter().enumerate() {
-                let file = field(entry, "file");
-                if index < keep {
-                    kept_files.insert(file);
-                } else {
-                    cut_files.insert(file);
-                }
-            }
-            hidden_refs += entries.len() - keep;
+            cut_files.extend(entries[keep..].iter().map(|entry| field(entry, "file")));
+            hidden_references += entries.len() - keep;
             entries.truncate(keep);
         }
     }
-    let hidden_files = cut_files.difference(&kept_files).count()
-        + usize::from(cut_files.iter().any(|file| kept_files.contains(file)));
-    (shown, hidden_defs, hidden_refs, hidden_files)
+    Capped {
+        shown,
+        hidden_definitions,
+        hidden_references,
+        hidden_files: cut_files.len(),
+    }
+}
+
+/// `count` and `noun`, with an `s` unless the count is 1.
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("{count} {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 fn refs_body(data: &Value, stats: &Value) -> String {
@@ -340,10 +353,9 @@ fn refs_body(data: &Value, stats: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-
+    use super::{cap_refs, counted};
     use crate::render::render_text;
     use crate::render::tests::envelope;
-
     use serde_json::json;
 
     #[test]
@@ -379,5 +391,22 @@ mod tests {
             render_text(&envelope("refs", "/r", data)),
             "Name-based reference candidates (binding identity is not resolved).\n\nUsages:\n  b.ts:6  usage foo\n"
         );
+    }
+
+    /// Every file a hidden reference is in counts, including files that also have shown ones.
+    #[test]
+    fn capping_counts_each_file_with_hidden_references() {
+        let at = |file: &str| json!({"file": file, "line": 1, "kind": "usage", "name": "x"});
+        let mut usages = vec![at("a.ts"); 7];
+        usages.extend(vec![at("b.ts"); 3]);
+        let data = json!({
+            "definitions": [], "usages": usages, "members": [at("a.ts"), at("a.ts")],
+        });
+        let capped = cap_refs(&data);
+        assert_eq!(capped.hidden_references, 4);
+        // b.ts keeps one of its three usages and a.ts all seven, yet both have hidden references.
+        assert_eq!(capped.hidden_files, 2);
+        assert_eq!(counted(1, "file"), "1 file");
+        assert_eq!(counted(2, "more reference"), "2 more references");
     }
 }
