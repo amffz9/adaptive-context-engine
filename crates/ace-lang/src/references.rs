@@ -333,6 +333,18 @@ fn is_js_parameter_pattern(ctx: &Ctx, node: Node, parent: Node) -> bool {
     }
 }
 
+/// One node waiting on the walk's stack, with the state carried down from its ancestors.
+struct Frame<'tree> {
+    node: Node<'tree>,
+    parent: Option<Node<'tree>>,
+    /// The parent's node type (`""` for the root).
+    parent_kind: &'static str,
+    /// Inside an import or re-export statement.
+    in_import: bool,
+    /// Part of a declaration's own name, so not a reference.
+    in_declaration_name: bool,
+}
+
 /// Extracts the import records and references of a parsed file.
 #[expect(
     clippy::too_many_lines,
@@ -351,13 +363,24 @@ pub(crate) fn extract_imports_and_references(
     };
     let mut assigned = AssignedSymbols { symbols, set: None };
 
-    // (node, parent, parent type, inImport, inDeclarationName)
-    let mut stack: Vec<(Node, Option<Node>, &'static str, bool, bool)> =
-        vec![(root, None, "", false, false)];
+    let mut stack: Vec<Frame<'_>> = vec![Frame {
+        node: root,
+        parent: None,
+        parent_kind: "",
+        in_import: false,
+        in_declaration_name: false,
+    }];
     // One cursor and one child buffer for the whole walk.
     let mut cursor = root.walk();
     let mut kids: Vec<Node> = Vec::new();
-    while let Some((current, parent, parent_kind, in_import, in_declaration_name)) = stack.pop() {
+    while let Some(Frame {
+        node: current,
+        parent,
+        parent_kind,
+        in_import,
+        in_declaration_name,
+    }) = stack.pop()
+    {
         let current_type = ctx.kind(current);
         let source_reexport = current_type == "export_statement"
             && (field(current, "source").is_some() || find_child(current, &["string"]).is_some());
@@ -461,13 +484,13 @@ pub(crate) fn extract_imports_and_references(
         };
         for child in kids.iter().rev() {
             let declaration_name = in_declaration_name || names.contains(ctx, *child);
-            stack.push((
-                *child,
-                Some(current),
-                current_type,
-                child_in_import,
-                declaration_name,
-            ));
+            stack.push(Frame {
+                node: *child,
+                parent: Some(current),
+                parent_kind: current_type,
+                in_import: child_in_import,
+                in_declaration_name: declaration_name,
+            });
         }
     }
 

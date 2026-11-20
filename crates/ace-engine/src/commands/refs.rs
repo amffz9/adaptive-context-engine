@@ -555,23 +555,18 @@ pub(super) fn cmd_refs(context: &Context, request: &RefsRequest) -> Result<Envel
         owner_target = Some((owner, base));
     }
     let ranked_name = owner_target.map_or(symbol, |(_, base)| base);
-    let symbols: Vec<(String, ace_core::SymbolInfo)> = candidates
-        .symbols
-        .into_iter()
-        .map(|hit| (hit.relative_path, hit.symbol))
-        .collect();
-    let references: Vec<(i64, String, ace_core::ReferenceInfo)> = candidates
-        .references
-        .into_iter()
-        .map(|hit| (hit.row_id, hit.relative_path, hit.reference))
-        .collect();
     let options = RankOptions {
         exact,
         kinds: Vec::new(),
         from: from.clone(),
         max: usize::MAX,
     };
-    let mut grouped = ranking::rank_references(&symbols, &references, ranked_name, &options);
+    let mut grouped = ranking::rank_references(
+        &candidates.symbols,
+        &candidates.references,
+        ranked_name,
+        &options,
+    );
     let mut unattributed = 0;
     let mut receivers = Vec::new();
     let mut guessed = 0;

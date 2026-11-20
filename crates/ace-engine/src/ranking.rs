@@ -13,6 +13,7 @@ use ace_core::relevance::{
 };
 use ace_core::text::{compare_code_points, is_js_whitespace, utf16_len};
 use ace_core::{FileIndex, ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind};
+use ace_store::{ReferenceHit, SymbolHit};
 
 const OWNER_MATCH_BONUS: i64 = 500;
 
@@ -460,9 +461,18 @@ fn rank_pass(
     owner: Option<&str>,
     options: &RankOptions,
 ) -> Vec<SearchResult> {
+    /// A symbol that scored, with what the sort needs to order it.
+    struct Hit {
+        score: i64,
+        /// The name's length in UTF-16 units: shorter names rank first on equal scores.
+        name_len: usize,
+        file: usize,
+        symbol: usize,
+        scored: Scored,
+    }
+
     let prepared = SymbolQuery::new(query, options);
-    // (score, name length, file index, symbol index, scored)
-    let mut hits: Vec<(i64, usize, usize, usize, Scored)> = Vec::new();
+    let mut hits: Vec<Hit> = Vec::new();
     for (file_index, file) in files.iter().enumerate() {
         let path_hits = if options.exact {
             Vec::new()
@@ -481,38 +491,37 @@ fn rank_pass(
                 &file.symbols,
                 owner,
             ) {
-                hits.push((
-                    scored.score,
-                    utf16_len(&symbol.name),
-                    file_index,
-                    symbol_index,
+                hits.push(Hit {
+                    score: scored.score,
+                    name_len: utf16_len(&symbol.name),
+                    file: file_index,
+                    symbol: symbol_index,
                     scored,
-                ));
+                });
             }
         }
     }
 
+    // Best score first, then the shorter name, then path order, then the earlier line.
+    let line_of = |hit: &Hit| files[hit.file].symbols[hit.symbol].line_start;
     hits.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| compare_code_points(&files[a.2].relative_path, &files[b.2].relative_path))
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.name_len.cmp(&b.name_len))
             .then_with(|| {
-                files[a.2].symbols[a.3]
-                    .line_start
-                    .cmp(&files[b.2].symbols[b.3].line_start)
+                compare_code_points(&files[a.file].relative_path, &files[b.file].relative_path)
             })
+            .then_with(|| line_of(a).cmp(&line_of(b)))
     });
 
     hits.into_iter()
-        .map(
-            |(score, _, file_index, symbol_index, scored)| SearchResult {
-                relative_path: files[file_index].relative_path.clone(),
-                symbol: files[file_index].symbols[symbol_index].clone(),
-                score,
-                reasons: scored.reasons,
-                name_match: scored.name_match,
-            },
-        )
+        .map(|hit| SearchResult {
+            relative_path: files[hit.file].relative_path.clone(),
+            symbol: files[hit.file].symbols[hit.symbol].clone(),
+            score: hit.score,
+            reasons: hit.scored.reasons,
+            name_match: hit.scored.name_match,
+        })
         .collect()
 }
 
@@ -908,13 +917,12 @@ pub fn trim_references_to_exact(grouped: &mut Grouped, query: &str) -> usize {
             + grouped.members.len())
 }
 
-/// Groups and orders definitions and references for `refs`. `symbols` are `(relative_path, symbol)`
-/// in per-file order; `references` are `(row_id, relative_path, reference)` from both the name and
-/// the source query (duplicates by `row_id` merged here, first wins). `options.max` and
-/// `options.kinds` are ignored.
+/// Groups and orders definitions and references for `refs`. `symbols` are in per-file order;
+/// `references` come from both the name and the source query (duplicates by `row_id` merged here,
+/// first wins). `options.max` and `options.kinds` are ignored.
 pub fn rank_references(
-    symbols: &[(String, SymbolInfo)],
-    references: &[(i64, String, ReferenceInfo)],
+    symbols: &[SymbolHit],
+    references: &[ReferenceHit],
     query: &str,
     options: &RankOptions,
 ) -> Grouped {
@@ -923,7 +931,11 @@ pub fn rank_references(
     let lower_query = normalize_text(query);
     let mut grouped = Grouped::default();
 
-    for (path, symbol) in symbols {
+    for SymbolHit {
+        relative_path: path,
+        symbol,
+    } in symbols
+    {
         if matches_reference(&symbol.name, query, exact) {
             grouped.definitions.push(DefinitionEntry {
                 relative_path: path.clone(),
@@ -933,7 +945,12 @@ pub fn rank_references(
     }
 
     let mut seen: HashSet<i64> = HashSet::new();
-    for (row_id, path, reference) in references {
+    for ReferenceHit {
+        row_id,
+        relative_path: path,
+        reference,
+    } in references
+    {
         if !seen.insert(*row_id) {
             continue;
         }

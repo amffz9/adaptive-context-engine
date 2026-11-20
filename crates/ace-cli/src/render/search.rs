@@ -31,10 +31,8 @@ pub(super) fn render_search(data: &Value, stats: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-
     use crate::render::render_text;
     use crate::render::tests::envelope;
-
     use serde_json::json;
 
     #[test]
