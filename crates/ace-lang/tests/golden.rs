@@ -298,6 +298,11 @@ fn golden_scss() {
     run_extensions(&["scss"]);
 }
 
+#[test]
+fn golden_svelte() {
+    run_extensions(&["svelte"]);
+}
+
 /// 300 parses give one result, and no usage reference for the definition's own qualified name.
 #[test]
 fn qualified_definition_is_deterministic() {

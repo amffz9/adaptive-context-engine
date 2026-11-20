@@ -3,10 +3,10 @@
 use crate::text::js_lower;
 
 /// Every extension with a language parser.
-pub const SUPPORTED_EXTENSIONS: [&str; 30] = [
+pub const SUPPORTED_EXTENSIONS: [&str; 31] = [
     "cs", "html", "htm", "css", "scss", "json", "php", "phtml", "ts", "tsx", "js", "jsx", "mjs",
     "cjs", "py", "sh", "bash", "zsh", "rs", "go", "java", "kt", "kts", "cpp", "cc", "cxx", "hpp",
-    "hh", "hxx", "h",
+    "hh", "hxx", "h", "svelte",
 ];
 
 /// Indexed as files with no symbols.
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn list_sizes_and_membership() {
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 30);
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 31);
         assert_eq!(RAW_TEXT_EXTENSIONS, ["sql", "yaml", "yml"]);
         assert_eq!(C_FAMILY_EXTENSIONS.len(), 8);
         for ext in SUPPORTED_EXTENSIONS

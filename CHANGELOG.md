@@ -4,6 +4,10 @@
 
 ### Added
 
+- `.svelte` files: the code in `<script>` (JS or TS), `<style>` (CSS or SCSS) and markup expressions is
+  indexed at the component's own lines and columns; `{#snippet}` blocks are symbols, and component
+  tags and directives are references. HTML pages now also index the code in their `<script>` and
+  `<style>` blocks. Existing indexes re-extract once.
 - `ace grep <text>` (`--regex`, `--ignore-case`, `--max`): lines holding a text, listed under
   their enclosing definition (its line range and signature). `-C N`, `-A N`, `-B N` (or
   `--context`, `--after-context`, `--before-context`; at most 10) add context lines around each

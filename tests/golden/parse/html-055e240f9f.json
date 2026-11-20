@@ -3,7 +3,19 @@
  "source": "<script>function embedded() {}</script>",
  "macroRules": null,
  "expected": {
-  "symbols": [],
+  "symbols": [
+   {
+    "name": "embedded",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function embedded()",
+    "tokens": 7,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
   "imports": [],
   "references": []
  }

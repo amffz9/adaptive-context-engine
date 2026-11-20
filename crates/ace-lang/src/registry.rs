@@ -7,6 +7,7 @@ use ace_core::extensions::C_FAMILY_EXTENSIONS;
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 use tree_sitter::{Language, Parser};
 
+use crate::host::{self, HostFormat};
 use crate::kotlin_soft;
 use crate::macros::{MacroRule, strip_macros};
 use crate::preproc::blank_alternate_branches;
@@ -34,6 +35,8 @@ pub enum LanguageId {
     Python,
     Rust,
     Scss,
+    /// A host format: its own grammar finds the regions written in other languages.
+    Svelte,
     /// `sql`, `yaml`, `yml`: indexed as files, never any symbols.
     RawText,
 }
@@ -57,6 +60,7 @@ impl LanguageId {
             LanguageId::Python => Some(tree_sitter_python::LANGUAGE.into()),
             LanguageId::Rust => Some(tree_sitter_rust::LANGUAGE.into()),
             LanguageId::Scss => Some(tree_sitter_scss::language()),
+            LanguageId::Svelte => Some(tree_sitter_svelte_ng::LANGUAGE.into()),
             LanguageId::RawText => None,
         }
     }
@@ -80,6 +84,7 @@ impl LanguageId {
             LanguageId::Scss => 14,
             LanguageId::RawText => 15,
             LanguageId::Kotlin => 16,
+            LanguageId::Svelte => 17,
         }
     }
 }
@@ -111,6 +116,7 @@ pub fn language_for_extension(extension: &str) -> Option<LanguageId> {
         "py" => LanguageId::Python,
         "rs" => LanguageId::Rust,
         "scss" => LanguageId::Scss,
+        "svelte" => LanguageId::Svelte,
         "sql" | "yaml" | "yml" => LanguageId::RawText,
         _ => return None,
     })
@@ -123,9 +129,9 @@ pub fn has_language(extension: &str) -> bool {
 
 thread_local! {
     /// One parser per language per thread, created on first use.
-    static PARSERS: RefCell<[Option<Parser>; 17]> = const { RefCell::new([const { None }; 17]) };
+    static PARSERS: RefCell<[Option<Parser>; 18]> = const { RefCell::new([const { None }; 18]) };
     /// One kind table per language per thread, created on first use.
-    static KIND_TABLES: RefCell<[Option<Rc<KindTable>>; 17]> = const { RefCell::new([const { None }; 17]) };
+    static KIND_TABLES: RefCell<[Option<Rc<KindTable>>; 18]> = const { RefCell::new([const { None }; 18]) };
 }
 
 fn kind_table(language: LanguageId) -> Option<Rc<KindTable>> {
@@ -156,12 +162,45 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
 }
 
 /// Extracts one file. `None` for an extension with no language. `macro_rules` apply only to C-family
-/// extensions and only when non-empty.
+/// extensions and only when non-empty. Host formats (Svelte, HTML) go through [`host::extract`],
+/// which extracts the code embedded in them with the other languages.
 pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option<Extraction> {
     let language = language_for_extension(extension)?;
-    if matches!(language, LanguageId::RawText | LanguageId::Json) {
-        // Raw text has no grammar; no table entry matches a JSON node type.
-        return Some(Extraction::default());
+    Some(match language {
+        LanguageId::Svelte => host::extract(HostFormat::Svelte, text),
+        LanguageId::Html => host::extract(HostFormat::Html, text),
+        _ => extract_plain(language, extension, text, macro_rules),
+    })
+}
+
+/// Parses `text` as one language with the input parser, for the host path's tree.
+pub(crate) fn parse_text(language: LanguageId, ctx: &Ctx) -> Option<tree_sitter::Tree> {
+    parse(language, &ctx.units)
+}
+
+/// A context for `text` with `language`'s kind table, for walking a tree from [`parse_text`].
+pub(crate) fn ctx_for(language: LanguageId, text: &str) -> Ctx<'_> {
+    let ctx = Ctx::new(text);
+    match kind_table(language) {
+        Some(table) => ctx.with_kinds(table),
+        None => ctx,
+    }
+}
+
+/// Extracts `text` as one language: every language's own path, and the host path's per-region
+/// passes. `extension` matters only for C-family macro handling.
+pub(crate) fn extract_plain(
+    language: LanguageId,
+    extension: &str,
+    text: &str,
+    macro_rules: &[MacroRule],
+) -> Extraction {
+    if matches!(
+        language,
+        LanguageId::RawText | LanguageId::Json | LanguageId::Svelte
+    ) {
+        // Raw text has no grammar; no table entry matches a JSON node type; Svelte is only a host.
+        return Extraction::default();
     }
     let stripped;
     let content = if !macro_rules.is_empty() && C_FAMILY_EXTENSIONS.contains(&extension) {
@@ -196,25 +235,33 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     };
     let mut ctx = Ctx::new(content);
     let Some(tree) = parse(language, &ctx.units) else {
-        return Some(Extraction::default());
+        return Extraction::default();
     };
     if let Some(table) = kind_table(language) {
         ctx = ctx.with_kinds(table);
     }
-    let root = tree.root_node();
-    let mut symbols = extract_symbols(&ctx, root, None, false, None);
+    let mut extraction = extract_tree(&ctx, tree.root_node());
+    if kotlin_restore {
+        kotlin_soft::restore(
+            &mut extraction.symbols,
+            &mut extraction.imports,
+            &mut extraction.references,
+        );
+    }
+    extraction
+}
+
+/// Symbols, imports and references of a parsed tree.
+pub(crate) fn extract_tree(ctx: &Ctx, root: tree_sitter::Node) -> Extraction {
+    let mut symbols = extract_symbols(ctx, root, None, false, None);
     attach_child_symbols(&mut symbols);
     let symbols: Vec<SymbolInfo> = symbols.into_iter().map(cap_signature).collect();
-    let (mut imports, mut references) = extract_imports_and_references(&ctx, root, &symbols);
-    let mut symbols = symbols;
-    if kotlin_restore {
-        kotlin_soft::restore(&mut symbols, &mut imports, &mut references);
-    }
-    Some(Extraction {
+    let (imports, references) = extract_imports_and_references(ctx, root, &symbols);
+    Extraction {
         symbols,
         imports,
         references,
-    })
+    }
 }
 
 #[cfg(test)]

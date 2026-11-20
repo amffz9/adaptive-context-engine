@@ -382,7 +382,7 @@ the project root like any other command (nearest Git root, `--root`, or
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.
+TypeScript, TSX, JavaScript, JSX, HTML, Svelte, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.
 
 SQL and YAML are currently supported for indexing and file inspection, but do not yet expose symbol extraction.
 

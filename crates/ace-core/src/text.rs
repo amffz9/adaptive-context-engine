@@ -264,6 +264,51 @@ pub fn js_to_fixed(value: f64, digits: u32) -> String {
     }
 }
 
+/// UTF-16 units sampled from the start of a text by [`looks_minified_text`].
+const MINIFIED_SAMPLE_CHARS: usize = 64 * 1024;
+/// A line longer than this, in UTF-16 units, is a minified-looking line.
+const MINIFIED_LONG_LINE_CHARS: usize = 2000;
+/// Average sampled line length above which a text with a long line is minified.
+const MINIFIED_AVERAGE_LINE_CHARS: f64 = 500.0;
+
+/// Whether code text looks minified or generated: some line over 2,000 UTF-16 units and an
+/// average line over 500, over the first 65,536 units. Used for whole `.js`/`.css` files and
+/// for inline `<script>`/`<style>` blocks.
+pub fn looks_minified_text(text: &str) -> bool {
+    // Sample the first 65,536 UTF-16 units, as JavaScript's `slice`: an astral character that
+    // straddles the limit contributes its first unit only.
+    let mut sample_len = 0usize;
+    let mut lines = 1usize;
+    let mut line_len = 0usize;
+    let mut long_line = false;
+    'chars: for character in text.chars() {
+        let width = character.len_utf16();
+        let mut take = width;
+        if sample_len + width > MINIFIED_SAMPLE_CHARS {
+            take = MINIFIED_SAMPLE_CHARS - sample_len;
+            if take == 0 {
+                break 'chars;
+            }
+        }
+        if character == '\n' {
+            long_line |= line_len > MINIFIED_LONG_LINE_CHARS;
+            lines += 1;
+            line_len = 0;
+        } else {
+            line_len += take;
+        }
+        sample_len += take;
+        if take < width {
+            break 'chars;
+        }
+    }
+    long_line |= line_len > MINIFIED_LONG_LINE_CHARS;
+    if !long_line {
+        return false;
+    }
+    sample_len as f64 / lines as f64 > MINIFIED_AVERAGE_LINE_CHARS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

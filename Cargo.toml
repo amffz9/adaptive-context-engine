@@ -49,6 +49,7 @@ tree-sitter-php = "=0.24.2"
 tree-sitter-python = "=0.25.0"
 tree-sitter-rust = "=0.24.0"
 tree-sitter-scss = "=1.0.0"
+tree-sitter-svelte-ng = "=1.0.2"
 ort = { version = "=2.0.0-rc.14", default-features = false }
 tokenizers = { version = "=0.23.2", default-features = false }
 ureq = { version = "3", default-features = false }

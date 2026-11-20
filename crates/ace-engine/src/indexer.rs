@@ -29,9 +29,9 @@ use crate::errors::{internal, store_error};
 use crate::location::now_ms;
 
 /// Meta value for `referenceExtractorVersion`.
-pub const REFERENCE_EXTRACTOR_VERSION: &str = "7";
+pub const REFERENCE_EXTRACTOR_VERSION: &str = "8";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "9";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "10";
 
 const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";

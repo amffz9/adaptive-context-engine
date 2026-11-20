@@ -1,6 +1,6 @@
 //! File discovery and change detection.
 
-use ace_core::text::{compare_code_points, js_lower};
+use ace_core::text::{compare_code_points, js_lower, looks_minified_text};
 use rayon::prelude::*;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -33,9 +33,6 @@ const IGNORED_DIRECTORY_NAMES: [&str; 9] = [
 
 const BINARY_SAMPLE: usize = 8000;
 const MINIFIED_CHECK_EXTENSIONS: [&str; 4] = ["js", "mjs", "cjs", "css"];
-const MINIFIED_SAMPLE_CHARS: usize = 64 * 1024;
-const MINIFIED_LONG_LINE_CHARS: usize = 2000;
-const MINIFIED_AVERAGE_LINE_CHARS: f64 = 500.0;
 
 /// Every file under `root` that is not hidden, generated or inside an ignored directory, sorted by
 /// code point of the whole path. Unsupported types are candidates too: they are indexed for their
@@ -369,38 +366,7 @@ pub fn looks_minified(extension: &str, text: &str) -> bool {
     if !MINIFIED_CHECK_EXTENSIONS.contains(&js_lower(extension).as_str()) {
         return false;
     }
-    // Sample the first 65,536 UTF-16 units, as JavaScript's `slice`: an astral character that
-    // straddles the limit contributes its first unit only.
-    let mut sample_len = 0usize;
-    let mut lines = 1usize;
-    let mut line_len = 0usize;
-    let mut long_line = false;
-    'chars: for character in text.chars() {
-        let width = character.len_utf16();
-        let mut take = width;
-        if sample_len + width > MINIFIED_SAMPLE_CHARS {
-            take = MINIFIED_SAMPLE_CHARS - sample_len;
-            if take == 0 {
-                break 'chars;
-            }
-        }
-        if character == '\n' {
-            long_line |= line_len > MINIFIED_LONG_LINE_CHARS;
-            lines += 1;
-            line_len = 0;
-        } else {
-            line_len += take;
-        }
-        sample_len += take;
-        if take < width {
-            break 'chars;
-        }
-    }
-    long_line |= line_len > MINIFIED_LONG_LINE_CHARS;
-    if !long_line {
-        return false;
-    }
-    sample_len as f64 / lines as f64 > MINIFIED_AVERAGE_LINE_CHARS
+    looks_minified_text(text)
 }
 
 /// True for names matching `\.(?:min|bundle)\.[^.]+$` (case-insensitive).

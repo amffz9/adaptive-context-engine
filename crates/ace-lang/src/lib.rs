@@ -10,6 +10,7 @@ mod registry;
 // Extraction internals.
 mod cpp;
 mod doc_comments;
+mod host;
 mod imports;
 mod kotlin_soft;
 mod preproc;
