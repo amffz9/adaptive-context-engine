@@ -29,9 +29,9 @@ use crate::errors::{internal, store_error};
 use crate::location::now_ms;
 
 /// Meta value for `referenceExtractorVersion`.
-pub const REFERENCE_EXTRACTOR_VERSION: &str = "8";
+pub const REFERENCE_EXTRACTOR_VERSION: &str = "9";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "10";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "11";
 
 const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
@@ -723,7 +723,8 @@ fn process_file(
     } else {
         &[]
     };
-    let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+    let extraction =
+        ace_lang::extract_file(&candidate.relative, &candidate.extension, &content, rules);
     let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
     times.parse_extract = millis(started);
     // A file no language extracts from is still indexed, for its token count only.
@@ -1391,7 +1392,7 @@ fn index_supplied(
     } else {
         &[]
     };
-    let extraction = ace_lang::extract(extension, source, rules);
+    let extraction = ace_lang::extract_file(relative, extension, source, rules);
     let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();

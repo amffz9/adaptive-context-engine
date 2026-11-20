@@ -173,6 +173,21 @@ pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option
     })
 }
 
+/// [`extract`] for a file at `relative_path`, plus what only the file's name says: a Svelte
+/// component defines a component named after its file (`Button.svelte` is `Button`).
+pub fn extract_file(
+    relative_path: &str,
+    extension: &str,
+    text: &str,
+    macro_rules: &[MacroRule],
+) -> Option<Extraction> {
+    let mut extraction = extract(extension, text, macro_rules)?;
+    if language_for_extension(extension) == Some(LanguageId::Svelte) {
+        host::add_component_symbol(&mut extraction, relative_path, text);
+    }
+    Some(extraction)
+}
+
 /// Parses `text` as one language with the input parser, for the host path's tree.
 pub(crate) fn parse_text(language: LanguageId, ctx: &Ctx) -> Option<tree_sitter::Tree> {
     parse(language, &ctx.units)

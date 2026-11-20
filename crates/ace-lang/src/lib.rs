@@ -20,4 +20,6 @@ mod symbols;
 mod tables;
 mod tree;
 
-pub use registry::{Extraction, LanguageId, extract, has_language, language_for_extension};
+pub use registry::{
+    Extraction, LanguageId, extract, extract_file, has_language, language_for_extension,
+};

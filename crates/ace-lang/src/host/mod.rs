@@ -11,8 +11,8 @@ mod merge;
 mod project;
 mod svelte;
 
-use ace_core::SymbolInfo;
 use ace_core::text::looks_minified_text;
+use ace_core::{SymbolInfo, SymbolKind, estimate_tokens};
 use tree_sitter::Node;
 
 use crate::registry::{Extraction, LanguageId, extract_plain};
@@ -46,13 +46,15 @@ struct Region {
 }
 
 /// What a reader finds in a host file: its regions in text order, the records that come from the
-/// host structure itself (imports stay empty), and the host symbols that enclose markup code, which
-/// give markup references their context.
+/// host structure itself (imports stay empty), the host symbols that enclose markup code, which
+/// give markup references their context, and spans inside regions that are not the region
+/// language's syntax (Svelte's `$:` label), blanked before extraction.
 #[derive(Debug, Default)]
 struct HostLayout {
     regions: Vec<Region>,
     records: Extraction,
     scopes: Vec<SymbolInfo>,
+    erased: Vec<(usize, usize)>,
 }
 
 /// The order region languages are extracted in, which is also the merge order at equal lines.
@@ -85,10 +87,47 @@ pub(crate) fn extract(format: HostFormat, text: &str) -> Extraction {
         if regions.is_empty() {
             continue;
         }
-        let projected = project::project(&units, &regions, statement_end(language));
+        let projected = project::project(&units, &regions, &layout.erased, statement_end(language));
         parts.push(extract_plain(language, "", &projected, &[]));
     }
-    merge::merge(layout.records, parts, &layout.scopes)
+    let mut merged = merge::merge(layout.records, parts, &layout.scopes);
+    if format == HostFormat::Svelte {
+        svelte::resolve_store_reads(&mut merged);
+    }
+    merged
+}
+
+/// A Svelte component's own symbol: `Button.svelte` defines the component `Button`, exported,
+/// over the whole file.
+pub(crate) fn add_component_symbol(extraction: &mut Extraction, relative_path: &str, text: &str) {
+    let file_name = relative_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(relative_path);
+    let name = file_name
+        .rsplit_once('.')
+        .map_or(file_name, |(stem, _)| stem);
+    if name.is_empty() {
+        return;
+    }
+    let signature = format!("<{name}>");
+    extraction.symbols.insert(
+        0,
+        SymbolInfo {
+            id: None,
+            name: name.to_string(),
+            kind: SymbolKind::Component,
+            line_start: 1,
+            line_end: text.lines().count().max(1) as u32,
+            doc_comment: None,
+            tokens: estimate_tokens(text),
+            signature_tokens: estimate_tokens(&signature),
+            signature,
+            children: Vec::new(),
+            exported: true,
+            parent: None,
+        },
+    );
 }
 
 /// What separates statements in a region language, if anything must.

@@ -87,12 +87,12 @@ const SEMI: Option<u16> = Some(b';' as u16);
 fn projection_keeps_scripts_and_ends_each_statement() {
     let text = "<script>let a=1</script>";
     assert_eq!(
-        project(&units(text), &[script(8, 15)], SEMI),
+        project(&units(text), &[script(8, 15)], &[], SEMI),
         "        let a=1;        "
     );
     let text = "<script>var a = 1</script><script>(f)()</script>";
     assert_eq!(
-        project(&units(text), &[script(8, 17), script(34, 39)], SEMI),
+        project(&units(text), &[script(8, 17), script(34, 39)], &[], SEMI),
         "        var a = 1;                (f)();        "
     );
 }
@@ -101,25 +101,38 @@ fn projection_keeps_scripts_and_ends_each_statement() {
 fn projection_parenthesises_fragments() {
     let text = "<b on:x={f}>{g}</b>";
     assert_eq!(
-        project(&units(text), &[fragment(9, 10), fragment(13, 14)], SEMI),
+        project(
+            &units(text),
+            &[fragment(9, 10), fragment(13, 14)],
+            &[],
+            SEMI
+        ),
         "        (f);(g);   "
     );
     assert_eq!(
-        project(&units("{a}{b}"), &[fragment(1, 2), fragment(4, 5)], SEMI),
+        project(
+            &units("{a}{b}"),
+            &[fragment(1, 2), fragment(4, 5)],
+            &[],
+            SEMI
+        ),
         "(a)(b)"
     );
     assert_eq!(
-        project(&units("{#if ok}x{/if}"), &[fragment(5, 7)], SEMI),
+        project(&units("{#if ok}x{/if}"), &[fragment(5, 7)], &[], SEMI),
         "    (ok);     "
     );
     // `😀` is two UTF-16 units, both blank.
     assert_eq!(
-        project(&units("<p>😀{h}</p>"), &[fragment(6, 7)], SEMI),
+        project(&units("<p>😀{h}</p>"), &[fragment(6, 7)], &[], SEMI),
         "     (h);   "
     );
     // A fragment that starts a line opens on the `{` before the line break.
-    assert_eq!(project(&units("{\nx}"), &[fragment(2, 3)], SEMI), "(\nx)");
-    assert_eq!(project(&units("a\r\nb"), &[], SEMI), " \r\n ");
+    assert_eq!(
+        project(&units("{\nx}"), &[fragment(2, 3)], &[], SEMI),
+        "(\nx)"
+    );
+    assert_eq!(project(&units("a\r\nb"), &[], &[], SEMI), " \r\n ");
 }
 
 #[test]
@@ -297,4 +310,73 @@ fn html_pages_extract_scripts_and_styles_and_keep_elements() {
             .iter()
             .any(|(n, _)| n == "q")
     );
+}
+
+#[test]
+fn store_reads_are_references_to_the_store() {
+    let extraction = svelte(
+        "<script>\n  import { count } from './stores';\n  const total = $count + 1;\n  let n = $state(0);\n</script>\n<p>{$count}</p>",
+    );
+    let all = references(&extraction);
+    assert!(has_reference(&extraction, "count", 3, 18), "{all:?}");
+    assert!(has_reference(&extraction, "count", 6, 6), "{all:?}");
+    assert!(has_reference(&extraction, "$state", 4, 11), "{all:?}");
+}
+
+#[test]
+fn reactive_declarations_are_symbols() {
+    let extraction = svelte(
+        "<script>\n  let count = 0\n  $: doubled = count * 2\n  $: if (count > 3) { count = 0 }\n  const label = ok ? $ : other;\n</script>",
+    );
+    let found = symbols(&extraction);
+    assert!(found.contains(&("doubled".to_string(), 3)), "{found:?}");
+    assert!(found.contains(&("label".to_string(), 5)), "{found:?}");
+    assert!(
+        has_reference(&extraction, "count", 3, 16),
+        "{:?}",
+        references(&extraction)
+    );
+    // The module script has no reactive statements.
+    let module = svelte("<script module>\n  $: x = 1\n</script>");
+    assert!(symbols(&module).is_empty(), "{:?}", symbols(&module));
+}
+
+#[test]
+fn html_event_handlers_are_code() {
+    let page = "<button onclick=\"save(form)\" onmouseover=\"a(); b()\" title=\"go()\">x</button>";
+    let extraction = extract(HostFormat::Html, page);
+    let all = references(&extraction);
+    assert!(has_reference(&extraction, "save", 1, 18), "{all:?}");
+    assert!(has_reference(&extraction, "form", 1, 23), "{all:?}");
+    assert!(
+        extraction.references.iter().any(|r| r.name == "b"),
+        "{all:?}"
+    );
+    assert!(
+        !extraction.references.iter().any(|r| r.name == "go"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_component_is_named_after_its_file() {
+    let extraction = crate::registry::extract_file(
+        "src/lib/Button.svelte",
+        "svelte",
+        "<script>let a = 1</script>\n<b>{a}</b>\n",
+        &[],
+    )
+    .unwrap();
+    let component = &extraction.symbols[0];
+    assert_eq!(
+        (
+            component.name.as_str(),
+            component.kind,
+            component.line_start,
+            component.line_end
+        ),
+        ("Button", SymbolKind::Component, 1, 2)
+    );
+    assert_eq!(component.signature, "<Button>");
+    assert!(component.exported);
 }

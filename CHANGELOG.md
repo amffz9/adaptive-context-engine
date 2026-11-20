@@ -7,7 +7,11 @@
 - `.svelte` files: the code in `<script>` (JS or TS), `<style>` (CSS or SCSS) and markup expressions is
   indexed at the component's own lines and columns; `{#snippet}` blocks are symbols, and component
   tags and directives are references. HTML pages now also index the code in their `<script>` and
-  `<style>` blocks. Existing indexes re-extract once.
+  `<style>` blocks and `on*` event-handler attributes. A component is a symbol named after its
+  file, Svelte 4 `$:` assignments are symbols, and `$store` reads are references to the store.
+  Existing indexes re-extract once.
+- `ace refs` prints a source line once when two records sit at the same position (a default
+  import's local name and `default`).
 - `ace grep <text>` (`--regex`, `--ignore-case`, `--max`): lines holding a text, listed under
   their enclosing definition (its line range and signature). `-C N`, `-A N`, `-B N` (or
   `--context`, `--after-context`, `--before-context`; at most 10) add context lines around each

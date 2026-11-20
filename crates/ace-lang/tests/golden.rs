@@ -10,8 +10,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ace_lang::extract;
 use ace_lang::macros::{MacroMode, MacroRule};
+use ace_lang::{extract, extract_file};
 use serde_json::{Value, json};
 
 fn golden_dir() -> PathBuf {
@@ -56,7 +56,8 @@ fn extract_golden(golden: &Value) -> Result<Value, String> {
     let source = golden["source"].as_str().unwrap();
     let rules = macro_rules(&golden["macroRules"]);
     let ext = extension_of(path);
-    let Ok(extraction) = std::panic::catch_unwind(|| extract(&ext, source, &rules)) else {
+    let Ok(extraction) = std::panic::catch_unwind(|| extract_file(path, &ext, source, &rules))
+    else {
         return Err("panicked".into());
     };
     Ok(match extraction {

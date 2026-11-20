@@ -5,21 +5,25 @@ use serde_json::Value;
 
 /// One heading line per file (in first-appearance order, so the ranking holds),
 /// then `line  source text` per reference, with the enclosing symbol or import source after it.
+/// Records at one position show once: `import Button from './Button'` holds both `Button` and
+/// `default`, which would print the same source line twice.
 fn push_grouped_refs(lines: &mut Vec<String>, label: &str, entries: &[Value]) {
     let mut files: Vec<(&str, Vec<&Value>)> = Vec::new();
+    let mut shown = 0;
     for entry in entries {
         let file = entry.get("file").and_then(Value::as_str).unwrap_or("");
+        let same_position = |other: &&Value| {
+            other.get("line") == entry.get("line") && other.get("column") == entry.get("column")
+        };
         match files.iter_mut().find(|(f, _)| *f == file) {
+            Some((_, group)) if group.iter().any(same_position) => continue,
             Some((_, group)) => group.push(entry),
             None => files.push((file, vec![entry])),
         }
+        shown += 1;
     }
     let noun = if files.len() == 1 { "file" } else { "files" };
-    lines.push(format!(
-        "{label} ({} in {} {noun}):",
-        entries.len(),
-        files.len()
-    ));
+    lines.push(format!("{label} ({shown} in {} {noun}):", files.len()));
     for (file, group) in files {
         lines.push(format!("  {file}"));
         // A run of more than RUN_SHOWN + 1 references in the same enclosing symbol shows its first
@@ -379,6 +383,23 @@ mod tests {
             render_text(&envelope("refs", "/r", data)),
             include_str!("../../tests/fixtures/refs_compact.txt"),
         );
+    }
+
+    #[test]
+    fn records_at_one_position_show_once() {
+        let line = "import Button from './Button';";
+        let data = json!({
+            "symbol": "Button",
+            "definitions": [], "exports": [], "usages": [], "members": [],
+            "imports": [
+                {"file": "a.ts", "line": 1, "column": 8, "kind": "import", "name": "Button", "text": line},
+                {"file": "a.ts", "line": 1, "column": 8, "kind": "import", "name": "default", "text": line},
+                {"file": "b.ts", "line": 1, "column": 8, "kind": "import", "name": "Button", "text": line}
+            ]
+        });
+        let text = render_text(&envelope("refs", "/r", data));
+        assert!(text.contains("Imports (2 in 2 files):"), "{text}");
+        assert_eq!(text.matches(line).count(), 2, "{text}");
     }
 
     #[test]

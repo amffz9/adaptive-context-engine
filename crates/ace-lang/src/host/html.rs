@@ -3,9 +3,9 @@
 
 use tree_sitter::Node;
 
-use super::{HostLayout, RegionSort, attribute, block_region, start_tag};
+use super::{HostLayout, Region, RegionSort, attribute, block_region, start_tag};
 use crate::registry::{LanguageId, ctx_for, extract_tree, parse_text};
-use crate::tree::{Ctx, children};
+use crate::tree::{Ctx, children, find_child};
 
 /// The layout of an HTML page, or `None` when the grammar yields no tree.
 pub(super) fn read(text: &str) -> Option<HostLayout> {
@@ -25,6 +25,12 @@ pub(super) fn read(text: &str) -> Option<HostLayout> {
             "style_element" => start_tag(node)
                 .and_then(|tag| style_language(&ctx, tag))
                 .map(|language| (RegionSort::Style, language)),
+            "attribute" => {
+                if let Some(region) = event_handler(&ctx, node) {
+                    layout.regions.push(region);
+                }
+                None
+            }
             _ => {
                 stack.extend(children(node).into_iter().rev());
                 None
@@ -38,6 +44,30 @@ pub(super) fn read(text: &str) -> Option<HostLayout> {
     }
     layout.regions.sort_by_key(|region| region.start);
     Some(layout)
+}
+
+/// The code of an event-handler attribute (`onclick="go()"`), as a JavaScript expression.
+fn event_handler(ctx: &Ctx, attribute: Node) -> Option<Region> {
+    let name = ctx.text(find_child(attribute, &["attribute_name"])?);
+    let is_handler = name.len() > 2
+        && name
+            .get(..2)
+            .is_some_and(|on| on.eq_ignore_ascii_case("on"))
+        && name[2..].chars().all(|c| c.is_ascii_alphabetic());
+    if !is_handler {
+        return None;
+    }
+    let quoted = find_child(attribute, &["quoted_attribute_value"])?;
+    let value = find_child(quoted, &["attribute_value"])?;
+    if ctx.text(value).trim().is_empty() {
+        return None;
+    }
+    Some(Region {
+        sort: RegionSort::Fragment,
+        language: LanguageId::JavaScript,
+        start: value.start_byte() / 2,
+        end: value.end_byte() / 2,
+    })
 }
 
 /// Classic and module scripts are JavaScript; data blocks (JSON-LD, import maps, templates) are not

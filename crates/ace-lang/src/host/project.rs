@@ -23,7 +23,13 @@ fn rewritable(unit: u16) -> bool {
 /// `}` around them, or the blank before and after a block-tag argument), so markup code is always
 /// an expression; a fragment with nothing rewritable around it is left out. After each region the
 /// first blank unit before the next region becomes `statement_end`, when there is one.
-pub(super) fn project(units: &[u16], regions: &[Region], statement_end: Option<u16>) -> String {
+/// `erased` spans (inside regions) are blanked after the regions are copied.
+pub(super) fn project(
+    units: &[u16],
+    regions: &[Region],
+    erased: &[(usize, usize)],
+    statement_end: Option<u16>,
+) -> String {
     let mut out: Vec<u16> = units
         .iter()
         .map(|&unit| if is_line_break(unit) { unit } else { SPACE })
@@ -53,6 +59,13 @@ pub(super) fn project(units: &[u16], regions: &[Region], statement_end: Option<u
         } else {
             out[start..end].copy_from_slice(&units[start..end]);
             written.push((start, end));
+        }
+    }
+    for &(start, end) in erased {
+        for at in start.min(out.len())..end.min(out.len()) {
+            if !is_line_break(out[at]) {
+                out[at] = SPACE;
+            }
         }
     }
     if let Some(separator) = statement_end {

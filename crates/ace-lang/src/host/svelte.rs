@@ -5,8 +5,10 @@ use ace_core::text::utf16_len;
 use ace_core::{ReferenceInfo, ReferenceKind, SymbolInfo, SymbolKind, estimate_tokens};
 use tree_sitter::Node;
 
+use std::collections::HashSet;
+
 use super::{HostLayout, Region, RegionSort, attribute, block_region, start_tag};
-use crate::registry::{LanguageId, ctx_for, parse_text};
+use crate::registry::{Extraction, LanguageId, ctx_for, parse_text};
 use crate::tree::{Ctx, children, end_line, find_child, start_line};
 
 /// Directives whose name is code even when they have a value (`use:tooltip={opts}`).
@@ -88,10 +90,14 @@ impl Reader<'_, '_> {
     fn visit(&mut self, node: Node, snippet: Option<usize>) -> Option<usize> {
         match self.ctx.kind(node) {
             "script_element" => {
-                let language = start_tag(node).and_then(|tag| script_language(self.ctx, tag));
+                let tag = start_tag(node);
+                let language = tag.and_then(|tag| script_language(self.ctx, tag));
                 if let Some(region) = language
                     .and_then(|language| block_region(self.ctx, node, RegionSort::Script, language))
                 {
+                    if tag.is_some_and(|tag| !is_module_script(self.ctx, tag)) {
+                        self.erase_reactive_labels(region);
+                    }
                     self.layout.regions.push(region);
                 }
             }
@@ -221,6 +227,34 @@ impl Reader<'_, '_> {
         Some(symbols.len() - 1)
     }
 
+    /// Svelte 4's `$: doubled = count * 2` is a labelled statement to JavaScript, which declares
+    /// nothing; without the label it is an assignment, which the script rules make a symbol of.
+    fn erase_reactive_labels(&mut self, region: Region) {
+        let text = String::from_utf16_lossy(&self.ctx.units[region.start..region.end]);
+        let mut statement_start = true;
+        let mut labels = Vec::new();
+        scan_top_level(&text, |index, character, depth| {
+            if depth == 0 && statement_start && character == '$' {
+                let rest = &text[index + 1..];
+                let after = rest.trim_start_matches([' ', '\t']);
+                if after.starts_with(':') && !after.starts_with("::") {
+                    labels.push((index, index + 1 + (rest.len() - after.len()) + 1));
+                }
+            }
+            if character == '\n' && depth == 0 {
+                statement_start = true;
+            } else if !character.is_whitespace() {
+                statement_start = depth == 0 && matches!(character, ';' | '}');
+            }
+        });
+        for (from, to) in labels {
+            self.layout.erased.push((
+                region.start + utf16_len(&text[..from]),
+                region.start + utf16_len(&text[..to]),
+            ));
+        }
+    }
+
     /// A reference to `name`, `offset` UTF-16 units into `node`.
     fn reference(&mut self, kind: ReferenceKind, name: &str, node: Node, offset: usize) {
         self.layout.records.references.push(ReferenceInfo {
@@ -231,6 +265,34 @@ impl Reader<'_, '_> {
             source: None,
             context_symbol: None,
         });
+    }
+}
+
+/// `$count` reads the store `count`: a `$name` reference becomes `name` (one column on) when the
+/// component declares or imports `name`. Runes (`$state`, `$props`) name nothing declared.
+pub(super) fn resolve_store_reads(extraction: &mut Extraction) {
+    let declared: HashSet<String> = extraction
+        .symbols
+        .iter()
+        .map(|symbol| symbol.name.clone())
+        .chain(extraction.imports.iter().flat_map(|import| {
+            import.names.iter().cloned().chain(
+                import
+                    .bindings
+                    .iter()
+                    .flatten()
+                    .map(|binding| binding.local_name.clone()),
+            )
+        }))
+        .collect();
+    for reference in &mut extraction.references {
+        let Some(store) = reference.name.strip_prefix('$') else {
+            continue;
+        };
+        if !store.is_empty() && !store.starts_with('$') && declared.contains(store) {
+            reference.name = store.to_string();
+            reference.column += 1;
+        }
     }
 }
 

@@ -5,6 +5,17 @@
  "expected": {
   "symbols": [
    {
+    "name": "Directives",
+    "kind": "component",
+    "lineStart": 1,
+    "lineEnd": 8,
+    "signature": "<Directives>",
+    "tokens": 92,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   },
+   {
     "name": "value",
     "kind": "variable",
     "lineStart": 3,

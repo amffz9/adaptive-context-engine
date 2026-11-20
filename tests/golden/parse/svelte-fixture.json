@@ -5,6 +5,17 @@
  "expected": {
   "symbols": [
    {
+    "name": "Fixture",
+    "kind": "component",
+    "lineStart": 1,
+    "lineEnd": 23,
+    "signature": "<Fixture>",
+    "tokens": 164,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": true
+   },
+   {
     "name": "shared",
     "kind": "constant",
     "lineStart": 2,
