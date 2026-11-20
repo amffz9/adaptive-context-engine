@@ -14,20 +14,76 @@ use serde_json::{Map, Value, json};
 /// The protocol revision this server speaks when the client does not name one.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// One tool: its name, the command it runs, its description, and its arguments
-/// `(name, json type, description, required, flag)`. A `None` flag is the command's positional;
-/// a boolean argument becomes `--flag`, any other `--flag value`; an array repeats the flag.
+/// One tool argument.
+struct Arg {
+    /// The property name in the tool's input schema.
+    name: &'static str,
+    /// The JSON type: `string`, `integer`, `boolean`, or `array` (of strings).
+    kind: &'static str,
+    description: &'static str,
+    required: bool,
+    /// The CLI flag it becomes, or `None` for the command's positional(s). A boolean becomes
+    /// `--flag`, any other value `--flag value`, and an array repeats the flag.
+    flag: Option<&'static str>,
+}
+
+impl Arg {
+    /// The command's required positional.
+    const fn positional(name: &'static str, kind: &'static str, description: &'static str) -> Self {
+        Arg {
+            name,
+            kind,
+            description,
+            required: true,
+            flag: None,
+        }
+    }
+
+    /// An optional `--name` flag.
+    const fn flag(name: &'static str, kind: &'static str, description: &'static str) -> Self {
+        Arg {
+            name,
+            kind,
+            description,
+            required: false,
+            flag: Some(name),
+        }
+    }
+
+    /// Optional extra positionals after the required one (an array).
+    const fn rest(name: &'static str, description: &'static str) -> Self {
+        Arg {
+            name,
+            kind: "array",
+            description,
+            required: false,
+            flag: None,
+        }
+    }
+
+    /// This flag spelled `flag` on the command line (when the property name cannot be).
+    const fn with_flag(self, flag: &'static str) -> Self {
+        Arg {
+            flag: Some(flag),
+            ..self
+        }
+    }
+}
+
+/// `--in`, shared by search, refs and grep.
+const IN: Arg = Arg::flag(
+    "in",
+    "string",
+    "Only results under this path or matching this glob (src/net, tests, *.rs).",
+);
+
+/// One tool: its name, the command it runs, its description, and its arguments in the order
+/// they are put on the command line.
 struct Tool {
     name: &'static str,
     command: &'static str,
     description: &'static str,
-    args: &'static [(
-        &'static str,
-        &'static str,
-        &'static str,
-        bool,
-        Option<&'static str>,
-    )],
+    args: &'static [Arg],
 }
 
 const TOOLS: &[Tool] = &[
@@ -36,27 +92,13 @@ const TOOLS: &[Tool] = &[
         command: "search",
         description: "Definitions of a name (functions, classes, methods, constants): file, line range and signature.",
         args: &[
-            (
+            Arg::positional(
                 "name",
                 "string",
                 "Identifier or part of one; Class::method works.",
-                true,
-                None,
             ),
-            (
-                "max",
-                "integer",
-                "Most results (default 20).",
-                false,
-                Some("max"),
-            ),
-            (
-                "in",
-                "string",
-                "Only results under this path or matching this glob (src/net, tests, *.rs).",
-                false,
-                Some("in"),
-            ),
+            Arg::flag("max", "integer", "Most results (default 20)."),
+            IN,
         ],
     },
     Tool {
@@ -64,27 +106,12 @@ const TOOLS: &[Tool] = &[
         command: "refs",
         description: "Definitions and every call, import and member access of a name, each with its source line and enclosing function, grouped by file.",
         args: &[
-            (
-                "name",
-                "string",
-                "Symbol name (bare or Class::method).",
-                true,
-                None,
-            ),
-            (
+            Arg::positional("name", "string", "Symbol name (bare or Class::method)."),
+            Arg::rest(
                 "more",
-                "array",
                 "More names, each answered in its own section (e.g. to check which are unused).",
-                false,
-                None,
             ),
-            (
-                "in",
-                "string",
-                "Only results under this path or matching this glob (src/net, tests, *.rs).",
-                false,
-                Some("in"),
-            ),
+            IN,
         ],
     },
     Tool {
@@ -92,48 +119,16 @@ const TOOLS: &[Tool] = &[
         command: "grep",
         description: "Lines holding an exact text (strings, messages, comments), listed under the definition that encloses them (its line range and signature).",
         args: &[
-            (
-                "text",
-                "string",
-                "Literal text (a regex with regex: true).",
-                true,
-                None,
-            ),
-            (
-                "regex",
-                "boolean",
-                "Treat text as a regular expression.",
-                false,
-                Some("regex"),
-            ),
-            (
-                "ignore_case",
-                "boolean",
-                "Case-insensitive match.",
-                false,
-                Some("ignore-case"),
-            ),
-            (
-                "max",
-                "integer",
-                "Most lines (default 50).",
-                false,
-                Some("max"),
-            ),
-            (
+            Arg::positional("text", "string", "Literal text (a regex with regex: true)."),
+            Arg::flag("regex", "boolean", "Treat text as a regular expression."),
+            Arg::flag("ignore_case", "boolean", "Case-insensitive match.").with_flag("ignore-case"),
+            Arg::flag("max", "integer", "Most lines (default 50)."),
+            Arg::flag(
                 "context",
                 "integer",
                 "Lines of context around each match (at most 10).",
-                false,
-                Some("context"),
             ),
-            (
-                "in",
-                "string",
-                "Only results under this path or matching this glob (src/net, tests, *.rs).",
-                false,
-                Some("in"),
-            ),
+            IN,
         ],
     },
     Tool {
@@ -141,26 +136,13 @@ const TOOLS: &[Tool] = &[
         command: "inspect",
         description: "Read a file by structure: every signature with its line, or with symbols, exactly those bodies with their line ranges.",
         args: &[
-            (
-                "file",
-                "string",
-                "Path relative to the repository root.",
-                true,
-                None,
-            ),
-            (
-                "symbols",
-                "array",
-                "Names of the symbols to print in full.",
-                false,
-                Some("symbol"),
-            ),
-            (
+            Arg::positional("file", "string", "Path relative to the repository root."),
+            Arg::flag("symbols", "array", "Names of the symbols to print in full.")
+                .with_flag("symbol"),
+            Arg::flag(
                 "level",
                 "string",
                 "L0 symbol list, L1 signatures (default), L2 bodies.",
-                false,
-                Some("level"),
             ),
         ],
     },
@@ -169,20 +151,8 @@ const TOOLS: &[Tool] = &[
         command: "query",
         description: "Find the files and symbols most likely to implement a behaviour described in words, with the matching line for body matches.",
         args: &[
-            (
-                "text",
-                "string",
-                "What the code does, in words.",
-                true,
-                None,
-            ),
-            (
-                "max",
-                "integer",
-                "Most results (default 5).",
-                false,
-                Some("max"),
-            ),
+            Arg::positional("text", "string", "What the code does, in words."),
+            Arg::flag("max", "integer", "Most results (default 5)."),
         ],
     },
     Tool {
@@ -190,14 +160,8 @@ const TOOLS: &[Tool] = &[
         command: "locate",
         description: "Find files by path fragment or basename.",
         args: &[
-            ("path", "string", "Part of a path or file name.", true, None),
-            (
-                "max",
-                "integer",
-                "Most results (default 20).",
-                false,
-                Some("max"),
-            ),
+            Arg::positional("path", "string", "Part of a path or file name."),
+            Arg::flag("max", "integer", "Most results (default 20)."),
         ],
     },
 ];
@@ -209,7 +173,7 @@ fn tool_list() -> Value {
         .map(|tool| {
             let mut properties = Map::new();
             let mut required = Vec::new();
-            for (name, kind, description, is_required, _) in tool.args {
+            for Arg { name, kind, description, required: is_required, .. } in tool.args {
                 let schema = if *kind == "array" {
                     json!({"type": "array", "items": {"type": "string"}, "description": description})
                 } else {
@@ -241,7 +205,13 @@ pub fn command_line(
         .find(|tool| tool.name == name)
         .ok_or_else(|| format!("Unknown tool: {name}"))?;
     let mut argv = vec![tool.command.to_string()];
-    for (arg, _, _, required, flag) in tool.args {
+    for Arg {
+        name: arg,
+        required,
+        flag,
+        ..
+    } in tool.args
+    {
         let value = arguments.get(*arg).filter(|v| !v.is_null());
         let Some(value) = value else {
             if *required {
