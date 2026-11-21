@@ -34,6 +34,7 @@ fn call(argv: &[&str]) -> Call {
         env: EnvVars::new(),
         long,
         quiet: false,
+        announced: false,
     }
 }
 
@@ -242,6 +243,54 @@ fn an_interrupt_ends_a_lookup_and_the_daemon_cancels_it() {
     // The client process exits here; the thread's request just ends.
     let _ = client.join().unwrap();
     eventually("the lookup is cancelled", || core.jobs(false).is_empty());
+}
+
+/// `ace mcp`'s cancellation: one before the request is sent sends nothing; one while a lookup is
+/// followed ends it `Interrupted` (no miss, nothing to run one-shot) and the daemon cancels it;
+/// one for a long command whose only client it is cancels the job.
+#[test]
+fn a_cancel_from_a_client_that_stays_ends_the_request_and_records_no_miss() {
+    let scratch = Scratch::new("cancel-stays");
+    let daemon = TestDaemon::start(&scratch, quick_settings(UNIX), CoreSettings::default());
+    let core = Arc::clone(&daemon.core);
+
+    let early = Interrupts::default();
+    early.cancel();
+    let (answer, _) = run_collecting(
+        &daemon.location,
+        &settings(SILENCE),
+        &call(&["search", "x"]),
+        &early,
+    );
+    assert_eq!(answer, Answer::Interrupted);
+    assert!(core.jobs(true).is_empty(), "nothing was sent");
+
+    for (argv, kind) in [
+        (["search", "--hold"], "lookup"),
+        (["embed", "--hold"], "long"),
+    ] {
+        let interrupts = Arc::new(Interrupts::default());
+        let client = {
+            let (location, interrupts) = (daemon.location.clone(), Arc::clone(&interrupts));
+            std::thread::spawn(move || {
+                run_collecting(&location, &settings(SILENCE), &call(&argv), &interrupts)
+            })
+        };
+        eventually("the job is followed", || {
+            core.jobs(false).first().is_some_and(|job| job.clients == 1)
+        });
+        interrupts.cancel();
+        let (answer, _) = client.join().unwrap();
+        assert_eq!(answer, Answer::Interrupted, "{kind}");
+        eventually("the job is cancelled", || core.jobs(false).is_empty());
+    }
+    let finished = core.jobs(true);
+    assert!(
+        finished.iter().all(|job| job.state == JobState::Cancelled),
+        "{finished:?}"
+    );
+    assert_eq!(finished.len(), 2);
+    assert!(Misses::read(&daemon.location).is_none(), "no miss recorded");
 }
 
 #[test]

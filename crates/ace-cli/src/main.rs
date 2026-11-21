@@ -314,10 +314,11 @@ fn serve_worker() -> i32 {
     0
 }
 
-/// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise one server
-/// core serves the tool calls for the process's lifetime, with its models in an embedding worker
-/// (`ACE_DAEMON_TRACE=1` writes one line per tool call, the worker's start and end, and the
-/// core's report on exit, to stderr).
+/// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise each tool
+/// call goes to the daemon when it is on for it (started from `exe` when none runs), and else, or
+/// when no daemon answers, to the process's own server core, with its models in an embedding
+/// worker (`ACE_DAEMON_TRACE=1` writes the lines of each tool call, the worker's start and end,
+/// and the core's report on exit, to stderr).
 fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars, exe: Option<PathBuf>) -> i32 {
     let one_shot: Arc<mcp::OneShot> = {
         let (cwd, vars) = (cwd.to_path_buf(), vars.clone());
@@ -331,12 +332,17 @@ fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars, exe: Option<PathBuf
     }
     let trace = vars.get("ACE_DAEMON_TRACE").map(String::as_str) == Some("1");
     let core = new_core(CoreSettings::from_vars(vars));
-    let core = Arc::new(match exe {
+    let core = Arc::new(match exe.clone() {
         Some(exe) => with_worker(core, exe, trace),
         // Without its own path the host cannot start a worker: models load in-process.
         None => core,
     });
-    let code = mcp::serve_core(root, &core, cwd, vars, &one_shot, trace);
+    let context = Arc::new(mcp::Context {
+        cwd: cwd.to_path_buf(),
+        vars: vars.clone(),
+        exe,
+    });
+    let code = mcp::serve_core(root, &core, &context, &one_shot, trace);
     if trace {
         let _ = writeln!(std::io::stderr(), "{}", core.report());
     }

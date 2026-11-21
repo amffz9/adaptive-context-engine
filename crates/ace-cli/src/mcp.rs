@@ -6,21 +6,28 @@
 //! as the CLI, so a tool returns exactly the text the command prints; a failing command returns its
 //! message with `isError: true`.
 //!
-//! The process owns one server core (`ace_daemon::Core`) for its lifetime: each call runs as a job
-//! on its own thread with kept index connections, the kept vector matrix and the loaded model
-//! ([`serve_core`]). An `embed` or `reindex` call while the same command runs follows that job;
-//! another long command on the same repository is refused with the running job's id. While the
-//! process runs it holds each open index's in-use mark, so deleting commands run elsewhere refuse.
-//! `ACE_NO_DAEMON=1` serves one call at a time, each run afresh ([`serve`]).
+//! Each call runs on its own thread ([`serve_core`]). When the daemon is on for it (the CLI's
+//! switch: `ACE_DAEMON`, `.ace.json` `"daemon"`, the default), the call is a client of the daemon of this build exactly as a shell `ace` is
+//! ([`crate::client::destination`], `ace_daemon::remote`), and `ace mcp` starts that daemon when
+//! none runs and the system allows it, so the MCP server and the shell share one daemon, its open
+//! indexes and its model. Otherwise, or when no daemon can answer (the miss is recorded as the
+//! CLI records it), the call runs as a job of the process's own server core (`ace_daemon::Core`)
+//! with kept index connections, the kept vector matrix and the loaded model. An `embed` or
+//! `reindex` call while the same command runs follows that job; another long command on the same
+//! repository is refused with the running job's id. While the core holds an index it holds its
+//! in-use mark, so deleting commands run elsewhere refuse. `ACE_NO_DAEMON=1` serves one call at a
+//! time, each run afresh ([`serve`]).
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::client;
 use ace_daemon::adapter::{self, Begin};
+use ace_daemon::remote::{self, Interrupts};
 use ace_daemon::{Core, JobKind, JobLine, Outcome, Request, StderrListener, Ticket};
 use ace_engine::commands::EnvVars;
 use serde_json::{Map, Value, json};
@@ -428,10 +435,18 @@ pub type OneShot = dyn Fn(&[String]) -> Outcome + Send + Sync;
 /// One tool call in flight.
 #[derive(Debug, Default)]
 struct InFlight {
+    /// Its request to the daemon, while the daemon has it.
+    daemon: Option<Arc<Interrupts>>,
     /// Its hold on a job of the core, once registered.
     ticket: Option<Ticket>,
     /// The client cancelled it: interrupt the job and send no reply.
     cancelled: bool,
+}
+
+/// What a cancelled call is interrupted through.
+enum Hold {
+    Daemon(Arc<Interrupts>),
+    Job(Ticket),
 }
 
 /// Tool calls in flight, by request id.
@@ -453,12 +468,37 @@ impl Calls {
         !call.cancelled
     }
 
-    /// Marks the call cancelled; its hold on a job, when it has one.
-    fn cancel(&self, key: &str) -> Option<Ticket> {
+    /// Records that the call went to the daemon; when the client has already cancelled it, the
+    /// request is cancelled at once.
+    fn to_daemon(&self, key: &str, interrupts: &Arc<Interrupts>) {
+        let cancelled = {
+            let mut calls = self.lock();
+            let call = calls.entry(key.to_string()).or_default();
+            call.daemon = Some(Arc::clone(interrupts));
+            call.cancelled
+        };
+        if cancelled {
+            interrupts.cancel();
+        }
+    }
+
+    /// The daemon could not answer the call: it runs in this process from now on.
+    fn here(&self, key: &str) {
+        if let Some(call) = self.lock().get_mut(key) {
+            call.daemon = None;
+        }
+    }
+
+    /// Marks the call cancelled; what it is interrupted through, once it has started.
+    fn cancel(&self, key: &str) -> Option<Hold> {
         let mut calls = self.lock();
         let call = calls.get_mut(key)?;
         call.cancelled = true;
-        call.ticket.clone()
+        match (&call.ticket, &call.daemon) {
+            (Some(ticket), _) => Some(Hold::Job(ticket.clone())),
+            (None, Some(interrupts)) => Some(Hold::Daemon(Arc::clone(interrupts))),
+            (None, None) => None,
+        }
     }
 
     /// Forgets the call; whether it was cancelled.
@@ -466,13 +506,14 @@ impl Calls {
         self.lock().remove(key).is_some_and(|call| call.cancelled)
     }
 
-    /// Whether every call still in flight is a job of the core (none runs one-shot).
-    fn only_core_jobs(&self) -> bool {
-        self.lock().values().all(|call| call.ticket.is_some())
-    }
-
-    fn is_empty(&self) -> bool {
-        self.lock().is_empty()
+    /// Whether closing waits for a call that runs in this process: one that runs one-shot, or
+    /// any while the core has not `settled`. A call the daemon has is left to it: the daemon
+    /// cancels a lookup whose client is gone and keeps a long command running, detached.
+    fn waits(&self, settled: bool) -> bool {
+        self.lock()
+            .values()
+            .filter(|call| call.daemon.is_none())
+            .any(|call| call.ticket.is_none() || !settled)
     }
 }
 
@@ -503,7 +544,9 @@ pub fn call_text(outcome: &Outcome) -> String {
 /// Who answered a tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Route {
-    /// A job of the core (a new one, or a running long command joined).
+    /// The daemon: a job of its core, its refusal, or a cancellation.
+    Daemon,
+    /// A job of this process's core (a new one, or a running long command joined).
     Served,
     /// The core refused it: another long command runs on the repository.
     Refused,
@@ -515,6 +558,7 @@ enum Route {
 impl Route {
     fn as_str(self) -> &'static str {
         match self {
+            Route::Daemon => "daemon",
             Route::Served => "served",
             Route::Refused => "refused",
             Route::OneShot => "one-shot",
@@ -527,13 +571,95 @@ impl Route {
 struct Answer {
     outcome: Outcome,
     route: Route,
+    /// Why the daemon did not answer it ([`remote::Answer::describe`] of the miss).
+    missed: Option<String>,
 }
 
-/// Runs one tool call: as a job of `core` (a long command that is already running is joined,
-/// and refused when another runs on the repository), or through `one_shot` when the core takes
-/// no job (busy, draining, closing). A call the client cancelled before its job was registered
-/// interrupts the job at once.
+/// What every tool call runs with: the process's working directory and variables, which are the
+/// request's, and the executable a daemon it starts is copied from.
+#[derive(Debug, Clone)]
+pub struct Context {
+    pub cwd: PathBuf,
+    pub vars: EnvVars,
+    pub exe: Option<PathBuf>,
+}
+
+/// Writes the `[ace] blocked:` lines among `text` to this process's stderr, which an MCP host
+/// keeps as the server's log.
+fn log_blocked(text: &str) {
+    for line in text
+        .lines()
+        .filter(|line| line.starts_with("[ace] blocked:"))
+    {
+        let _ = writeln!(std::io::stderr(), "{line}");
+    }
+}
+
+/// Runs one tool call: by the daemon when it is on for the call ([`client::destination`]), its
+/// stderr lines becoming progress notifications when the call asked for them; else, or when the
+/// daemon cannot answer it, in this process ([`run_here`]). An MCP cancellation of a call the
+/// daemon has interrupts its request as Ctrl-C does a shell's (a lookup's job is cancelled, a
+/// long command's when this is its only client), and the call answers nothing.
 fn run_call(
+    core: &Core,
+    calls: &Calls,
+    key: &str,
+    request: &Request,
+    context: &Context,
+    progress: Option<&Progress>,
+    one_shot: &OneShot,
+) -> Answer {
+    let Ok(daemon) = client::destination(
+        &request.argv,
+        &context.cwd,
+        &context.vars,
+        context.exe.as_deref(),
+        &mut log_blocked,
+    ) else {
+        return run_here(core, calls, key, request, one_shot);
+    };
+    let interrupts = Arc::new(Interrupts::default());
+    calls.to_daemon(key, &interrupts);
+    let mut stderr = String::new();
+    let answer = daemon.announced().run(&interrupts, &mut |text: &str| {
+        stderr.push_str(text);
+        if let Some(progress) = progress {
+            text.lines().for_each(|line| progress.send(line));
+        }
+        log_blocked(text);
+    });
+    let by_daemon = |stdout: String, stderr: String, code: i32| Answer {
+        outcome: Outcome {
+            stdout,
+            stderr,
+            code,
+        },
+        route: Route::Daemon,
+        missed: None,
+    };
+    match answer {
+        remote::Answer::Outcome { stdout, code, .. } => by_daemon(stdout, stderr, code),
+        remote::Answer::Cancelled { job, .. } => {
+            let line = client::cancelled_line(job);
+            by_daemon(String::new(), format!("{stderr}{line}\n"), 1)
+        }
+        // The client cancelled the call: no reply goes out.
+        remote::Answer::Interrupted => by_daemon(String::new(), stderr, 1),
+        miss @ remote::Answer::Miss(_) => {
+            calls.here(key);
+            Answer {
+                missed: Some(miss.describe()),
+                ..run_here(core, calls, key, request, one_shot)
+            }
+        }
+    }
+}
+
+/// Runs one tool call in this process: as a job of `core` (a long command that is already
+/// running is joined, and refused when another runs on the repository), or through `one_shot`
+/// when the core takes no job (busy, draining, closing). A call the client cancelled before its
+/// job was registered interrupts the job at once.
+fn run_here(
     core: &Core,
     calls: &Calls,
     key: &str,
@@ -543,6 +669,7 @@ fn run_call(
     let one_shot = || Answer {
         outcome: one_shot(&request.argv),
         route: Route::OneShot,
+        missed: None,
     };
     if JobKind::of(&request.argv) == JobKind::Other {
         return one_shot();
@@ -558,44 +685,56 @@ fn run_call(
         (Some(outcome), adapter::Route::Served) => Answer {
             outcome,
             route: Route::Served,
+            missed: None,
         },
         (Some(outcome), adapter::Route::Refused) => Answer {
             outcome,
             route: Route::Refused,
+            missed: None,
         },
         _ => one_shot(),
     }
 }
 
-/// The trace line of one tool call (`ACE_DAEMON_TRACE=1`): its request id, command, who answered,
-/// exit code and wall time in the server.
+/// The trace of one tool call (`ACE_DAEMON_TRACE=1`): a line with its request id, command, who
+/// answered, exit code and wall time in the server, after a line with the daemon's miss when the
+/// daemon did not answer it.
 fn trace_line(key: &str, argv: &[String], answer: &Answer, elapsed: Duration) -> String {
+    let call = format!(
+        "[ace] call {key} {}:",
+        argv.first().map_or("", String::as_str)
+    );
+    let missed = answer
+        .missed
+        .as_ref()
+        .map_or_else(String::new, |missed| format!("{call} {missed}\n"));
     format!(
-        "[ace] call {key} {}: {} exit {} {:.1} ms",
-        argv.first().map_or("", String::as_str),
+        "{missed}{call} {} exit {} {:.1} ms",
         answer.route.as_str(),
         answer.outcome.code,
         elapsed.as_secs_f64() * 1000.0
     )
 }
 
-/// Serves until stdin closes, with one server core for the process's lifetime: each tool call
-/// runs on its own thread as a job of `core` with the request's working directory `cwd` and
-/// environment `vars`; replies carry their request's id and may come in any order.
-/// `notifications/cancelled` interrupts the call's job (cancelling it unless another call follows
-/// the same long command) and no reply is sent. While the core drains (a job did not end after
-/// its cancel) calls run one-shot.
+/// Serves until stdin closes: each tool call runs on its own thread with the request's working
+/// directory and environment (`context`), by the daemon when it is on for the call and answers,
+/// else as a job of `core`, this process's own for its lifetime ([`run_call`]); replies carry
+/// their request's id and may come in any order. `notifications/cancelled` interrupts the call's
+/// job (cancelling it unless another call follows the same long command) and no reply is sent.
+/// While the core drains (a job did not end after its cancel) the calls it would run run
+/// one-shot.
 ///
 /// With `trace`, each call writes [`trace_line`] to stderr before its reply.
 ///
 /// When stdin closes, the core takes no more calls and cancels every job but bulk builds, which
-/// are let finish; this returns once every call has ended (a job that never ends after its
-/// cancel is not waited for: the process exits around it).
+/// are let finish; this returns once every call in this process has ended (a job that never ends
+/// after its cancel is not waited for: the process exits around it). Calls the daemon has are
+/// not waited for: their clients leaving cancels a lookup and detaches a long command, which
+/// runs on in the daemon.
 pub fn serve_core(
     root: Option<&str>,
     core: &Arc<Core>,
-    cwd: &Path,
-    vars: &EnvVars,
+    context: &Arc<Context>,
     one_shot: &Arc<OneShot>,
     trace: bool,
 ) -> i32 {
@@ -624,30 +763,46 @@ pub fn serve_core(
         match dispatch(&message, root) {
             Dispatch::Reply(reply) => send(&out, &reply),
             Dispatch::Nothing => {}
-            Dispatch::Cancel(request) => {
-                if let Some(ticket) = calls.cancel(&request.to_string()) {
-                    core.interrupt(&ticket);
-                }
-            }
+            Dispatch::Cancel(request) => match calls.cancel(&request.to_string()) {
+                Some(Hold::Job(ticket)) => core.interrupt(&ticket),
+                Some(Hold::Daemon(interrupts)) => interrupts.cancel(),
+                None => {}
+            },
             Dispatch::Call { id, argv, progress } => {
                 let key = id.to_string();
                 calls.lock().insert(key.clone(), InFlight::default());
+                let progress = progress.map(|token| {
+                    Arc::new(Progress {
+                        out: Arc::clone(&out),
+                        token,
+                        count: AtomicU64::new(0),
+                    })
+                });
                 let request = Request {
                     argv,
-                    cwd: cwd.to_path_buf(),
-                    vars: vars.clone(),
-                    on_stderr: progress.map(|token| progress_listener(&out, token)),
+                    cwd: context.cwd.clone(),
+                    vars: context.vars.clone(),
+                    on_stderr: progress.as_ref().map(Progress::listener),
                 };
-                let (core, calls, out, one_shot) = (
+                let (core, calls, out, context, one_shot) = (
                     Arc::clone(core),
                     Arc::clone(&calls),
                     Arc::clone(&out),
+                    Arc::clone(context),
                     Arc::clone(one_shot),
                 );
                 // Detached: a job that never ends must not keep the process from exiting.
                 std::thread::spawn(move || {
                     let started = Instant::now();
-                    let answer = run_call(&core, &calls, &key, &request, one_shot.as_ref());
+                    let answer = run_call(
+                        &core,
+                        &calls,
+                        &key,
+                        &request,
+                        &context,
+                        progress.as_deref(),
+                        one_shot.as_ref(),
+                    );
                     if trace {
                         let line = trace_line(&key, &request.argv, &answer, started.elapsed());
                         let _ = writeln!(std::io::stderr(), "{line}");
@@ -664,27 +819,38 @@ pub fn serve_core(
         }
     }
     core.close();
-    while !calls.is_empty() && !(core.settled() && calls.only_core_jobs()) {
+    while calls.waits(core.settled()) {
         std::thread::sleep(CLOSE_STEP);
     }
     0
 }
-/// Sends each stderr line of a call as a `notifications/progress` for `token`.
-fn progress_listener(out: &Arc<Mutex<std::io::Stdout>>, token: Value) -> StderrListener {
-    let out = Arc::clone(out);
-    let count = AtomicU64::new(0);
-    Arc::new(move |line: JobLine<'_>| {
-        let line = line.text;
-        let progress = count.fetch_add(1, Ordering::Relaxed) + 1;
+
+/// A call's stderr lines as `notifications/progress` for its `token`.
+struct Progress {
+    out: Arc<Mutex<std::io::Stdout>>,
+    token: Value,
+    /// Lines sent so far.
+    count: AtomicU64,
+}
+
+impl Progress {
+    fn send(&self, line: &str) {
+        let progress = self.count.fetch_add(1, Ordering::Relaxed) + 1;
         send(
-            &out,
+            &self.out,
             &json!({
                 "jsonrpc": "2.0",
                 "method": "notifications/progress",
-                "params": {"progressToken": token, "progress": progress, "message": line},
+                "params": {"progressToken": self.token, "progress": progress, "message": line},
             }),
         );
-    })
+    }
+
+    /// The core's listener for a job's lines.
+    fn listener(progress: &Arc<Progress>) -> StderrListener {
+        let progress = Arc::clone(progress);
+        Arc::new(move |line: JobLine<'_>| progress.send(line.text))
+    }
 }
 
 /// `ace mcp [--root path]`: the root argument, or the usage error.
@@ -784,6 +950,7 @@ mod tests {
                 code: 4,
             },
             route: Route::Served,
+            missed: None,
         };
         let argv = ["search".to_string(), "x".to_string()];
         assert_eq!(
@@ -797,6 +964,24 @@ mod tests {
         assert_eq!(
             trace_line("\"a\"", &argv, &answer, Duration::from_millis(31)),
             "[ace] call \"a\" search: one-shot exit 4 31.0 ms"
+        );
+        let answer = Answer {
+            route: Route::Daemon,
+            ..answer
+        };
+        assert_eq!(
+            trace_line("8", &argv, &answer, Duration::from_millis(2)),
+            "[ace] call 8 search: daemon exit 4 2.0 ms"
+        );
+        let answer = Answer {
+            route: Route::Served,
+            missed: Some("miss unreachable: no daemon; ran without the daemon".to_string()),
+            ..answer
+        };
+        assert_eq!(
+            trace_line("9", &argv, &answer, Duration::from_millis(3)),
+            "[ace] call 9 search: miss unreachable: no daemon; ran without the daemon\n\
+             [ace] call 9 search: served exit 4 3.0 ms"
         );
     }
 

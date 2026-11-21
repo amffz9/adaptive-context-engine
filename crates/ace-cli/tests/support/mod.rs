@@ -335,3 +335,46 @@ pub fn has_located_at(text: &str, location: &str, rest: impl Fn(&str) -> bool) -
         })
     })
 }
+
+/// The endpoint the binary's clients use in the daemon directory `dir` (not repo-local): what a
+/// test needs to hold its lock, play a daemon there, or read its misses.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test names the machine the way the client does, from its environment"
+)]
+pub fn daemon_location(dir: &Path) -> ace_daemon::endpoint::Location {
+    use ace_daemon::endpoint::{self, DaemonDirectory};
+    let build = endpoint::build_id(Path::new(env!("CARGO_BIN_EXE_ace"))).expect("build id");
+    let mut vars = ace_engine::commands::EnvVars::new();
+    if let Ok(computer) = std::env::var("COMPUTERNAME") {
+        vars.insert("COMPUTERNAME".to_string(), computer);
+    }
+    let directory = DaemonDirectory {
+        dir: dir.to_path_buf(),
+        repo_local: false,
+    };
+    endpoint::locate(&directory, &endpoint::host_name(&vars), &build).expect("daemon directory")
+}
+
+/// Another process holding the writer lock of `db` (pid 4242, `ace reindex`), as a rebuild
+/// would.
+pub struct HeldLock {
+    _file: std::fs::File,
+}
+
+pub fn hold_writer_lock(db: &Path) -> HeldLock {
+    let mut lock = db.as_os_str().to_os_string();
+    lock.push("-lock");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(PathBuf::from(lock))
+        .expect("lock file");
+    file.lock().expect("locks");
+    let mut holder = db.as_os_str().to_os_string();
+    holder.push("-holder");
+    std::fs::write(PathBuf::from(holder), "4242\nace reindex\n").expect("holder");
+    HeldLock { _file: file }
+}

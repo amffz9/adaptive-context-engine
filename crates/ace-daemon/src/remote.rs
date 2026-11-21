@@ -141,6 +141,10 @@ pub struct Call {
     pub long: bool,
     /// `--quiet`: the latest line replayed to a client that joins a job is not shown.
     pub quiet: bool,
+    /// The sink also gets every line the command does not print (a wait line under `--quiet`,
+    /// the latest line replayed on joining), as a core's stderr listener does: `ace mcp` turns
+    /// each into a progress notification.
+    pub announced: bool,
 }
 
 /// Why a command did not get its answer from the daemon.
@@ -246,15 +250,20 @@ pub enum Interruption {
 enum Following {
     #[default]
     Nothing,
+    /// Cancelled ([`Interrupts::cancel`]) before a job was followed: the request is not sent, or
+    /// its job is interrupted as soon as it is accepted.
+    Pending,
     Lookup(Arc<Stream>),
     Long(Arc<Stream>),
+    /// A lookup's connection was closed by an interrupt.
+    Closed,
     /// `cancel` was sent at this moment.
     Cancelling(Instant),
 }
 
-/// Where an interrupt (Ctrl-C) finds the client: between requests, following a lookup or a long
-/// command, or waiting for a cancelled long command to end. Shared with the thread that watches
-/// for interrupts.
+/// Where an interrupt (Ctrl-C, or an MCP cancellation) finds the client: between requests,
+/// following a lookup or a long command, or waiting for a cancelled long command to end. Shared
+/// with the thread that watches for interrupts.
 #[derive(Debug, Default)]
 pub struct Interrupts {
     state: Mutex<Following>,
@@ -270,9 +279,27 @@ impl Interrupts {
     /// the job to end. A second interrupt, or one between requests, exits.
     pub fn interrupt(&self) -> Interruption {
         let mut state = self.state();
-        match std::mem::take(&mut *state) {
+        Self::interrupt_following(&mut state)
+    }
+
+    /// For a client that stays after cancelling one request (`ace mcp`): as [`Self::interrupt`],
+    /// and a cancellation that comes before the request's job is followed is kept, so the request
+    /// is not sent, or its job is interrupted as soon as the daemon accepts it. The request then
+    /// ends [`Answer::Interrupted`].
+    pub fn cancel(&self) {
+        let mut state = self.state();
+        if matches!(*state, Following::Nothing) {
+            *state = Following::Pending;
+        } else {
+            Self::interrupt_following(&mut state);
+        }
+    }
+
+    fn interrupt_following(state: &mut Following) -> Interruption {
+        match std::mem::take(state) {
             Following::Lookup(stream) => {
                 stream.close();
+                *state = Following::Closed;
                 Interruption::Exit
             }
             Following::Long(stream) => {
@@ -280,21 +307,36 @@ impl Interrupts {
                     *state = Following::Cancelling(Instant::now());
                     Interruption::Wait
                 } else {
+                    stream.close();
+                    *state = Following::Closed;
                     Interruption::Exit
                 }
             }
-            Following::Nothing | Following::Cancelling(_) => Interruption::Exit,
+            kept @ (Following::Pending | Following::Closed | Following::Cancelling(_)) => {
+                *state = kept;
+                Interruption::Exit
+            }
+            Following::Nothing => Interruption::Exit,
         }
+    }
+
+    /// Whether the request was cancelled before it was sent.
+    fn pending(&self) -> bool {
+        matches!(*self.state(), Following::Pending)
     }
 
     fn follow(&self, stream: &Arc<Stream>, long: bool) {
         let mut state = self.state();
-        if matches!(*state, Following::Nothing) {
+        let pending = matches!(*state, Following::Pending);
+        if matches!(*state, Following::Nothing) || pending {
             *state = if long {
                 Following::Long(Arc::clone(stream))
             } else {
                 Following::Lookup(Arc::clone(stream))
             };
+        }
+        if pending {
+            Self::interrupt_following(&mut state);
         }
     }
 
@@ -307,7 +349,10 @@ impl Interrupts {
 
     /// The request is over: whether the client had been interrupted.
     fn finish(&self) -> bool {
-        matches!(std::mem::take(&mut *self.state()), Following::Cancelling(_))
+        matches!(
+            std::mem::take(&mut *self.state()),
+            Following::Pending | Following::Closed | Following::Cancelling(_)
+        )
     }
 }
 
@@ -365,6 +410,10 @@ fn attempt(
     sink: &mut dyn FnMut(&str),
     may_start: bool,
 ) -> Attempt {
+    if interrupts.pending() {
+        interrupts.finish();
+        return Attempt::Done(Answer::Interrupted);
+    }
     let connection = match open(location, settings, sink, may_start) {
         Ok(connection) => connection,
         Err(miss) => return Attempt::Done(Answer::Miss(miss)),
@@ -465,8 +514,9 @@ fn follow(
             DaemonFrame::Stderr { text } => sink(&text),
             DaemonFrame::Progress { text, .. } => {
                 // A line the command does not print: shown only as the replayed latest line of
-                // a job this client joined.
-                if accepted.is_some_and(|accepted| accepted.joined) && !call.quiet {
+                // a job this client joined, or to a call that wants every line.
+                let joined = accepted.is_some_and(|accepted| accepted.joined);
+                if call.announced || (joined && !call.quiet) {
                     sink(&format!("{text}\n"));
                 }
             }

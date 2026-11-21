@@ -208,6 +208,13 @@ the command was answered and how long it took. When the daemon goes silent durin
 `reindex`, the client reconnects once to join the job. Ctrl-C in the only client of one cancels
 it; in a client that joined, Ctrl-C leaves the job running.
 
+With the daemon switched on, `ace mcp` is a client too: each tool call goes to the same daemon as
+the shell's commands (started by `ace mcp` where commands start daemons), so the MCP server and
+`ace` in a shell share one daemon, its open indexes and its model. An MCP cancellation acts as
+Ctrl-C does, and when `ace mcp` exits a running `ace_embed` or `ace_reindex` carries on in the
+daemon. When no daemon answers, the call runs in the server's own core, as with the daemon off,
+and the miss is counted.
+
 ### Flag syntax
 
 Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,

@@ -43,6 +43,12 @@
   1.101 or newer (the trampoline is started with `inherit_handles(false)`, with no console, and
   the daemon in a hidden console and process group of its own, so a tree kill of the command
   spares it); built with an older Rust it starts none.
+- With the daemon switched on, `ace mcp` sends each tool call to the daemon, starting it as a
+  command does, so an MCP server and shell commands share one daemon, its open indexes and its
+  model. Progress lines (wait lines included) arrive as progress notifications; an MCP
+  cancellation acts as Ctrl-C does; a running `ace_embed` or `ace_reindex` carries on in the
+  daemon after `ace mcp` exits. A call no daemon answers runs in the server's own core, and the
+  miss is counted. `ACE_DAEMON_TRACE=1` traces each call as `daemon`, or with the miss.
 - The user's global git ignore file is found from the command's own `HOME`, `XDG_CONFIG_HOME`,
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Its patterns are anchored at the project root.
 - `ace cache list` sizes count the index, its WAL and its shared-memory file only.

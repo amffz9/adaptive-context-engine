@@ -9,13 +9,12 @@ mod support;
 use ace_daemon::endpoint::{self, Carriers, DaemonDirectory, Location};
 use ace_daemon::protocol::{ClientFrame, ClientRequest, DaemonFrame, Opening, Report, RunRequest};
 use ace_engine::commands::EnvVars;
-use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::Scratch;
+use support::{Scratch, hold_writer_lock};
 
 const UNIX: Carriers = Carriers {
     unix: true,
@@ -289,28 +288,6 @@ impl Client {
             }
         }
     }
-}
-
-/// The other process holding the writer lock of `db`, as a rebuild would.
-struct HeldLock {
-    _file: std::fs::File,
-}
-
-fn hold_writer_lock(db: &Path) -> HeldLock {
-    let mut lock = db.as_os_str().to_os_string();
-    lock.push("-lock");
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(PathBuf::from(lock))
-        .expect("lock file");
-    file.lock().expect("locks");
-    let mut holder = db.as_os_str().to_os_string();
-    holder.push("-holder");
-    std::fs::write(PathBuf::from(holder), "4242\nace reindex\n").expect("holder");
-    HeldLock { _file: file }
 }
 
 /// The index file of the scratch root (indexed once, one-shot).

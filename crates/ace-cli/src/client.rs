@@ -1,9 +1,9 @@
-//! The client path of every command but `daemon` and `mcp`: offer the command to the daemon of
-//! this build when the daemon is on for its root (`ace_daemon::remote::switched_on`), else, or
-//! when the daemon cannot answer it, run it one-shot ([`crate::execute`]). A client that finds
-//! no daemon starts one (on Unix; `ace_daemon::launcher`), from a copy of its own executable in
-//! `<cache>/ace/daemon-bin/` (in repo-local mode under the daemon directory, so nothing outside
-//! the repository is written).
+//! The client path of every command but `daemon` and `mcp` (which offers each tool call the same
+//! way, through [`destination`]): offer the command to the daemon of this build when the daemon
+//! is on for its root (`ace_daemon::remote::switched_on`), else, or when the daemon cannot answer
+//! it, run it one-shot ([`crate::execute`]). A client that finds no daemon starts one (on Unix;
+//! `ace_daemon::launcher`), from a copy of its own executable in `<cache>/ace/daemon-bin/` (in
+//! repo-local mode under the daemon directory, so nothing outside the repository is written).
 //!
 //! Help and argument errors never reach a daemon: they are what the client prints before it has
 //! anything to send. In repo-local mode `uninit` stops the repository's daemons and then removes
@@ -14,7 +14,7 @@
 use crate::{Outcome, args, emit, execute};
 use ace_core::request::Command;
 use ace_daemon::control::{self, Target};
-use ace_daemon::endpoint::{self, Carriers, DaemonDirectory};
+use ace_daemon::endpoint::{self, Carriers, DaemonDirectory, Location};
 use ace_daemon::launcher::{self, Origin};
 use ace_daemon::remote::{self, Answer, Call, Interruption, Interrupts, Miss, Settings};
 use ace_engine::commands::{EnvVars, RunEnv};
@@ -49,49 +49,95 @@ fn one_shot(argv: &[String], cwd: &Path, vars: &EnvVars, route: String) -> (i32,
 
 /// Runs the command where it belongs; its exit code and route.
 fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i32, String) {
+    let mut stderr = |text: &str| {
+        let _ = std::io::stderr().write_all(text.as_bytes());
+    };
+    let daemon = match destination(argv, cwd, vars, exe, &mut stderr) {
+        Ok(daemon) => daemon,
+        Err(local) => return one_shot(argv, cwd, vars, local),
+    };
+    let answer = daemon.run(&watch_interrupts(), &mut stderr);
+    let route = answer.describe();
+    match answer {
+        Answer::Outcome { stdout, code, .. } => (
+            emit(&Outcome {
+                stdout,
+                stderr: String::new(),
+                code,
+            }),
+            route,
+        ),
+        Answer::Cancelled { job, .. } => {
+            let _ = writeln!(std::io::stderr(), "{}", cancelled_line(job));
+            (1, route)
+        }
+        Answer::Interrupted => exit_interrupted(),
+        Answer::Miss(_) => one_shot(argv, cwd, vars, route),
+    }
+}
+
+/// A command for the daemon: where the daemon is, how to reach or start it, and the request.
+#[derive(Debug, Clone)]
+pub struct ForDaemon {
+    location: Location,
+    settings: Settings,
+    call: Call,
+}
+
+impl ForDaemon {
+    /// The sink gets the lines the command does not print too ([`Call::announced`]).
+    pub fn announced(mut self) -> ForDaemon {
+        self.call.announced = true;
+        self
+    }
+
+    /// Sends the command and follows it to its end ([`remote::run`]); `sink` gets the job's
+    /// stderr as it comes.
+    pub fn run(&self, interrupts: &Interrupts, sink: &mut dyn FnMut(&str)) -> Answer {
+        remote::run(&self.location, &self.settings, &self.call, interrupts, sink)
+    }
+}
+
+/// Where one command line, run from the client's `cwd` with its variables, goes: to the daemon
+/// of this build when the daemon is on for the command's root (started from `exe` when none runs
+/// and the system allows it), else `Err` with what the trace says of running it in the client:
+/// help or a usage error, the daemon off, no build id, no usable daemon directory (said on
+/// `blocked` as an `[ace] blocked:` line), or repo-local `uninit` (whose daemons this stops).
+/// Shared by the CLI and `ace mcp`.
+pub fn destination(
+    argv: &[String],
+    cwd: &Path,
+    vars: &EnvVars,
+    exe: Option<&Path>,
+    blocked: &mut dyn FnMut(&str),
+) -> Result<ForDaemon, String> {
     let request = match args::parse_args(argv) {
         Ok(request) if !matches!(request.command, Command::Help { .. }) => request,
-        _ => return one_shot(argv, cwd, vars, "local (help or usage)".to_string()),
+        _ => return Err("local (help or usage)".to_string()),
     };
     let env = RunEnv::from_vars(cwd, vars).env;
     let root = location::resolve_root(cwd, &env, request.global.root.as_deref()).ok();
     if !remote::switched_on(args::no_daemon(argv), vars, root.as_deref()) {
-        return one_shot(argv, cwd, vars, Answer::Miss(Miss::Disabled).describe());
+        return Err(Answer::Miss(Miss::Disabled).describe());
     }
-    let Some(exe) = exe else {
-        return one_shot(argv, cwd, vars, "off (no build id)".to_string());
-    };
-    let Ok(build) = endpoint::build_id(exe) else {
-        return one_shot(argv, cwd, vars, "off (no build id)".to_string());
-    };
+    let no_build = || "off (no build id)".to_string();
+    let exe = exe.ok_or_else(no_build)?;
+    let build = endpoint::build_id(exe).map_err(|_| no_build())?;
     let directory = endpoint::daemon_directory_for(cwd, vars, root.as_deref());
     let host = endpoint::host_name(vars);
     if matches!(request.command, Command::Uninit(_)) && directory.repo_local {
         let force = matches!(&request.command, Command::Uninit(uninit) if uninit.force);
         stop_repository_daemons(directory, host, build, vars, force);
-        return one_shot(
-            argv,
-            cwd,
-            vars,
-            "local (uninit removes the repository's daemons)".to_string(),
-        );
+        return Err("local (uninit removes the repository's daemons)".to_string());
     }
-    let location = match endpoint::locate(&directory, &host, &build) {
-        Ok(location) => location,
-        Err(unusable) => {
-            let _ = writeln!(
-                std::io::stderr(),
-                "[ace] blocked: using {} ({unusable}). Running without the daemon. Set ACE_DAEMON_DIR to a directory of your own that ace can write.",
-                directory.dir.display()
-            );
-            return one_shot(
-                argv,
-                cwd,
-                vars,
-                "off (daemon directory unusable)".to_string(),
-            );
-        }
-    };
+    let location = endpoint::locate(&directory, &host, &build).map_err(|unusable| {
+        blocked(&format!(
+            "[ace] blocked: using {} ({unusable}). Running without the daemon. Set ACE_DAEMON_DIR to a directory of your own that ace can write.
+",
+            directory.dir.display()
+        ));
+        "off (daemon directory unusable)".to_string()
+    })?;
     let images = if directory.repo_local {
         location.dir.join("bin")
     } else {
@@ -105,40 +151,24 @@ fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i3
         }),
         ..Settings::from_vars(vars)
     };
-    let interrupts = watch_interrupts();
     let call = Call {
         argv: argv.to_vec(),
         cwd: cwd.to_path_buf(),
         env: remote::request_vars(vars),
         long: matches!(request.command, Command::Embed(_) | Command::Reindex),
         quiet: request.global.quiet,
+        announced: false,
     };
-    let answer = remote::run(
-        &location,
-        &settings,
-        &call,
-        &interrupts,
-        &mut |text: &str| {
-            let _ = std::io::stderr().write_all(text.as_bytes());
-        },
-    );
-    let route = answer.describe();
-    match answer {
-        Answer::Outcome { stdout, code, .. } => (
-            emit(&Outcome {
-                stdout,
-                stderr: String::new(),
-                code,
-            }),
-            route,
-        ),
-        Answer::Cancelled { job, .. } => {
-            let _ = writeln!(std::io::stderr(), "[ace] error: cancelled (job {job})");
-            (1, route)
-        }
-        Answer::Interrupted => exit_interrupted(),
-        Answer::Miss(_) => one_shot(argv, cwd, vars, route),
-    }
+    Ok(ForDaemon {
+        location,
+        settings,
+        call,
+    })
+}
+
+/// What a client prints when someone else cancelled its job (`ace daemon cancel`, `stop`).
+pub fn cancelled_line(job: u64) -> String {
+    format!("[ace] error: cancelled (job {job})")
 }
 
 /// `uninit` in repo-local mode: the repository's daemons stop first (a bulk build is let finish

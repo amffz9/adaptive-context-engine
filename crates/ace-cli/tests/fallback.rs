@@ -5,17 +5,11 @@
 //! plus the one-shot run), the miss is recorded in `<name>.misses` under its kind, and nothing
 //! started a daemon.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the test names the machine the way the client does, from its environment"
-)]
-
 mod support;
 
-use ace_daemon::endpoint::{self, Claim, DaemonDirectory, Location, Misses};
+use ace_daemon::endpoint::{self, Claim, Location, Misses};
 use ace_daemon::protocol::{ClientFrame, DaemonFrame, Opening, Reason};
 use ace_daemon::transport::{self, Listener, Stream};
-use ace_engine::commands::EnvVars;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -36,17 +30,7 @@ struct Fake {
 impl Fake {
     /// Holds the lock of the endpoint the binary's clients use in `dir`.
     fn claim(dir: &Path) -> Fake {
-        let build = endpoint::build_id(Path::new(env!("CARGO_BIN_EXE_ace"))).expect("build id");
-        let mut vars = EnvVars::new();
-        if let Ok(computer) = std::env::var("COMPUTERNAME") {
-            vars.insert("COMPUTERNAME".to_string(), computer);
-        }
-        let host = endpoint::host_name(&vars);
-        let directory = DaemonDirectory {
-            dir: dir.to_path_buf(),
-            repo_local: false,
-        };
-        let location = endpoint::locate(&directory, &host, &build).expect("daemon directory");
+        let location = support::daemon_location(dir);
         let claim = endpoint::claim(&location, Duration::ZERO)
             .expect("lock")
             .expect("nobody else holds it");
