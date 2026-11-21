@@ -297,12 +297,10 @@ pub fn claim(location: &Location, wait: Duration) -> std::io::Result<Option<Clai
 }
 
 /// Whether some process holds `location`'s lock (it briefly takes and releases a free one).
+/// The lock file is opened read-only, so the probe also works where the daemon directory can't
+/// be written (a read-only sandbox looking at a daemon started outside it).
 pub fn lock_held(location: &Location) -> bool {
-    let Ok(file) = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(location.file("lock"))
-    else {
+    let Ok(file) = OpenOptions::new().read(true).open(location.file("lock")) else {
         return false;
     };
     matches!(file.try_lock(), Err(TryLockError::WouldBlock))
