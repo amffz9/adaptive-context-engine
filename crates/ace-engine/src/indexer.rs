@@ -128,6 +128,9 @@ pub trait IndexHooks {
     /// A command's informational stderr line (e.g. `query`'s "run ace embed" notice); suppressed
     /// under `--quiet` by the implementation. Default: dropped.
     fn notice(&mut self, _line: &str) {}
+    /// An `[ace] blocked:` line ([`crate::blocked`]): shown on every run, `--quiet` included.
+    /// Default: dropped.
+    fn blocked(&mut self, _line: &str) {}
     /// Whether [`IndexHooks::notice`] lines reach the user (`false` under `--quiet`). Commands that
     /// show a notice only once record it as shown only when this is true.
     fn shows_notices(&self) -> bool {
@@ -233,6 +236,10 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
     }
 
     fn trace(&mut self, line: &str) {
+        self.note(line);
+    }
+
+    fn blocked(&mut self, line: &str) {
         self.note(line);
     }
 

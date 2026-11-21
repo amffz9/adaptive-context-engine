@@ -17,6 +17,52 @@ const EMBED_USAGE: &str = "Usage: ace embed [--model name] [--device name] [--dt
 
 const BENCHMARK_USAGE: &str = "Usage: ace benchmark [--model name] [--device name]... [--dtype name]... [--batch-size N]... [--sample-size N] [--json] [--quiet]";
 
+/// Loads `model` for `ace embed` (downloads allowed): one stderr line per downloaded file, and
+/// refused model reads reported through `hooks`.
+fn load_embedder(
+    root: &std::path::Path,
+    model: &str,
+    device: ace_core::embedding::EmbedDevice,
+    dtype: ace_core::embedding::EmbedDtype,
+    env: &RunEnv,
+    loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
+) -> Result<Box<dyn Embedder>, CliError> {
+    // One stderr line per downloaded file, through the command's hooks.
+    let repo_models = embed::repo_models_dir(root, &env.env);
+    let refused = std::cell::RefCell::new(Vec::new());
+    let note_refused =
+        |blocked: &ace_embed::resolve::Blocked| refused.borrow_mut().push(blocked.clone());
+    let hooks_cell = std::cell::RefCell::new(&mut *hooks);
+    let announce = |line: &str| hooks_cell.borrow_mut().notice(line);
+    let loaded = loader.load(&LoadRequest {
+        model,
+        fake: env.embed.fake,
+        allow_download: true,
+        cache_dir: &env.embed.cache_dir,
+        explicit_cache: env.embed.cache_explicit,
+        repo_models: repo_models.as_deref(),
+        on_blocked: Some(&note_refused),
+        threads: env.embed.threads,
+        device,
+        dtype,
+        on_download: Some(&announce),
+    });
+    embed::report_model_blocks(
+        hooks,
+        root,
+        repo_models.is_some(),
+        refused.into_inner(),
+        if loaded.is_ok() {
+            "Loaded the model from elsewhere"
+        } else {
+            "The model could not be loaded"
+        },
+        &env.embed.cache_dir,
+    );
+    loaded.map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))
+}
+
 /// `ace embed`: the index is already up to date; validates, loads the
 /// embedder (downloads allowed) and embeds every pending symbol.
 pub(super) fn cmd_embed(
@@ -53,21 +99,15 @@ pub(super) fn cmd_embed(
     };
 
     let start = std::time::Instant::now();
-    // One stderr line per downloaded file, through the command's hooks.
-    let hooks_cell = std::cell::RefCell::new(&mut *hooks);
-    let announce = |line: &str| hooks_cell.borrow_mut().notice(line);
-    let loaded = loader.load(&LoadRequest {
+    let mut embedder = load_embedder(
+        &context.root,
         model,
-        fake: env.embed.fake,
-        allow_download: true,
-        cache_dir: &env.embed.cache_dir,
-        threads: env.embed.threads,
-        device: choices.device,
-        dtype: choices.dtype,
-        on_download: Some(&announce),
-    });
-    let mut embedder: Box<dyn Embedder> =
-        loaded.map_err(|error| embed::embed_error(&error, &env.embed.cache_dir))?;
+        choices.device,
+        choices.dtype,
+        env,
+        loader,
+        hooks,
+    )?;
     let model_load_ms = start.elapsed().as_millis() as u64;
     let options = embed::EmbedOptions {
         batch: choices
@@ -296,6 +336,9 @@ pub(super) fn cmd_benchmark(
                 fake: env.embed.fake,
                 allow_download: true,
                 cache_dir: &env.embed.cache_dir,
+                explicit_cache: env.embed.cache_explicit,
+                repo_models: embed::repo_models_dir(&context.root, &env.env).as_deref(),
+                on_blocked: None,
                 threads: env.embed.threads,
                 device: *device,
                 dtype: *dtype,

@@ -368,6 +368,7 @@ mod tests {
                 fake: true,
                 env_model: Some(" BAAI/bge-small-en-v1.5 ".into()),
                 cache_dir: PathBuf::from("/work/models"),
+                cache_explicit: true,
                 threads: Some(3),
                 ..EmbedSettings::default()
             }
@@ -381,6 +382,7 @@ mod tests {
         assert!(!settings.fake);
         assert_eq!(settings.env_model, None);
         assert_eq!(settings.threads, None);
+        assert!(!settings.cache_explicit);
         assert_eq!(
             settings.cache_dir,
             PathBuf::from("/home/u/.cache/ace/models")
@@ -391,6 +393,7 @@ mod tests {
             settings.cache_dir,
             PathBuf::from("/work/h/.cache/ace/models")
         );
+        assert!(!settings.cache_explicit);
         assert_eq!(settings.threads, None);
     }
 

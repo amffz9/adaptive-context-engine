@@ -304,6 +304,16 @@ Model files are downloaded from the Hugging Face Hub on the first
 (override with `ACE_MODEL_CACHE`). `ace query` never downloads: if the model
 is not cached it falls back to lexical search with a stderr hint.
 
+In repo-local mode (`"indexDir": "."`) models also live in the repository, so an
+agent sandbox that blocks the home directory needs no setting: ace looks in
+`<root>/.ace/models/` first, then the user cache. When it reads the user cache it
+hard-links the files into `.ace/models/` (no extra disk; skipped when the volumes
+differ), and when the user cache cannot be written a download goes into
+`.ace/models/` instead. An explicit `ACE_MODEL_CACHE` is used alone. Anything a
+sandbox refuses is printed on every run, `--quiet` included, as
+`[ace] blocked: <operation> <path> (<error>). <what ace did>. <what to do>.` and
+kept in `<root>/.ace/daemon/blocked`.
+
 Approximate measured costs for arctic-xs on a laptop CPU (hardware and storage
 speed will vary):
 

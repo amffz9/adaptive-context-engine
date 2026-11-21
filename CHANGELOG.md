@@ -35,6 +35,16 @@
   it is used in place for that run. When both exist, `.ace/ace.db` wins, a line names the
   leftover, and `ace cache clear` removes it.
 
+### Added: models with no sandbox setting
+
+- In repo-local mode, models are found in `<root>/.ace/models/` before the user cache; a model
+  read from the user cache is hard-linked there (never copied), and a download goes there when
+  the user cache is not writable. A repository embedded once answers hybrid queries from a
+  sandbox that cannot read the home directory. `ACE_MODEL_CACHE`, when set, is used alone.
+- Operations a sandbox refuses (reading the model cache) print an `[ace] blocked:` line on every
+  run, `--quiet` included, naming the path, the OS error, what ace did and what to do; repo-local
+  roots also record it in `.ace/daemon/blocked`.
+
 ### Performance
 
 - Root resolution asks `git rev-parse` only when a variable that changes Git's repository

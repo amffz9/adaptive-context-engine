@@ -39,6 +39,8 @@ pub struct EmbedSettings {
     pub env_model: Option<String>,
     /// The model cache directory, already resolved.
     pub cache_dir: PathBuf,
+    /// `ACE_MODEL_CACHE` was set (non-empty): the user's own choice, used alone.
+    pub cache_explicit: bool,
     /// `ACE_THREADS` when set and a positive integer.
     pub threads: Option<usize>,
     /// `ACE_EMBED_DEVICE`, raw.
@@ -63,9 +65,10 @@ impl EmbedSettings {
         } else {
             None
         };
+        let explicit = var("ACE_MODEL_CACHE");
         let cache_dir = model_cache_dir(
             cwd,
-            var("ACE_MODEL_CACHE").as_deref(),
+            explicit.as_deref(),
             home.as_deref(),
             password_home.as_deref(),
         );
@@ -73,6 +76,7 @@ impl EmbedSettings {
             fake: var("ACE_EMBEDDER").as_deref() == Some(FAKE_MODEL),
             env_model: var("ACE_EMBED_MODEL"),
             cache_dir,
+            cache_explicit: explicit.as_deref().is_some_and(|value| !value.is_empty()),
             threads: var("ACE_THREADS")
                 .as_deref()
                 .map(js_trim)
@@ -88,6 +92,59 @@ impl EmbedSettings {
     /// [`EmbedSettings::from_vars`] over the process environment.
     pub fn from_process(cwd: &Path) -> Self {
         EmbedSettings::from_vars(cwd, |name| std::env::var(name).ok())
+    }
+}
+
+/// `<root>/.ace/models` when `root` is in repo-local mode: models found there need no access
+/// outside the repository.
+pub fn repo_models_dir(root: &Path, env: &crate::location::Env) -> Option<PathBuf> {
+    crate::location::index_location(root, root, env)
+        .ok()
+        .filter(|location| location.repo_local)
+        .map(|location| {
+            location
+                .root
+                .join(crate::location::REPO_LOCAL_DIR_NAME)
+                .join("models")
+        })
+}
+
+/// What to do about a refused model read: where models can come from without that access.
+pub fn model_block_advice(root: &Path, repo_local: bool, cache_dir: &Path) -> String {
+    if repo_local {
+        format!(
+            "Run `ace embed` once outside the sandbox, or allow network access: the model is then              linked or downloaded into {}",
+            root.join(crate::location::REPO_LOCAL_DIR_NAME)
+                .join("models")
+                .display()
+        )
+    } else {
+        format!(
+            "Allow reading {}, or set \"indexDir\": \".\" in .ace.json so the model can live in              the repository",
+            cache_dir.display()
+        )
+    }
+}
+
+/// Reports each refused model read through `hooks` ([`crate::blocked::report`]); `did` says
+/// what the command did instead.
+pub fn report_model_blocks(
+    hooks: &mut dyn IndexHooks,
+    root: &Path,
+    repo_local: bool,
+    refused: Vec<ace_embed::resolve::Blocked>,
+    did: &str,
+    cache_dir: &Path,
+) {
+    for blocked in refused {
+        crate::blocked::report(
+            hooks,
+            root,
+            repo_local,
+            &blocked,
+            did,
+            &model_block_advice(root, repo_local, cache_dir),
+        );
     }
 }
 

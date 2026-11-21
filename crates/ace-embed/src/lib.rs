@@ -15,6 +15,7 @@ pub mod fake;
 pub mod files;
 #[cfg(feature = "onnx-common")]
 pub mod pipeline;
+pub mod resolve;
 #[cfg(feature = "runtime-ort")]
 pub mod runtime_ort;
 
@@ -63,8 +64,14 @@ pub struct LoadRequest<'a> {
     pub fake: bool,
     /// True only for `ace embed`.
     pub allow_download: bool,
-    /// The model cache directory (`ace_core::embedding::model_cache_dir`).
+    /// The user model cache directory (`ace_core::embedding::model_cache_dir`).
     pub cache_dir: &'a Path,
+    /// `ACE_MODEL_CACHE` was set, so only `cache_dir` is used.
+    pub explicit_cache: bool,
+    /// `<root>/.ace/models` in repo-local mode ([`resolve`]).
+    pub repo_models: Option<&'a Path>,
+    /// Called once per operation the environment refused while finding the model.
+    pub on_blocked: Option<&'a dyn Fn(&resolve::Blocked)>,
     /// `ACE_THREADS` when set; runtimes may ignore it.
     pub threads: Option<usize>,
     /// Inference device (`--device`, `.ace.json` `embedDevice`, `ACE_EMBED_DEVICE`).
@@ -161,6 +168,26 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
     };
     let model_file = request.dtype.model_file(model);
     let required = files::required_files(model, model_file);
+    let resolved = resolve::resolve(
+        model,
+        &required,
+        &resolve::ModelSources {
+            user_cache: request.cache_dir,
+            explicit: request.explicit_cache,
+            repo_models: request.repo_models,
+        },
+        request.allow_download,
+        &|source, target| std::fs::hard_link(source, target),
+    );
+    if let Some(report) = request.on_blocked {
+        for blocked in &resolved.blocked {
+            report(blocked);
+        }
+    }
+    let request = &LoadRequest {
+        cache_dir: &resolved.dir,
+        ..*request
+    };
     if let Some(missing) = files::first_missing(request.cache_dir, model, &required) {
         #[cfg(feature = "download")]
         if request.allow_download {
@@ -211,6 +238,9 @@ mod tests {
             fake,
             allow_download: allow,
             cache_dir: dir,
+            explicit_cache: false,
+            repo_models: None,
+            on_blocked: None,
             threads: None,
             device: EmbedDevice::Cpu,
             dtype: EmbedDtype::Q8,

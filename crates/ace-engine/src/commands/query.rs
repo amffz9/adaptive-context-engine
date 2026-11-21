@@ -94,26 +94,55 @@ fn embed_notice_due(store: &mut Store, hooks: &dyn IndexHooks) -> bool {
 const MODEL_UNAVAILABLE_NOTICE: &str =
     "ace: embedding model unavailable, using lexical search (run \"ace embed\")";
 
-/// Loads the index's model without downloading and embeds the query verbatim.
+/// Loads the index's model without downloading and embeds the query verbatim. Refused model
+/// reads are reported through `hooks` with what the query does instead.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the load inputs; grouped when the query path moves into the server core"
+)]
 fn embed_query_text(
     model: &str,
     dtype: EmbedDtype,
     device: EmbedDevice,
     query: &str,
+    root: &Path,
+    embed_only: bool,
     env: &RunEnv,
     loader: &dyn EmbedderLoader,
+    hooks: &mut dyn IndexHooks,
 ) -> Result<Vec<f32>, EmbedError> {
-    let mut embedder = loader.load(&LoadRequest {
+    let repo_models = embed::repo_models_dir(root, &env.env);
+    let refused = std::cell::RefCell::new(Vec::new());
+    let note_refused =
+        |blocked: &ace_embed::resolve::Blocked| refused.borrow_mut().push(blocked.clone());
+    let loaded = loader.load(&LoadRequest {
         model,
         fake: env.embed.fake,
         allow_download: false,
         cache_dir: &env.embed.cache_dir,
+        explicit_cache: env.embed.cache_explicit,
+        repo_models: repo_models.as_deref(),
+        on_blocked: Some(&note_refused),
         threads: env.embed.threads,
         device,
         dtype,
         on_download: None,
-    })?;
-    embedder.embed_query(query)
+    });
+    embed::report_model_blocks(
+        hooks,
+        root,
+        repo_models.is_some(),
+        refused.into_inner(),
+        if loaded.is_ok() {
+            "Loaded the model from elsewhere"
+        } else if embed_only {
+            "No embedding search is possible"
+        } else {
+            "Using lexical search"
+        },
+        &env.embed.cache_dir,
+    );
+    loaded?.embed_query(query)
 }
 
 /// The query gate: the mode and the dense hits, or the `--embed-only`
@@ -166,7 +195,18 @@ fn dense_gate(
         .and_then(ace_core::embedding::parse_embed_dtype)
         .unwrap_or_default();
     let device = embed::resolve_device(root, request.device.as_deref(), &env.embed)?;
-    let query_vector = match embed_query_text(&model, dtype, device, query, env, loader) {
+    let loaded = embed_query_text(
+        &model,
+        dtype,
+        device,
+        query,
+        root,
+        request.embed_only,
+        env,
+        loader,
+        hooks,
+    );
+    let query_vector = match loaded {
         Ok(vector) => vector,
         Err(error) => {
             let unavailable = match &error {
