@@ -41,10 +41,12 @@ Commands:
   ace daemon status [--json]
       Show the daemons of this user: build, pid, carriers, settings, jobs, served counts, why
       the last one exited, the commands that ran without one (misses), failed starts and the
-      next attempt, and what was blocked. With the daemon on (ACE_DAEMON=1, or "daemon": true
-      in .ace.json) every command goes to it, and runs without it, with the same output, when
-      it cannot answer. On Linux and macOS a command that finds none starts one (its output
-      goes to daemon.log in the daemon directory); "ace daemon run" runs one in the foreground.
+      next attempt, and what was blocked. The daemon is opt-in: with it on (ACE_DAEMON=1, or
+      "daemon": true in .ace.json) every command and "ace mcp" go to it, and run without it,
+      with the same output, when it cannot answer. On Linux and macOS, and on Windows when ace
+      is built with Rust 1.101 or newer, a command that finds none starts one (its output goes
+      to daemon.log in the daemon directory); otherwise "ace daemon run" runs one in the
+      foreground.
   ace daemon stop [--now]
       Stop the daemons and wait for them to exit; a bulk embed or reindex is finished first
       unless --now discards it.
@@ -120,6 +122,9 @@ Environment:
   ACE_DAEMON       1 sends commands to the daemon, 0 does not (default off; before .ace.json)
   ACE_NO_DAEMON    1 runs every command without the daemon (before ACE_DAEMON)
   ACE_DAEMON_TRACE 1 ends stderr with how the daemon answered the command and how long it took
+  ACE_DAEMON_IDLE_MS, ACE_DAEMON_GPU_IDLE_MS, ACE_DAEMON_CACHE_MB, ACE_DAEMON_START_WAIT_MS,
+  ACE_DAEMON_SILENCE_MS  Daemon idle time (ms; with a GPU model loaded), memory cap (MB), start
+                   wait and silence limit; see the README ("Daemon")
 
 Exit codes: 0 ok, 1 internal or index in use, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 

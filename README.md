@@ -179,41 +179,10 @@ of a large repository) prints `[ace] indexing <root>: <done>/<total> files…` t
 them; `ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is the
 auto-detected Git root, which may be a whole monorepo; pass `--root` to index only part of it.
 
-By default every CLI command runs in its own process; there is no background service. Two
-commands that need to write the same index take turns, and the one that waits says so on stderr.
-Only `ace mcp` keeps state between calls (see [Setup with Claude Code](#setup-with-claude-code));
-`ACE_NO_DAEMON=1` makes it run each call afresh.
-
-`ace daemon run` runs the same server core in the foreground behind a local socket (`AF_UNIX`,
-or loopback TCP with a token where that fails), and `ace daemon status`, `stop [--now]`, `jobs`
-and `cancel <id>|--all` talk to it. Its socket, lock and status files live in
-`~/.cache/ace/daemon/` (`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode. With the
-daemon switched on, every command goes to the running daemon and prints exactly what it prints on
-its own. On Linux and macOS, and on Windows when `ace` was built with Rust 1.101 or newer, a
-command that finds no daemon starts one and waits up to 500 ms for
-it (`ACE_DAEMON_START_WAIT_MS`); the daemon runs from a copy of `ace` in `~/.cache/ace/daemon-bin/`
-(under `.ace/daemon/bin/` in repo-local mode), so rebuilding or replacing `ace` never touches it,
-and it ends within seconds of that. It writes its output to `daemon.log` in the daemon directory.
-When starts keep failing, or daemons keep dying with the command that started them (a sandbox),
-commands stop starting them for 30 s, then 2, 8 and 32 minutes, then hourly, and
-`ace daemon status` shows the failures and the next attempt. Built with an older Rust, Windows
-starts no daemon by itself (`ace daemon run` by hand works): only Rust 1.101 can start one that
-holds none of the command's pipes, and a daemon holding them would keep whoever reads the
-command's output waiting for the daemon's whole life. When no daemon answers, or the daemon fails
-or goes silent for 5 seconds (`ACE_DAEMON_SILENCE_MS`), the command runs on its own, and
-`ace daemon status` counts that miss and shows the last one. The first setting that applies
-decides: `--no-daemon`, then `ACE_NO_DAEMON=1`, then `ACE_DAEMON=0|1`, then `"daemon": false|true`
-in `.ace.json`; the default is off. `ACE_DAEMON_TRACE=1` ends stderr with one line that says how
-the command was answered and how long it took. When the daemon goes silent during `embed` or
-`reindex`, the client reconnects once to join the job. Ctrl-C in the only client of one cancels
-it; in a client that joined, Ctrl-C leaves the job running.
-
-With the daemon switched on, `ace mcp` is a client too: each tool call goes to the same daemon as
-the shell's commands (started by `ace mcp` where commands start daemons), so the MCP server and
-`ace` in a shell share one daemon, its open indexes and its model. An MCP cancellation acts as
-Ctrl-C does, and when `ace mcp` exits a running `ace_embed` or `ace_reindex` carries on in the
-daemon. When no daemon answers, the call runs in the server's own core, as with the daemon off,
-and the miss is counted.
+By default every CLI command runs in its own process. Two commands that need to write the same
+index take turns, and the one that waits says so on stderr. `ace mcp` keeps state between calls
+(see [Setup with Claude Code](#setup-with-claude-code)), and so does the optional
+[daemon](#daemon).
 
 ### Flag syntax
 
@@ -427,55 +396,104 @@ claude mcp add ace -- ace mcp
 the project root like any other command (nearest Git root, `--root`, or
 `ACE_ROOT`). Any MCP client can launch it the same way.
 
-The server stays up for the session and keeps each repository's index open
-(memory-mapped), the decoded embedding matrix and the loaded model between
-calls, so repeated lookups skip the start-up cost (on this repository a search
-takes about 21 ms instead of 40 ms one-shot, a hybrid query about 25 ms instead
-of 167 ms, and on a 143k-symbol repository a hybrid query 205 ms instead of
-1 s). Each call runs on its own thread and the answers equal what the CLI
-prints. Edits are picked up at once, and other `ace` processes keep working on
-the same index. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory it keeps,
-`"daemonCacheMb"` in `.ace.json` caps one repository's share, and
-`ACE_NO_DAEMON=1` makes it run each call afresh. The memory goes first to the
-embedding matrix, then to page caches, then to mapping the index file; a
-repository that does not fit gets less (it is still served), and idle
-repositories are closed, least recently used first, to make room for another;
-otherwise an index stays open until the server exits. Its kept connections
-limit the write-ahead log to 64 MiB, and the last call out of a repository
-resets a log that other readers let grow past that.
-`ACE_DAEMON_TRACE=1` writes one stderr line per tool call (who answered and how
-long it took) and a summary when the server exits.
+The server serves each call as a job on its own thread and the answers equal what the CLI
+prints. Edits are picked up at once, and other `ace` processes keep working on the same index.
+With [the daemon](#daemon) switched on it is a client of that daemon, so it and `ace` in a shell
+share one set of open indexes and one model; otherwise it keeps them itself for its own life, and
+`ACE_NO_DAEMON=1` makes it run each call afresh.
 
-The models live in a child process of the server (`ace daemon worker`), started
-on the first call that needs one. It is closed after 3 minutes without a model
-call when it holds a GPU session (`ACE_DAEMON_GPU_IDLE_MS`), otherwise after 10
-(`ACE_DAEMON_IDLE_MS`), which hands the GPU memory back while the indexes stay
-open; the next hybrid query starts it again. It exits with the server, even
-when the server is killed, and a model crash or a model call that will not
-stop costs the worker, not the server.
+`ace_embed` and `ace_reindex` run in the server too. With a progress token their progress lines
+arrive as progress notifications, and cancelling the call cancels the embed, which keeps every
+batch it wrote, so the next embed resumes.
 
-On Windows, a process without a window, as `ace mcp` and its worker are, runs under
-power throttling (EcoQoS) from a few seconds after it starts, which can make an embed or a
-rebuild inside the server slower than the same one-shot command. `powercfg /powerthrottling
-disable /path "C:\path\to\ace.exe"`, run from an administrator prompt, exempts the executable.
+## Daemon
 
-`ace_embed` and `ace_reindex` run inside the server too. With a progress token
-their progress lines arrive as progress notifications. An `ace_embed` call
-while the same embed runs follows that run to its result; a different long
-command on the same repository (`ace_reindex`, or `ace_embed` with `force`) is
-refused with the running job's id. At most two full index builds run at once;
-a third waits and says for which job. A build that starts alone parses on three
-quarters of the cores (the rest keeps lookups quick meanwhile), one that starts
-beside another on half. Cancelling the call cancels the embed,
-which keeps every batch it wrote, so the next embed resumes. When the client
-closes the server, running lookups and embeds are cancelled and a running
-rebuild is let finish.
+The daemon is a background service that keeps what is expensive to start: each repository's open
+index (memory-mapped), the decoded embedding matrix, and the embedding models, which live in a
+child process of its own (`ace daemon worker`, hidden). It is **off by default** while it is
+checked on Linux and macOS; turn it on with `ACE_DAEMON=1` (or `"daemon": true` in `.ace.json`).
+Commands then go to it and print exactly what they print on their own. Measured on Windows 11
+(medians): a hybrid `ace query` takes 43 ms instead of 169 ms on this repository and 226 ms
+instead of 1.0 s on CppCorpus; a lookup 2-30 ms less; a search during another repository's
+bulk build 52 ms instead of 482 ms. No command was slower through it.
 
-While the server runs it marks each index it has open as in use. `ace cache
-clear`, `ace cache prune` and `ace uninit` run from a shell meanwhile delete
-nothing and say so: `index in use by the ace daemon (ace mcp, pid N): <path>;
-nothing was deleted. End that process first.` (on Windows the files could not
-be deleted anyway while they are open).
+**Switch.** The first setting that applies decides: `--no-daemon` (this call), `ACE_NO_DAEMON=1`,
+`ACE_DAEMON=0|1`, then `"daemon": false|true` in `.ace.json`. "Off" means a command neither
+connects to a daemon nor starts one; it does not stop a running one.
+
+**One daemon.** With it on, `ace mcp` is a client too: each tool call goes to the same daemon as
+the shell's commands, so the MCP server and `ace` in a shell share one daemon, its indexes and
+its model. An MCP cancellation acts as Ctrl-C does, and a running `ace_embed` or `ace_reindex`
+carries on in the daemon after `ace mcp` exits. Configuring the MCP server also helps agents that
+run `ace` in a sandbox: the host starts `ace mcp` outside the sandbox, so the daemon it starts
+has full access (the home directory, the models, the network), and a sandboxed `ace` in a Bash
+call only has to connect to it.
+
+**Start.** On Linux and macOS a command that finds no daemon starts one and waits up to 500 ms
+for it (`ACE_DAEMON_START_WAIT_MS`). On Windows this works when `ace` is built with Rust 1.101 or
+newer; built with an older Rust nothing starts a daemon by itself, so run `ace daemon run` in a
+terminal (it runs in the foreground behind a local socket, `AF_UNIX` or loopback TCP with a
+token). The daemon runs from a copy of `ace` in `~/.cache/ace/daemon-bin/` (`.ace/daemon/bin/` in
+repo-local mode), so rebuilding or replacing `ace` never touches it, and it ends within seconds
+of that. Its socket, lock, status and `daemon.log` live in `~/.cache/ace/daemon/`
+(`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode. When starts keep failing, or
+daemons keep dying with the command that started them (a sandbox), commands stop starting them
+for 30 s, then 2, 8 and 32 minutes, then hourly.
+
+**Commands.** `ace daemon status [--json]` shows each daemon's build, settings, jobs, what it
+served, why the last one exited, the commands that ran without one (misses), failed starts and
+the next attempt, and what was blocked. `ace daemon stop [--now]` stops it (a bulk embed or
+reindex is finished first unless `--now`), `ace daemon jobs [--all]` lists its jobs, and
+`ace daemon cancel <id>|--all` cancels them.
+
+**Fall-back.** When no daemon answers, or it fails or goes silent for 5 seconds
+(`ACE_DAEMON_SILENCE_MS`), the command runs on its own with the same output, and `status`
+counts the miss. When the daemon goes silent during `embed` or `reindex`, the client reconnects
+once to join the job. Ctrl-C in the only client of a job cancels it; in a client that joined, it
+leaves the job running.
+
+**Jobs.** An `ace embed` while the same embed runs follows that run to its result; a different
+long command on the same repository (`reindex`, or `embed --force`) is refused with the running
+job's id. At most two full index builds run at once; a third waits and says for which job. A
+build that starts alone parses on three quarters of the cores (the rest keeps lookups quick), one
+that starts beside another on half.
+
+**In use.** While a daemon (or `ace mcp`) has an index open it marks it in use. `ace cache clear`,
+`ace cache prune` and `ace uninit` run one-shot meanwhile delete nothing and say so: `index in
+use by the ace daemon (ace mcp, pid N): <path>; nothing was deleted. End that process first.`
+`ace uninit` run through the daemon closes the index first (`--force` cancels a running embed or
+reindex instead of refusing).
+
+**Settings.** Daemons take start-time settings from the client that started them and show them in
+`status`; a later client with other values does not change a running one.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ACE_DAEMON_IDLE_MS` | 600000 | Idle time before the daemon exits, and before the model worker is closed. |
+| `ACE_DAEMON_GPU_IDLE_MS` | 180000 | The same, while a GPU session is loaded (hands the GPU memory back while the indexes stay open). |
+| `ACE_DAEMON_CACHE_MB` | 1024 | Total memory kept for matrices, caches and mappings. |
+| `"daemonCacheMb"` in `.ace.json` | none | Cap for that repository. |
+| `ACE_DAEMON_START_WAIT_MS` | 500 | Wait for a daemon a command just started. |
+| `ACE_DAEMON_SILENCE_MS` | 5000 | Longest gap between frames before the daemon counts as silent. |
+| `ACE_DAEMON_DIR` | `~/.cache/ace/daemon` | Daemon directory. |
+| `ACE_DAEMON_TRACE=1` | off | One stderr line per command or tool call: who answered and how long it took. |
+
+The memory goes first to the embedding matrix, then to page caches, then to mapping the index
+file; a repository that does not fit gets less (it is still served), and idle repositories are
+closed, least recently used first, to make room for another. Connections keep the write-ahead log
+to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
+
+**Windows.** A process without a window, as the daemon and its worker are, runs under power
+throttling (EcoQoS) from a few seconds after it starts, which can make an embed or a rebuild
+inside it 30-45% slower than the same one-shot command. `powercfg /powerthrottling disable /path
+"C:\path\to\ace.exe"`, run from an administrator prompt, exempts the executable. On DirectML a
+session that has already run gives slightly different vectors for a few inputs than a fresh one,
+so after its first model call the daemon can differ that slightly from a one-shot `ace embed` or
+`ace query`. A daemon started by hand from `target\release\ace.exe` keeps Windows from replacing
+that file; the daemons commands start run from a copy.
+
+**Before it becomes the default.** Measured on Windows only. Still to do: the same checks on
+Linux and macOS, and a Rust 1.101 toolchain so Windows starts daemons by itself.
 
 ## Supported languages
 

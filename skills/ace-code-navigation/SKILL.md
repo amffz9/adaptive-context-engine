@@ -31,7 +31,10 @@ An `ace` command that fails with `[ace] error: Permission denied (os error 13)`,
 
 1. Rerun the same command with the harness's unsandboxed retry: `dangerouslyDisableSandbox` in Claude Code, an escalated-permissions request in Codex. Say that `ace` needs to write its index cache. One retry, same command.
 2. Finish the task with `ace`. Do not substitute grep or whole-file reads, and do not delete or move the cache.
-3. Then read `references/sandbox-setup.md` in this skill's directory and make the settings proposal it specifies, so the user can stop the prompts for good.
+3. If the project has the ace MCP server configured and the daemon on (`ACE_DAEMON=1`), the daemon `ace mcp` starts runs outside the sandbox and a sandboxed `ace` only has to connect to it; `ace daemon status` shows whether one is up and what it was blocked from. Without a daemon the command runs one-shot, which is the case that needs the retry above.
+4. Then read `references/sandbox-setup.md` in this skill's directory and make the settings proposal it specifies, so the user can stop the prompts for good.
+
+An `[ace] blocked:` line (reading the model cache, starting a daemon) is not a failure: the command still answered, and the line says what ace did and what to do. `index in use by the ace daemon (...); nothing was deleted` comes from `ace cache clear`, `prune` or `uninit` while a daemon or `ace mcp` has the index open; stop it (`ace daemon stop`) or end that process, do not delete the index files by hand.
 
 ## Skip ACE for
 

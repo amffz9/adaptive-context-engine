@@ -78,6 +78,10 @@ Use the absolute path; tilde expansion is not documented for `writable_roots`. `
 
 The cache is `%LOCALAPPDATA%\ace`. Claude Code runs commands unsandboxed on native Windows, so this only arises under WSL2, where the Linux paths above apply to the WSL home directory.
 
+### Alternative: a daemon outside the sandbox
+
+The optional daemon (`ACE_DAEMON=1`, off by default) keeps its index and models open and serves sandboxed `ace` commands over a local socket. Configuring the MCP server (`claude mcp add ace -- ace mcp`) is the config-free route to a full-access one: the host starts `ace mcp` outside the Bash sandbox, so the daemon it starts can write the cache and read the models, and a sandboxed `ace` in a Bash call only has to connect. A daemon serves with the reach it was born with; `ace daemon status` shows what it could not reach, and `ace daemon stop` followed by a command outside the sandbox replaces it. Where the sandbox also blocks sockets (Codex on Linux with network off) the command runs one-shot and prints an `[ace] blocked:` line, so the settings above still apply.
+
 ### Alternative: keep the index in the repository
 
 Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace/ace.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (the `.ace/` directory ignores itself in git, so no `.gitignore` edit is needed) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
