@@ -21,6 +21,8 @@
 //!   framing it shares with the worker's pipes, [`protocol`] the messages).
 //! - [`serve`]: the socket adapter onto the core.
 //! - [`lifecycle`]: a daemon's claim, housekeeping and exit.
+//! - [`launcher`]: starting a daemon through a trampoline, from a copy of the executable, with
+//!   the start marker and its back-off.
 //! - [`control`]: `ace daemon status`, `stop`, `jobs`, `cancel`.
 //! - [`remote`]: the client side: a command sent to the daemon and followed, or a miss.
 //!
@@ -35,6 +37,7 @@ pub mod embed_link;
 pub mod endpoint;
 pub mod frame;
 pub mod jobs;
+pub mod launcher;
 pub mod lifecycle;
 pub mod protocol;
 pub mod remote;

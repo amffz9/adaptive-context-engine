@@ -43,10 +43,11 @@ Commands:
 
   ace daemon status [--json]
       Show the daemons of this user: build, pid, carriers, settings, jobs, served counts, why
-      the last one exited, the commands that ran without one (misses) and what was blocked.
-      "ace daemon run" starts one in the foreground; nothing starts one by itself yet. With
-      the daemon on (ACE_DAEMON=1, or "daemon": true in .ace.json) every command goes to it,
-      and runs without it, with the same output, when it cannot answer.
+      the last one exited, the commands that ran without one (misses), failed starts and the
+      next attempt, and what was blocked. With the daemon on (ACE_DAEMON=1, or "daemon": true
+      in .ace.json) every command goes to it, and runs without it, with the same output, when
+      it cannot answer. On Linux and macOS a command that finds none starts one (its output
+      goes to daemon.log in the daemon directory); "ace daemon run" runs one in the foreground.
   ace daemon stop [--now]
       Stop the daemons and wait for them to exit; a bulk embed or reindex is finished first
       unless --now discards it.

@@ -249,8 +249,28 @@ fn transcripts() -> PathBuf {
     PathBuf::from(var(DIR).expect("the transcript directory")).join("transcripts")
 }
 
-/// The running test's name (the test harness names each test's thread after it).
+thread_local! {
+    /// The transcript this thread's commands go to instead of its test's ([`shared`]).
+    static SHARED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `setup`, whose commands go to the transcript `name` instead of the running test's:
+/// for work done once per test process by whichever test gets there first (a fixture built
+/// behind a `OnceLock`). Which test that is depends on timing, so in a test's own transcript
+/// the setup's commands would appear in one child's run and not the other's.
+pub fn shared<T>(name: &str, setup: impl FnOnce() -> T) -> T {
+    let before = SHARED.with(|shared| shared.replace(Some(name.to_string())));
+    let value = setup();
+    SHARED.with(|shared| *shared.borrow_mut() = before);
+    value
+}
+
+/// The running test's name (the test harness names each test's thread after it), or the shared
+/// transcript the thread writes to.
 fn test_name() -> String {
+    if let Some(name) = SHARED.with(|shared| shared.borrow().clone()) {
+        return name;
+    }
     std::thread::current()
         .name()
         .map_or_else(|| "unnamed".to_string(), |name| name.replace("::", "__"))

@@ -3,7 +3,8 @@
 //! `starting --claimed--> serving --exit cause--> draining --> gone`; `starting --claim taken
 //! after 2 s--> gone`. A daemon claims its name (the lock), removes a stale stop file and
 //! socket, listens on the carriers it can open (`AF_UNIX` by relative name, loopback TCP with a
-//! fresh token in `<name>.port`), writes its status file, removes the start marker and serves.
+//! fresh token in `<name>.port`), writes its status file (with the failed starts before it, from
+//! the start marker), removes the start marker and serves.
 //! Housekeeping every 500 ms looks for an exit cause: a stop file newer than the claim, the
 //! source executable missing or changed (`replaced`), no connection and no job for the idle time,
 //! or the core draining after a job that did not stop (`unhealthy`). Draining: no more requests;
@@ -13,8 +14,8 @@
 
 use crate::Core;
 use crate::endpoint::{
-    self, CLAIM_WAIT, Carriers, ExitRecord, FileStamp, Location, PortFile, StartSettings,
-    StatusFile, StopFile,
+    self, CLAIM_WAIT, Carriers, ExitRecord, FileStamp, Location, PortFile, SpawnMarker,
+    StartSettings, StatusFile, StopFile,
 };
 use crate::serve::{ServeSettings, Server};
 use crate::transport::{self, CONNECT_LIMIT, Listener};
@@ -222,6 +223,9 @@ pub fn run(
         return Err(std::io::Error::other("no carrier could be opened"));
     }
     let source_stamp = FileStamp::of(&identity.source).ok();
+    // The attempts before this start that failed; this one did not.
+    let start_failures =
+        SpawnMarker::read(location).map_or(0, |marker| marker.failures.saturating_sub(1));
     let token = listening
         .tcp
         .as_ref()
@@ -242,9 +246,10 @@ pub fn run(
         port: listening.tcp.as_ref().map(|(_, port)| port.port),
         started_ms: endpoint::now_ms(),
         settings: settings.start.clone(),
+        start_failures,
     };
     status.write(location)?;
-    let _ = std::fs::remove_file(location.file("spawn"));
+    SpawnMarker::remove(location);
     let tcp_port = listening.tcp.as_ref().map(|(_, port)| port.port);
     let has_unix = listening.unix.is_some();
     let mut acceptors = Vec::new();
@@ -272,6 +277,11 @@ pub fn run(
         }
         if let Some(stop) = stop_requested(location, claim.at) {
             break ExitCause::Stop { now: stop.now };
+        }
+        // A start marker made while this daemon serves (a client that raced its claim, or a
+        // daemon that gave up its claim to this one) is moot.
+        if location.file("spawn").exists() {
+            SpawnMarker::remove(location);
         }
         if let Some(stamp) = source_stamp
             && FileStamp::of(&identity.source).ok() != Some(stamp)

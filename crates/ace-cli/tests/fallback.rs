@@ -131,25 +131,12 @@ struct Run {
 impl Run {
     /// The output with the build time masked.
     fn printed(&self) -> (Option<i32>, String, String) {
-        (self.code, mask_ms(&self.stdout), mask_ms(&self.stderr))
+        (
+            self.code,
+            support::mask_ms(&self.stdout),
+            support::mask_ms(&self.stderr),
+        )
     }
-}
-
-/// `in 12ms` becomes `in <t>ms`.
-fn mask_ms(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(" in ") {
-        out.push_str(&rest[..at + 4]);
-        rest = &rest[at + 4..];
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        if digits > 0 && rest[digits..].starts_with("ms") {
-            out.push_str("<t>");
-            rest = &rest[digits..];
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// A scratch project with an index already built, and a daemon directory beside it.

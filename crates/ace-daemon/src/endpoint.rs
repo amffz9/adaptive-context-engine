@@ -9,7 +9,7 @@
 //! | `<name>.port` | `<port> <token>`: the loopback TCP carrier. Stale like the socket. |
 //! | `<name>.json` | [`StatusFile`]: pid, build, source executable, carriers, start time, settings. |
 //! | `<name>.stop` | [`StopFile`]: asks that daemon to exit. One older than a daemon's claim is removed. |
-//! | `<name>.spawn` | The start marker of a client that starts a daemon (stage 2.4); removed by the daemon once it listens. |
+//! | `<name>.spawn` | [`SpawnMarker`]: created atomically by the one client that starts a daemon; the failed attempts in a row and the last error. Removed by the daemon once it listens. |
 //! | `<name>.exit` | [`ExitRecord`]: written by a daemon that exits on purpose. |
 //! | `<name>.misses` | [`Misses`]: per-kind counts of the requests clients ran without that daemon, and the last one. Written by clients. |
 //! | `blocked` | What clients and commands found blocked (`ace_engine::blocked`): the last 20 lines. |
@@ -438,6 +438,10 @@ pub struct StatusFile {
     pub port: Option<u16>,
     pub started_ms: u64,
     pub settings: StartSettings,
+    /// Failed start attempts in a row before this daemon started (from its start marker), so a
+    /// daemon that is killed soon after it started adds to them (see `launcher`).
+    #[serde(default)]
+    pub start_failures: u32,
 }
 
 impl StatusFile {
@@ -650,6 +654,94 @@ impl Misses {
     }
 }
 
+/// `<name>.spawn`: a start of that daemon under way or failed. Every attempt counts as failed
+/// until its daemon listens and removes the marker, so a marker that outlives its back-off with
+/// no daemon is one more failure without anyone writing it down.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpawnMarker {
+    /// Start attempts in a row that have not (yet) given a listening daemon, the latest included.
+    pub failures: u32,
+    /// When the latest attempt began.
+    pub attempt_ms: u64,
+    /// Why the latest attempt failed, when that is known.
+    pub error: Option<String>,
+    /// The process that made the latest attempt.
+    pub pid: u32,
+}
+
+impl SpawnMarker {
+    /// The marker of `location`. One that exists but cannot be read yet (its creator is writing
+    /// it) is an attempt that began at the file's modification time.
+    pub fn read(location: &Location) -> Option<SpawnMarker> {
+        let path = location.file("spawn");
+        let bytes = std::fs::read(&path).ok()?;
+        serde_json::from_slice(&bytes).ok().or_else(|| {
+            let written = std::fs::metadata(&path).ok()?.modified().ok()?;
+            Some(SpawnMarker {
+                failures: 1,
+                attempt_ms: u64::try_from(
+                    written
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |since| since.as_millis()),
+                )
+                .unwrap_or(u64::MAX),
+                error: None,
+                pid: 0,
+            })
+        })
+    }
+
+    /// Creates the marker only when there is none: `false` when another process has one.
+    pub fn create(&self, location: &Location) -> std::io::Result<bool> {
+        let mut file = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(location.file("spawn"))
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let bytes = serde_json::to_vec_pretty(self)
+            .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+        file.write_all(&bytes)?;
+        Ok(true)
+    }
+
+    /// Takes the marker away from every other process (an atomic rename) and returns it: the
+    /// caller may then make the next attempt. `None` when another process took it first.
+    pub fn take(location: &Location) -> Option<SpawnMarker> {
+        let taken = location.dir.join(format!(
+            "{}.{}.taken",
+            location.file_name("spawn"),
+            std::process::id()
+        ));
+        std::fs::rename(location.file("spawn"), &taken).ok()?;
+        let marker = serde_json::from_slice(&std::fs::read(&taken).ok()?).ok();
+        let _ = std::fs::remove_file(&taken);
+        Some(marker.unwrap_or(SpawnMarker {
+            failures: 1,
+            attempt_ms: 0,
+            error: None,
+            pid: 0,
+        }))
+    }
+
+    /// Writes why the latest attempt failed into the marker, when it is still there.
+    pub fn record_error(location: &Location, error: &str) -> std::io::Result<()> {
+        let Some(mut marker) = SpawnMarker::read(location) else {
+            return Ok(());
+        };
+        marker.error = Some(error.to_string());
+        write_json(&location.file("spawn"), &marker)
+    }
+
+    /// Removes the marker (a daemon that listens).
+    pub fn remove(location: &Location) {
+        let _ = std::fs::remove_file(location.file("spawn"));
+    }
+}
+
 /// One line of the daemon directory's `blocked` file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockedEntry {
@@ -674,7 +766,9 @@ pub fn blocked_entries(dir: &Path) -> Vec<BlockedEntry> {
 }
 
 /// The files a daemon name may have in the directory.
-pub const DAEMON_FILES: [&str; 7] = ["lock", "sock", "port", "json", "stop", "exit", "misses"];
+pub const DAEMON_FILES: [&str; 8] = [
+    "lock", "sock", "port", "json", "stop", "exit", "misses", "spawn",
+];
 
 /// Every daemon name with files in `dir`, sorted.
 pub fn names(dir: &Path) -> Vec<String> {

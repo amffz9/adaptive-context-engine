@@ -52,7 +52,8 @@ fn fixture() -> &'static Fixture {
         // `RUNNER~1` names), which the recorded `/tmp/q1` replaces.
         let root = ace_engine::platform::canonicalize(&root).expect("canonical root");
         let fixture = Fixture { root, index };
-        let output = run(&fixture, &["stats", "--quiet"]);
+        // Whichever test gets here first builds it: its command is not that test's own.
+        let output = support::parity::shared("fixture", || run(&fixture, &["stats", "--quiet"]));
         assert_eq!(output.0, Some(0), "indexing the fixture: {}", output.1);
         fixture
     })

@@ -10,6 +10,7 @@ dependencies = [
  "ace-daemon",
  "ace-embed",
  "ace-engine",
+ "rusqlite",
  "serde_json",
  "signal-hook",
 ]

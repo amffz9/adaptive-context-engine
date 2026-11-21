@@ -1,6 +1,9 @@
 //! The client path of every command but `daemon` and `mcp`: offer the command to the daemon of
 //! this build when the daemon is on for its root (`ace_daemon::remote::switched_on`), else, or
-//! when the daemon cannot answer it, run it one-shot ([`crate::execute`]).
+//! when the daemon cannot answer it, run it one-shot ([`crate::execute`]). A client that finds
+//! no daemon starts one (on Unix; `ace_daemon::launcher`), from a copy of its own executable in
+//! `<cache>/ace/daemon-bin/` (in repo-local mode under the daemon directory, so nothing outside
+//! the repository is written).
 //!
 //! Help and argument errors never reach a daemon: they are what the client prints before it has
 //! anything to send. In repo-local mode `uninit` stops the repository's daemons and then removes
@@ -12,6 +15,7 @@ use crate::{Outcome, args, emit, execute};
 use ace_core::request::Command;
 use ace_daemon::control::{self, Target};
 use ace_daemon::endpoint::{self, Carriers, DaemonDirectory};
+use ace_daemon::launcher::{self, Origin};
 use ace_daemon::remote::{self, Answer, Call, Interruption, Interrupts, Miss, Settings};
 use ace_engine::commands::{EnvVars, RunEnv};
 use ace_engine::location;
@@ -54,7 +58,10 @@ fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i3
     if !remote::switched_on(args::no_daemon(argv), vars, root.as_deref()) {
         return one_shot(argv, cwd, vars, Answer::Miss(Miss::Disabled).describe());
     }
-    let Some(build) = exe.and_then(|exe| endpoint::build_id(exe).ok()) else {
+    let Some(exe) = exe else {
+        return one_shot(argv, cwd, vars, "off (no build id)".to_string());
+    };
+    let Ok(build) = endpoint::build_id(exe) else {
         return one_shot(argv, cwd, vars, "off (no build id)".to_string());
     };
     let directory = endpoint::daemon_directory_for(cwd, vars, root.as_deref());
@@ -85,6 +92,19 @@ fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i3
             );
         }
     };
+    let images = if directory.repo_local {
+        location.dir.join("bin")
+    } else {
+        launcher::shared_images(&location::user_cache_directory(cwd, &env))
+    };
+    let settings = Settings {
+        origin: Some(Origin {
+            build,
+            source: exe.to_path_buf(),
+            images,
+        }),
+        ..Settings::from_vars(vars)
+    };
     let interrupts = watch_interrupts();
     let call = Call {
         argv: argv.to_vec(),
@@ -95,7 +115,7 @@ fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i3
     };
     let answer = remote::run(
         &location,
-        &Settings::from_vars(vars),
+        &settings,
         &call,
         &interrupts,
         &mut |text: &str| {

@@ -5,8 +5,9 @@
 
 use crate::endpoint::{
     self, Carriers, ConnectFailed, DaemonDirectory, ExitRecord, Listed, Location, Misses,
-    StatusFile,
+    SpawnMarker, StatusFile,
 };
+use crate::launcher;
 use crate::protocol::{
     CancelRequest, ClientRequest, DaemonFrame, DaemonStatus, JobRow, Opening, Report,
 };
@@ -128,10 +129,16 @@ pub fn status(target: &Target, json: bool) -> Printed {
             None
         };
         let cleared = !daemon.live && has_files(&daemon.location, &STALE);
+        if !daemon.live {
+            // Before its status file goes: a daemon killed soon after its start is a failed start.
+            let _ = launcher::account_for_dead(&daemon.location);
+        }
         if cleared {
             endpoint::clear(&daemon.location);
         }
+        let start = SpawnMarker::read(&daemon.location).filter(|_| !daemon.live);
         describe(&mut text, daemon, mine, cleared, report.as_ref());
+        describe_start(&mut text, start.as_ref());
         entries.push(json!({
             "name": daemon.location.name,
             "live": daemon.live,
@@ -140,6 +147,13 @@ pub fn status(target: &Target, json: bool) -> Printed {
             "report": report,
             "lastExit": daemon.exit,
             "misses": daemon.misses,
+            "start": start.as_ref().map(|start| json!({
+                "failures": start.failures,
+                "attemptMs": start.attempt_ms,
+                "error": start.error,
+                "underWay": launcher::under_way(start, endpoint::now_ms()),
+                "nextAttemptMs": launcher::next_attempt_ms(start),
+            })),
             "cleared": cleared,
         }));
     }
@@ -184,8 +198,9 @@ fn pretty(value: &Value) -> String {
 
 /// What `status` removes of a daemon that is not running.
 const STALE: [&str; 5] = ["sock", "port", "json", "stop", "exit"];
-/// What makes `status` list a daemon that is not running: its stale files or its misses.
-const REMAINS: [&str; 6] = ["sock", "port", "json", "stop", "exit", "misses"];
+/// What makes `status` list a daemon that is not running: its stale files, its misses or its
+/// start marker.
+const REMAINS: [&str; 7] = ["sock", "port", "json", "stop", "exit", "misses", "spawn"];
 
 /// Whether any of the files `extensions` is left of a daemon.
 fn has_files(location: &Location, extensions: &[&str]) -> bool {
@@ -195,7 +210,11 @@ fn has_files(location: &Location, extensions: &[&str]) -> bool {
 }
 
 fn ago(ms: u64) -> String {
-    let seconds = endpoint::now_ms().saturating_sub(ms) / 1000;
+    span(endpoint::now_ms().saturating_sub(ms) / 1000)
+}
+
+/// `42s`, `3m 5s`, `2h 10m`.
+fn span(seconds: u64) -> String {
     match seconds {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
@@ -225,6 +244,35 @@ fn describe_misses(text: &mut String, misses: Option<&Misses>) {
         );
     }
     text.push('\n');
+}
+
+/// A start under way or failed: `  starting (attempt N)` or
+/// `  N start failures, last: <error>, next attempt in <time>`.
+fn describe_start(text: &mut String, start: Option<&SpawnMarker>) {
+    let Some(start) = start else {
+        return;
+    };
+    let now = endpoint::now_ms();
+    if launcher::under_way(start, now) {
+        let _ = writeln!(text, "  starting (attempt {})", start.failures);
+        return;
+    }
+    let next = launcher::next_attempt_ms(start);
+    let when = if next > now {
+        format!("in {}", span(next.saturating_sub(now).div_ceil(1000)))
+    } else {
+        "with the next command".to_string()
+    };
+    let _ = writeln!(
+        text,
+        "  {} start failure{}, last: {}, next attempt {when}",
+        start.failures,
+        if start.failures == 1 { "" } else { "s" },
+        start
+            .error
+            .as_deref()
+            .unwrap_or("the daemon never listened")
+    );
 }
 
 fn describe(
@@ -274,6 +322,7 @@ fn describe_daemon(
         port,
         started_ms,
         settings,
+        ..
     } = status;
     let _ = writeln!(text, ", {role}, pid {pid}, up {}", ago(*started_ms));
     let _ = writeln!(text, "  build {build}, source {}", source.display());

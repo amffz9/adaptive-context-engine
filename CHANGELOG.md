@@ -24,7 +24,7 @@
 - `ace daemon run` hosts the server core in the foreground behind a local socket (`AF_UNIX`, with
   loopback TCP and a token as the fall-back), for development until the daemon is the default;
   `ace daemon status [--json]`, `stop [--now]`, `jobs [--all] [--json]` and `cancel <id>|--all`
-  talk to it. Nothing starts it yet.
+  talk to it.
 - With the daemon switched on (`ACE_DAEMON=1` or `"daemon": true` in `.ace.json`; `--no-daemon`
   and `ACE_NO_DAEMON=1` come first), every command goes to a running daemon and prints what it
   prints on its own. A daemon that is not there, fails, or goes silent for 5 s
@@ -32,6 +32,14 @@
   misses, shows the last one, and lists what was blocked. A silent daemon during `embed` or
   `reindex` gets one reconnect, which joins the job. `ACE_DAEMON_TRACE=1` prints how each command
   was answered.
+- On Linux and macOS, with the daemon switched on, a command that finds no daemon starts one (through
+  a short-lived `ace daemon spawn`, in a session of its own, holding none of the command's pipes)
+  and waits up to 500 ms for it (`ACE_DAEMON_START_WAIT_MS`). The daemon runs from a copy of the
+  executable in `<cache>/ace/daemon-bin/<build>/` (in repo-local mode `.ace/daemon/bin/`), so `cp`,
+  `cargo build` and `cargo install` over `ace` succeed and end it; its output goes to `daemon.log`.
+  Failed starts, and daemons gone within their idle time without an exit record, back off the next
+  start for 30 s, 2 min, 8 min, 32 min, then 1 h; `ace daemon status` shows the failures, the last
+  error and the next attempt. Windows does not start daemons yet.
 - The user's global git ignore file is found from the command's own `HOME`, `XDG_CONFIG_HOME`,
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Its patterns are anchored at the project root.
 - `ace cache list` sizes count the index, its WAL and its shared-memory file only.

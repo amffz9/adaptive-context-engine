@@ -2,7 +2,10 @@
 //! build, follows its job and says how the command ended there, or why it must run one-shot
 //! instead (a [`Miss`], recorded in `<name>.misses`).
 //!
-//! - Connect over the carriers in order (`AF_UNIX`, then loopback TCP), send `run` with the
+//! - Connect over the carriers in order (`AF_UNIX`, then loopback TCP). When none connects and
+//!   the client may start a daemon ([`Settings::origin`]), start one ([`launcher::start`]) and
+//!   wait for it up to `ACE_DAEMON_START_WAIT_MS` (500 ms); a start in its back-off costs
+//!   nothing. Then send `run` with the
 //!   client's argument vector, working directory and the environment variables a command reads
 //!   ([`request_vars`]); the daemon reads none of its own.
 //! - Every frame must come within the silence limit (`ACE_DAEMON_SILENCE_MS`, 5 s). `accepted`
@@ -18,11 +21,12 @@
 //!   when this client is the job's only one. The client then waits for the job's end at most the
 //!   silence limit.
 //!
-//! Nothing is printed here but the `[ace] blocked:` line of a carrier the system refused while a
-//! daemon is there.
+//! Nothing is printed here but the `[ace] blocked:` lines of a carrier the system refused while a
+//! daemon is there, and of daemons that keep dying soon after they start.
 
-use crate::endpoint::{self, Carriers, ConnectFailed, Location, Misses};
+use crate::endpoint::{self, Carriers, ConnectFailed, Connection, Location, Misses};
 use crate::jobs::JobId;
+use crate::launcher::{self, Launch, Origin, Start};
 use crate::protocol::{ClientFrame, ClientRequest, DaemonFrame, Opening, Reason, RunRequest};
 use crate::transport::{CONNECT_LIMIT, Carrier, ReceiveError, SILENCE, Stream};
 use ace_engine::commands::EnvVars;
@@ -89,28 +93,37 @@ pub fn request_vars(vars: &EnvVars) -> EnvVars {
         .collect()
 }
 
-/// How the client waits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How the client waits, and whether it may start a daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// The longest gap between frames.
     pub silence: Duration,
     pub connect: Duration,
     pub carriers: Carriers,
+    /// How long to wait for a daemon this client (or another) just started.
+    pub start_wait: Duration,
+    /// Where a daemon this client starts comes from; `None`: it starts none.
+    pub origin: Option<Origin>,
 }
 
 impl Settings {
     /// From the client's variables: `ACE_DAEMON_SILENCE_MS` (whole milliseconds, at least 1),
-    /// `ACE_DAEMON_CARRIER`.
+    /// `ACE_DAEMON_START_WAIT_MS` (whole milliseconds), `ACE_DAEMON_CARRIER`. It starts no
+    /// daemon until given an origin.
     pub fn from_vars(vars: &EnvVars) -> Settings {
-        let silence = vars
-            .get("ACE_DAEMON_SILENCE_MS")
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .filter(|millis| *millis > 0)
-            .map_or(SILENCE, Duration::from_millis);
+        let millis = |name: &str| {
+            vars.get(name)
+                .and_then(|value| value.trim().parse::<u64>().ok())
+        };
         Settings {
-            silence,
+            silence: millis("ACE_DAEMON_SILENCE_MS")
+                .filter(|millis| *millis > 0)
+                .map_or(SILENCE, Duration::from_millis),
             connect: CONNECT_LIMIT,
             carriers: Carriers::from_vars(vars),
+            start_wait: millis("ACE_DAEMON_START_WAIT_MS")
+                .map_or(launcher::START_WAIT, Duration::from_millis),
+            origin: None,
         }
     }
 }
@@ -314,9 +327,10 @@ pub fn run(
     interrupts: &Interrupts,
     sink: &mut dyn FnMut(&str),
 ) -> Answer {
-    let answer = match attempt(location, settings, call, interrupts, sink) {
+    let answer = match attempt(location, settings, call, interrupts, sink, true) {
         Attempt::Done(answer) => answer,
-        Attempt::Lost(lost) => match attempt(location, settings, call, interrupts, sink) {
+        // Rejoining only connects: a daemon started now could not have the job.
+        Attempt::Lost(lost) => match attempt(location, settings, call, interrupts, sink, false) {
             Attempt::Done(Answer::Miss(again)) => Answer::Miss(rejoin_failed(lost, &again)),
             Attempt::Done(answer) => answer,
             Attempt::Lost(again) => Answer::Miss(rejoin_failed(lost, &again)),
@@ -342,22 +356,18 @@ fn rejoin_failed(lost: Miss, again: &Miss) -> Miss {
     }
 }
 
-/// One connection: connect, send, follow.
+/// One connection: connect (or start a daemon, when `may_start`), send, follow.
 fn attempt(
     location: &Location,
     settings: &Settings,
     call: &Call,
     interrupts: &Interrupts,
     sink: &mut dyn FnMut(&str),
+    may_start: bool,
 ) -> Attempt {
-    let connection = match endpoint::connect(location, settings.carriers, settings.connect) {
+    let connection = match open(location, settings, sink, may_start) {
         Ok(connection) => connection,
-        Err(failed) => {
-            report_blocked(location, &failed, sink);
-            return Attempt::Done(Answer::Miss(Miss::Unreachable {
-                detail: failed.to_string(),
-            }));
-        }
+        Err(miss) => return Attempt::Done(Answer::Miss(miss)),
     };
     let stream = Arc::new(connection.stream);
     let opening = Opening {
@@ -486,6 +496,56 @@ fn follow(
             }
         }
     }
+}
+
+/// A connection to the daemon at `location`. When none answers and `may_start` with an origin,
+/// a daemon is started (unless one is starting or the back-off forbids it) and waited for up to
+/// the start wait.
+fn open(
+    location: &Location,
+    settings: &Settings,
+    sink: &mut dyn FnMut(&str),
+    may_start: bool,
+) -> Result<Connection, Miss> {
+    let failed = match endpoint::connect(location, settings.carriers, settings.connect) {
+        Ok(connection) => return Ok(connection),
+        Err(failed) => failed,
+    };
+    report_blocked(location, &failed, sink);
+    let origin = settings
+        .origin
+        .as_ref()
+        .filter(|_| may_start && launcher::SUPPORTED);
+    let Some(origin) = origin else {
+        return Err(Miss::Unreachable {
+            detail: failed.to_string(),
+        });
+    };
+    let launch = Launch {
+        location: location.clone(),
+        origin: origin.clone(),
+    };
+    let started = match launcher::start(&launch, sink) {
+        Start::NotStarted(why) => {
+            return Err(Miss::Unreachable {
+                detail: format!("{failed}; {why}"),
+            });
+        }
+        Start::Started => "started a daemon",
+        Start::UnderWay => "a daemon is starting",
+    };
+    launcher::wait_for(
+        location,
+        settings.carriers,
+        settings.connect,
+        settings.start_wait,
+    )
+    .map_err(|again| Miss::Unreachable {
+        detail: format!(
+            "{started}, which did not answer within {} ms: {again}",
+            settings.start_wait.as_millis()
+        ),
+    })
 }
 
 /// When a carrier was refused by the system while a daemon holds its lock (so one is there but

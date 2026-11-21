@@ -21,6 +21,8 @@ fn settings(silence: Duration) -> Settings {
         silence,
         connect: Duration::from_secs(1),
         carriers: UNIX,
+        start_wait: Duration::from_millis(500),
+        origin: None,
     }
 }
 

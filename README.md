@@ -187,9 +187,16 @@ Only `ace mcp` keeps state between calls (see [Setup with Claude Code](#setup-wi
 `ace daemon run` runs the same server core in the foreground behind a local socket (`AF_UNIX`,
 or loopback TCP with a token where that fails), and `ace daemon status`, `stop [--now]`, `jobs`
 and `cancel <id>|--all` talk to it. Its socket, lock and status files live in
-`~/.cache/ace/daemon/` (`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode. Nothing
-starts a daemon by itself yet. With the daemon switched on, every command goes to the running
-daemon and prints exactly what it prints on its own. When no daemon answers, or the daemon fails
+`~/.cache/ace/daemon/` (`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode. With the
+daemon switched on, every command goes to the running daemon and prints exactly what it prints on
+its own. On Linux and macOS a command that finds no daemon starts one and waits up to 500 ms for
+it (`ACE_DAEMON_START_WAIT_MS`); the daemon runs from a copy of `ace` in `~/.cache/ace/daemon-bin/`
+(under `.ace/daemon/bin/` in repo-local mode), so rebuilding or replacing `ace` never touches it,
+and it ends within seconds of that. It writes its output to `daemon.log` in the daemon directory.
+When starts keep failing, or daemons keep dying with the command that started them (a sandbox),
+commands stop starting them for 30 s, then 2, 8 and 32 minutes, then hourly, and
+`ace daemon status` shows the failures and the next attempt. Windows starts no daemon by itself
+yet. When no daemon answers, or the daemon fails
 or goes silent for 5 seconds (`ACE_DAEMON_SILENCE_MS`), the command runs on its own, and
 `ace daemon status` counts that miss and shows the last one. The first setting that applies
 decides: `--no-daemon`, then `ACE_NO_DAEMON=1`, then `ACE_DAEMON=0|1`, then `"daemon": false|true`
