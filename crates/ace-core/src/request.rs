@@ -136,6 +136,16 @@ pub struct EmbedRequest {
     pub profile: bool,
 }
 
+/// `uninit [--root <path>] [--force]`: remove the root's index (in repo-local mode all of
+/// `<root>/.ace/`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UninitRequest {
+    /// The last `--root` value; `""` counts as absent.
+    pub root: Option<String>,
+    /// `--force`: a host cancels a long command running on the index instead of refusing.
+    pub force: bool,
+}
+
 /// `benchmark [--model <name>] [--device <list>]... [--dtype <list>]... [--batch-size <list>]...
 /// [--sample-size N]`: flags may repeat and hold comma- or space-separated lists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -168,6 +178,8 @@ pub enum Command {
     /// `reindex` (no positionals, no command flags; `--root` is global).
     Reindex,
     Cache(CacheRequest),
+    /// `uninit`: remove the root's index.
+    Uninit(UninitRequest),
     /// `embed`: index, then embed every pending symbol.
     Embed(EmbedRequest),
     /// `benchmark`: time embedding devices, dtypes and batch sizes on an indexed sample.
@@ -191,6 +203,7 @@ impl Command {
             Command::Stats => "stats",
             Command::Reindex => "reindex",
             Command::Cache(_) => "cache",
+            Command::Uninit(_) => "uninit",
             Command::Embed(_) => "embed",
             Command::Benchmark(_) => "benchmark",
             Command::DumpIndex => "debug",

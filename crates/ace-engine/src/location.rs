@@ -4,6 +4,7 @@ use crate::discovery::resolve_path;
 use crate::errors::usage;
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::text::{compare_code_points, js_trim};
+use ace_store::in_use::{self, DeleteLock, InUse, lock_for_delete};
 use serde_json::{Map, Value};
 
 use std::path::{Path, PathBuf};
@@ -193,9 +194,9 @@ pub const LEGACY_REPO_LOCAL_FILE_NAME: &str = ".ace.db";
 /// The `index.db` file name that cache listing counts and cache directories are recognised by.
 pub const NODE_INDEX_FILE_NAME: &str = "index.db";
 /// Siblings SQLite and the writer lock keep beside an index file (the file itself is `""`): the
-/// WAL, the shared-memory file, the lock file and the holder file the lock's holder names itself
-/// in.
-const INDEX_FILE_SUFFIXES: [&str; 5] = ["", "-wal", "-shm", "-lock", "-holder"];
+/// WAL, the shared-memory file, the lock file, the holder file the lock's holder names itself
+/// in, the in-use mark a host holds while it has the index open, and the file it names itself in.
+const INDEX_FILE_SUFFIXES: [&str; 7] = ["", "-wal", "-shm", "-lock", "-holder", "-open", "-host"];
 
 /// The directory that holds every per-root index directory.
 ///
@@ -300,8 +301,8 @@ pub fn ensure_repo_local_dir(root: &Path) -> std::io::Result<PathBuf> {
     Ok(directory)
 }
 
-/// The files of the index at `db_path`: the file and the `-wal`, `-shm`, `-lock` and `-holder`
-/// siblings.
+/// The files of the index at `db_path`: the file and the `-wal`, `-shm`, `-lock`, `-holder`,
+/// `-open` and `-host` siblings.
 pub fn index_files(db_path: &Path) -> Vec<PathBuf> {
     INDEX_FILE_SUFFIXES
         .iter()
@@ -524,35 +525,109 @@ fn remove_directory(directory: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Removes each entry's directory with everything in it. Stops at the first failure; directories
-/// already removed stay removed.
-pub fn remove_cached_indexes(entries: &[CacheEntry]) -> std::io::Result<()> {
-    for entry in entries {
-        remove_directory(&entry.directory)?;
+/// The delete lock of every index in `db_paths`, in order (`None` where no lock file can exist).
+/// When a host holds any of them, none is kept and the refusal comes back as an I/O error
+/// ([`InUse::into_io`]): a deleting command deletes everything or nothing.
+pub fn lock_indexes_for_delete(db_paths: &[PathBuf]) -> std::io::Result<Vec<Option<DeleteLock>>> {
+    db_paths
+        .iter()
+        .map(|db_path| lock_for_delete(db_path).map_err(InUse::into_io))
+        .collect()
+}
+
+/// Removes `directory` and everything in it under the delete lock of the index inside it: every
+/// entry but the lock file first, then the lock file once it is unlocked, then the directory.
+pub fn remove_locked_directory(directory: &Path, lock: Option<DeleteLock>) -> std::io::Result<()> {
+    if let Some(lock) = &lock {
+        let keep = lock.path().file_name();
+        for entry in read_base(directory)? {
+            if Some(entry.file_name().as_os_str()) == keep {
+                continue;
+            }
+            let path = entry.path();
+            let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match removed {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+    }
+    if let Some(lock) = lock {
+        lock.remove();
+    }
+    remove_directory(directory)
+}
+
+/// Removes the files of the index at `db_path` ([`index_files`]) under its delete lock, the lock
+/// file last; missing files are not an error.
+pub fn remove_locked_index_files(db_path: &Path, lock: Option<DeleteLock>) -> std::io::Result<()> {
+    let mark = in_use::mark_path(db_path);
+    for file in index_files(db_path) {
+        if file == mark {
+            continue;
+        }
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    match lock {
+        Some(lock) => lock.remove(),
+        None => {
+            let _ = std::fs::remove_file(mark);
+        }
     }
     Ok(())
 }
 
+/// Removes per-root cache directories, each with everything in it, after taking the delete lock
+/// of every index among them (a host holding one refuses them all).
+fn remove_index_directories(directories: &[PathBuf]) -> std::io::Result<()> {
+    let db_paths: Vec<PathBuf> = directories
+        .iter()
+        .map(|directory| directory.join(INDEX_FILE_NAME))
+        .collect();
+    let locks = lock_indexes_for_delete(&db_paths)?;
+    for (directory, lock) in directories.iter().zip(locks) {
+        remove_locked_directory(directory, lock)?;
+    }
+    Ok(())
+}
+
+/// Removes each entry's directory with everything in it. Nothing is removed when a host holds
+/// any of their indexes (the error is [`InUse::into_io`]); otherwise stops at the first failure,
+/// and directories already removed stay removed.
+pub fn remove_cached_indexes(entries: &[CacheEntry]) -> std::io::Result<()> {
+    let directories: Vec<PathBuf> = entries
+        .iter()
+        .map(|entry| entry.directory.clone())
+        .collect();
+    remove_index_directories(&directories)
+}
+
 /// Removes every 16-lower-hex directory in `base` (complete or not) and
 /// returns `<dir>/ace.db` for each, in code-point order. Symlinks and other names are left alone.
+/// Nothing is removed when a host holds any of their indexes (as [`remove_cached_indexes`]).
 ///
 /// A hex directory holding none of `root.json`, `ace.db` and `index.db` (any file
 /// type, not following symlinks) is not identifiable as a cache directory and is left alone.
 pub fn clear_all_cached_indexes(base: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut removed = Vec::new();
-    for entry in read_base(base)? {
-        if !is_cache_directory_entry(&entry) {
-            continue;
-        }
-        let directory = base.join(entry.file_name());
-        if !holds_cache_marker(&directory) {
-            continue;
-        }
-        remove_directory(&directory)?;
-        removed.push(directory.join(INDEX_FILE_NAME));
-    }
-    removed.sort();
-    Ok(removed)
+    let mut directories: Vec<PathBuf> = read_base(base)?
+        .iter()
+        .filter(|entry| is_cache_directory_entry(entry))
+        .map(|entry| base.join(entry.file_name()))
+        .filter(|directory| holds_cache_marker(directory))
+        .collect();
+    directories.sort();
+    remove_index_directories(&directories)?;
+    Ok(directories
+        .iter()
+        .map(|directory| directory.join(INDEX_FILE_NAME))
+        .collect())
 }
 
 /// Whether `directory` holds (lstat) `root.json`, `ace.db` or `index.db`.

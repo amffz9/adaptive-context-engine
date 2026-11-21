@@ -14,8 +14,9 @@ Claude Code, Cursor, Codex — anything with a terminal.
 
 For agents that take MCP servers, `ace mcp` serves the same lookups as MCP
 tools (`ace_search`, `ace_refs`, `ace_grep`, `ace_inspect`, `ace_query`,
-`ace_locate`) over stdio; see [Setup with Claude Code](#setup-with-claude-code).
-Each tool returns exactly what the matching command prints.
+`ace_locate`), plus `ace_embed` and `ace_reindex`, over stdio; see
+[Setup with Claude Code](#setup-with-claude-code). Each tool returns exactly
+what the matching command prints.
 
 The index is cached per user, so subsequent runs only
 re-parse changed files. Cold start on a 5K-file project is ~2-3 seconds.
@@ -400,6 +401,22 @@ the same index. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory it keeps,
 `"daemonCacheMb"` in `.ace.json` caps one repository's share, and
 `ACE_NO_DAEMON=1` makes it run each call afresh.
 
+`ace_embed` and `ace_reindex` run inside the server too. With a progress token
+their progress lines arrive as progress notifications. An `ace_embed` call
+while the same embed runs follows that run to its result; a different long
+command on the same repository (`ace_reindex`, or `ace_embed` with `force`) is
+refused with the running job's id. At most two full index builds run at once;
+a third waits and says for which job. Cancelling the call cancels the embed,
+which keeps every batch it wrote, so the next embed resumes. When the client
+closes the server, running lookups and embeds are cancelled and a running
+rebuild is let finish.
+
+While the server runs it marks each index it has open as in use. `ace cache
+clear`, `ace cache prune` and `ace uninit` run from a shell meanwhile delete
+nothing and say so: `index in use by the ace daemon (ace mcp, pid N): <path>;
+nothing was deleted. End that process first.` (on Windows the files could not
+be deleted anyway while they are open).
+
 ## Supported languages
 
 TypeScript, TSX, JavaScript, JSX, HTML, Svelte, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.
@@ -547,6 +564,18 @@ manage only indexes in the selected user cache; they never remove a repo-local
 index, and `clear` says so when the current root has one (it does remove a
 `<root>/.ace.db` an earlier version left beside `.ace/ace.db`). `clear --all` and `prune` remove
 only directories that hold an ace index. `ace reindex` resets the active index in place.
+
+```sh
+ace uninit [--root /path/to/project] [--force]
+```
+
+`uninit` removes the current root's index: its cache directory, or
+`<root>/.ace/` in repo-local mode, after which the repository can be deleted.
+While `ace mcp` has an index open, `cache clear`, `cache prune` and `uninit`
+run from a shell delete nothing and name the server and its pid (exit 1); end
+that process first. Inside the server they first close the index; `uninit`
+refuses while an embed or reindex runs on it there, and `--force` cancels that
+job instead.
 
 ## License
 

@@ -6,15 +6,22 @@
 //! matrix, to [`CACHE_KIB`] of page cache per pooled connection, and to a memory mapping of up to
 //! the file's size (step 1.3 measured the mapping as the gain on a large index). What does not fit
 //! is not given: no kept matrix, SQLite's default cache, no mapping. A repository is never refused.
+//!
+//! An open repository holds the index's in-use mark (a shared lock on `<index>-open`), so a
+//! deleting command run elsewhere deletes nothing while the core has the index open. A deleting
+//! command run in the core first [`Repos::close`]s the repositories it deletes: every connection
+//! comes back and is closed, the mark and the matrix are dropped, and the repositories stay
+//! closed (a job that needs one waits) until the deletion is done.
 
 use crate::repos_allowance::{Allowance, plan_allowance};
+use ace_core::work::{Cancelled, WorkToken};
 use ace_store::vectors::{MatrixRead, VectorMatrix};
-use ace_store::{Generation, Store, StoreResult};
+use ace_store::{Generation, InUseMark, Store, StoreError, StoreResult};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Idle connections kept per repository.
 pub const POOLED: usize = 4;
@@ -22,6 +29,8 @@ pub const POOLED: usize = 4;
 pub const CACHE_KIB: u64 = 8 * 1024;
 /// SQLite's default page cache (`-2000`), used when the allowance has no room for [`CACHE_KIB`].
 pub const DEFAULT_CACHE_KIB: u64 = 2000;
+/// Time between two looks while a repository is closed or its connections come back.
+const STEP: Duration = Duration::from_millis(20);
 
 /// A decoded matrix and the generation of the snapshot it came from.
 #[derive(Debug, Clone)]
@@ -68,6 +77,10 @@ struct RepoState {
     cap: Option<u64>,
     identity: Option<FileIdentity>,
     last_used: Instant,
+    /// The index's in-use mark, held while the repository is open.
+    mark: Option<InUseMark>,
+    /// Closed by [`Repos::close`]: a job that still has this entry starts again.
+    closed: bool,
 }
 
 /// One open repository.
@@ -116,27 +129,83 @@ pub struct RepoInfo {
     pub allowance: Allowance,
 }
 
+/// The open repositories and the ones being closed or opened.
+#[derive(Debug, Default)]
+struct Table {
+    repos: HashMap<PathBuf, Arc<Repo>>,
+    /// Index files being closed for a deletion, with how many deletions close each.
+    closing: HashMap<PathBuf, usize>,
+    /// Index files a job is opening outside the lock, with how many.
+    opening: HashMap<PathBuf, usize>,
+}
+
 /// Every open repository.
 #[derive(Debug)]
 pub struct Repos {
     /// The memory total for matrices, caches and mappings, in bytes.
     total: u64,
-    repos: Mutex<HashMap<PathBuf, Arc<Repo>>>,
+    /// How the host names itself in an index's in-use mark (`ace mcp`).
+    role: String,
+    table: Mutex<Table>,
+    /// Signalled when a closing or an opening ends.
+    changed: Condvar,
     counters: Counters,
 }
 
+/// A repository's first connection and the in-use mark taken before it.
+struct Opened {
+    store: Store,
+    mark: Option<InUseMark>,
+}
+
+/// Repositories closed for a deletion; dropping it lets jobs open them again.
+#[derive(Debug)]
+pub struct Closed {
+    repos: Arc<Repos>,
+    indexes: Vec<PathBuf>,
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        self.repos.end_closing(&self.indexes);
+    }
+}
+
+/// One wait step for `token`: ticks it, or `Err` when it is cancelled.
+fn step(token: Option<&WorkToken>) -> Result<(), Cancelled> {
+    match token {
+        Some(token) if token.is_cancelled() => Err(Cancelled),
+        Some(token) => {
+            token.tick();
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
 impl Repos {
-    /// Repositories sharing `total` bytes (`ACE_DAEMON_CACHE_MB`).
-    pub fn new(total: u64) -> Repos {
+    /// Repositories sharing `total` bytes (`ACE_DAEMON_CACHE_MB`), whose in-use marks name the
+    /// host `role`.
+    pub fn new(total: u64, role: &str) -> Repos {
         Repos {
             total,
-            repos: Mutex::new(HashMap::new()),
+            role: role.to_string(),
+            table: Mutex::new(Table::default()),
+            changed: Condvar::new(),
             counters: Counters::default(),
         }
     }
 
-    fn repos(&self) -> MutexGuard<'_, HashMap<PathBuf, Arc<Repo>>> {
-        self.repos.lock().unwrap_or_else(PoisonError::into_inner)
+    fn table(&self) -> MutexGuard<'_, Table> {
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits on the table's signal for one step.
+    fn wait<'a>(&self, table: MutexGuard<'a, Table>) -> MutexGuard<'a, Table> {
+        self.changed
+            .wait_timeout(table, STEP)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
     }
 
     fn open_store(&self, db_path: &Path) -> StoreResult<Store> {
@@ -151,26 +220,41 @@ impl Repos {
     /// never waited for). A kept one is checked first: when the stored schema is not this
     /// build's, or (Unix) the file at the path is another file, every idle connection of the
     /// repository is closed and its matrix dropped, and a new connection goes through the
-    /// store's normal open. `cap` is the repository's own limit in bytes.
-    pub fn checkout(&self, db_path: &Path, cap: Option<u64>) -> StoreResult<Store> {
-        let (repo, fresh) = self.repo(db_path, cap)?;
-        let mut state = repo.state();
-        state.last_used = Instant::now();
-        let mut store = fresh;
-        if store.is_none() {
-            while let Some(kept) = state.idle.pop() {
-                if kept.schema_current().unwrap_or(false) && identity(db_path) == state.identity {
-                    store = Some(kept);
-                    break;
-                }
-                state.idle.clear();
-                state.matrix = None;
-                self.counters.reopened.fetch_add(1, Ordering::Relaxed);
+    /// store's normal open. `cap` is the repository's own limit in bytes. While the repository
+    /// is closed for a deletion this waits, ticking `token`, and fails as cancelled when `token`
+    /// is.
+    pub fn checkout(
+        &self,
+        db_path: &Path,
+        cap: Option<u64>,
+        token: Option<&WorkToken>,
+    ) -> StoreResult<Store> {
+        let (repo, store, allowance) = loop {
+            let (repo, fresh) = self.repo(db_path, cap, token)?;
+            let mut state = repo.state();
+            if state.closed {
+                // Closed between finding it and here: wait for the deletion, then open anew.
+                continue;
             }
-        }
-        state.out += 1;
-        let allowance = state.allowance;
-        drop(state);
+            state.last_used = Instant::now();
+            let mut store = fresh;
+            if store.is_none() {
+                while let Some(kept) = state.idle.pop() {
+                    if kept.schema_current().unwrap_or(false) && identity(db_path) == state.identity
+                    {
+                        store = Some(kept);
+                        break;
+                    }
+                    state.idle.clear();
+                    state.matrix = None;
+                    self.counters.reopened.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            state.out += 1;
+            let allowance = state.allowance;
+            drop(state);
+            break (repo, store, allowance);
+        };
         let store = match store {
             Some(store) => store,
             None => match self.open_store(db_path) {
@@ -191,7 +275,7 @@ impl Repos {
     /// Takes a connection back: unbinds it from its job, and keeps it when it is idle (no open
     /// transaction) and fewer than [`POOLED`] are kept; otherwise closes it.
     pub fn checkin(&self, mut store: Store) {
-        let Some(repo) = self.repos().get(store.path()).cloned() else {
+        let Some(repo) = self.table().repos.get(store.path()).cloned() else {
             return;
         };
         let reusable = store.bind(None).is_ok() && store.is_idle();
@@ -203,28 +287,95 @@ impl Repos {
     }
 
     /// The open repository for `db_path`, opening it (and a first connection, returned) when it
-    /// is not open: its allowance is planned from what the total leaves after the other
-    /// repositories, closing idle ones least recently used first when that is not enough.
-    fn repo(&self, db_path: &Path, cap: Option<u64>) -> StoreResult<(Arc<Repo>, Option<Store>)> {
-        if let Some(repo) = self.repos().get(db_path).cloned() {
-            return Ok((repo, None));
+    /// is not open: it takes the index's in-use mark, then its allowance is planned from what the
+    /// total leaves after the other repositories, closing idle ones least recently used first
+    /// when that is not enough. Waits while the repository is closed for a deletion, or a
+    /// deleting command elsewhere holds the index's mark.
+    fn repo(
+        &self,
+        db_path: &Path,
+        cap: Option<u64>,
+        token: Option<&WorkToken>,
+    ) -> StoreResult<(Arc<Repo>, Option<Store>)> {
+        loop {
+            let mut table = self.table();
+            while table.closing.contains_key(db_path) {
+                step(token).map_err(|Cancelled| StoreError::Cancelled)?;
+                table = self.wait(table);
+            }
+            if let Some(repo) = table.repos.get(db_path).cloned() {
+                return Ok((repo, None));
+            }
+            *table.opening.entry(db_path.to_path_buf()).or_default() += 1;
+            drop(table);
+            let opened = self.open_marked(db_path);
+            let mut table = self.table();
+            if let Some(count) = table.opening.get_mut(db_path) {
+                *count -= 1;
+                if *count == 0 {
+                    table.opening.remove(db_path);
+                }
+            }
+            self.changed.notify_all();
+            let Some(opened) = opened? else {
+                // A deleting command elsewhere holds the mark: wait for it to finish.
+                drop(table);
+                step(token).map_err(|Cancelled| StoreError::Cancelled)?;
+                std::thread::sleep(STEP);
+                continue;
+            };
+            if table.closing.contains_key(db_path) {
+                continue;
+            }
+            return Ok(self.insert(table, db_path, cap, opened));
         }
-        let store = self.open_store(db_path)?;
+    }
+
+    /// Takes the in-use mark of `db_path` and opens a first connection; `None` while a deleting
+    /// command holds the mark. Without a mark (a directory that cannot hold one) the connection
+    /// is opened all the same. An open that would recover a damaged file is retried without this
+    /// host's own mark in the way.
+    fn open_marked(&self, db_path: &Path) -> StoreResult<Option<Opened>> {
+        let mark = match InUseMark::try_take(db_path, &self.role) {
+            Ok(Some(mark)) => Some(mark),
+            Ok(None) => return Ok(None),
+            Err(_) => None,
+        };
+        match self.open_store(db_path) {
+            Ok(store) => Ok(Some(Opened { store, mark })),
+            Err(StoreError::InUse(_)) if mark.is_some() => {
+                drop(mark);
+                let store = self.open_store(db_path)?;
+                let mark = InUseMark::try_take(db_path, &self.role).ok().flatten();
+                Ok(Some(Opened { store, mark }))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Adds the repository for `db_path`, `opened` with its first connection and mark, unless
+    /// another job added it meanwhile (then that connection serves as a temporary one).
+    fn insert(
+        &self,
+        mut table: MutexGuard<'_, Table>,
+        db_path: &Path,
+        cap: Option<u64>,
+        opened: Opened,
+    ) -> (Arc<Repo>, Option<Store>) {
+        let Opened { store, mark } = opened;
+        if let Some(repo) = table.repos.get(db_path).cloned() {
+            return (repo, Some(store));
+        }
         let need = matrix_need(&store);
         let file_size = std::fs::metadata(db_path).map_or(0, |m| m.len());
-        let mut repos = self.repos();
-        if let Some(repo) = repos.get(db_path).cloned() {
-            // Opened meanwhile by another job: use this connection as a temporary one.
-            return Ok((repo, Some(store)));
-        }
         let wanted = plan_allowance(cap.unwrap_or(u64::MAX), need, file_size).total();
-        let mut free = self.free(&repos);
+        let mut free = self.free(&table.repos);
         while free < wanted.min(self.total) {
-            let Some(victim) = least_recently_used_idle(&repos) else {
+            let Some(victim) = least_recently_used_idle(&table.repos) else {
                 break;
             };
-            repos.remove(&victim);
-            free = self.free(&repos);
+            table.repos.remove(&victim);
+            free = self.free(&table.repos);
         }
         let allowance = plan_allowance(free.min(cap.unwrap_or(u64::MAX)), need, file_size);
         let repo = Arc::new(Repo {
@@ -237,12 +388,80 @@ impl Repos {
                 cap,
                 identity: identity(db_path),
                 last_used: Instant::now(),
+                mark,
+                closed: false,
             }),
             decoding: Mutex::new(()),
         });
-        repos.insert(db_path.to_path_buf(), Arc::clone(&repo));
+        table.repos.insert(db_path.to_path_buf(), Arc::clone(&repo));
         self.counters.repos_opened.fetch_add(1, Ordering::Relaxed);
-        Ok((repo, Some(store)))
+        (repo, Some(store))
+    }
+
+    /// Closes the repositories of `indexes` for a deletion: no job opens them again until the
+    /// returned [`Closed`] is dropped; once every connection handed out has come back (the caller
+    /// has cancelled the jobs using them), all are closed and the in-use marks and matrices
+    /// dropped. Waiting ticks `token`; `Err` when it is cancelled (nothing stays closed).
+    pub fn close(
+        self: &Arc<Self>,
+        indexes: &[PathBuf],
+        token: Option<&WorkToken>,
+    ) -> Result<Closed, Cancelled> {
+        let closed = Closed {
+            repos: Arc::clone(self),
+            indexes: indexes.to_vec(),
+        };
+        let mut table = self.table();
+        for index in indexes {
+            *table.closing.entry(index.clone()).or_default() += 1;
+        }
+        while indexes
+            .iter()
+            .any(|index| table.opening.contains_key(index))
+        {
+            step(token)?;
+            table = self.wait(table);
+        }
+        let repos: Vec<Arc<Repo>> = indexes
+            .iter()
+            .filter_map(|index| table.repos.get(index).cloned())
+            .collect();
+        drop(table);
+        for repo in &repos {
+            loop {
+                let mut state = repo.state();
+                if state.out == 0 {
+                    state.closed = true;
+                    state.idle.clear();
+                    state.matrix = None;
+                    state.mark = None;
+                    break;
+                }
+                drop(state);
+                step(token)?;
+                std::thread::sleep(STEP);
+            }
+        }
+        let mut table = self.table();
+        for index in indexes {
+            table.repos.remove(index);
+        }
+        Ok(closed)
+    }
+
+    /// Ends one closing of `indexes`.
+    fn end_closing(&self, indexes: &[PathBuf]) {
+        let mut table = self.table();
+        for index in indexes {
+            if let Some(count) = table.closing.get_mut(index) {
+                *count -= 1;
+                if *count == 0 {
+                    table.closing.remove(index);
+                }
+            }
+        }
+        drop(table);
+        self.changed.notify_all();
     }
 
     /// What the total leaves after every open repository's allowance.
@@ -258,7 +477,7 @@ impl Repos {
     /// transaction is unchanged, else decoded afresh and kept when the allowance has room (an
     /// index without a generation never has its matrix kept).
     pub fn matrix(&self, store: &Store) -> StoreResult<Option<Arc<VectorMatrix>>> {
-        let Some(repo) = self.repos().get(store.path()).cloned() else {
+        let Some(repo) = self.table().repos.get(store.path()).cloned() else {
             return Ok(store.load_vector_matrix()?.map(Arc::new));
         };
         let _decoding = repo.decoding.lock().unwrap_or_else(PoisonError::into_inner);
@@ -286,8 +505,9 @@ impl Repos {
         let bytes = matrix_bytes(matrix.symbol_ids.len(), matrix.dim);
         let file_size = std::fs::metadata(&repo.db_path).map_or(0, |m| m.len());
         let others: u64 = {
-            let repos = self.repos();
-            repos
+            let table = self.table();
+            table
+                .repos
                 .values()
                 .filter(|other| !std::ptr::eq(other.as_ref(), repo))
                 .map(|other| other.state().allowance.total())
@@ -321,7 +541,8 @@ impl Repos {
 
     /// Every open repository.
     pub fn list(&self) -> Vec<RepoInfo> {
-        self.repos()
+        self.table()
+            .repos
             .values()
             .map(|repo| {
                 let state = repo.state();

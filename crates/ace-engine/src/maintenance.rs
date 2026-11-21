@@ -1,20 +1,23 @@
-//! `ace reindex` and `ace cache list | prune | clear`. `reindex` builds once (under the writer
-//! lock, one bulk transaction); `cache` never removes anything from the working directory by
-//! accident.
+//! `ace reindex`, `ace cache list | prune | clear` and `ace uninit`. `reindex` builds once (under
+//! the writer lock, one bulk transaction); `cache` never removes anything from the working
+//! directory by accident; `uninit` removes one root's index. Every deletion first asks the host to
+//! close what it keeps open there ([`IndexHost::release`]), then takes the in-use mark of each
+//! index it deletes: a host that holds one (another `ace mcp`) makes the command delete nothing.
 //!
 //! The command functions are pure in the same sense as the others in [`crate::commands`]: a plain
 //! request in, an envelope out; the front end converts its parsed command into these requests,
 //! renders the envelope with [`render_reindex_text`] / [`render_cache_text`] (text) or as JSON.
 
 use crate::commands::RunEnv;
-use crate::errors::{internal, usage};
+use crate::errors::{internal, io_failure, usage};
+use crate::host::IndexHost;
 use crate::indexer::{self, IndexHooks, IndexMode, IndexSummary};
 use crate::location::{self, CacheEntry, Env};
-use ace_core::envelope::{CliError, Envelope, SCHEMA_VERSION};
+use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::text::js_number;
-use ace_store::Store;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// `ace reindex [--root <path>]` (no positionals, no command flags).
@@ -24,9 +27,9 @@ pub struct ReindexRequest {
     pub root: Option<String>,
 }
 
-/// `ace cache <action> [--all] [--older-than <N>d] [--root <path>]` (defined in `ace-core` so the
-/// front end can build it).
-pub use ace_core::request::CacheRequest;
+/// `ace cache <action> [--all] [--older-than <N>d] [--root <path>]` and `ace uninit [--root
+/// <path>] [--force]` (defined in `ace-core` so the front end can build them).
+pub use ace_core::request::{CacheRequest, UninitRequest};
 
 /// The usage line for a missing, unknown or repeated `cache` action.
 pub const CACHE_USAGE: &str =
@@ -46,7 +49,7 @@ const DAY_MS: f64 = 86_400_000.0;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 fn io_error(error: &std::io::Error) -> CliError {
-    internal(error.to_string())
+    io_failure(error)
 }
 
 fn ok_envelope(root: &Path, command: &str, data: Value) -> Envelope {
@@ -71,27 +74,34 @@ fn ok_envelope(root: &Path, command: &str, data: Value) -> Envelope {
 /// stderr through `hooks`: progress before each candidate; then, when the rebuild found new or
 /// changed files against the previous index, the line `[ace] indexed N files (C cached) in Tms`
 /// with N those files and C the rows before.
-/// Envelope `data`: `{indexed, elapsedMs}`, `indexed` = files written by the rebuild.
+/// Envelope `data`: `{indexed, elapsedMs}`, `indexed` = files written by the rebuild. The root
+/// and the connection come from `host` (one-shot: a new connection).
 pub fn cmd_reindex(
     request: &ReindexRequest,
     cwd: &Path,
     env: &RunEnv,
     hooks: &mut dyn IndexHooks,
+    host: &Arc<dyn IndexHost>,
 ) -> Result<Envelope, CliError> {
-    let root = location::resolve_root(cwd, &env.env, request.root.as_deref())?;
+    let root = host.resolve_root(cwd, &env.env, request.root.as_deref())?;
     hooks.root(&root);
     let index = location::locate_index(&root, cwd, &env.env)?;
     if let Some(line) = &index.notice {
         hooks.notice(line);
     }
-    let mut store = Store::open(&index.db_path).map_err(|error| internal(error.to_string()))?;
-    store.set_command("ace reindex");
-    store
-        .bind(hooks.token())
+    let mut store = host
+        .checkout(&root, &index.db_path)
         .map_err(|error| internal(error.to_string()))?;
+    store.set_command("ace reindex");
     let started = Instant::now();
-    let summary =
-        indexer::index_project_mode(&root, &mut store, hooks, &env.index, IndexMode::Rebuild)?;
+    let built = store
+        .bind(hooks.token())
+        .map_err(|error| internal(error.to_string()))
+        .and_then(|()| {
+            indexer::index_project_mode(&root, &mut store, hooks, &env.index, IndexMode::Rebuild)
+        });
+    host.checkin(store);
+    let summary = built?;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if summary.changed > 0 {
         hooks.indexed(&IndexSummary {
@@ -171,13 +181,16 @@ fn paths_json(paths: &[PathBuf]) -> Value {
 /// the root last passed to `hooks.root`, else the working directory as given: usage errors before
 /// root resolution report the cwd; for `list`, `prune` and `clear --all` the root is
 /// `canonical(cwd)` (`--root` and `ACE_ROOT` are not read); for `clear` it is the resolved root.
-/// `now_ms` is injected for tests (`prune`'s cutoff).
+/// `now_ms` is injected for tests (`prune`'s cutoff). Before removing anything, `host` closes
+/// what it keeps open among the selected indexes; a host elsewhere that holds one of them makes
+/// the command remove nothing ([`ErrorCode::InUse`]).
 pub fn run_cache(
     request: &CacheRequest,
     cwd: &Path,
     env: &Env,
     now_ms: i64,
     hooks: &mut dyn IndexHooks,
+    host: &Arc<dyn IndexHost>,
 ) -> Result<Envelope, CliError> {
     let action = match request.positionals.as_slice() {
         [only] => CacheAction::parse(only),
@@ -227,12 +240,19 @@ pub fn run_cache(
                         }
                 })
                 .collect();
-            (Vec::new(), remove_selected(&selected)?)
+            (Vec::new(), remove_selected(&selected, host)?)
         }
-        CacheAction::Clear if request.all => (
-            Vec::new(),
-            location::clear_all_cached_indexes(&base).map_err(|e| io_error(&e))?,
-        ),
+        CacheAction::Clear if request.all => {
+            let every: Vec<PathBuf> = entries
+                .iter()
+                .map(|entry| entry.directory.join(location::INDEX_FILE_NAME))
+                .collect();
+            let _released = host.release(&every, false)?;
+            (
+                Vec::new(),
+                location::clear_all_cached_indexes(&base).map_err(|e| io_error(&e))?,
+            )
+        }
         CacheAction::Clear => {
             let index = location::index_location(&root, cwd, env)?;
             if index.repo_local {
@@ -245,13 +265,12 @@ pub fn run_cache(
                 let legacy = root.join(location::LEGACY_REPO_LOCAL_FILE_NAME);
                 let mut removed = Vec::new();
                 if index.db_path.exists() && legacy.exists() {
-                    for file in location::index_files(&legacy) {
-                        match std::fs::remove_file(&file) {
-                            Ok(()) => {}
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                            Err(error) => return Err(io_error(&error)),
-                        }
-                    }
+                    let paths = [legacy.clone()];
+                    let _released = host.release(&paths, false)?;
+                    let mut locks =
+                        location::lock_indexes_for_delete(&paths).map_err(|e| io_error(&e))?;
+                    location::remove_locked_index_files(&legacy, locks.pop().flatten())
+                        .map_err(|e| io_error(&e))?;
                     removed.push(legacy);
                 }
                 (Vec::new(), removed)
@@ -261,7 +280,7 @@ pub fn run_cache(
                     .into_iter()
                     .filter(|entry| Some(&entry.directory) == directory.as_ref())
                     .collect();
-                (Vec::new(), remove_selected(&selected)?)
+                (Vec::new(), remove_selected(&selected, host)?)
             }
         }
     };
@@ -277,13 +296,83 @@ pub fn run_cache(
     Ok(envelope)
 }
 
-/// Removes the selected directories; returns their `indexPath`s in listing order.
-fn remove_selected(selected: &[CacheEntry]) -> Result<Vec<PathBuf>, CliError> {
+/// Removes the selected directories once `host` has closed their indexes; returns their
+/// `indexPath`s in listing order.
+fn remove_selected(
+    selected: &[CacheEntry],
+    host: &Arc<dyn IndexHost>,
+) -> Result<Vec<PathBuf>, CliError> {
+    let db_paths: Vec<PathBuf> = selected
+        .iter()
+        .map(|entry| entry.directory.join(location::INDEX_FILE_NAME))
+        .collect();
+    let _released = host.release(&db_paths, false)?;
     location::remove_cached_indexes(selected).map_err(|e| io_error(&e))?;
     Ok(selected
         .iter()
         .map(|entry| entry.index_path.clone())
         .collect())
+}
+
+// ── uninit ───────────────────────────────────────────────────────
+
+/// `ace uninit`: removes the index of the resolved root (reported through `hooks.root`) with
+/// everything ace keeps beside it: the per-root cache directory, or in repo-local mode all of
+/// `<root>/.ace/` (and an earlier build's `<root>/.ace.db`). Creates nothing.
+///
+/// `host` closes what it keeps open there first; with a long command running on the index it
+/// refuses unless `force`. A host elsewhere holding the index makes it delete nothing
+/// ([`ErrorCode::InUse`]).
+/// Envelope `data`: `{removed: [paths]}`, the directories and files removed (empty when there was
+/// no index).
+pub fn cmd_uninit(
+    request: &UninitRequest,
+    cwd: &Path,
+    env: &Env,
+    hooks: &mut dyn IndexHooks,
+    host: &Arc<dyn IndexHost>,
+) -> Result<Envelope, CliError> {
+    let root = host.resolve_root(cwd, env, request.root.as_deref())?;
+    hooks.root(&root);
+    let index = location::index_location(&root, cwd, env)?;
+    let legacy = root.join(location::LEGACY_REPO_LOCAL_FILE_NAME);
+    let has_legacy = index.repo_local && std::fs::symlink_metadata(&legacy).is_ok();
+    let mut db_paths = vec![index.db_path.clone()];
+    if has_legacy {
+        db_paths.push(legacy.clone());
+    }
+    let _released = host
+        .release(&db_paths, request.force)
+        .map_err(|error| match error.code {
+            ErrorCode::InUse => CliError::new(
+                error.code,
+                format!("{} (`ace uninit --force` cancels it)", error.message),
+            ),
+            _ => error,
+        })?;
+    let mut locks = location::lock_indexes_for_delete(&db_paths)
+        .map_err(|e| io_error(&e))?
+        .into_iter();
+    let mut removed = Vec::new();
+    let directory_lock = locks.next().flatten();
+    if let Some(directory) = index
+        .db_path
+        .parent()
+        .filter(|directory| directory.exists())
+    {
+        location::remove_locked_directory(directory, directory_lock).map_err(|e| io_error(&e))?;
+        removed.push(directory.to_path_buf());
+    }
+    if has_legacy {
+        location::remove_locked_index_files(&legacy, locks.next().flatten())
+            .map_err(|e| io_error(&e))?;
+        removed.push(legacy);
+    }
+    Ok(ok_envelope(
+        &root,
+        "uninit",
+        json!({"removed": paths_json(&removed)}),
+    ))
 }
 
 // ── text renderers ───────────────────────────────────────────────
@@ -323,6 +412,23 @@ pub fn render_reindex_text(data: &Value) -> String {
         js_field(data, "indexed"),
         js_field(data, "elapsedMs")
     )
+}
+
+/// Text body for an `uninit` envelope's `data`: `Removed <path>.` per removed path, or
+/// `No index to remove.`
+pub fn render_uninit_text(data: &Value) -> String {
+    let removed = data
+        .get("removed")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if removed.is_empty() {
+        return "No index to remove.".to_string();
+    }
+    removed
+        .iter()
+        .map(|path| format!("Removed {}.", path.as_str().unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Text body for a `cache` envelope's `data`: for `list`, each entry as

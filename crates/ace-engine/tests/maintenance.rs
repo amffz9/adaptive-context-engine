@@ -26,6 +26,11 @@ use std::time::Duration;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+/// The one-shot host: a new connection per command, nothing kept.
+fn one_shot() -> std::sync::Arc<dyn ace_engine::host::IndexHost> {
+    std::sync::Arc::new(ace_engine::host::OneShotIndex)
+}
+
 /// A fresh directory under the cargo test scratch area, removed on drop (canonical path).
 struct Temp(PathBuf);
 
@@ -129,6 +134,7 @@ fn reindex(root: &Path, env: &Env, hooks: &mut dyn IndexHooks) -> Envelope {
         root,
         &run_env(env.clone()),
         hooks,
+        &one_shot(),
     )
     .expect("reindex")
 }
@@ -148,7 +154,7 @@ fn run(
     now: i64,
 ) -> (Result<Envelope, ace_core::envelope::CliError>, String) {
     let mut hooks = hooks(true, 0);
-    let result = run_cache(request, cwd, env, now, &mut hooks);
+    let result = run_cache(request, cwd, env, now, &mut hooks, &one_shot());
     let root = hooks.label.clone().unwrap_or_else(|| text(cwd));
     (result, root)
 }
@@ -1297,6 +1303,7 @@ fn reindex_builds_once_and_reports_the_first_pass_line() {
         temp.path(),
         &run_env(env.clone()),
         &mut NoHooks,
+        &one_shot(),
     )
     .expect_err("missing root");
     assert_eq!(error.code, ErrorCode::Usage);
@@ -1473,6 +1480,7 @@ fn trace_mode_names_the_rebuild() {
         &root,
         &run,
         &mut stderr,
+        &one_shot(),
     )
     .expect("reindex");
     let printed = lines(stderr);

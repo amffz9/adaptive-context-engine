@@ -1,10 +1,12 @@
 //! The server core: runs commands as jobs in one long-lived process, keeping what is expensive to
 //! start between them.
 //!
-//! - [`jobs`]: every job, its state and ticks, cancelling, the watchdog.
-//! - [`repos`]: per repository, kept index connections (memory-mapped within an allowance) and
-//!   the decoded vector matrix kept while its generation is unchanged.
-//! - [`writer_gate`]: the order of this core's writers in front of each index's writer lock.
+//! - [`jobs`]: every job, its state, ticks and clients, joining and refusing long commands,
+//!   cancelling, the watchdog.
+//! - [`repos`]: per repository, kept index connections (memory-mapped within an allowance), the
+//!   decoded vector matrix kept while its generation is unchanged, and the in-use mark.
+//! - [`turns`]: the order of this core's writers in front of each index's writer lock, and the
+//!   bulk-build slots.
 //! - [`session_pool`]: loaded embedders.
 //! - [`runner`]: one command as a job, through the front end's own parse-and-execute body.
 //! - [`roots`]: resolved roots remembered while they hold.
@@ -20,14 +22,18 @@ mod repos_allowance;
 pub mod roots;
 pub mod runner;
 pub mod session_pool;
-pub mod writer_gate;
+pub mod turns;
 
-pub use jobs::{Busy, Job, JobId, JobInfo, JobKind, JobState, Timing, WaitsFor};
+pub use jobs::{
+    Busy, ClientId, Job, JobId, JobInfo, JobKind, JobState, LongKey, Registration, Ticket, Timing,
+    WaitsFor,
+};
 pub use repos::ReposStats;
 pub use repos_allowance::Allowance;
-pub use runner::{Execute, JobHooks, JobParts, Outcome, Request, StderrListener};
+pub use runner::{FrontEnd, JobHooks, JobParts, LongCommand, Outcome, Request, StderrListener};
+pub use session_pool::Load;
 
-use ace_engine::commands::EnvVars;
+use ace_engine::commands::{EnvVars, RunEnv};
 use runner::Runner;
 use std::sync::Arc;
 
@@ -111,9 +117,9 @@ impl std::fmt::Display for CoreReport {
 
 /// The server core.
 pub struct Core {
-    jobs: jobs::Jobs,
+    jobs: Arc<jobs::Jobs>,
     runner: Runner,
-    execute: Arc<Execute>,
+    front: Arc<dyn FrontEnd>,
 }
 
 impl std::fmt::Debug for Core {
@@ -124,30 +130,72 @@ impl std::fmt::Debug for Core {
     }
 }
 
+/// How the host names itself in the in-use marks of the indexes it keeps open.
+pub const HOST_ROLE: &str = "ace mcp";
+
 impl Core {
-    /// A core that runs commands through `execute`. Nothing is opened or loaded until a job
+    /// A core that runs commands through `front`. Nothing is opened or loaded until a job
     /// needs it.
-    pub fn new(settings: CoreSettings, execute: Arc<Execute>) -> Core {
+    pub fn new(settings: CoreSettings, front: Arc<dyn FrontEnd>) -> Core {
+        let jobs = Arc::new(jobs::Jobs::new(settings.max_jobs, settings.timing));
         Core {
-            jobs: jobs::Jobs::new(settings.max_jobs, settings.timing),
             runner: Runner {
-                repos: Arc::new(repos::Repos::new(settings.cache_bytes)),
-                gate: Arc::new(writer_gate::WriterGate::default()),
+                jobs: Arc::clone(&jobs),
+                repos: Arc::new(repos::Repos::new(settings.cache_bytes, HOST_ROLE)),
+                gate: Arc::new(turns::WriterGate::default()),
+                bulk: Arc::new(turns::BulkSlots::default()),
                 sessions: Arc::new(session_pool::SessionPool::default()),
                 roots: Arc::new(roots::RootMemo::default()),
             },
-            execute,
+            jobs,
+            front,
         }
     }
 
-    /// Registers a job for `argv`; `Busy` when [`CoreSettings::max_jobs`] are running.
-    pub fn register(&self, argv: &[String]) -> Result<Arc<Job>, Busy> {
-        self.jobs.register(argv)
+    /// This core with sessions loaded through `load` instead of `ace_embed::load` (a test's
+    /// own embedder).
+    #[must_use]
+    pub fn with_loader(mut self, load: Arc<Load>) -> Core {
+        self.runner.sessions = Arc::new(session_pool::SessionPool::with_load(load));
+        self
     }
 
-    /// Runs `request` as `job` (registered for it) on this thread and ends the job.
-    pub fn run(&self, job: &Arc<Job>, request: &Request) -> Outcome {
-        let (outcome, panicked) = self.runner.run(job, request, self.execute.as_ref());
+    /// A long command's key: its parse and the root it resolves to (as the command will).
+    fn long_key(&self, request: &Request) -> Option<LongKey> {
+        let long = self.front.long_command(&request.argv)?;
+        let env = RunEnv::from_vars(&request.cwd, &request.vars).env;
+        let root = self
+            .runner
+            .roots
+            .resolve(
+                &roots::RootVars::from_vars(&request.vars),
+                &request.cwd,
+                &env,
+                long.root_arg.as_deref(),
+            )
+            .ok()?;
+        Some(LongKey {
+            root,
+            args: long.args,
+            force: long.force,
+        })
+    }
+
+    /// Registers `request`, whose client hears the job's stderr through `request.on_stderr`:
+    /// a new job, a long command joined, or refused because another long command runs on the
+    /// repository. `Busy` when [`CoreSettings::max_jobs`] are running, the core drains or its
+    /// host closes; the host then runs the request elsewhere.
+    pub fn register(&self, request: &Request) -> Result<Registration, Busy> {
+        let long = self.long_key(request);
+        self.jobs
+            .submit(&request.argv, long, request.on_stderr.clone())
+    }
+
+    /// Runs `request` as the job of `ticket` (a [`Registration::New`]) on this thread, ends the
+    /// job and hands its outcome to every client.
+    pub fn run(&self, ticket: &Ticket, request: &Request) -> Outcome {
+        let job = &ticket.job;
+        let (outcome, panicked) = self.runner.run(job, request, self.front.as_ref());
         let state = if job.token.is_cancelled() {
             JobState::Cancelled
         } else if panicked || outcome.code == 1 {
@@ -155,14 +203,52 @@ impl Core {
         } else {
             JobState::Done
         };
-        self.jobs.finish(job, state);
+        self.jobs.finish(job, state, outcome.clone());
         outcome
     }
 
-    /// Registers and runs `request` on this thread.
+    /// Follows the job of `ticket` (a [`Registration::Joined`]) to its end: its outcome, or
+    /// `None` once this client has left it.
+    pub fn wait(&self, ticket: &Ticket) -> Option<Outcome> {
+        ticket.job.wait_outcome(ticket.client)
+    }
+
+    /// What a refused long command answers: `[ace] error: <command> is already running (job N)`
+    /// on stderr, exit 1.
+    pub fn refusal(running: &Job) -> Outcome {
+        Outcome {
+            stdout: String::new(),
+            stderr: format!(
+                "[ace] error: {} is already running (job {})\n",
+                running.command(),
+                running.id
+            ),
+            code: 1,
+        }
+    }
+
+    /// Registers `request` and answers it on this thread: runs a new job, follows a joined one,
+    /// or answers a refusal.
     pub fn execute(&self, request: &Request) -> Result<Outcome, Busy> {
-        let job = self.register(&request.argv)?;
-        Ok(self.run(&job, request))
+        Ok(match self.register(request)? {
+            Registration::New(ticket) => self.run(&ticket, request),
+            Registration::Joined(ticket) => self
+                .wait(&ticket)
+                .unwrap_or_else(|| Core::refusal(&ticket.job)),
+            Registration::Refused(running) => Core::refusal(&running),
+        })
+    }
+
+    /// The client of `ticket` is gone: a long command runs on detached when it was the last
+    /// client, anything else is cancelled.
+    pub fn leave(&self, ticket: &Ticket) {
+        self.jobs.leave(ticket);
+    }
+
+    /// The client of `ticket` interrupted: the job is cancelled when it is the job's only client,
+    /// otherwise that client leaves.
+    pub fn interrupt(&self, ticket: &Ticket) {
+        self.jobs.interrupt(ticket);
     }
 
     /// Cancels a running job. `false` when it is not running.
@@ -173,6 +259,22 @@ impl Core {
     /// Cancels every running job.
     pub fn cancel_all(&self) {
         self.jobs.cancel_all();
+    }
+
+    /// The host closes: no more jobs, every running job but bulk builds is cancelled.
+    pub fn close(&self) {
+        self.jobs.close();
+    }
+
+    /// Whether nothing runs any more but jobs that never ended after their cancel.
+    pub fn settled(&self) -> bool {
+        self.jobs.settled()
+    }
+
+    /// The job that did not end after its cancel, when the core drains because of it (it takes
+    /// no more jobs).
+    pub fn draining(&self) -> Option<JobId> {
+        self.jobs.draining()
     }
 
     /// Running jobs, and the recently finished ones when `all`.

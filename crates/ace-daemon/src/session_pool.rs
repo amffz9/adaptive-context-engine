@@ -12,7 +12,7 @@ use crate::jobs::Job;
 use ace_core::embedding::{EmbedDevice, EmbedDtype, embed_model};
 use ace_core::work::WorkToken;
 use ace_embed::{EmbedError, Embedder, EmbedderLoader, EmbedderMetrics, LoadRequest};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
@@ -110,16 +110,47 @@ impl Session {
     }
 }
 
+/// How a session is loaded: `ace_embed::load`, or a test's own embedder.
+pub type Load = dyn Fn(&LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> + Send + Sync;
+
 /// Loaded sessions.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SessionPool {
     sessions: Mutex<Vec<Arc<Session>>>,
     /// Serialises loads, so jobs that need the same key wait for one load.
     loading: Mutex<()>,
     loads: AtomicU64,
+    /// Replaces `ace_embed::load` (tests).
+    load: Option<Arc<Load>>,
+}
+
+impl std::fmt::Debug for SessionPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionPool")
+            .field("sessions", &self.sessions)
+            .field("loads", &self.loads)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SessionPool {
+    /// A pool that loads through `load` instead of `ace_embed::load`.
+    pub fn with_load(load: Arc<Load>) -> SessionPool {
+        SessionPool {
+            load: Some(load),
+            ..SessionPool::default()
+        }
+    }
+
+    /// Drops the idle sessions whose model files are under `directory` (it is being deleted).
+    pub fn forget_under(&self, directory: &Path) {
+        self.sessions().retain(|session| {
+            session.key.fake
+                || !session.key.model_dir.starts_with(directory)
+                || Arc::strong_count(session) > 1
+        });
+    }
+
     fn sessions(&self) -> MutexGuard<'_, Vec<Arc<Session>>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -161,10 +192,14 @@ impl SessionPool {
         }
         job.set_loading();
         // Refused reads were reported while resolving the key.
-        let loaded = ace_embed::load(&LoadRequest {
+        let request_without_report = LoadRequest {
             on_blocked: None,
             ..*request
-        });
+        };
+        let loaded = match &self.load {
+            Some(load) => load(&request_without_report),
+            None => ace_embed::load(&request_without_report),
+        };
         job.set_running();
         let embedder = loaded?;
         self.loads.fetch_add(1, Ordering::Relaxed);
@@ -304,7 +339,6 @@ impl Embedder for Leased {
 mod tests {
     use super::*;
     use crate::jobs::{Jobs, Timing};
-    use std::path::Path;
 
     fn request(fake: bool, model: &'static str) -> LoadRequest<'static> {
         LoadRequest {

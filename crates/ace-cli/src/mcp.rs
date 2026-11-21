@@ -1,4 +1,4 @@
-//! `ace mcp`: ace's lookups as Model Context Protocol tools over stdio.
+//! `ace mcp`: ace's lookups, `embed` and `reindex` as Model Context Protocol tools over stdio.
 //!
 //! The transport is newline-delimited JSON-RPC 2.0 on stdin/stdout. The server answers
 //! `initialize`, `ping`, `tools/list` and `tools/call`; notifications get no reply. Each tool call
@@ -6,19 +6,21 @@
 //! as the CLI, so a tool returns exactly the text the command prints; a failing command returns its
 //! message with `isError: true`.
 //!
-//! The process owns one server core (`ace_daemon::Core`) for its lifetime: each lookup call runs
-//! as a job on its own thread with kept index connections, the kept vector matrix and the loaded
-//! model ([`serve_core`]). `ACE_NO_DAEMON=1` serves one call at a time, each run afresh
-//! ([`serve`]).
+//! The process owns one server core (`ace_daemon::Core`) for its lifetime: each call runs as a job
+//! on its own thread with kept index connections, the kept vector matrix and the loaded model
+//! ([`serve_core`]). An `embed` or `reindex` call while the same command runs follows that job;
+//! another long command on the same repository is refused with the running job's id. While the
+//! process runs it holds each open index's in-use mark, so deleting commands run elsewhere refuse.
+//! `ACE_NO_DAEMON=1` serves one call at a time, each run afresh ([`serve`]).
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ace_daemon::{Core, JobId, JobKind, Request, StderrListener};
+use ace_daemon::{Core, JobKind, Outcome, Registration, Request, StderrListener, Ticket};
 use ace_engine::commands::EnvVars;
 use serde_json::{Map, Value, json};
 
@@ -95,6 +97,9 @@ struct Tool {
     command: &'static str,
     description: &'static str,
     args: &'static [Arg],
+    /// The command runs with `--quiet`. Long commands do not: their progress lines become
+    /// progress notifications when the call asks for them.
+    quiet: bool,
 }
 
 const TOOLS: &[Tool] = &[
@@ -111,6 +116,7 @@ const TOOLS: &[Tool] = &[
             Arg::flag("max", "integer", "Most results (default 20)."),
             IN,
         ],
+        quiet: true,
     },
     Tool {
         name: "ace_refs",
@@ -124,6 +130,7 @@ const TOOLS: &[Tool] = &[
             ),
             IN,
         ],
+        quiet: true,
     },
     Tool {
         name: "ace_grep",
@@ -141,6 +148,7 @@ const TOOLS: &[Tool] = &[
             ),
             IN,
         ],
+        quiet: true,
     },
     Tool {
         name: "ace_inspect",
@@ -156,6 +164,7 @@ const TOOLS: &[Tool] = &[
                 "L0 symbol list, L1 signatures (default), L2 bodies.",
             ),
         ],
+        quiet: true,
     },
     Tool {
         name: "ace_query",
@@ -165,6 +174,7 @@ const TOOLS: &[Tool] = &[
             Arg::positional("text", "string", "What the code does, in words."),
             Arg::flag("max", "integer", "Most results (default 5)."),
         ],
+        quiet: true,
     },
     Tool {
         name: "ace_locate",
@@ -174,6 +184,28 @@ const TOOLS: &[Tool] = &[
             Arg::positional("path", "string", "Part of a path or file name."),
             Arg::flag("max", "integer", "Most results (default 20)."),
         ],
+        quiet: true,
+    },
+    Tool {
+        name: "ace_embed",
+        command: "embed",
+        description: "Compute embeddings for the indexed symbols so ace_query ranks by meaning (incremental; resumes where a stopped run left off). Takes minutes on a large repository; progress arrives as notifications. A repeat while it runs follows the same run.",
+        args: &[
+            Arg::flag("force", "boolean", "Recompute every vector."),
+            Arg::flag(
+                "model",
+                "string",
+                "Embedding model (default: embedModel in .ace.json, then ACE_EMBED_MODEL).",
+            ),
+        ],
+        quiet: false,
+    },
+    Tool {
+        name: "ace_reindex",
+        command: "reindex",
+        description: "Rebuild the whole index from scratch. Rarely needed: every call already picks up changed files.",
+        args: &[],
+        quiet: false,
     },
 ];
 
@@ -251,7 +283,9 @@ pub fn command_line(
             }
         }
     }
-    argv.push("--quiet".to_string());
+    if tool.quiet {
+        argv.push("--quiet".to_string());
+    }
     if let Some(root) = root {
         argv.push("--root".to_string());
         argv.push(root.to_string());
@@ -384,14 +418,18 @@ pub fn serve(root: Option<&str>, run: &mut dyn FnMut(&[String]) -> (String, i32)
     0
 }
 
-/// How long calls still running when stdin closes may take before they are cancelled.
-const DRAIN: Duration = Duration::from_secs(30);
+/// How often closing looks whether the calls in flight have ended.
+const CLOSE_STEP: Duration = Duration::from_millis(50);
+
+/// Runs one command line one-shot (a fresh run in this process, without the core).
+pub type OneShot = dyn Fn(&[String]) -> Outcome + Send + Sync;
 
 /// One tool call in flight.
 #[derive(Debug, Default)]
 struct InFlight {
-    job: Option<JobId>,
-    /// The client cancelled it: cancel the job and send no reply.
+    /// Its hold on a job of the core, once registered.
+    ticket: Option<Ticket>,
+    /// The client cancelled it: interrupt the job and send no reply.
     cancelled: bool,
 }
 
@@ -399,7 +437,6 @@ struct InFlight {
 #[derive(Debug, Default)]
 struct Calls {
     calls: Mutex<HashMap<String, InFlight>>,
-    ended: Condvar,
 }
 
 impl Calls {
@@ -407,37 +444,34 @@ impl Calls {
         self.calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Records the call's job; `false` when the client already cancelled the call.
-    fn started(&self, key: &str, job: JobId) -> bool {
+    /// Records the call's hold on its job; `false` when the client already cancelled the call.
+    fn started(&self, key: &str, ticket: &Ticket) -> bool {
         let mut calls = self.lock();
         let call = calls.entry(key.to_string()).or_default();
-        call.job = Some(job);
+        call.ticket = Some(ticket.clone());
         !call.cancelled
     }
 
-    /// Marks the call cancelled; its job, when it has one.
-    fn cancel(&self, key: &str) -> Option<JobId> {
+    /// Marks the call cancelled; its hold on a job, when it has one.
+    fn cancel(&self, key: &str) -> Option<Ticket> {
         let mut calls = self.lock();
         let call = calls.get_mut(key)?;
         call.cancelled = true;
-        call.job
+        call.ticket.clone()
     }
 
     /// Forgets the call; whether it was cancelled.
     fn ended(&self, key: &str) -> bool {
-        let cancelled = self.lock().remove(key).is_some_and(|call| call.cancelled);
-        self.ended.notify_all();
-        cancelled
+        self.lock().remove(key).is_some_and(|call| call.cancelled)
     }
 
-    /// Waits until no call is in flight or `limit` has passed; whether none is left.
-    fn drained(&self, limit: Duration) -> bool {
-        let calls = self.lock();
-        let (calls, _) = self
-            .ended
-            .wait_timeout_while(calls, limit, |calls| !calls.is_empty())
-            .unwrap_or_else(PoisonError::into_inner);
-        calls.is_empty()
+    /// Whether every call still in flight is a job of the core (none runs one-shot).
+    fn only_core_jobs(&self) -> bool {
+        self.lock().values().all(|call| call.ticket.is_some())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lock().is_empty()
     }
 }
 
@@ -447,89 +481,139 @@ fn send(out: &Mutex<std::io::Stdout>, message: &Value) {
     let _ = writeln!(out, "{message}").and_then(|()| out.flush());
 }
 
-/// Runs one tool call: a lookup as a job of `core`, anything else (and a lookup while the core
-/// is busy) through `one_shot`.
+/// The text a tool call answers with: the command's stdout; for a failure that printed nothing
+/// there (an internal error, a refused long command), its `[ace] error:` lines.
+pub fn call_text(outcome: &Outcome) -> String {
+    if !outcome.stdout.is_empty() || outcome.code == 0 {
+        return outcome.stdout.clone();
+    }
+    let errors: Vec<&str> = outcome
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("[ace] error:"))
+        .collect();
+    if errors.is_empty() {
+        outcome.stderr.clone()
+    } else {
+        errors.join("\n")
+    }
+}
+
+/// Runs one tool call: as a job of `core` (a long command that is already running is joined,
+/// and refused when another runs on the repository), or through `one_shot` when the core takes
+/// no job (busy, draining, closing).
 fn run_call(
     core: &Core,
     calls: &Calls,
     key: &str,
     request: &Request,
-    one_shot: &(dyn Fn(&[String]) -> (String, i32) + Sync),
-) -> (String, i32) {
-    if JobKind::of(&request.argv) != JobKind::Lookup {
+    one_shot: &OneShot,
+) -> Outcome {
+    if JobKind::of(&request.argv) == JobKind::Other {
         return one_shot(&request.argv);
     }
-    let Ok(job) = core.register(&request.argv) else {
+    let Ok(registration) = core.register(request) else {
         return one_shot(&request.argv);
     };
-    if !calls.started(key, job.id) {
-        core.cancel(job.id);
+    match registration {
+        Registration::New(ticket) => {
+            if !calls.started(key, &ticket) {
+                core.interrupt(&ticket);
+            }
+            core.run(&ticket, request)
+        }
+        Registration::Joined(ticket) => {
+            if !calls.started(key, &ticket) {
+                core.interrupt(&ticket);
+            }
+            core.wait(&ticket)
+                .unwrap_or_else(|| Core::refusal(&ticket.job))
+        }
+        Registration::Refused(running) => Core::refusal(&running),
     }
-    let outcome = core.run(&job, request);
-    (outcome.stdout, outcome.code)
 }
 
 /// Serves until stdin closes, with one server core for the process's lifetime: each tool call
-/// runs on its own thread, a lookup as a job of `core` with the request's working directory
-/// `cwd` and environment `vars`; replies carry their request's id and may come in any order.
-/// `notifications/cancelled` cancels the call's job (and no reply is sent). When stdin closes,
-/// calls in flight may finish for [`DRAIN`]; then they are cancelled.
+/// runs on its own thread as a job of `core` with the request's working directory `cwd` and
+/// environment `vars`; replies carry their request's id and may come in any order.
+/// `notifications/cancelled` interrupts the call's job (cancelling it unless another call follows
+/// the same long command) and no reply is sent. While the core drains (a job did not end after
+/// its cancel) calls run one-shot.
+///
+/// When stdin closes, the core takes no more calls and cancels every job but bulk builds, which
+/// are let finish; this returns once every call has ended (a job that never ends after its
+/// cancel is not waited for: the process exits around it).
 pub fn serve_core(
     root: Option<&str>,
-    core: &Core,
+    core: &Arc<Core>,
     cwd: &Path,
     vars: &EnvVars,
-    one_shot: &(dyn Fn(&[String]) -> (String, i32) + Sync),
+    one_shot: &Arc<OneShot>,
 ) -> i32 {
     let out = Arc::new(Mutex::new(std::io::stdout()));
-    let calls = Calls::default();
-    std::thread::scope(|scope| {
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else { break };
-            if line.trim().is_empty() {
+    let calls = Arc::new(Calls::default());
+    let mut drain_noted = false;
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let message = match serde_json::from_str::<Value>(&line) {
+            Ok(message) => message,
+            Err(error) => {
+                send(&out, &parse_error(&error));
                 continue;
             }
-            let message = match serde_json::from_str::<Value>(&line) {
-                Ok(message) => message,
-                Err(error) => {
-                    send(&out, &parse_error(&error));
-                    continue;
-                }
-            };
-            match dispatch(&message, root) {
-                Dispatch::Reply(reply) => send(&out, &reply),
-                Dispatch::Nothing => {}
-                Dispatch::Cancel(request) => {
-                    if let Some(job) = calls.cancel(&request.to_string()) {
-                        core.cancel(job);
-                    }
-                }
-                Dispatch::Call { id, argv, progress } => {
-                    let key = id.to_string();
-                    calls.lock().insert(key.clone(), InFlight::default());
-                    let request = Request {
-                        argv,
-                        cwd: cwd.to_path_buf(),
-                        vars: vars.clone(),
-                        on_stderr: progress.map(|token| progress_listener(&out, token)),
-                    };
-                    let (out, calls) = (Arc::clone(&out), &calls);
-                    scope.spawn(move || {
-                        let (text, code) = run_call(core, calls, &key, &request, one_shot);
-                        if !calls.ended(&key) {
-                            send(&out, &reply(id, Ok(call_result(&text, code))));
-                        }
-                    });
+        };
+        if !drain_noted && let Some(job) = core.draining() {
+            drain_noted = true;
+            let _ = writeln!(
+                std::io::stderr(),
+                "[ace] job {job} did not stop after it was cancelled; later calls run one-shot"
+            );
+        }
+        match dispatch(&message, root) {
+            Dispatch::Reply(reply) => send(&out, &reply),
+            Dispatch::Nothing => {}
+            Dispatch::Cancel(request) => {
+                if let Some(ticket) = calls.cancel(&request.to_string()) {
+                    core.interrupt(&ticket);
                 }
             }
+            Dispatch::Call { id, argv, progress } => {
+                let key = id.to_string();
+                calls.lock().insert(key.clone(), InFlight::default());
+                let request = Request {
+                    argv,
+                    cwd: cwd.to_path_buf(),
+                    vars: vars.clone(),
+                    on_stderr: progress.map(|token| progress_listener(&out, token)),
+                };
+                let (core, calls, out, one_shot) = (
+                    Arc::clone(core),
+                    Arc::clone(&calls),
+                    Arc::clone(&out),
+                    Arc::clone(one_shot),
+                );
+                // Detached: a job that never ends must not keep the process from exiting.
+                std::thread::spawn(move || {
+                    let outcome = run_call(&core, &calls, &key, &request, one_shot.as_ref());
+                    if !calls.ended(&key) {
+                        send(
+                            &out,
+                            &reply(id, Ok(call_result(&call_text(&outcome), outcome.code))),
+                        );
+                    }
+                });
+            }
         }
-        if !calls.drained(DRAIN) {
-            core.cancel_all();
-        }
-    });
+    }
+    core.close();
+    while !calls.is_empty() && !(core.settled() && calls.only_core_jobs()) {
+        std::thread::sleep(CLOSE_STEP);
+    }
     0
 }
-
 /// Sends each stderr line of a call as a `notifications/progress` for `token`.
 fn progress_listener(out: &Arc<Mutex<std::io::Stdout>>, token: Value) -> StderrListener {
     let out = Arc::clone(out);
@@ -610,7 +694,9 @@ mod tests {
                 "ace_grep",
                 "ace_inspect",
                 "ace_query",
-                "ace_locate"
+                "ace_locate",
+                "ace_embed",
+                "ace_reindex"
             ]
         );
         assert_eq!(

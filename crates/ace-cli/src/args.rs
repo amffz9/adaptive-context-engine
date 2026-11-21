@@ -6,7 +6,7 @@
 
 use ace_core::request::{
     BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, GrepRequest,
-    InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
+    InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request, UninitRequest,
 };
 use ace_core::text::{js_lower, js_trim};
 
@@ -282,6 +282,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         ],
         "ls" => &["tree"],
         "cache" => &["all", "older-than"],
+        "uninit" => &["force"],
         "embed" => &[
             "model",
             "force",
@@ -300,7 +301,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
 /// reports a wrong count with the usage text (envelope command `cache` or `embed`).
 fn max_positionals(command: &str) -> usize {
     match command {
-        "stats" | "reindex" => 0,
+        "stats" | "reindex" | "uninit" => 0,
         "cache" | "embed" | "benchmark" => usize::MAX,
         // Several names in one call.
         "refs" => usize::MAX,
@@ -321,6 +322,7 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "stats" => Some("stats"),
         "reindex" => Some("reindex"),
         "cache" => Some("cache"),
+        "uninit" => Some("uninit"),
         "embed" => Some("embed"),
         "benchmark" => Some("benchmark"),
         _ => None,
@@ -465,6 +467,10 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             // `--older-than=` stays `Some("")`: the command rejects it.
             older_than: scanned.last("older-than").map(str::to_string),
             root: global.root.clone(),
+        }),
+        "uninit" => Command::Uninit(UninitRequest {
+            root: global.root.clone(),
+            force: scanned.has("force"),
         }),
         "embed" => Command::Embed(EmbedRequest {
             positionals: scanned.positional.clone(),

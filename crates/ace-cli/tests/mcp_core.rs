@@ -60,6 +60,12 @@ impl Server {
 
     /// The reply to request `id`, skipping notifications and other replies.
     fn reply(&self, id: i64) -> Value {
+        self.reply_and_progress(id).0
+    }
+
+    /// The reply to request `id` and the messages of the progress notifications before it.
+    fn reply_and_progress(&self, id: i64) -> (Value, Vec<String>) {
+        let mut progress = Vec::new();
         loop {
             let line = self
                 .lines
@@ -67,7 +73,15 @@ impl Server {
                 .expect("a reply within 60 s");
             let message: Value = serde_json::from_str(&line).expect("JSON line");
             if message["id"] == json!(id) {
-                return message;
+                return (message, progress);
+            }
+            if message["method"] == "notifications/progress" {
+                progress.push(
+                    message["params"]["message"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                );
             }
         }
     }
@@ -254,4 +268,69 @@ fn calls_are_answered_by_id_and_a_late_cancel_is_harmless() {
     assert_eq!(server.reply(3)["result"], json!({}));
     let report = server.finish();
     assert!(report.contains("lookup done 1"), "{report}");
+}
+
+/// `ace_embed` and `ace_reindex` run in the server: progress arrives as notifications, the
+/// result is what the CLI prints, and lookups answer from what they wrote.
+#[test]
+fn embed_and_reindex_are_tools() {
+    let scratch = scratch();
+    let mut server = Server::start(&scratch);
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "ace_embed", "arguments": {}, "_meta": {"progressToken": "e"}},
+    }));
+    let (reply, progress) = server.reply_and_progress(1);
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert_eq!(reply["result"]["isError"], false, "{text}");
+    assert!(text.starts_with("Embedded 5 symbols"), "{text}");
+    assert!(!progress.is_empty(), "progress notifications");
+    let (text, failed) = server.call(2, "ace_reindex", json!({}));
+    assert!(!failed, "{text}");
+    let expected = one_shot(&scratch, &["query", "decode the vector matrix"]);
+    assert_eq!(
+        server.call(3, "ace_query", json!({"text": "decode the vector matrix"})),
+        expected
+    );
+    let report = server.finish();
+    assert!(report.contains("long done 2"), "{report}");
+}
+
+/// While `ace mcp` holds the index, `ace cache clear` and `ace uninit` from a shell delete
+/// nothing and name the server and its pid; after the server exits they succeed.
+#[test]
+fn deleting_from_a_shell_refuses_while_the_server_holds_the_index() {
+    let scratch = scratch();
+    let mut server = Server::start(&scratch);
+    let (text, failed) = server.call(1, "ace_search", json!({"name": "alpha"}));
+    assert!(!failed, "{text}");
+    let pid = server.child.id();
+    let root = scratch.root.to_string_lossy().into_owned();
+    let index = std::fs::read_dir(&scratch.index)
+        .expect("index directory")
+        .next()
+        .expect("one index")
+        .expect("entry")
+        .path();
+    for args in [&["cache", "clear"][..], &["uninit"][..]] {
+        let mut argv = args.to_vec();
+        argv.extend(["--root", &root]);
+        let out = scratch.ace_in(&scratch.base, &argv, &[]);
+        assert_eq!(out.code, Some(1), "{args:?}: {}", out.both());
+        assert!(
+            out.both().contains(&format!(
+                "index in use by the ace daemon (ace mcp, pid {pid})"
+            )),
+            "{args:?}: {}",
+            out.both()
+        );
+        assert!(!out.both().contains("os error 32"), "{}", out.both());
+        assert!(index.join("ace.db").exists(), "{args:?} deleted nothing");
+    }
+    server.finish();
+    let out = scratch.ace_in(&scratch.base, &["cache", "clear", "--root", &root], &[]);
+    assert_eq!(out.code, Some(0), "{}", out.both());
+    assert!(!index.exists());
 }

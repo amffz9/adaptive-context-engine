@@ -9,6 +9,7 @@
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
 mod generation;
+pub mod in_use;
 mod lean;
 pub mod lock;
 mod refs_blob;
@@ -18,6 +19,7 @@ mod sql;
 pub mod vectors;
 
 pub use generation::Generation;
+pub use in_use::{InUse, InUseMark};
 pub use lock::{Holder, LockWait, LockWaitReport};
 pub use schema::SCHEMA_VERSION;
 
@@ -42,6 +44,8 @@ pub enum StoreError {
     Other(String),
     /// The work's token was cancelled: a statement was interrupted or a lock wait stopped.
     Cancelled,
+    /// A damaged index would have been deleted and recreated, but a host holds it open.
+    InUse(InUse),
 }
 
 impl std::fmt::Display for StoreError {
@@ -51,6 +55,7 @@ impl std::fmt::Display for StoreError {
             StoreError::Io(e) => write!(f, "io: {e}"),
             StoreError::Other(m) => f.write_str(m),
             StoreError::Cancelled => f.write_str("cancelled"),
+            StoreError::InUse(in_use) => in_use.fmt(f),
         }
     }
 }
@@ -313,7 +318,8 @@ fn candidate_import_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, 
 impl Store {
     /// Opens (creating if needed) the index file at `path`; WAL, foreign keys, busy timeout 5000 ms,
     /// schema check (a mismatch drops and recreates every table). A file that is not a database
-    /// is deleted and recreated. Opening an index with the current schema writes nothing.
+    /// is deleted and recreated, unless a host holds the index open (its in-use mark):
+    /// [`StoreError::InUse`]. Opening an index with the current schema writes nothing.
     pub fn open(path: &Path) -> StoreResult<Store> {
         // Two processes opening a fresh index together can see an immediate `SQLITE_BUSY` (lock
         // upgrade deadlock avoidance skips the busy handler); the other one finishes quickly.
@@ -332,6 +338,7 @@ impl Store {
     fn open_once(path: &Path) -> StoreResult<Store> {
         match Store::open_inner(path) {
             Err(error) if is_not_a_database(&error) => {
+                let _deleting = in_use::lock_for_delete(path).map_err(StoreError::InUse)?;
                 for suffix in ["", "-wal", "-shm"] {
                     let mut name = path.as_os_str().to_os_string();
                     name.push(suffix);

@@ -170,6 +170,13 @@ pub trait IndexHooks {
     fn writer_turn(&mut self, _index: &Path) -> Result<Option<WriterTurn>, Cancelled> {
         Ok(None)
     }
+    /// This work's turn among the bulk builds (a full index or rebuild) inside its host, taken
+    /// once the writer lock is held and kept until the build ends; the build parses on its own
+    /// pool of the turn's thread count (capped by `ACE_THREADS`). One-shot has no limit (`None`).
+    /// `Err` when the work was cancelled while it waited.
+    fn bulk_turn(&mut self) -> Result<Option<BulkTurn>, Cancelled> {
+        Ok(None)
+    }
     /// The resolved project root, as soon as it is known (commands call this).
     fn root(&mut self, _root: &Path) {}
     /// A command's index run finished with `indexed > 0` (`[ace] indexed N files (C cached) in Tms`).
@@ -393,6 +400,22 @@ pub fn writer_wait_line(report: &LockWaitReport) -> String {
 /// A host's place among its own writers to one index ([`IndexHooks::writer_turn`]); dropping it
 /// lets the next one in.
 pub type WriterTurn = Box<dyn std::any::Any>;
+
+/// A bulk build's turn in its host ([`IndexHooks::bulk_turn`]).
+pub struct BulkTurn {
+    /// Threads the build parses on.
+    pub threads: usize,
+    /// Held until the build ends.
+    pub held: Box<dyn std::any::Any>,
+}
+
+impl std::fmt::Debug for BulkTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BulkTurn")
+            .field("threads", &self.threads)
+            .finish_non_exhaustive()
+    }
+}
 
 /// The writer lock and, inside a host, the turn taken before it. The lock is released first.
 pub(crate) struct WriterHold {
@@ -1141,12 +1164,22 @@ pub fn index_project_mode(
         let refresh = !rebuild && !plan.versions_ok && !plan.stamps.is_empty();
         // The closing meta rows commit with the rows, inside the bulk transaction.
         meta_written = true;
+        let turn = hooks.bulk_turn().map_err(|Cancelled| cancelled())?;
+        let bulk_pool;
+        let (bulk_pool, bulk_threads) = match &turn {
+            Some(turn) => {
+                let threads = turn.threads.clamp(1, options.threads.max(1));
+                bulk_pool = build_pool(threads)?;
+                (&bulk_pool, threads)
+            }
+            None => (&pool, options.threads),
+        };
         run_bulk(
             store,
             &candidates,
             &plan,
-            &pool,
-            options.threads,
+            bulk_pool,
+            bulk_threads,
             hooks,
             &mut summary,
             &mut failures,

@@ -3,7 +3,7 @@
 //! writer gate) never shows in the output.
 
 use super::*;
-use ace_daemon::{JobState, Request, WaitsFor};
+use ace_daemon::{JobState, Registration, Request, Ticket, WaitsFor};
 use std::fs::OpenOptions;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -119,6 +119,14 @@ fn core() -> Core {
 
 fn run(core: &Core, request: &Request) -> ace_daemon::Outcome {
     core.execute(request).expect("not busy")
+}
+
+/// Registers `request` as a new job.
+fn new_job(core: &Core, request: &Request) -> Ticket {
+    match core.register(request).expect("not busy") {
+        Registration::New(ticket) => ticket,
+        other => panic!("not a new job: {other:?}"),
+    }
 }
 
 /// The other process holding the writer lock of `db_path` (a bulk build), as it names itself.
@@ -320,11 +328,13 @@ fn a_bulk_build_elsewhere_stalls_only_its_own_repository() {
     )
     .unwrap();
     let argv = x.argv(&["search", "onlyInX"]);
-    let job = core.register(&argv).unwrap();
+    let request = x.request(&argv);
+    let ticket = new_job(&core, &request);
+    let job = &ticket.job;
     std::thread::scope(|scope| {
         let waiting = {
-            let (core, job, request) = (&core, &job, x.request(&argv));
-            scope.spawn(move || core.run(job, &request))
+            let (core, ticket, request) = (&core, &ticket, &request);
+            scope.spawn(move || core.run(ticket, request))
         };
         eventually("the lookup on X waits for the other process", || {
             job.state() == JobState::Waiting
@@ -372,17 +382,18 @@ fn cancelling_a_job_stops_it() {
     let held = hold_writer_lock(&fixture.db_path());
     std::fs::write(fixture.root.join("c.ts"), "export const late = 1;\n").unwrap();
     let argv = fixture.argv(&["search", "late", "--quiet"]);
-    let job = core.register(&argv).unwrap();
     let heard = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let mut request = fixture.request(&argv);
     request.on_stderr = Some({
         let heard = Arc::clone(&heard);
         Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_string()))
     });
+    let ticket = new_job(&core, &request);
+    let job = &ticket.job;
     std::thread::scope(|scope| {
         let running = {
-            let (core, job, request) = (&core, &job, &request);
-            scope.spawn(move || core.run(job, request))
+            let (core, ticket, request) = (&core, &ticket, &request);
+            scope.spawn(move || core.run(ticket, request))
         };
         eventually("the job waits", || job.state() == JobState::Waiting);
         let started = Instant::now();
@@ -454,3 +465,5 @@ fn a_zero_memory_total_keeps_no_matrix() {
     let stats = core.report().repos;
     assert_eq!((stats.matrix_decodes, stats.matrix_reuses), (2, 0));
 }
+
+mod long;

@@ -1184,7 +1184,7 @@ fn mcp_serves_tools_over_stdio_t2() {
         .collect();
     assert_eq!(replies.len(), 4, "{replies:?}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ace");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 8);
     let text = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("a.ts:1"), "{text}");
     assert_eq!(replies[2]["result"]["isError"], false);

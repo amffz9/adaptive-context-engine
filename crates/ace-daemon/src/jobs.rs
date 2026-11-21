@@ -1,16 +1,25 @@
-//! Jobs: every piece of work in the core, its state, its ticks, and cancelling it.
+//! Jobs: every piece of work in the core, its state, its ticks, its clients, and cancelling it.
 //!
 //! A job is registered before it runs and leaves the table when it ends; the last
-//! [`FINISHED_KEPT`] finished jobs stay listed. A ticker thread compares each job's tick count
-//! every second: a running job that has not ticked for the stall time is `stalled`, and one that
-//! has not ticked for the cancel time is cancelled. A job that is `waiting` (for the writer gate
-//! or another process's writer lock) or `loading` (a model) is never touched by the watchdog.
+//! [`FINISHED_KEPT`] finished jobs stay listed. At most one long command (`embed`, `reindex`) runs
+//! per repository: the same command with the same arguments joins it, anything else is refused
+//! with its id. A job has clients that get its stderr lines as they come; a long command whose
+//! clients all leave keeps running detached, a lookup whose client leaves is cancelled, and an
+//! interrupt from a job's only client cancels it.
+//!
+//! A ticker thread compares each job's tick count every second: a running job that has not ticked
+//! for the stall time is `stalled`, and one that has not ticked for the cancel time is cancelled.
+//! A job that is `waiting` (for a writer or bulk turn, or another process's writer lock) or
+//! `loading` (a model) is never touched by the watchdog. A job still not ended some time after it
+//! was cancelled (a thread blocked where no cancel reaches) makes the core drain: it accepts no
+//! more jobs, and its host serves them elsewhere.
 
+use crate::runner::Outcome;
 use ace_core::work::WorkToken;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// Finished jobs kept for listing.
@@ -18,6 +27,12 @@ pub const FINISHED_KEPT: usize = 20;
 
 /// A number unique within one core's life.
 pub type JobId = u64;
+
+/// One client of a job, unique within the job.
+pub type ClientId = u64;
+
+/// Called with each stderr line a job writes, as it writes it.
+pub type StderrListener = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What a job runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,7 +74,7 @@ impl JobKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
     Running,
-    /// For the writer gate or another process's writer lock.
+    /// For a writer or bulk turn, or another process's writer lock.
     Waiting,
     /// For a model to load.
     Loading,
@@ -83,7 +98,7 @@ impl JobState {
 /// What a waiting job waits for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WaitsFor {
-    /// Another job of this core holds the writer gate.
+    /// Another job of this core holds the writer turn or a bulk slot.
     Job(JobId),
     /// Another process holds the writer lock (its pid and command when it wrote them).
     Process {
@@ -92,29 +107,71 @@ pub enum WaitsFor {
     },
 }
 
+/// What makes two long commands the same: the parsed command and its arguments, and the
+/// resolved root they run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongKey {
+    pub root: PathBuf,
+    /// The parsed command line without its root (the front end's rendering of it).
+    pub args: String,
+    /// `--force` was given: never joins a running command.
+    pub force: bool,
+}
+
+/// A client attached to a job.
+#[derive(Clone)]
+struct Client {
+    id: ClientId,
+    listener: Option<StderrListener>,
+}
+
 /// The changing part of a job.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Status {
     state: JobState,
     waits_for: Option<WaitsFor>,
     progress: Option<String>,
+    /// The last stderr line, for a client that joins.
+    last_line: Option<String>,
     root: Option<PathBuf>,
+    /// The index file the job's connection is to.
+    index: Option<PathBuf>,
+    /// Holds a bulk slot (a full index or rebuild is running).
+    in_bulk: bool,
+    clients: Vec<Client>,
+    next_client: ClientId,
+    /// Every client left a long command, which runs on.
+    detached: bool,
     /// The tick count the watchdog last saw and when it last changed.
     seen_ticks: u64,
     last_tick: Instant,
+    cancelled_at: Option<Instant>,
     ended: Option<Instant>,
 }
 
 /// One job.
-#[derive(Debug)]
 pub struct Job {
     pub id: JobId,
     pub kind: JobKind,
     pub argv: Vec<String>,
+    /// A long command's identity, for joining and refusing.
+    pub long: Option<LongKey>,
     pub started: Instant,
     /// Cancels the job and counts its ticks.
     pub token: WorkToken,
     status: Mutex<Status>,
+    outcome: Mutex<Option<Outcome>>,
+    ended: Condvar,
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Job")
+            .field("id", &self.id)
+            .field("argv", &self.argv)
+            .field("state", &self.state())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A job as listed.
@@ -127,9 +184,62 @@ pub struct JobInfo {
     pub waits_for: Option<WaitsFor>,
     pub progress: Option<String>,
     pub root: Option<PathBuf>,
+    pub index: Option<PathBuf>,
+    /// Clients attached now.
+    pub clients: usize,
+    pub detached: bool,
+}
+
+/// What [`Jobs::submit`] did with a request.
+#[derive(Debug)]
+pub enum Registration {
+    /// A new job; the caller runs it.
+    New(Ticket),
+    /// The same long command was running: the caller follows that job to its end.
+    Joined(Ticket),
+    /// Another long command (or the same with other arguments, or any `--force`) runs on the
+    /// repository: this job.
+    Refused(Arc<Job>),
+}
+
+/// A client's hold on a job.
+#[derive(Debug, Clone)]
+pub struct Ticket {
+    pub job: Arc<Job>,
+    pub client: ClientId,
 }
 
 impl Job {
+    fn new(id: JobId, argv: &[String], long: Option<LongKey>) -> Job {
+        let now = Instant::now();
+        Job {
+            id,
+            kind: JobKind::of(argv),
+            argv: argv.to_vec(),
+            long,
+            started: now,
+            token: WorkToken::new(),
+            status: Mutex::new(Status {
+                state: JobState::Running,
+                waits_for: None,
+                progress: None,
+                last_line: None,
+                root: None,
+                index: None,
+                in_bulk: false,
+                clients: Vec::new(),
+                next_client: 1,
+                detached: false,
+                seen_ticks: 0,
+                last_tick: now,
+                cancelled_at: None,
+                ended: None,
+            }),
+            outcome: Mutex::new(None),
+            ended: Condvar::new(),
+        }
+    }
+
     fn status(&self) -> MutexGuard<'_, Status> {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -148,6 +258,9 @@ impl Job {
             waits_for: status.waits_for.clone(),
             progress: status.progress.clone(),
             root: status.root.clone(),
+            index: status.index.clone(),
+            clients: status.clients.len(),
+            detached: status.detached,
         }
     }
 
@@ -164,15 +277,43 @@ impl Job {
         }
     }
 
+    /// A full index or rebuild: `reindex`, or a job holding a bulk slot. A host lets these
+    /// finish when it closes.
+    pub fn is_bulk_build(&self) -> bool {
+        self.argv.first().map(String::as_str) == Some("reindex") || self.holds_bulk_slot()
+    }
+
+    /// The job holds one of the core's bulk-build slots now.
+    pub fn holds_bulk_slot(&self) -> bool {
+        self.status().in_bulk
+    }
+
     pub fn set_root(&self, root: PathBuf) {
         self.status().root = Some(root);
+    }
+
+    /// The job's connection is to the index file `index`.
+    pub fn set_index(&self, index: &Path) {
+        self.status().index = Some(index.to_path_buf());
+    }
+
+    /// Whether the job's connection is to one of `indexes`.
+    pub fn uses_any(&self, indexes: &[PathBuf]) -> bool {
+        self.status()
+            .index
+            .as_ref()
+            .is_some_and(|index| indexes.contains(index))
+    }
+
+    pub(crate) fn set_in_bulk(&self, in_bulk: bool) {
+        self.status().in_bulk = in_bulk;
     }
 
     pub fn set_progress(&self, progress: String) {
         self.status().progress = Some(progress);
     }
 
-    /// The job waits (gate or lock); the watchdog leaves it alone until it runs again.
+    /// The job waits (gate, slot or lock); the watchdog leaves it alone until it runs again.
     pub fn set_waiting(&self, waits_for: WaitsFor) {
         let mut status = self.status();
         if !status.state.is_final() && status.state != JobState::Cancelling {
@@ -203,28 +344,114 @@ impl Job {
         }
     }
 
+    /// Attaches a client that gets every stderr line from now on, starting with the last one
+    /// written (the job's latest progress).
+    pub fn attach(&self, listener: Option<StderrListener>) -> ClientId {
+        let (id, last_line) = {
+            let mut status = self.status();
+            let id = status.next_client;
+            status.next_client += 1;
+            status.clients.push(Client {
+                id,
+                listener: listener.clone(),
+            });
+            status.detached = false;
+            (id, status.last_line.clone())
+        };
+        if let (Some(listener), Some(line)) = (listener, last_line) {
+            listener(&line);
+        }
+        id
+    }
+
+    /// Detaches `client`; the clients left.
+    fn detach(&self, client: ClientId) -> usize {
+        let mut status = self.status();
+        status.clients.retain(|attached| attached.id != client);
+        let left = status.clients.len();
+        if left == 0 && !status.state.is_final() {
+            status.detached = true;
+        }
+        left
+    }
+
+    /// Whether `client` is attached.
+    pub fn has_client(&self, client: ClientId) -> bool {
+        self.status()
+            .clients
+            .iter()
+            .any(|attached| attached.id == client)
+    }
+
+    /// Passes one stderr line to every attached client and keeps it for those who join later.
+    pub fn broadcast(&self, line: &str) {
+        let listeners: Vec<StderrListener> = {
+            let mut status = self.status();
+            status.last_line = Some(line.to_string());
+            status
+                .clients
+                .iter()
+                .filter_map(|client| client.listener.clone())
+                .collect()
+        };
+        for listener in listeners {
+            listener(line);
+        }
+    }
+
     /// Sets the token and marks the job cancelling. `false` when it had already ended.
     fn cancel(&self) -> bool {
         let mut status = self.status();
         if status.state.is_final() {
             return false;
         }
-        status.state = JobState::Cancelling;
+        if status.state != JobState::Cancelling {
+            status.state = JobState::Cancelling;
+            status.cancelled_at = Some(Instant::now());
+        }
         // Fired under the status lock so the job cannot finish in between.
         self.token.cancel();
         true
     }
 
-    fn finish(&self, state: JobState) {
-        let mut status = self.status();
-        status.state = state;
-        status.waits_for = None;
-        status.ended = Some(Instant::now());
+    fn finish(&self, state: JobState, outcome: Outcome) {
+        {
+            let mut status = self.status();
+            status.state = state;
+            status.waits_for = None;
+            status.ended = Some(Instant::now());
+        }
+        *self.outcome.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+        self.ended.notify_all();
     }
 
-    /// One watchdog look: `true` when the job should be cancelled.
-    fn watch(&self, now: Instant, timing: &Timing) -> bool {
+    /// Waits for the job's outcome while `client` stays attached; `None` once it has left.
+    pub fn wait_outcome(&self, client: ClientId) -> Option<Outcome> {
+        let mut outcome = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(outcome) = outcome.as_ref() {
+                return Some(outcome.clone());
+            }
+            if !self.has_client(client) {
+                return None;
+            }
+            outcome = self
+                .ended
+                .wait_timeout(outcome, Duration::from_millis(100))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// One watchdog look.
+    fn watch(&self, now: Instant, timing: &Timing) -> Verdict {
         let mut status = self.status();
+        if status.state == JobState::Cancelling {
+            let stuck = status
+                .cancelled_at
+                .is_some_and(|at| now.duration_since(at) >= timing.end_after_cancel);
+            return if stuck { Verdict::Stuck } else { Verdict::Fine };
+        }
         let ticks = self.token.ticks();
         if ticks != status.seen_ticks {
             status.seen_ticks = ticks;
@@ -232,22 +459,32 @@ impl Job {
             if status.state == JobState::Stalled {
                 status.state = JobState::Running;
             }
-            return false;
+            return Verdict::Fine;
         }
         if !matches!(status.state, JobState::Running | JobState::Stalled) {
             // Waiting and loading do not count toward a stall.
             status.last_tick = now;
-            return false;
+            return Verdict::Fine;
         }
         let silent = now.duration_since(status.last_tick);
         if silent >= timing.cancel_after {
-            return true;
+            return Verdict::Cancel;
         }
         if silent >= timing.stall_after {
             status.state = JobState::Stalled;
         }
-        false
+        Verdict::Fine
     }
+}
+
+/// What one watchdog look found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Fine,
+    /// No tick for the cancel time.
+    Cancel,
+    /// Still not ended long after it was cancelled.
+    Stuck,
 }
 
 /// The watchdog's times.
@@ -259,6 +496,8 @@ pub struct Timing {
     pub stall_after: Duration,
     /// No tick for this long: cancelled.
     pub cancel_after: Duration,
+    /// Not ended this long after a cancel: the core drains.
+    pub end_after_cancel: Duration,
 }
 
 impl Default for Timing {
@@ -267,11 +506,13 @@ impl Default for Timing {
             every: Duration::from_secs(1),
             stall_after: Duration::from_secs(30),
             cancel_after: Duration::from_secs(90),
+            end_after_cancel: Duration::from_secs(10),
         }
     }
 }
 
-/// More jobs than the core runs at once.
+/// The core takes no job: it runs as many as it may, it is draining, or its host is closing. The
+/// host serves the request elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Busy;
 
@@ -290,6 +531,10 @@ struct Shared {
     max_live: usize,
     timing: Timing,
     stop: AtomicBool,
+    /// The job that did not end after its cancel (0: none); the core takes no more jobs.
+    stuck: AtomicU64,
+    /// The host is closing: no more jobs.
+    closing: AtomicBool,
 }
 
 /// The job table and its ticker.
@@ -308,6 +553,8 @@ impl Jobs {
             max_live,
             timing,
             stop: AtomicBool::new(false),
+            stuck: AtomicU64::new(0),
+            closing: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&shared);
         // Best effort: without a ticker only the watchdog is missing.
@@ -324,36 +571,79 @@ impl Jobs {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Registers a job for `argv`, or `Busy` when the table is full.
+    /// Whether new jobs are refused: draining after a stuck job, or the host closing.
+    fn refusing(&self) -> bool {
+        self.draining().is_some() || self.shared.closing.load(Ordering::Relaxed)
+    }
+
+    /// Registers a job for `argv` with no clients and no long key, or `Busy`.
     pub fn register(&self, argv: &[String]) -> Result<Arc<Job>, Busy> {
         let mut table = self.table();
+        if self.refusing() || table.live.len() >= self.shared.max_live {
+            return Err(Busy);
+        }
+        Ok(self.insert(&mut table, argv, None))
+    }
+
+    fn insert(&self, table: &mut Table, argv: &[String], long: Option<LongKey>) -> Arc<Job> {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let job = Arc::new(Job::new(id, argv, long));
+        table.live.insert(job.id, Arc::clone(&job));
+        job
+    }
+
+    /// Registers a request whose client hears stderr through `listener`. A long command (with
+    /// its `long` key) joins the same command running on the same root, and is refused while any
+    /// other long command runs there (or with `--force` while one runs). `Busy` when the table
+    /// is full (joining needs no room), the core drains or its host closes.
+    pub fn submit(
+        &self,
+        argv: &[String],
+        long: Option<LongKey>,
+        listener: Option<StderrListener>,
+    ) -> Result<Registration, Busy> {
+        let mut table = self.table();
+        if self.refusing() {
+            return Err(Busy);
+        }
+        if let Some(key) = &long {
+            let running = table
+                .live
+                .values()
+                .find(|job| {
+                    job.long
+                        .as_ref()
+                        .is_some_and(|other| other.root == key.root)
+                })
+                .cloned();
+            if let Some(running) = running {
+                let joinable = running.long.as_ref().is_some_and(|other| {
+                    other.args == key.args && !key.force && running.state() != JobState::Cancelling
+                });
+                drop(table);
+                if !joinable {
+                    return Ok(Registration::Refused(running));
+                }
+                let client = running.attach(listener);
+                return Ok(Registration::Joined(Ticket {
+                    job: running,
+                    client,
+                }));
+            }
+        }
         if table.live.len() >= self.shared.max_live {
             return Err(Busy);
         }
-        let now = Instant::now();
-        let job = Arc::new(Job {
-            id: self.shared.next_id.fetch_add(1, Ordering::Relaxed),
-            kind: JobKind::of(argv),
-            argv: argv.to_vec(),
-            started: now,
-            token: WorkToken::new(),
-            status: Mutex::new(Status {
-                state: JobState::Running,
-                waits_for: None,
-                progress: None,
-                root: None,
-                seen_ticks: 0,
-                last_tick: now,
-                ended: None,
-            }),
-        });
-        table.live.insert(job.id, Arc::clone(&job));
-        Ok(job)
+        let job = self.insert(&mut table, argv, long);
+        drop(table);
+        let client = job.attach(listener);
+        Ok(Registration::New(Ticket { job, client }))
     }
 
-    /// Ends `job` in `state` (final) and moves it to the finished list.
-    pub fn finish(&self, job: &Job, state: JobState) {
-        job.finish(state);
+    /// Ends `job` in `state` (final) with `outcome`, which every client waiting on it gets, and
+    /// moves it to the finished list.
+    pub fn finish(&self, job: &Job, state: JobState, outcome: Outcome) {
+        job.finish(state, outcome);
         let mut table = self.table();
         if let Some(job) = table.live.remove(&job.id) {
             let label = match state {
@@ -367,6 +657,30 @@ impl Jobs {
                 table.finished.pop_front();
             }
         }
+    }
+
+    /// The client of `ticket` is gone (killed, connection lost). A long command, or a job in a
+    /// bulk build, runs on detached when it was the last client; anything else is cancelled.
+    pub fn leave(&self, ticket: &Ticket) {
+        let left = ticket.job.detach(ticket.client);
+        let keeps_running = ticket.job.kind == JobKind::Long || ticket.job.is_bulk_build();
+        if left == 0 && !keeps_running {
+            ticket.job.cancel();
+        }
+    }
+
+    /// The client of `ticket` interrupted (Ctrl-C, an MCP cancellation): the job is cancelled
+    /// when that client is its only one, as interrupting a one-shot would; otherwise only that
+    /// client leaves.
+    pub fn interrupt(&self, ticket: &Ticket) {
+        let sole = {
+            let status = ticket.job.status();
+            status.clients.len() == 1 && status.clients[0].id == ticket.client
+        };
+        if sole {
+            ticket.job.cancel();
+        }
+        ticket.job.detach(ticket.client);
     }
 
     /// Cancels a running job: sets its token, which interrupts its statement or model call in
@@ -384,8 +698,52 @@ impl Jobs {
         }
     }
 
+    /// The host closes: no more jobs; every running job but bulk builds is cancelled (a bulk
+    /// build is let finish, so its work is not lost).
+    pub fn close(&self) {
+        self.shared.closing.store(true, Ordering::Relaxed);
+        let jobs: Vec<Arc<Job>> = self.table().live.values().cloned().collect();
+        for job in jobs {
+            if !job.is_bulk_build() {
+                job.cancel();
+            }
+        }
+    }
+
+    /// Whether nothing runs any more but jobs stuck after their cancel (which no host can wait
+    /// for).
+    pub fn settled(&self) -> bool {
+        let now = Instant::now();
+        let timing = self.shared.timing;
+        self.table().live.values().all(|job| {
+            let status = job.status();
+            status.state == JobState::Cancelling
+                && status
+                    .cancelled_at
+                    .is_some_and(|at| now.duration_since(at) >= timing.end_after_cancel)
+        })
+    }
+
+    /// The job that did not end after its cancel, when the core drains because of it.
+    pub fn draining(&self) -> Option<JobId> {
+        match self.shared.stuck.load(Ordering::Relaxed) {
+            0 => None,
+            id => Some(id),
+        }
+    }
+
     pub fn get(&self, id: JobId) -> Option<Arc<Job>> {
         self.table().live.get(&id).cloned()
+    }
+
+    /// Running jobs whose connection is to one of `indexes`, except `except`.
+    pub fn using(&self, indexes: &[PathBuf], except: JobId) -> Vec<Arc<Job>> {
+        self.table()
+            .live
+            .values()
+            .filter(|job| job.id != except && job.uses_any(indexes))
+            .cloned()
+            .collect()
     }
 
     /// Running jobs, then up to [`FINISHED_KEPT`] finished ones when `all`.
@@ -425,8 +783,19 @@ impl Shared {
             .collect();
         let now = Instant::now();
         for job in jobs {
-            if job.watch(now, &self.timing) {
-                job.cancel();
+            match job.watch(now, &self.timing) {
+                Verdict::Fine => {}
+                Verdict::Cancel => {
+                    job.cancel();
+                }
+                Verdict::Stuck => {
+                    let _ = self.stuck.compare_exchange(
+                        0,
+                        job.id,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                }
             }
         }
     }
@@ -459,6 +828,18 @@ mod tests {
         words.iter().map(|word| word.to_string()).collect()
     }
 
+    fn done() -> Outcome {
+        Outcome::default()
+    }
+
+    fn key(root: &str, args: &str, force: bool) -> Option<LongKey> {
+        Some(LongKey {
+            root: PathBuf::from(root),
+            args: args.to_string(),
+            force,
+        })
+    }
+
     #[test]
     fn kinds_follow_the_first_word() {
         assert_eq!(JobKind::of(&argv(&["search", "x"])), JobKind::Lookup);
@@ -468,6 +849,7 @@ mod tests {
             JobKind::of(&argv(&["cache", "clear"])),
             JobKind::Maintenance
         );
+        assert_eq!(JobKind::of(&argv(&["uninit"])), JobKind::Maintenance);
         assert_eq!(JobKind::of(&argv(&["--help"])), JobKind::Other);
     }
 
@@ -478,7 +860,7 @@ mod tests {
         let b = jobs.register(&argv(&["refs", "b"])).unwrap();
         assert_eq!(jobs.register(&argv(&["grep", "c"])).err(), Some(Busy));
         assert_ne!(a.id, b.id);
-        jobs.finish(&a, JobState::Done);
+        jobs.finish(&a, JobState::Done, done());
         assert!(jobs.register(&argv(&["grep", "c"])).is_ok());
         assert_eq!(jobs.list(false).len(), 2);
         let all = jobs.list(true);
@@ -494,9 +876,96 @@ mod tests {
         assert!(jobs.cancel(job.id));
         assert!(job.token.is_cancelled());
         assert_eq!(job.state(), JobState::Cancelling);
-        jobs.finish(&job, JobState::Cancelled);
+        jobs.finish(&job, JobState::Cancelled, done());
         assert!(!jobs.cancel(job.id));
         assert!(!jobs.cancel(999));
+    }
+
+    /// The same long command joins (and hears the latest line first); a different one, the same
+    /// one with other arguments, or any `--force` is refused with the running job; another root
+    /// is independent.
+    #[test]
+    fn long_commands_join_or_are_refused() {
+        let jobs = Jobs::new(4, Timing::default());
+        let Ok(Registration::New(first)) =
+            jobs.submit(&argv(&["embed"]), key("/r", "embed", false), None)
+        else {
+            panic!("a new job");
+        };
+        first.job.broadcast("Embedding 1200/9000\u{2026}");
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let listener: StderrListener = {
+            let heard = Arc::clone(&heard);
+            Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_string()))
+        };
+        let Ok(Registration::Joined(joined)) =
+            jobs.submit(&argv(&["embed"]), key("/r", "embed", false), Some(listener))
+        else {
+            panic!("joined");
+        };
+        assert_eq!(joined.job.id, first.job.id);
+        assert_eq!(*heard.lock().unwrap(), ["Embedding 1200/9000\u{2026}"]);
+        first.job.broadcast("Embedding 1300/9000\u{2026}");
+        assert_eq!(heard.lock().unwrap().len(), 2);
+        for (words, args, force) in [
+            (&["embed", "--force"][..], "embed force", true),
+            (&["reindex"][..], "reindex", false),
+            (&["embed", "--model", "m"][..], "embed m", false),
+        ] {
+            match jobs.submit(&argv(words), key("/r", args, force), None) {
+                Ok(Registration::Refused(running)) => assert_eq!(running.id, first.job.id),
+                other => panic!("{words:?} not refused: {other:?}"),
+            }
+        }
+        assert!(matches!(
+            jobs.submit(&argv(&["reindex"]), key("/other", "reindex", false), None),
+            Ok(Registration::New(_))
+        ));
+        // Both clients get the outcome.
+        let waiter = {
+            let joined = joined.clone();
+            std::thread::spawn(move || joined.job.wait_outcome(joined.client))
+        };
+        jobs.finish(
+            &first.job,
+            JobState::Done,
+            Outcome {
+                stdout: "ok\n".into(),
+                ..Outcome::default()
+            },
+        );
+        assert_eq!(waiter.join().unwrap().unwrap().stdout, "ok\n");
+    }
+
+    /// A long command's last client leaving detaches it; a lookup's cancels it. An interrupt
+    /// from the only client cancels; from one of two, that client only leaves.
+    #[test]
+    fn leaving_detaches_long_commands_and_cancels_lookups() {
+        let jobs = Jobs::new(8, Timing::default());
+        let new = |words: &[&str], long| match jobs.submit(&argv(words), long, None) {
+            Ok(Registration::New(ticket)) => ticket,
+            other => panic!("{other:?}"),
+        };
+        let embed = new(&["embed"], key("/a", "embed", false));
+        jobs.leave(&embed);
+        assert!(!embed.job.token.is_cancelled());
+        assert!(embed.job.info().detached);
+        let lookup = new(&["search", "x"], None);
+        jobs.leave(&lookup);
+        assert!(lookup.job.token.is_cancelled());
+
+        let shared = new(&["embed"], key("/b", "embed", false));
+        let Ok(Registration::Joined(second)) =
+            jobs.submit(&argv(&["embed"]), key("/b", "embed", false), None)
+        else {
+            panic!("joined");
+        };
+        jobs.interrupt(&shared);
+        assert!(!shared.job.token.is_cancelled());
+        assert_eq!(shared.job.info().clients, 1);
+        assert_eq!(second.job.wait_outcome(shared.client), None);
+        jobs.interrupt(&second);
+        assert!(second.job.token.is_cancelled());
     }
 
     #[test]
@@ -505,6 +974,7 @@ mod tests {
             every: Duration::from_secs(3600),
             stall_after: Duration::from_millis(30),
             cancel_after: Duration::from_millis(90),
+            end_after_cancel: Duration::from_millis(60),
         };
         let jobs = Jobs::new(4, timing);
         let silent = jobs.register(&argv(&["search", "a"])).unwrap();
@@ -526,5 +996,32 @@ mod tests {
         assert!(silent.token.is_cancelled());
         assert_eq!(silent.state(), JobState::Cancelling);
         assert!(!waiting.token.is_cancelled());
+        // The last rung: still not ended after its cancel, the core drains and takes no job.
+        assert_eq!(jobs.draining(), None);
+        std::thread::sleep(Duration::from_millis(80));
+        jobs.watch();
+        assert_eq!(jobs.draining(), Some(silent.id));
+        assert_eq!(jobs.register(&argv(&["search", "d"])).err(), Some(Busy));
+    }
+
+    /// Closing cancels everything but bulk builds and refuses new jobs; the table is settled
+    /// once only stuck jobs are left.
+    #[test]
+    fn closing_lets_bulk_builds_finish() {
+        let jobs = Jobs::new(8, Timing::default());
+        let reindex = jobs.register(&argv(&["reindex"])).unwrap();
+        let cold = jobs.register(&argv(&["search", "x"])).unwrap();
+        cold.set_in_bulk(true);
+        let embed = jobs.register(&argv(&["embed"])).unwrap();
+        let lookup = jobs.register(&argv(&["grep", "y"])).unwrap();
+        jobs.close();
+        assert!(!reindex.token.is_cancelled() && !cold.token.is_cancelled());
+        assert!(embed.token.is_cancelled() && lookup.token.is_cancelled());
+        assert_eq!(jobs.register(&argv(&["search", "z"])).err(), Some(Busy));
+        for job in [&reindex, &cold, &embed, &lookup] {
+            assert!(!jobs.settled());
+            jobs.finish(job, JobState::Done, done());
+        }
+        assert!(jobs.settled());
     }
 }

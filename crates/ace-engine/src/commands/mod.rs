@@ -206,9 +206,13 @@ pub fn run_in(
             cwd,
             env,
             hooks,
+            host,
         ),
         Command::Cache(cache) => {
-            crate::maintenance::run_cache(cache, cwd, &env.env, location::now_ms(), hooks)
+            crate::maintenance::run_cache(cache, cwd, &env.env, location::now_ms(), hooks, host)
+        }
+        Command::Uninit(uninit) => {
+            crate::maintenance::cmd_uninit(uninit, cwd, &env.env, hooks, host)
         }
         command => {
             let mut context = open_context_in(request, cwd, env, hooks, initialize, host)?;
@@ -227,7 +231,8 @@ pub fn run_in(
                 Command::Help { .. }
                 | Command::DumpIndex
                 | Command::Reindex
-                | Command::Cache(_) => Err(internal("unreachable command")),
+                | Command::Cache(_)
+                | Command::Uninit(_) => Err(internal("unreachable command")),
             };
             context.host.checkin(context.store);
             result

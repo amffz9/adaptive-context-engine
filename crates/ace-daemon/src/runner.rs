@@ -1,25 +1,25 @@
 //! Runner: runs one command line as a job, with the engine's own code, so that it prints and
 //! returns what one-shot would.
 //!
-//! The front end's parse-and-execute body is handed to the core as an [`Execute`] function (the
-//! core cannot depend on the binary). Runner calls it with the request's working directory and
-//! environment and a [`JobParts`]: a host that lends kept connections and the kept matrix, a
-//! loader backed by the [`SessionPool`], and hooks that are one-shot's [`StderrHooks`] writing into
-//! the job, plus the job's token, its state and the writer gate. A panic is caught and answered as
-//! an internal failure.
+//! The front end's parse-and-execute body is handed to the core as a [`FrontEnd`] (the core
+//! cannot depend on the binary). Runner calls it with the request's working directory and
+//! environment and a [`JobParts`]: a host that lends kept connections and the kept matrix (and
+//! closes repositories before a deletion), a loader backed by the [`SessionPool`], and hooks that
+//! are one-shot's [`StderrHooks`] writing into the job, plus the job's token, its state, the
+//! writer gate and the bulk slots. A panic is caught and answered as an internal failure.
 
-use crate::jobs::{Job, WaitsFor};
+use crate::jobs::{Job, JobKind, Jobs, WaitsFor};
 use crate::repos::Repos;
 use crate::roots::{RootMemo, RootVars};
 use crate::session_pool::{PooledLoader, SessionPool};
-use crate::writer_gate::WriterGate;
-use ace_core::envelope::CliError;
+use crate::turns::{BulkSlots, WriterGate};
+use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::work::{Cancelled, WorkToken};
 use ace_embed::EmbedderLoader;
 use ace_engine::commands::EnvVars;
-use ace_engine::host::IndexHost;
+use ace_engine::host::{IndexHost, Released};
 use ace_engine::indexer::{
-    IndexHooks, IndexSummary, StderrHooks, Step, WriterTurn, writer_wait_line,
+    BulkTurn, IndexHooks, IndexSummary, StderrHooks, Step, WriterTurn, writer_wait_line,
 };
 use ace_engine::location::Env;
 use ace_store::vectors::VectorMatrix;
@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+pub use crate::jobs::StderrListener;
+
 /// What one command printed and returned.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -37,11 +39,25 @@ pub struct Outcome {
     pub code: i32,
 }
 
-/// The front end's body: runs `argv` for a request in `cwd` with `vars`, using `parts`.
-pub type Execute = dyn Fn(&[String], &Path, &EnvVars, &JobParts) -> Outcome + Send + Sync;
+/// What a long command is, as the front end parsed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongCommand {
+    /// The parsed command and its arguments without the root (equal for two runs that would do
+    /// the same work).
+    pub args: String,
+    /// `--root`, resolved by the core like any command's root.
+    pub root_arg: Option<String>,
+    /// `--force`.
+    pub force: bool,
+}
 
-/// Called with each stderr line a job writes, as it writes it.
-pub type StderrListener = Arc<dyn Fn(&str) + Send + Sync>;
+/// The front end: its parse-and-execute body, and what it parses a long command as.
+pub trait FrontEnd: Send + Sync {
+    /// Runs `argv` for a request in `cwd` with `vars`, using `parts`.
+    fn execute(&self, argv: &[String], cwd: &Path, vars: &EnvVars, parts: &JobParts) -> Outcome;
+    /// For `embed` and `reindex`: their parse, which makes two runs the same command or not.
+    fn long_command(&self, argv: &[String]) -> Option<LongCommand>;
+}
 
 #[derive(Debug, Default)]
 struct StderrBuffer {
@@ -50,11 +66,11 @@ struct StderrBuffer {
     partial: Vec<u8>,
 }
 
-/// A job's stderr: kept for its outcome, and passed on line by line to a listener.
-#[derive(Clone, Default)]
+/// A job's stderr: kept for its outcome, and passed on line by line to the job's clients.
+#[derive(Clone)]
 pub struct JobStderr {
     buffer: Arc<Mutex<StderrBuffer>>,
-    listener: Option<StderrListener>,
+    job: Arc<Job>,
 }
 
 impl std::fmt::Debug for JobStderr {
@@ -64,10 +80,10 @@ impl std::fmt::Debug for JobStderr {
 }
 
 impl JobStderr {
-    fn new(listener: Option<StderrListener>) -> JobStderr {
+    fn new(job: Arc<Job>) -> JobStderr {
         JobStderr {
             buffer: Arc::default(),
-            listener,
+            job,
         }
     }
 
@@ -93,10 +109,8 @@ impl Write for JobStderr {
                 }
             }
         }
-        if let Some(listener) = &self.listener {
-            for line in &lines {
-                listener(line);
-            }
+        for line in &lines {
+            self.job.broadcast(line);
         }
         Ok(bytes.len())
     }
@@ -114,11 +128,15 @@ fn repository_cap(root: &Path) -> Option<u64> {
     (megabytes.is_finite() && megabytes >= 0.0).then_some((megabytes * 1024.0 * 1024.0) as u64)
 }
 
-/// The host side of one job: kept connections and matrices from [`Repos`], roots from the memo.
+/// The host side of one job: kept connections and matrices from [`Repos`], roots from the memo,
+/// and closing repositories (cancelling the jobs on them) before a deletion.
 #[derive(Debug)]
 struct JobHost {
+    job: Arc<Job>,
+    jobs: Arc<Jobs>,
     repos: Arc<Repos>,
     roots: Arc<RootMemo>,
+    sessions: Arc<SessionPool>,
     root_vars: RootVars,
 }
 
@@ -133,7 +151,9 @@ impl IndexHost for JobHost {
     }
 
     fn checkout(&self, root: &Path, db_path: &Path) -> StoreResult<Store> {
-        self.repos.checkout(db_path, repository_cap(root))
+        self.job.set_index(db_path);
+        self.repos
+            .checkout(db_path, repository_cap(root), Some(&self.job.token))
     }
 
     fn checkin(&self, store: Store) {
@@ -142,6 +162,39 @@ impl IndexHost for JobHost {
 
     fn vector_matrix(&self, store: &Store) -> StoreResult<Option<Arc<VectorMatrix>>> {
         self.repos.matrix(store)
+    }
+
+    /// Refuses while a long command runs on one of `db_paths` (unless `force`, which cancels
+    /// it), cancels the lookups on them, forgets idle models kept under their directories, and
+    /// closes their repositories until the deletion is done.
+    fn release(&self, db_paths: &[PathBuf], force: bool) -> Result<Released, CliError> {
+        let users = self.jobs.using(db_paths, self.job.id);
+        if !force && let Some(long) = users.iter().find(|job| job.kind == JobKind::Long) {
+            let progress = long
+                .info()
+                .progress
+                .map(|progress| format!(": {progress}"))
+                .unwrap_or_default();
+            return Err(CliError::new(
+                ErrorCode::InUse,
+                format!(
+                    "{} is running on this index (job {}{progress}); nothing was deleted",
+                    long.command(),
+                    long.id
+                ),
+            ));
+        }
+        for job in &users {
+            self.jobs.cancel(job.id);
+        }
+        for directory in db_paths.iter().filter_map(|path| path.parent()) {
+            self.sessions.forget_under(directory);
+        }
+        let closed = self
+            .repos
+            .close(db_paths, Some(&self.job.token))
+            .map_err(|Cancelled| CliError::new(ErrorCode::Cancelled, "cancelled"))?;
+        Ok(Box::new(closed))
     }
 }
 
@@ -152,12 +205,13 @@ pub struct JobParts {
     host: Arc<dyn IndexHost>,
     loader: PooledLoader,
     gate: Arc<WriterGate>,
+    bulk: Arc<BulkSlots>,
     stderr: JobStderr,
 }
 
 impl JobParts {
     /// One-shot's hooks (`--quiet`, the progress intervals) writing into the job, with its token,
-    /// its state and the writer gate.
+    /// its state, the writer gate and the bulk slots.
     pub fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> JobHooks {
         JobHooks {
             inner: StderrHooks::new(quiet, interval, self.stderr.clone())
@@ -165,11 +219,8 @@ impl JobParts {
                 .with_token(self.job.token.clone()),
             job: Arc::clone(&self.job),
             gate: Arc::clone(&self.gate),
-            quiet_waits: if quiet {
-                self.stderr.listener.clone()
-            } else {
-                None
-            },
+            bulk: Arc::clone(&self.bulk),
+            quiet,
         }
     }
 
@@ -186,15 +237,35 @@ impl JobParts {
     }
 }
 
-/// One-shot's [`StderrHooks`] plus the job: progress and waits go into its state, and the
-/// writer gate is taken before the writer lock.
+/// One-shot's [`StderrHooks`] plus the job: progress and waits go into its state, the writer
+/// gate is taken before the writer lock, and a bulk slot before a bulk build.
 pub struct JobHooks {
     inner: StderrHooks<JobStderr>,
     job: Arc<Job>,
     gate: Arc<WriterGate>,
-    /// Under `--quiet` wait lines are not printed (as one-shot), but the request's listener
-    /// still gets them, so an MCP client that asked for progress sees why its call waits.
-    quiet_waits: Option<StderrListener>,
+    bulk: Arc<BulkSlots>,
+    /// Under `--quiet` wait lines are not printed (as one-shot), but the job's clients still get
+    /// them, so an MCP client that asked for progress sees why its call waits.
+    quiet: bool,
+}
+
+/// A held bulk slot; the job is no longer in a bulk build once it is dropped.
+struct BulkHeld {
+    _turn: crate::turns::Turn<()>,
+    job: Arc<Job>,
+}
+
+impl Drop for BulkHeld {
+    fn drop(&mut self) {
+        self.job.set_in_bulk(false);
+    }
+}
+
+/// Threads a bulk build parses on in a core: half the machine's cores.
+fn bulk_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .div_ceil(2)
 }
 
 impl std::fmt::Debug for JobHooks {
@@ -209,6 +280,15 @@ impl JobHooks {
     /// The resolved root once the command has found it.
     pub fn label(&self) -> Option<String> {
         self.inner.label.clone()
+    }
+
+    /// A wait line: printed as one-shot would (not under `--quiet`), and passed to the job's
+    /// clients even under `--quiet`.
+    fn wait_line(inner: &mut StderrHooks<JobStderr>, job: &Job, quiet: bool, line: &str) {
+        if quiet {
+            job.broadcast(line);
+        }
+        inner.notice(line);
     }
 }
 
@@ -227,8 +307,8 @@ impl IndexHooks for JobHooks {
                 .as_ref()
                 .and_then(|holder| holder.command.clone()),
         });
-        if let Some(listener) = &self.quiet_waits {
-            listener(&writer_wait_line(report));
+        if self.quiet {
+            self.job.broadcast(&writer_wait_line(report));
         }
         self.inner.writer_wait(report);
     }
@@ -246,15 +326,34 @@ impl IndexHooks for JobHooks {
             inner,
             job,
             gate,
-            quiet_waits,
+            quiet,
+            ..
         } = self;
-        let guard = gate.acquire(index, job, &mut |line| {
-            if let Some(listener) = quiet_waits {
-                listener(line);
-            }
-            inner.notice(line);
+        let guard = gate.acquire(&index.to_path_buf(), job, &mut |line| {
+            JobHooks::wait_line(inner, job, *quiet, line);
         })?;
         Ok(Some(Box::new(guard)))
+    }
+
+    fn bulk_turn(&mut self) -> Result<Option<BulkTurn>, Cancelled> {
+        let JobHooks {
+            inner,
+            job,
+            bulk,
+            quiet,
+            ..
+        } = self;
+        let turn = bulk.acquire(&(), job, &mut |line| {
+            JobHooks::wait_line(inner, job, *quiet, line);
+        })?;
+        job.set_in_bulk(true);
+        Ok(Some(BulkTurn {
+            threads: bulk_threads(),
+            held: Box::new(BulkHeld {
+                _turn: turn,
+                job: Arc::clone(job),
+            }),
+        }))
     }
 
     fn root(&mut self, root: &Path) {
@@ -291,8 +390,10 @@ impl IndexHooks for JobHooks {
 /// The parts of a core a job runs with.
 #[derive(Debug, Clone)]
 pub(crate) struct Runner {
+    pub jobs: Arc<Jobs>,
     pub repos: Arc<Repos>,
     pub gate: Arc<WriterGate>,
+    pub bulk: Arc<BulkSlots>,
     pub sessions: Arc<SessionPool>,
     pub roots: Arc<RootMemo>,
 }
@@ -303,7 +404,8 @@ pub struct Request {
     pub argv: Vec<String>,
     pub cwd: PathBuf,
     pub vars: EnvVars,
-    /// Gets each stderr line as it is written (MCP progress notifications).
+    /// The client's: gets each stderr line of the job as it is written (MCP progress
+    /// notifications), from the moment the request is registered or joins.
     pub on_stderr: Option<StderrListener>,
 }
 
@@ -323,22 +425,26 @@ impl Runner {
         &self,
         job: &Arc<Job>,
         request: &Request,
-        execute: &Execute,
+        front: &dyn FrontEnd,
     ) -> (Outcome, bool) {
-        let stderr = JobStderr::new(request.on_stderr.clone());
+        let stderr = JobStderr::new(Arc::clone(job));
         let parts = JobParts {
             job: Arc::clone(job),
             host: Arc::new(JobHost {
+                job: Arc::clone(job),
+                jobs: Arc::clone(&self.jobs),
                 repos: Arc::clone(&self.repos),
                 roots: Arc::clone(&self.roots),
+                sessions: Arc::clone(&self.sessions),
                 root_vars: RootVars::from_vars(&request.vars),
             }),
             loader: PooledLoader::new(Arc::clone(&self.sessions), Arc::clone(job)),
             gate: Arc::clone(&self.gate),
+            bulk: Arc::clone(&self.bulk),
             stderr: stderr.clone(),
         };
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            execute(&request.argv, &request.cwd, &request.vars, &parts)
+            front.execute(&request.argv, &request.cwd, &request.vars, &parts)
         }));
         match ran {
             Ok(outcome) => (
@@ -355,9 +461,7 @@ impl Runner {
                     .or_else(|| panic.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "a command panicked".to_string());
                 let line = format!("[ace] error: internal error: {message}\n");
-                if let Some(listener) = &request.on_stderr {
-                    listener(line.trim_end());
-                }
+                job.broadcast(line.trim_end());
                 (
                     Outcome {
                         stdout: String::new(),

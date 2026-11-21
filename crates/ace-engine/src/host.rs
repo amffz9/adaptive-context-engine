@@ -38,7 +38,19 @@ pub trait IndexHost: Send + Sync + std::fmt::Debug {
     /// Every linked vector of the current model (`None` when there are none), decoded from
     /// `store` or kept while the index's vector generation is unchanged.
     fn vector_matrix(&self, store: &Store) -> StoreResult<Option<Arc<VectorMatrix>>>;
+
+    /// A deleting command (`cache clear`, `cache prune`, `uninit`) is about to delete the indexes
+    /// `db_paths`. A host closes what it keeps open there first: it cancels the lookups using
+    /// them and refuses ([`ace_core::envelope::ErrorCode::InUse`]) while a long command runs on
+    /// one, unless `force`, which cancels it. They stay closed until the returned value is
+    /// dropped. One-shot holds nothing (the default).
+    fn release(&self, _db_paths: &[PathBuf], _force: bool) -> Result<Released, CliError> {
+        Ok(Box::new(()))
+    }
 }
+
+/// Keeps released indexes closed in their host while it lives.
+pub type Released = Box<dyn std::any::Any>;
 
 /// One-shot: a new connection per command, the matrix decoded per query.
 #[derive(Debug, Clone, Copy, Default)]

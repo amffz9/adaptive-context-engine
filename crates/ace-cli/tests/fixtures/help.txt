@@ -34,8 +34,9 @@ Commands:
       -B/--before-context before; at most 10), printed as "N- text". -i is --ignore-case.
 
   ace mcp [--root path]
-      Serve search, refs, grep, inspect, query and locate as Model Context Protocol tools on
-      stdio (newline-delimited JSON-RPC), for agents that take MCP servers.
+      Serve search, refs, grep, inspect, query, locate, embed and reindex as Model Context
+      Protocol tools on stdio (newline-delimited JSON-RPC), for agents that take MCP servers.
+      It keeps each index open while it runs; commands that delete an index refuse meanwhile.
 
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.
@@ -65,6 +66,12 @@ Commands:
       Remove indexes unused for 30 days (default) and missing roots.
   ace cache clear [--root <path> | --all]
       Remove the current root's cached index, or every cached index.
+      prune and clear delete nothing while "ace mcp" has one of the indexes open.
+
+  ace uninit [--root <path>] [--force]
+      Remove the current root's index: its cache directory, or <root>/.ace/ in repo-local mode.
+      Deletes nothing while "ace mcp" has the index open. Run inside a server, it closes the
+      index first; --force cancels an embed or reindex running there instead of refusing.
 
   ace reindex
       Force a full reindex and save cache.
@@ -92,7 +99,7 @@ Environment:
   ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
 
-Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
+Exit codes: 0 ok, 1 internal or index in use, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 
 Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default
 ~/.cache/ace/indexes).

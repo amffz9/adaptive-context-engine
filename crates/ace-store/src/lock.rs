@@ -65,7 +65,7 @@ pub(crate) fn holder_path(index_path: &Path) -> PathBuf {
     sibling(index_path, "-holder")
 }
 
-fn sibling(index_path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(index_path: &Path, suffix: &str) -> PathBuf {
     let mut name = index_path.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)
@@ -127,14 +127,20 @@ pub(crate) fn acquire(
     })
 }
 
-/// Writes `<pid>\n<command>\n`; a holder file that cannot be written is not an error.
+/// Writes `<pid>\n<command>\n` into the holder file; one that cannot be written is not an error.
 fn write_holder(index_path: &Path, command: &str) -> Option<File> {
+    write_identity(&holder_path(index_path), command)
+}
+
+/// Writes this process's `<pid>\n<command>\n` into `path` and keeps it open; a file that cannot
+/// be written is not an error (`None`).
+pub(crate) fn write_identity(path: &Path, command: &str) -> Option<File> {
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(holder_path(index_path))
+        .open(path)
         .ok()?;
     let text = format!("{}\n{command}\n", std::process::id());
     file.set_len(0).ok()?;
@@ -145,8 +151,13 @@ fn write_holder(index_path: &Path, command: &str) -> Option<File> {
 
 /// The holder's pid and command, when the holder file holds them.
 pub(crate) fn read_holder(index_path: &Path) -> Option<Holder> {
+    read_identity(&holder_path(index_path))
+}
+
+/// The pid and command written into `path` by [`write_identity`], when complete.
+pub(crate) fn read_identity(path: &Path) -> Option<Holder> {
     let mut text = String::new();
-    File::open(holder_path(index_path))
+    File::open(path)
         .ok()?
         .take(4096)
         .read_to_string(&mut text)

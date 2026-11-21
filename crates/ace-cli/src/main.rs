@@ -15,8 +15,8 @@ mod mcp;
 mod render;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
-use ace_core::request::Command;
-use ace_daemon::{Core, CoreSettings, JobHooks, JobParts};
+use ace_core::request::{Command, GlobalOptions, Request};
+use ace_daemon::{Core, CoreSettings, FrontEnd, JobHooks, JobParts, LongCommand};
 use ace_embed::{DefaultLoader, EmbedderLoader};
 use ace_engine::commands::EnvVars;
 use ace_engine::host::{IndexHost, OneShotIndex};
@@ -209,35 +209,76 @@ fn execute_with<S: Services>(argv: &[String], cwd: &Path, vars: &EnvVars, servic
     command_outcome(result, request.command.name(), &root, request.global.json)
 }
 
+impl From<Outcome> for ace_daemon::Outcome {
+    fn from(outcome: Outcome) -> Self {
+        ace_daemon::Outcome {
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+            code: outcome.code,
+        }
+    }
+}
+
+/// The front end as the server core sees it: [`execute_with`], and the parse of `embed` and
+/// `reindex` that decides whether two of them are the same command.
+#[derive(Debug, Clone, Copy)]
+struct Cli;
+
+impl FrontEnd for Cli {
+    fn execute(
+        &self,
+        argv: &[String],
+        cwd: &Path,
+        vars: &EnvVars,
+        parts: &JobParts,
+    ) -> ace_daemon::Outcome {
+        execute_with(argv, cwd, vars, parts).into()
+    }
+
+    fn long_command(&self, argv: &[String]) -> Option<LongCommand> {
+        let request = args::parse_args(argv).ok()?;
+        let force = match &request.command {
+            Command::Embed(embed) => embed.force,
+            Command::Reindex => false,
+            _ => return None,
+        };
+        let root_arg = request.global.root.clone();
+        // Equal parses without the root are the same command (the core compares roots).
+        let unrooted = Request {
+            global: GlobalOptions {
+                root: None,
+                ..request.global
+            },
+            command: request.command,
+        };
+        Some(LongCommand {
+            args: format!("{unrooted:?}"),
+            root_arg,
+            force,
+        })
+    }
+}
+
 /// A server core that runs commands through [`execute_with`].
 fn new_core(settings: CoreSettings) -> Core {
-    Core::new(
-        settings,
-        Arc::new(
-            |argv: &[String], cwd: &Path, vars: &EnvVars, parts: &JobParts| {
-                let outcome = execute_with(argv, cwd, vars, parts);
-                ace_daemon::Outcome {
-                    stdout: outcome.stdout,
-                    stderr: outcome.stderr,
-                    code: outcome.code,
-                }
-            },
-        ),
-    )
+    Core::new(settings, Arc::new(Cli))
 }
 
 /// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise one server
-/// core serves the lookups for the process's lifetime (`ACE_DAEMON_TRACE=1` writes its report to
-/// stderr on exit).
+/// core serves the tool calls for the process's lifetime (`ACE_DAEMON_TRACE=1` writes its report
+/// to stderr on exit).
 fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars) -> i32 {
-    let one_shot = |line: &[String]| {
-        let outcome = execute(line, cwd, vars);
-        (outcome.stdout, outcome.code)
+    let one_shot: Arc<mcp::OneShot> = {
+        let (cwd, vars) = (cwd.to_path_buf(), vars.clone());
+        Arc::new(move |line: &[String]| execute(line, &cwd, &vars).into())
     };
     if vars.get("ACE_NO_DAEMON").map(String::as_str) == Some("1") {
-        return mcp::serve(root, &mut |line: &[String]| one_shot(line));
+        return mcp::serve(root, &mut |line: &[String]| {
+            let outcome = one_shot(line);
+            (mcp::call_text(&outcome), outcome.code)
+        });
     }
-    let core = new_core(CoreSettings::from_vars(vars));
+    let core = Arc::new(new_core(CoreSettings::from_vars(vars)));
     let code = mcp::serve_core(root, &core, cwd, vars, &one_shot);
     if vars.get("ACE_DAEMON_TRACE").map(String::as_str) == Some("1") {
         let _ = writeln!(std::io::stderr(), "{}", core.report());

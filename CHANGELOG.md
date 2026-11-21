@@ -86,10 +86,30 @@
   embedder), and its `Embedding <done>/<total>…` line also moves between two writes, after each
   model call, instead of only once per 4,096 texts. A long discovery, stat sweep, batch-size
   trial or index build prints `[ace] still working: <stage>…` after 5 s without a line.
-- Index runs and embeds can be cancelled by a host (the coming persistent `ace mcp`): a stopped
+- `ace mcp` runs `embed` and `reindex` as the tools `ace_embed` and `ace_reindex`, with their
+  progress lines as progress notifications. A repeat of the running command follows it to its
+  result; another long command on the same repository, or any `force`, is refused with
+  `[ace] error: ace embed is already running (job N)`. At most two full index builds run at once
+  in the server; a third waits with `[ace] waiting for job N (ace reindex, 120/900 files)…`.
+  Cancelling the call cancels the job when no other call follows it. When stdin closes, lookups
+  and embeds are cancelled and a rebuild is let finish; a job that does not stop 10 s after its
+  cancel is left behind, and while one is, later calls run one-shot.
+- Index runs and embeds can be cancelled by a host (the persistent `ace mcp`): a stopped
   rebuild keeps the previous index, a stopped incremental run keeps the chunks it committed, and
   a stopped embed keeps every written batch. A cancelled command exits with code 130
   (`cancelled`); one-shot commands are not affected.
+
+### Deleting indexes
+
+- `ace uninit [--root path] [--force]` removes the current root's index: its cache directory, or
+  `<root>/.ace/` in repo-local mode.
+- `ace mcp` marks each index it has open as in use (a shared lock on `<index>-open`; the host
+  names itself in `<index>-host`). `ace cache clear`, `ace cache prune`, `ace uninit` and the
+  recovery from a corrupt index then delete nothing and exit 1 with
+  `index in use by the ace daemon (ace mcp, pid N): <path>; nothing was deleted. End that process
+  first.` instead of failing part-way (on Windows, with os error 32). Run inside the server they
+  close the index first; `uninit` there refuses while an embed or reindex runs on the index, and
+  `--force` cancels it. Exit code 1 now also means "index in use" (JSON code `in_use`).
 
 ### Indexing and the store
 

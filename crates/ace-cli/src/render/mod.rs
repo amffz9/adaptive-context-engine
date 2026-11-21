@@ -54,6 +54,7 @@ pub fn render_text(envelope: &Envelope) -> String {
         "stats" => render_stats(data),
         "reindex" => ace_engine::maintenance::render_reindex_text(data),
         "cache" => cache_text(envelope),
+        "uninit" => ace_engine::maintenance::render_uninit_text(data),
         "embed" => render_embed(data),
         "benchmark" => render_benchmark(data),
         _ => String::new(),
