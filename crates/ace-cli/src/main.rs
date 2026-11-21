@@ -388,11 +388,24 @@ fn emit(outcome: &Outcome) -> i32 {
     outcome.code
 }
 
+/// Tells `ace-embed` this process's Windows directory, where the loader finds the DLLs the `ace`
+/// binary delay-loads (`build.rs`); every mode, the embedding worker included, starts here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the DLL search directory is the loading process's, not a request's"
+)]
+fn record_windows_dir() {
+    ace_embed::dll_dirs::set_windows_dir(
+        std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")),
+    );
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the front end reads the process working directory once"
 )]
 fn main() {
+    record_windows_dir();
     let argv: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg: OsString| arg.to_string_lossy().into_owned())

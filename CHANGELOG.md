@@ -82,6 +82,9 @@
 
 ### Performance
 
+- Windows: `ace` delay-loads the DLLs ONNX Runtime imports (DirectML, Direct3D 12, DXGI, SetupAPI,
+  DbgHelp), so commands that don't embed start about 5 ms sooner (bare `ace` 15.1 to 10.3 ms).
+  `dml` is used only when `DirectML.dll` is next to `ace.exe` or in `System32`.
 - Root resolution asks `git rev-parse` only when a variable that changes Git's repository
   discovery is set (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_CEILING_DIRECTORIES`,
   `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_IMPLICIT_WORK_TREE`, `GIT_CONFIG_PARAMETERS`,

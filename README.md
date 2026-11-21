@@ -253,6 +253,8 @@ then `ACE_EMBED_DEVICE`, then `cpu`. Supported values are `auto`, `cpu`, `gpu`,
 `webgpu` is accepted but always reports the runtime as unavailable, because this build of
 ONNX Runtime has no WebGPU provider. `gpu` means DirectML on Windows, CoreML on macOS and
 CUDA where it is compiled in; `auto` tries those and falls back to CPU.
+DirectML needs `DirectML.dll` next to `ace.exe` or in `System32` (Windows 10 1903 and later);
+without it `auto` uses the CPU and `dml` fails.
 The same selection is used when `ace query` embeds query text, and can be
 overridden there with `--device` as well.
 

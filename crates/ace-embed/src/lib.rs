@@ -9,6 +9,7 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod dll_dirs;
 #[cfg(feature = "download")]
 pub mod download;
 pub mod fake;

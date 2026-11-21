@@ -5,7 +5,12 @@
 //! `ort-cuda`) and `coreml` (macOS only) require their provider; `gpu` tries the
 //! compiled-in GPU providers and fails when none registers; `auto` tries them in order and falls
 //! back to the CPU silently; `webgpu` is not available in this build.
+//!
+//! DirectML is registered only when `DirectML.dll` is next to the executable or in the system
+//! directory ([`DllDirs`]): the `ace` binary delay-loads it, and a delay-loaded DLL missing at
+//! first use ends the process instead of failing the call.
 
+use crate::dll_dirs::DllDirs;
 use crate::pipeline::{HfEncoder, Pipeline, Runtime};
 use crate::{Embedder, LoadRequest};
 use ace_core::embedding::{EmbedDevice, EmbedModel};
@@ -44,25 +49,39 @@ impl std::fmt::Debug for OrtRuntime {
     }
 }
 
-/// GPU providers compiled into this build, in preference order.
+/// The library the DirectML provider needs.
+#[cfg(windows)]
+const DIRECTML_DLL: &str = "DirectML.dll";
+
+/// GPU providers compiled into this build whose libraries `dirs` holds, in preference order.
 #[allow(
     unused_mut,
+    unused_variables,
     clippy::vec_init_then_push,
-    reason = "which providers are pushed depends on the enabled Cargo features"
+    reason = "which providers are pushed depends on the enabled Cargo features and the target"
 )]
-fn gpu_providers() -> Vec<ExecutionProviderDispatch> {
+fn gpu_providers(dirs: &DllDirs) -> Vec<ExecutionProviderDispatch> {
     let mut providers: Vec<ExecutionProviderDispatch> = Vec::new();
     #[cfg(feature = "ort-cuda")]
     providers.push(ort::ep::CUDA::default().build());
     #[cfg(windows)]
-    providers.push(ort::ep::DirectML::default().build());
+    if dirs.contains(DIRECTML_DLL) {
+        providers.push(ort::ep::DirectML::default().build());
+    }
     #[cfg(target_os = "macos")]
     providers.push(ort::ep::CoreML::default().build());
     providers
 }
 
-/// The providers one device selects: `(providers, required, gpu)`.
-fn providers_for(device: EmbedDevice) -> Result<(Vec<ExecutionProviderDispatch>, bool), String> {
+/// The providers one device selects: `(providers, gpu)`. `dirs` is where DirectML must be found.
+#[allow(
+    unused_variables,
+    reason = "`dirs` is read only where DirectML is compiled in"
+)]
+fn providers_for(
+    device: EmbedDevice,
+    dirs: &DllDirs,
+) -> Result<(Vec<ExecutionProviderDispatch>, bool), String> {
     let unavailable = |name: &str, how: &str| {
         Err(format!(
             "the {name} device is not available in this build ({how})"
@@ -70,11 +89,14 @@ fn providers_for(device: EmbedDevice) -> Result<(Vec<ExecutionProviderDispatch>,
     };
     match device {
         EmbedDevice::Cpu => Ok((Vec::new(), false)),
-        EmbedDevice::Auto => Ok((gpu_providers(), false)),
+        EmbedDevice::Auto => Ok((gpu_providers(dirs), false)),
         EmbedDevice::Gpu => {
-            let providers = gpu_providers();
+            let providers = gpu_providers(dirs);
             if providers.is_empty() {
-                return unavailable("gpu", "no GPU execution provider was compiled in");
+                return unavailable(
+                    "gpu",
+                    "no GPU execution provider was compiled in or its library found",
+                );
             }
             Ok((
                 providers
@@ -85,6 +107,13 @@ fn providers_for(device: EmbedDevice) -> Result<(Vec<ExecutionProviderDispatch>,
             ))
         }
         EmbedDevice::Dml => {
+            #[cfg(windows)]
+            if !dirs.contains(DIRECTML_DLL) {
+                return Err(format!(
+                    "the dml device is not available: {DIRECTML_DLL} was not found in {}",
+                    dirs.describe()
+                ));
+            }
             #[cfg(windows)]
             return Ok((
                 vec![ort::ep::DirectML::default().build().error_on_failure()],
@@ -149,7 +178,7 @@ impl OrtRuntime {
         device: EmbedDevice,
         threads: Option<usize>,
     ) -> Result<OrtRuntime, String> {
-        let (providers, gpu) = providers_for(device)?;
+        let (providers, gpu) = providers_for(device, &DllDirs::current())?;
         let environment = environment()?;
         let mut builder = Session::builder(&environment)
             .map_err(message)?
@@ -294,4 +323,68 @@ pub fn load(
         Box::new(encoder),
         Box::new(runtime),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Directories that hold no DirectML.dll: the exe directory is an empty one, the system one
+    /// unknown.
+    fn no_directml(test: &str) -> DllDirs {
+        let empty =
+            std::env::temp_dir().join(format!("ace-no-directml-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        DllDirs {
+            exe_dir: Some(empty),
+            system_dir: None,
+        }
+    }
+
+    fn remove(dirs: &DllDirs) {
+        for dir in dirs.dirs() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn auto_without_directml_selects_no_directml() {
+        let dirs = no_directml("auto");
+        let (providers, gpu) = providers_for(EmbedDevice::Auto, &dirs).unwrap();
+        assert!(!gpu);
+        // CUDA, when compiled in, is not gated on the directory.
+        assert_eq!(providers.len(), usize::from(cfg!(feature = "ort-cuda")));
+        remove(&dirs);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dml_without_directml_is_an_error() {
+        let dirs = no_directml("dml");
+        let error = providers_for(EmbedDevice::Dml, &dirs).err().unwrap();
+        assert!(
+            error.starts_with("the dml device is not available: DirectML.dll was not found in \""),
+            "{error}"
+        );
+        assert!(error.contains("ace-no-directml-"), "{error}");
+        remove(&dirs);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn directml_is_registered_when_found() {
+        let found = std::env::temp_dir().join(format!("ace-directml-{}", std::process::id()));
+        std::fs::create_dir_all(&found).unwrap();
+        std::fs::write(found.join(DIRECTML_DLL), b"").unwrap();
+        let dirs = DllDirs {
+            exe_dir: None,
+            system_dir: Some(found),
+        };
+        let (auto, _) = providers_for(EmbedDevice::Auto, &dirs).unwrap();
+        assert_eq!(auto.len(), 1 + usize::from(cfg!(feature = "ort-cuda")));
+        let (dml, gpu) = providers_for(EmbedDevice::Dml, &dirs).unwrap();
+        assert_eq!(dml.len(), 1);
+        assert!(gpu);
+        remove(&dirs);
+    }
 }
