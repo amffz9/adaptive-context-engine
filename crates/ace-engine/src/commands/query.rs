@@ -7,6 +7,7 @@ use super::shared::{
 use super::{Context, RunEnv};
 use crate::embed::{self};
 use crate::errors::{internal, store_error, usage};
+use crate::host::IndexHost;
 use crate::indexer::IndexHooks;
 use crate::query;
 use ace_core::embedding::{EmbedDevice, EmbedDtype};
@@ -155,6 +156,7 @@ fn embed_query_text(
 fn dense_gate(
     root: &Path,
     store: &mut Store,
+    host: &dyn IndexHost,
     request: &QueryTextRequest,
     query: &str,
     max: usize,
@@ -234,7 +236,7 @@ fn dense_gate(
             return Ok((QueryMode::Lexical, Vec::new()));
         }
     };
-    let dense = match store.load_vector_matrix().map_err(store_error)? {
+    let dense = match host.vector_matrix(store).map_err(store_error)? {
         Some(matrix) => {
             if query_vector.len() != matrix.dim {
                 return Err(internal(format!(
@@ -285,6 +287,7 @@ pub(super) fn cmd_query(
     let (mode, dense) = dense_gate(
         &context.root,
         &mut context.store,
+        context.host.as_ref(),
         request,
         query,
         max,

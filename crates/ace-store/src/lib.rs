@@ -406,6 +406,32 @@ impl Store {
         self.bound.as_ref().map(|bound| &bound.token)
     }
 
+    /// The index file this store has open.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Sets the connection's page cache (KiB) and memory mapping (bytes) for a host that keeps
+    /// it open; `0` maps nothing. One-shot never calls this and keeps SQLite's defaults.
+    pub fn set_memory(&self, cache_kib: u64, mmap_bytes: u64) -> StoreResult<()> {
+        let cache_kib = i64::try_from(cache_kib).unwrap_or(i64::MAX);
+        self.conn.pragma_update(None, "cache_size", -cache_kib)?;
+        let mmap_bytes = i64::try_from(mmap_bytes).unwrap_or(i64::MAX);
+        self.conn.pragma_update(None, "mmap_size", mmap_bytes)?;
+        Ok(())
+    }
+
+    /// Whether the index's stored schema version is this build's (a host checks it before
+    /// handing a kept connection to another command).
+    pub fn schema_current(&self) -> StoreResult<bool> {
+        Ok(self.stored_version()?.as_deref() == Some(SCHEMA_VERSION))
+    }
+
+    /// No transaction is open (a kept connection may be reused).
+    pub fn is_idle(&self) -> bool {
+        self.conn.is_autocommit()
+    }
+
     fn stmt(&self, sql: &'static str) -> StoreResult<CachedStatement<'_>> {
         self.prepared.borrow_mut().insert(sql);
         Ok(self.conn.prepare_cached(sql)?)

@@ -8,19 +8,25 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod args;
+#[cfg(test)]
+mod core_tests;
 mod help;
 mod mcp;
 mod render;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
-use ace_embed::DefaultLoader;
+use ace_daemon::{Core, CoreSettings, JobHooks, JobParts};
+use ace_embed::{DefaultLoader, EmbedderLoader};
 use ace_engine::commands::EnvVars;
-use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, StderrHooks, progress_interval};
+use ace_engine::host::{IndexHost, OneShotIndex};
+use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, IndexHooks, StderrHooks, progress_interval};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for indexing progress.
 const PROGRESS_FALLBACK_MS: f64 = 5000.0;
@@ -102,9 +108,70 @@ fn command_outcome(
     }
 }
 
+/// What a command runs with: one-shot's own hooks, index host and loader, or those of a job in the
+/// server core. The command body is the same either way.
+trait Services {
+    type Hooks: IndexHooks;
+    /// The command's hooks: `--quiet` and the two progress intervals.
+    fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> Self::Hooks;
+    /// The resolved root, once the command found it.
+    fn label(hooks: &Self::Hooks) -> Option<String>;
+    fn host(&self) -> Arc<dyn IndexHost>;
+    fn loader(&self) -> &dyn EmbedderLoader;
+}
+
+/// One-shot: stderr hooks, a new connection, the default loader.
+struct OneShot;
+
+impl Services for OneShot {
+    type Hooks = StderrHooks;
+
+    fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> StderrHooks {
+        StderrHooks::stderr(quiet, interval).with_embed_interval(embed_interval)
+    }
+
+    fn label(hooks: &StderrHooks) -> Option<String> {
+        hooks.label.clone()
+    }
+
+    fn host(&self) -> Arc<dyn IndexHost> {
+        Arc::new(OneShotIndex)
+    }
+
+    fn loader(&self) -> &dyn EmbedderLoader {
+        &DefaultLoader
+    }
+}
+
+/// A job in the server core: kept connections, kept matrices, loaded models, the writer gate.
+impl Services for JobParts {
+    type Hooks = JobHooks;
+
+    fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> JobHooks {
+        JobParts::hooks(self, quiet, interval, embed_interval)
+    }
+
+    fn label(hooks: &JobHooks) -> Option<String> {
+        hooks.label()
+    }
+
+    fn host(&self) -> Arc<dyn IndexHost> {
+        Arc::clone(JobParts::host(self))
+    }
+
+    fn loader(&self) -> &dyn EmbedderLoader {
+        JobParts::loader(self)
+    }
+}
+
 /// Runs one command line for a request whose working directory is `cwd` and whose environment
 /// is `vars`. Reads no process state, so `ace mcp` can serve many requests in one process.
 fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
+    execute_with(argv, cwd, vars, &OneShot)
+}
+
+/// [`execute`] with the hooks, index host and loader of `services`.
+fn execute_with<S: Services>(argv: &[String], cwd: &Path, vars: &EnvVars, services: &S) -> Outcome {
     let cwd_text = cwd.to_string_lossy().into_owned();
     let request = match args::parse_args(argv) {
         Ok(request) => request,
@@ -117,23 +184,65 @@ fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
     let interval_var = vars.get("ACE_PROGRESS_INTERVAL_MS").cloned();
     let interval = progress_interval(interval_var.as_deref(), PROGRESS_FALLBACK_MS);
     let embed_interval = progress_interval(interval_var.as_deref(), EMBED_PROGRESS_FALLBACK_MS);
-    let mut hooks =
-        StderrHooks::stderr(request.global.quiet, interval).with_embed_interval(embed_interval);
+    let mut hooks = services.hooks(request.global.quiet, interval, embed_interval);
     let env = ace_engine::commands::RunEnv::from_vars(cwd, vars);
     if let Command::DumpIndex = request.command {
         // Hidden: newline-delimited JSON on stdout, errors as for any command.
         return match ace_engine::commands::dump_index(&request, cwd, &env, &mut hooks) {
             Ok(text) => Outcome::stdout(text, 0),
             Err(error) => {
-                let root = hooks.label.clone().unwrap_or_else(|| cwd_text.clone());
+                let root = S::label(&hooks).unwrap_or_else(|| cwd_text.clone());
                 command_outcome(Err(error), "debug", &root, request.global.json)
             }
         };
     }
-    let result = ace_engine::commands::run_with(&request, cwd, &env, &DefaultLoader, &mut hooks);
+    let result = ace_engine::commands::run_in(
+        &request,
+        cwd,
+        &env,
+        services.loader(),
+        &mut hooks,
+        &services.host(),
+    );
     // The envelope reports the resolved root, or the working directory when resolution failed.
-    let root = hooks.label.clone().unwrap_or(cwd_text);
+    let root = S::label(&hooks).unwrap_or(cwd_text);
     command_outcome(result, request.command.name(), &root, request.global.json)
+}
+
+/// A server core that runs commands through [`execute_with`].
+fn new_core(settings: CoreSettings) -> Core {
+    Core::new(
+        settings,
+        Arc::new(
+            |argv: &[String], cwd: &Path, vars: &EnvVars, parts: &JobParts| {
+                let outcome = execute_with(argv, cwd, vars, parts);
+                ace_daemon::Outcome {
+                    stdout: outcome.stdout,
+                    stderr: outcome.stderr,
+                    code: outcome.code,
+                }
+            },
+        ),
+    )
+}
+
+/// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise one server
+/// core serves the lookups for the process's lifetime (`ACE_DAEMON_TRACE=1` writes its report to
+/// stderr on exit).
+fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars) -> i32 {
+    let one_shot = |line: &[String]| {
+        let outcome = execute(line, cwd, vars);
+        (outcome.stdout, outcome.code)
+    };
+    if vars.get("ACE_NO_DAEMON").map(String::as_str) == Some("1") {
+        return mcp::serve(root, &mut |line: &[String]| one_shot(line));
+    }
+    let core = new_core(CoreSettings::from_vars(vars));
+    let code = mcp::serve_core(root, &core, cwd, vars, &one_shot);
+    if vars.get("ACE_DAEMON_TRACE").map(String::as_str) == Some("1") {
+        let _ = writeln!(std::io::stderr(), "{}", core.report());
+    }
+    code
 }
 
 /// Writes the outcome; a closed stdout pipe ends the process quietly.
@@ -172,10 +281,7 @@ fn main() {
     // `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
     if argv.first().map(String::as_str) == Some("mcp") {
         let code = match mcp::parse(&argv, &cwd) {
-            Ok(root) => mcp::serve(root.as_deref(), &mut |line: &[String]| {
-                let outcome = execute(line, &cwd, &vars);
-                (outcome.stdout, outcome.code)
-            }),
+            Ok(root) => serve_mcp(root.as_deref(), &cwd, &vars),
             Err(message) => {
                 eprintln!("{message}");
                 2

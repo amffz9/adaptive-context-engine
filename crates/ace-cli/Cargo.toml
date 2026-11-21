@@ -24,6 +24,7 @@ embed-ort-cuda = ["ace-embed/ort-cuda"]
 ace-core.workspace = true
 ace-embed.workspace = true
 ace-engine.workspace = true
+ace-daemon.workspace = true
 serde_json.workspace = true
 
 [lints]

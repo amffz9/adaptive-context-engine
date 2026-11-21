@@ -52,6 +52,18 @@
   `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_IMPLICIT_WORK_TREE`, `GIT_CONFIG_PARAMETERS`,
   `GIT_CONFIG_COUNT`), not for any `GIT_*` name. Shells that set `GIT_EDITOR` or `GIT_PAGER`, as
   agent harnesses do, no longer pay about 16 ms per command.
+- `ace mcp` keeps what is expensive to start for its whole life: each repository's index
+  connections (memory-mapped, with a larger page cache), the decoded vector matrix while the
+  index's vectors are unchanged, the loaded embedding model, and resolved roots. Each lookup tool
+  call runs as a job on its own thread, so a slow call no longer holds up the others; replies keep
+  their request ids. On this repository a search call takes about 10 ms instead of 31 ms one-shot
+  and a hybrid query about 14 ms instead of 150 ms. Output is unchanged. Writes a lookup makes
+  after an edit are ordered inside the process before the writer lock; with a progress token
+  the call's wait lines arrive as progress notifications, `--quiet` or not. An MCP cancellation
+  cancels the call's job. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory kept for matrices,
+  caches and mappings, and `"daemonCacheMb"` in a repository's `.ace.json` caps that
+  repository's share. `ACE_NO_DAEMON=1` restores a fresh run per call; `ACE_DAEMON_TRACE=1`
+  prints what the process served on exit.
 
 ### Output
 

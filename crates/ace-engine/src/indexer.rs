@@ -11,7 +11,7 @@
 use ace_core::body::FileBody;
 use ace_core::envelope::CliError;
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
-use ace_core::work::WorkToken;
+use ace_core::work::{Cancelled, WorkToken};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
 use ace_lang::macros::{
     MacroRule, format_macro_spec, load_macro_config, macro_rules_key, merge_macro_rules,
@@ -162,6 +162,13 @@ pub trait IndexHooks {
         if let Some(token) = self.token() {
             token.tick();
         }
+    }
+    /// This work's turn among the writers to the index file `index` inside its host, taken
+    /// before the writer lock and held until the lock is released. A host orders and shows its
+    /// own writers with it; one-shot has none (`None`). `Err` when the work was cancelled while
+    /// it waited.
+    fn writer_turn(&mut self, _index: &Path) -> Result<Option<WriterTurn>, Cancelled> {
+        Ok(None)
     }
     /// The resolved project root, as soon as it is known (commands call this).
     fn root(&mut self, _root: &Path) {}
@@ -383,11 +390,25 @@ pub fn writer_wait_line(report: &LockWaitReport) -> String {
     }
 }
 
-/// Takes the writer lock, reporting the wait through `hooks` and stopping when it is cancelled.
+/// A host's place among its own writers to one index ([`IndexHooks::writer_turn`]); dropping it
+/// lets the next one in.
+pub type WriterTurn = Box<dyn std::any::Any>;
+
+/// The writer lock and, inside a host, the turn taken before it. The lock is released first.
+pub(crate) struct WriterHold {
+    _lock: WriterLock,
+    _turn: Option<WriterTurn>,
+}
+
+/// Takes the host's writer turn, then the writer lock, reporting the wait through `hooks` and
+/// stopping when it is cancelled.
 pub(crate) fn lock_writer(
     store: &Store,
     hooks: &mut dyn IndexHooks,
-) -> Result<WriterLock, CliError> {
+) -> Result<WriterHold, CliError> {
+    let turn = hooks
+        .writer_turn(store.path())
+        .map_err(|Cancelled| cancelled())?;
     struct HooksWait<'a>(&'a mut dyn IndexHooks);
     impl LockWait for HooksWait<'_> {
         fn report(&mut self, report: &LockWaitReport) {
@@ -400,9 +421,13 @@ pub(crate) fn lock_writer(
             self.0.cancelled()
         }
     }
-    store
+    let lock = store
         .lock_writer(&mut HooksWait(hooks))
-        .map_err(store_error)
+        .map_err(store_error)?;
+    Ok(WriterHold {
+        _lock: lock,
+        _turn: turn,
+    })
 }
 
 /// `Err(cancelled)` once the work's token is cancelled.

@@ -17,7 +17,7 @@ pub struct Encoded {
 
 /// Turns prepared texts into token ids (special tokens added, truncated to the model's maximum
 /// length, not padded).
-pub trait TextEncoder {
+pub trait TextEncoder: Send {
     fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String>;
     /// Id the padding positions of a batch carry (their mask is 0).
     fn pad_id(&self) -> i64 {
@@ -26,7 +26,7 @@ pub trait TextEncoder {
 }
 
 /// A model backend: runs one padded batch.
-pub trait Runtime {
+pub trait Runtime: Send {
     /// Whether the graph declares a `token_type_ids` input (fed zeros).
     fn wants_token_type_ids(&self) -> bool;
     /// `ids`, `mask` (and `types`) are row-major `[rows, len]`; the result is the first output
@@ -317,8 +317,7 @@ impl Embedder for Pipeline {
 mod tests {
     use super::*;
     use ace_core::embedding::embed_model;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     /// Records what the pipeline hands the encoder and the runtime.
     #[derive(Default)]
@@ -331,12 +330,12 @@ mod tests {
 
     /// One token id per whitespace-separated word (word length), `[CLS]`-like 101 first.
     struct WordEncoder {
-        spy: Rc<RefCell<Spy>>,
+        spy: Arc<Mutex<Spy>>,
     }
 
     impl TextEncoder for WordEncoder {
         fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String> {
-            self.spy.borrow_mut().texts.extend(texts.iter().cloned());
+            self.spy.lock().unwrap().texts.extend(texts.iter().cloned());
             Ok(texts
                 .iter()
                 .map(|text| {
@@ -356,7 +355,7 @@ mod tests {
 
     /// A runtime that returns hidden states `value(row, position, h)` of its own invention.
     struct MockRuntime {
-        spy: Rc<RefCell<Spy>>,
+        spy: Arc<Mutex<Spy>>,
         width: usize,
         wants_types: bool,
         hidden: fn(usize, usize, usize) -> f32,
@@ -377,7 +376,7 @@ mod tests {
             assert_eq!(ids.len(), shape[0] * shape[1]);
             assert_eq!(mask.len(), ids.len());
             {
-                let mut spy = self.spy.borrow_mut();
+                let mut spy = self.spy.lock().unwrap();
                 spy.shapes.push(shape);
                 spy.types_seen.push(types.is_some());
                 spy.masks.push(mask.to_vec());
@@ -399,8 +398,8 @@ mod tests {
         width: usize,
         wants_types: bool,
         hidden: fn(usize, usize, usize) -> f32,
-    ) -> (Pipeline, Rc<RefCell<Spy>>) {
-        let spy = Rc::new(RefCell::new(Spy::default()));
+    ) -> (Pipeline, Arc<Mutex<Spy>>) {
+        let spy = Arc::new(Mutex::new(Spy::default()));
         let model = embed_model(name).unwrap();
         let pipeline = Pipeline::new(
             model,
@@ -420,7 +419,7 @@ mod tests {
     /// until its options are terminated; `runs` counts the runs.
     struct TerminableRuntime {
         token: Option<WorkToken>,
-        runs: Rc<RefCell<usize>>,
+        runs: Arc<Mutex<usize>>,
     }
 
     impl Runtime for TerminableRuntime {
@@ -435,7 +434,7 @@ mod tests {
             _mask: &[i64],
             _types: Option<&[i64]>,
         ) -> Result<(Vec<f32>, [usize; 3]), String> {
-            *self.runs.borrow_mut() += 1;
+            *self.runs.lock().unwrap() += 1;
             let Some(token) = &self.token else {
                 return Ok((
                     vec![1.0; shape[0] * shape[1] * 384],
@@ -456,8 +455,8 @@ mod tests {
 
     #[test]
     fn a_bound_call_ends_as_cancelled_when_its_token_is_cancelled() {
-        let spy = Rc::new(RefCell::new(Spy::default()));
-        let runs = Rc::new(RefCell::new(0));
+        let spy = Arc::new(Mutex::new(Spy::default()));
+        let runs = Arc::new(Mutex::new(0));
         let mut pipeline = Pipeline::new(
             embed_model("Snowflake/snowflake-arctic-embed-xs").unwrap(),
             EmbedDtype::Q8,
@@ -486,7 +485,7 @@ mod tests {
             pipeline.embed_documents(&["c".to_string()]),
             Err(EmbedError::Cancelled)
         );
-        assert_eq!(*runs.borrow(), 1);
+        assert_eq!(*runs.lock().unwrap(), 1);
         // Unbound, calls run to their end again.
         pipeline.bind(None);
         assert_eq!(
@@ -520,7 +519,7 @@ mod tests {
         assert!((docs[0][0] - 0.6).abs() < 1e-6 && (docs[0][1] - 0.8).abs() < 1e-6);
         let query = pipeline.embed_query("find things").unwrap();
         assert_eq!(query.len(), 384);
-        let spy = spy.borrow();
+        let spy = spy.lock().unwrap();
         // Documents carry no prefix; the query carries the BGE-style one.
         assert_eq!(spy.texts[..2], ["alpha beta", "gamma"]);
         assert_eq!(
@@ -559,7 +558,7 @@ mod tests {
         assert!(docs[0][1..].iter().all(|&v| v == 0.0));
         let query = pipeline.embed_query("q").unwrap();
         assert_eq!(query.len(), 256);
-        let spy = spy.borrow();
+        let spy = spy.lock().unwrap();
         assert_eq!(spy.texts[0], "search_document: one two three");
         assert_eq!(spy.texts[2], "search_query: q");
         assert_eq!(spy.types_seen, [false, false]);
@@ -596,7 +595,7 @@ mod tests {
             });
         let long = "z".repeat(900);
         pipeline.embed_documents(&[long]).unwrap();
-        let seen = &spy.borrow().texts[0];
+        let seen = &spy.lock().unwrap().texts[0];
         assert_eq!(seen.chars().count(), 800);
         assert!(seen.starts_with("search_document: zzz"));
     }
@@ -627,7 +626,7 @@ mod tests {
             },
         );
         assert!(pipeline.embed_documents(&[]).unwrap().is_empty());
-        assert!(spy.borrow().shapes.is_empty());
+        assert!(spy.lock().unwrap().shapes.is_empty());
         pipeline.embed_documents(&["a".to_string()]).unwrap();
         let metrics = pipeline.metrics();
         assert!(metrics.inference_ms >= 0.0 && metrics.post_process_ms >= 0.0);

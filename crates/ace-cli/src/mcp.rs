@@ -5,10 +5,21 @@
 //! becomes the matching command line (`ace refs <name> --quiet ...`) and runs through the same path
 //! as the CLI, so a tool returns exactly the text the command prints; a failing command returns its
 //! message with `isError: true`.
+//!
+//! The process owns one server core (`ace_daemon::Core`) for its lifetime: each lookup call runs
+//! as a job on its own thread with kept index connections, the kept vector matrix and the loaded
+//! model ([`serve_core`]). `ACE_NO_DAEMON=1` serves one call at a time, each run afresh
+//! ([`serve`]).
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
+use ace_daemon::{Core, JobId, JobKind, Request, StderrListener};
+use ace_engine::commands::EnvVars;
 use serde_json::{Map, Value, json};
 
 /// The protocol revision this server speaks when the client does not name one.
@@ -248,15 +259,45 @@ pub fn command_line(
     Ok(argv)
 }
 
-/// The reply to one message, or `None` for a notification.
-pub fn handle(
-    message: &Value,
-    root: Option<&str>,
-    run: &mut dyn FnMut(&[String]) -> (String, i32),
-) -> Option<Value> {
-    let id = message.get("id").cloned()?;
+/// What one message asks for.
+#[derive(Debug, Clone, PartialEq)]
+enum Dispatch {
+    /// Answer at once with this reply.
+    Reply(Value),
+    /// Run this command line and answer `id` with its outcome.
+    Call {
+        id: Value,
+        argv: Vec<String>,
+        /// The call's `_meta.progressToken`: its stderr lines become progress notifications.
+        progress: Option<Value>,
+    },
+    /// `notifications/cancelled` for the request with this id.
+    Cancel(Value),
+    /// A notification that needs nothing.
+    Nothing,
+}
+
+fn reply(id: Value, result: Result<Value, Value>) -> Value {
+    match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+    }
+}
+
+/// A tool call's result: the command's stdout, `isError` when it failed.
+fn call_result(text: &str, code: i32) -> Value {
+    json!({"content": [{"type": "text", "text": text.trim_end()}], "isError": code != 0})
+}
+
+fn dispatch(message: &Value, root: Option<&str>) -> Dispatch {
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let Some(id) = message.get("id").cloned() else {
+        return match (method, params.get("requestId")) {
+            ("notifications/cancelled", Some(request)) => Dispatch::Cancel(request.clone()),
+            _ => Dispatch::Nothing,
+        };
+    };
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": params
@@ -275,25 +316,52 @@ pub fn handle(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            Ok(match command_line(name, &arguments, root) {
+            match command_line(name, &arguments, root) {
                 Ok(argv) => {
-                    let (text, code) = run(&argv);
-                    json!({"content": [{"type": "text", "text": text.trim_end()}], "isError": code != 0})
+                    let progress = params
+                        .get("_meta")
+                        .and_then(|meta| meta.get("progressToken"))
+                        .cloned();
+                    return Dispatch::Call { id, argv, progress };
                 }
                 Err(message) => {
-                    json!({"content": [{"type": "text", "text": message}], "isError": true})
+                    Ok(json!({"content": [{"type": "text", "text": message}], "isError": true}))
                 }
-            })
+            }
         }
         other => Err(json!({"code": -32601, "message": format!("Method not found: {other}")})),
     };
-    Some(match result {
-        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+    Dispatch::Reply(reply(id, result))
+}
+
+/// The reply to one message, or `None` for a notification. `run` executes a tool call's command
+/// line and returns its stdout and exit code.
+pub fn handle(
+    message: &Value,
+    root: Option<&str>,
+    run: &mut dyn FnMut(&[String]) -> (String, i32),
+) -> Option<Value> {
+    match dispatch(message, root) {
+        Dispatch::Reply(reply) => Some(reply),
+        Dispatch::Call { id, argv, .. } => {
+            let (text, code) = run(&argv);
+            Some(reply(id, Ok(call_result(&text, code))))
+        }
+        Dispatch::Cancel(_) | Dispatch::Nothing => None,
+    }
+}
+
+/// The reply to a line that is not JSON.
+fn parse_error(error: &serde_json::Error) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": Value::Null,
+        "error": {"code": -32700, "message": format!("Parse error: {error}")},
     })
 }
 
-/// Serves until stdin closes. `run` executes one command line and returns its stdout and exit code.
+/// Serves until stdin closes, one message at a time. `run` executes one command line and returns
+/// its stdout and exit code. This is `ace mcp` with `ACE_NO_DAEMON=1`.
 pub fn serve(root: Option<&str>, run: &mut dyn FnMut(&[String]) -> (String, i32)) -> i32 {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -304,11 +372,7 @@ pub fn serve(root: Option<&str>, run: &mut dyn FnMut(&[String]) -> (String, i32)
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(message) => handle(&message, root, run),
-            Err(error) => Some(json!({
-                "jsonrpc": "2.0",
-                "id": Value::Null,
-                "error": {"code": -32700, "message": format!("Parse error: {error}")},
-            })),
+            Err(error) => Some(parse_error(&error)),
         };
         if let Some(reply) = reply {
             let written = writeln!(stdout, "{reply}").and_then(|()| stdout.flush());
@@ -318,6 +382,169 @@ pub fn serve(root: Option<&str>, run: &mut dyn FnMut(&[String]) -> (String, i32)
         }
     }
     0
+}
+
+/// How long calls still running when stdin closes may take before they are cancelled.
+const DRAIN: Duration = Duration::from_secs(30);
+
+/// One tool call in flight.
+#[derive(Debug, Default)]
+struct InFlight {
+    job: Option<JobId>,
+    /// The client cancelled it: cancel the job and send no reply.
+    cancelled: bool,
+}
+
+/// Tool calls in flight, by request id.
+#[derive(Debug, Default)]
+struct Calls {
+    calls: Mutex<HashMap<String, InFlight>>,
+    ended: Condvar,
+}
+
+impl Calls {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, InFlight>> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records the call's job; `false` when the client already cancelled the call.
+    fn started(&self, key: &str, job: JobId) -> bool {
+        let mut calls = self.lock();
+        let call = calls.entry(key.to_string()).or_default();
+        call.job = Some(job);
+        !call.cancelled
+    }
+
+    /// Marks the call cancelled; its job, when it has one.
+    fn cancel(&self, key: &str) -> Option<JobId> {
+        let mut calls = self.lock();
+        let call = calls.get_mut(key)?;
+        call.cancelled = true;
+        call.job
+    }
+
+    /// Forgets the call; whether it was cancelled.
+    fn ended(&self, key: &str) -> bool {
+        let cancelled = self.lock().remove(key).is_some_and(|call| call.cancelled);
+        self.ended.notify_all();
+        cancelled
+    }
+
+    /// Waits until no call is in flight or `limit` has passed; whether none is left.
+    fn drained(&self, limit: Duration) -> bool {
+        let calls = self.lock();
+        let (calls, _) = self
+            .ended
+            .wait_timeout_while(calls, limit, |calls| !calls.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        calls.is_empty()
+    }
+}
+
+/// Writes one message as a line; an error means the client is gone and is ignored.
+fn send(out: &Mutex<std::io::Stdout>, message: &Value) {
+    let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = writeln!(out, "{message}").and_then(|()| out.flush());
+}
+
+/// Runs one tool call: a lookup as a job of `core`, anything else (and a lookup while the core
+/// is busy) through `one_shot`.
+fn run_call(
+    core: &Core,
+    calls: &Calls,
+    key: &str,
+    request: &Request,
+    one_shot: &(dyn Fn(&[String]) -> (String, i32) + Sync),
+) -> (String, i32) {
+    if JobKind::of(&request.argv) != JobKind::Lookup {
+        return one_shot(&request.argv);
+    }
+    let Ok(job) = core.register(&request.argv) else {
+        return one_shot(&request.argv);
+    };
+    if !calls.started(key, job.id) {
+        core.cancel(job.id);
+    }
+    let outcome = core.run(&job, request);
+    (outcome.stdout, outcome.code)
+}
+
+/// Serves until stdin closes, with one server core for the process's lifetime: each tool call
+/// runs on its own thread, a lookup as a job of `core` with the request's working directory
+/// `cwd` and environment `vars`; replies carry their request's id and may come in any order.
+/// `notifications/cancelled` cancels the call's job (and no reply is sent). When stdin closes,
+/// calls in flight may finish for [`DRAIN`]; then they are cancelled.
+pub fn serve_core(
+    root: Option<&str>,
+    core: &Core,
+    cwd: &Path,
+    vars: &EnvVars,
+    one_shot: &(dyn Fn(&[String]) -> (String, i32) + Sync),
+) -> i32 {
+    let out = Arc::new(Mutex::new(std::io::stdout()));
+    let calls = Calls::default();
+    std::thread::scope(|scope| {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let message = match serde_json::from_str::<Value>(&line) {
+                Ok(message) => message,
+                Err(error) => {
+                    send(&out, &parse_error(&error));
+                    continue;
+                }
+            };
+            match dispatch(&message, root) {
+                Dispatch::Reply(reply) => send(&out, &reply),
+                Dispatch::Nothing => {}
+                Dispatch::Cancel(request) => {
+                    if let Some(job) = calls.cancel(&request.to_string()) {
+                        core.cancel(job);
+                    }
+                }
+                Dispatch::Call { id, argv, progress } => {
+                    let key = id.to_string();
+                    calls.lock().insert(key.clone(), InFlight::default());
+                    let request = Request {
+                        argv,
+                        cwd: cwd.to_path_buf(),
+                        vars: vars.clone(),
+                        on_stderr: progress.map(|token| progress_listener(&out, token)),
+                    };
+                    let (out, calls) = (Arc::clone(&out), &calls);
+                    scope.spawn(move || {
+                        let (text, code) = run_call(core, calls, &key, &request, one_shot);
+                        if !calls.ended(&key) {
+                            send(&out, &reply(id, Ok(call_result(&text, code))));
+                        }
+                    });
+                }
+            }
+        }
+        if !calls.drained(DRAIN) {
+            core.cancel_all();
+        }
+    });
+    0
+}
+
+/// Sends each stderr line of a call as a `notifications/progress` for `token`.
+fn progress_listener(out: &Arc<Mutex<std::io::Stdout>>, token: Value) -> StderrListener {
+    let out = Arc::clone(out);
+    let count = AtomicU64::new(0);
+    Arc::new(move |line: &str| {
+        let progress = count.fetch_add(1, Ordering::Relaxed) + 1;
+        send(
+            &out,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": {"progressToken": token, "progress": progress, "message": line},
+            }),
+        );
+    })
 }
 
 /// `ace mcp [--root path]`: the root argument, or the usage error.

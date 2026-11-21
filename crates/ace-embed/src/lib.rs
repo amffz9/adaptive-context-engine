@@ -34,7 +34,7 @@ pub struct EmbedderMetrics {
 
 /// Turns text into vectors. One implementation per runtime, plus the fake. Native resources are
 /// released by `Drop`.
-pub trait Embedder {
+pub trait Embedder: Send {
     /// Registry name, or `"fake"`.
     fn model(&self) -> &str;
     /// Stored vector width (`store_dim` for registry models, 16 for the CLI fake).

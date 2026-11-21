@@ -63,6 +63,17 @@ pub struct GenerationMatrix {
     pub generation: Option<Generation>,
 }
 
+/// What [`Store::load_vector_matrix_unless`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MatrixRead {
+    /// The generation is still the one the caller keeps a matrix for.
+    Unchanged,
+    /// Decoded afresh, with the generation of its snapshot.
+    Decoded(GenerationMatrix),
+    /// The index has no vectors of a current model.
+    NoVectors,
+}
+
 /// One result of [`nearest`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DenseHit {
@@ -513,6 +524,22 @@ impl Store {
             Ok(store
                 .decode_vector_matrix()?
                 .map(|matrix| GenerationMatrix { matrix, generation }))
+        })
+    }
+
+    /// The matrix unless the index's generation is still `kept` (a host keeps a decoded matrix
+    /// with the generation it was read at). The generation and the matrix come from one read
+    /// transaction (the caller's, when one is open).
+    pub fn load_vector_matrix_unless(&self, kept: Option<&Generation>) -> StoreResult<MatrixRead> {
+        self.read(|store| {
+            let generation = store.vector_generation()?;
+            if generation.is_some() && generation.as_ref() == kept {
+                return Ok(MatrixRead::Unchanged);
+            }
+            Ok(match store.decode_vector_matrix()? {
+                Some(matrix) => MatrixRead::Decoded(GenerationMatrix { matrix, generation }),
+                None => MatrixRead::NoVectors,
+            })
         })
     }
 

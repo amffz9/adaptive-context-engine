@@ -6,6 +6,7 @@ members = [
   "crates/ace-store",
   "crates/ace-embed",
   "crates/ace-engine",
+  "crates/ace-daemon",
   "crates/ace-cli",
   "xtask",
 ]
@@ -24,6 +25,7 @@ ace-lang = { path = "crates/ace-lang" }
 ace-store = { path = "crates/ace-store" }
 ace-embed = { path = "crates/ace-embed", default-features = false }
 ace-engine = { path = "crates/ace-engine" }
+ace-daemon = { path = "crates/ace-daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"

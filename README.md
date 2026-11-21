@@ -390,6 +390,16 @@ claude mcp add ace -- ace mcp
 the project root like any other command (nearest Git root, `--root`, or
 `ACE_ROOT`). Any MCP client can launch it the same way.
 
+The server stays up for the session and keeps each repository's index open
+(memory-mapped), the decoded embedding matrix and the loaded model between
+calls, so repeated lookups skip the start-up cost (on this repository a search
+takes about 10 ms instead of 31 ms, a hybrid query about 14 ms instead of
+150 ms). Each call runs on its own thread and the answers equal what the CLI
+prints. Edits are picked up at once, and other `ace` processes keep working on
+the same index. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory it keeps,
+`"daemonCacheMb"` in `.ace.json` caps one repository's share, and
+`ACE_NO_DAEMON=1` makes it run each call afresh.
+
 ## Supported languages
 
 TypeScript, TSX, JavaScript, JSX, HTML, Svelte, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.

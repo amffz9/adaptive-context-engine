@@ -11,6 +11,7 @@ pub mod commands;
 pub mod discovery;
 pub mod embed;
 mod errors;
+pub mod host;
 pub mod indexer;
 pub mod inspect_render;
 pub mod location;
