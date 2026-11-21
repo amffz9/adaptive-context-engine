@@ -63,6 +63,33 @@
   `matchText` in JSON).
 - `ace query`'s "run ace embed" notice is shown once per index.
 
+### Waiting and long commands
+
+- A command that waits for another process's writer lock says who holds it when the holder is
+  this build or later (`[ace] another ace process (pid 4242, ace reindex) is updating this index;
+  waiting for it to finish`), and repeats a `still waiting` line every 5 s. The holder names
+  itself in `<index>-holder` beside the index (emptied on release; `ace cache clear` removes it
+  with the other index files). `--quiet` silences both lines.
+- `ace embed` prints `[ace] loading model <name>…` before loading a model (not for the fake
+  embedder), and its `Embedding <done>/<total>…` line also moves between two writes, after each
+  model call, instead of only once per 4,096 texts. A long discovery, stat sweep, batch-size
+  trial or index build prints `[ace] still working: <stage>…` after 5 s without a line.
+- Index runs and embeds can be cancelled by a host (the coming persistent `ace mcp`): a stopped
+  rebuild keeps the previous index, a stopped incremental run keeps the chunks it committed, and
+  a stopped embed keeps every written batch. A cancelled command exits with code 130
+  (`cancelled`); one-shot commands are not affected.
+
+### Indexing and the store
+
+- A cold build or rebuild records its macro rules, dropped-file list and extractor versions in
+  the same transaction as its rows, so a build that stops part way leaves nothing half-recorded.
+- An index whose schema version cannot be read (a damaged or busy file) now fails to open with
+  the read error instead of being treated as another schema and emptied.
+- Indexes gain a vector generation (`vectorEpoch`, `vectorLinks`, `vectorContent` in `meta`,
+  moved by triggers on the vector tables), so a long-lived reader can tell whether its decoded
+  vectors are current. Existing indexes gain it on first open, keeping their vectors; an index
+  that cannot be written then (another writer holds it) gets it on a later open.
+
 ### Parsing
 
 - C-family files: an `#if`/`#else` group whose branches leave braces unbalanced keeps only its

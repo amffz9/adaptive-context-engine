@@ -443,7 +443,7 @@ impl IndexHooks for HangHooks {
             std::thread::sleep(Duration::from_secs(120));
         }
     }
-    fn writer_wait(&mut self) {}
+    fn writer_wait(&mut self, _report: &indexer::LockWaitReport) {}
 }
 
 /// Not a test of its own: the body of the child process `killed_build_leaves_the_previous_state`

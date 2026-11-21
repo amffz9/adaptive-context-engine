@@ -100,6 +100,10 @@ pub(super) fn cmd_embed(
     };
 
     let start = std::time::Instant::now();
+    if !env.embed.fake {
+        // Loading takes from a fraction of a second to many (a download, a GPU provider).
+        hooks.notice(&format!("[ace] loading model {model}\u{2026}"));
+    }
     let mut embedder = load_embedder(
         &context.root,
         model,

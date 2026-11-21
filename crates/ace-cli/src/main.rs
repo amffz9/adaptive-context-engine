@@ -102,25 +102,6 @@ fn command_outcome(
     }
 }
 
-fn command_name(command: &Command) -> &'static str {
-    match command {
-        Command::Help { .. } => "help",
-        Command::Inspect(_) => "inspect",
-        Command::Locate(_) => "locate",
-        Command::Search(_) => "search",
-        Command::Refs(_) => "refs",
-        Command::Grep(_) => "grep",
-        Command::Query(_) => "query",
-        Command::Ls(_) => "ls",
-        Command::Stats => "stats",
-        Command::Reindex => "reindex",
-        Command::Cache(_) => "cache",
-        Command::Embed(_) => "embed",
-        Command::Benchmark(_) => "benchmark",
-        Command::DumpIndex => "debug",
-    }
-}
-
 /// Runs one command line for a request whose working directory is `cwd` and whose environment
 /// is `vars`. Reads no process state, so `ace mcp` can serve many requests in one process.
 fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
@@ -152,12 +133,7 @@ fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
     let result = ace_engine::commands::run_with(&request, cwd, &env, &DefaultLoader, &mut hooks);
     // The envelope reports the resolved root, or the working directory when resolution failed.
     let root = hooks.label.clone().unwrap_or(cwd_text);
-    command_outcome(
-        result,
-        command_name(&request.command),
-        &root,
-        request.global.json,
-    )
+    command_outcome(result, request.command.name(), &root, request.global.json)
 }
 
 /// Writes the outcome; a closed stdout pipe ends the process quietly.

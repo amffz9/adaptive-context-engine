@@ -45,6 +45,7 @@ dependencies = [
  "ignore",
  "rayon",
  "regex",
+ "rusqlite",
  "rustix",
  "serde_json",
  "xxhash-rust",

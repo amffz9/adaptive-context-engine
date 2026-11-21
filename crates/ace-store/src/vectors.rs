@@ -3,7 +3,7 @@
 //!
 //! `EmbeddingStatus` and `Store::embedding_status` stay in `lib.rs`.
 
-use crate::{Store, StoreError, StoreResult, sql};
+use crate::{Generation, Store, StoreError, StoreResult, sql};
 use ace_core::SymbolInfo;
 use ace_core::embedding::{build_embed_text, embed_model, parse_embed_dtype, vector_cache_model};
 use ace_core::text::js_number;
@@ -53,6 +53,14 @@ pub struct VectorMatrix {
     pub symbol_ids: Vec<i64>,
     pub file_ids: Vec<i64>,
     pub data: Vec<f32>,
+}
+
+/// A matrix with the generation of the snapshot it was decoded from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenerationMatrix {
+    pub matrix: VectorMatrix,
+    /// `None` when the index has no generation: such a matrix must not be kept.
+    pub generation: Option<Generation>,
 }
 
 /// One result of [`nearest`].
@@ -490,9 +498,25 @@ impl Store {
         result
     }
 
-    /// Every linked vector of the current model, in symbol id order; `None` when `embedModel` or
-    /// `embedDim` is absent. A blob of the wrong length is an error naming `ace embed --force`.
+    /// Every linked vector of the current model, in symbol id order, read in one snapshot; `None`
+    /// when `embedModel` or `embedDim` is absent. A blob of the wrong length is an error naming
+    /// `ace embed --force`.
     pub fn load_vector_matrix(&self) -> StoreResult<Option<VectorMatrix>> {
+        self.read(Store::decode_vector_matrix)
+    }
+
+    /// [`Store::load_vector_matrix`] with the [`Generation`] read in the same transaction (the
+    /// caller's, when one is open).
+    pub fn load_vector_matrix_at(&self) -> StoreResult<Option<GenerationMatrix>> {
+        self.read(|store| {
+            let generation = store.vector_generation()?;
+            Ok(store
+                .decode_vector_matrix()?
+                .map(|matrix| GenerationMatrix { matrix, generation }))
+        })
+    }
+
+    fn decode_vector_matrix(&self) -> StoreResult<Option<VectorMatrix>> {
         let (Some(_), Some(dim)) = self.current_embed_model()? else {
             return Ok(None);
         };

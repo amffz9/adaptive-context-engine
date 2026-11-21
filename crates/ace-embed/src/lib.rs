@@ -20,6 +20,7 @@ pub mod resolve;
 pub mod runtime_ort;
 
 use ace_core::embedding::{EmbedDevice, EmbedDtype, FAKE_DIM, embed_model, unknown_model_message};
+use ace_core::work::WorkToken;
 use std::path::Path;
 
 /// Cumulative timing of the work one embedder instance performed.
@@ -53,6 +54,12 @@ pub trait Embedder {
     fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError>;
     /// Applies the query prefix and truncation (real models; the fake does neither).
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError>;
+    /// Binds the embedder to one piece of work, or unbinds it (`None`). While bound, each model
+    /// call registers its own termination handle with the token for the call's length, so
+    /// cancelling ends the call in progress, which then fails with [`EmbedError::Cancelled`]; a
+    /// call that has ended is never reached. Default: calls run to their end (the engine still
+    /// checks the token between calls).
+    fn bind(&mut self, _token: Option<&WorkToken>) {}
 }
 
 /// Download settings, carried by the request rather than read from the process environment.
@@ -124,6 +131,8 @@ pub enum EmbedError {
     UnknownModel(String),
     /// Anything else at run time (shape mismatch, runtime error): internal.
     Runtime(String),
+    /// The call was terminated because its work token was cancelled.
+    Cancelled,
 }
 
 /// Prefix of every `Unavailable` message (`EMBED_MODEL_UNAVAILABLE`).
@@ -147,6 +156,7 @@ impl EmbedError {
             }
             EmbedError::UnknownModel(name) => unknown_model_message(name),
             EmbedError::Runtime(message) => message.clone(),
+            EmbedError::Cancelled => "cancelled".to_string(),
         }
     }
 }

@@ -176,6 +176,28 @@ pub enum Command {
     DumpIndex,
 }
 
+impl Command {
+    /// The command's name on the command line (`debug` for `debug dump-index`).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Help { .. } => "help",
+            Command::Inspect(_) => "inspect",
+            Command::Locate(_) => "locate",
+            Command::Search(_) => "search",
+            Command::Refs(_) => "refs",
+            Command::Grep(_) => "grep",
+            Command::Query(_) => "query",
+            Command::Ls(_) => "ls",
+            Command::Stats => "stats",
+            Command::Reindex => "reindex",
+            Command::Cache(_) => "cache",
+            Command::Embed(_) => "embed",
+            Command::Benchmark(_) => "benchmark",
+            Command::DumpIndex => "debug",
+        }
+    }
+}
+
 /// A command with its global options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {

@@ -6,8 +6,8 @@ mod os;
 use ace_core::envelope::{Envelope, ErrorCode};
 use ace_engine::commands::{self, RunEnv};
 use ace_engine::indexer::{
-    self, IndexHooks, IndexMode, IndexOptions, IndexSummary, NoHooks, StderrHooks,
-    progress_interval,
+    self, Holder, IndexHooks, IndexMode, IndexOptions, IndexSummary, LockWaitReport, NoHooks,
+    StderrHooks, progress_interval,
 };
 use ace_engine::location::{
     self, Env, cache_directory, clear_all_cached_indexes, index_directory, index_location,
@@ -1384,7 +1384,7 @@ fn rebuild_mode_reports_changed_files_and_keeps_old_rows_visible_until_commit() 
         fn progress(&mut self, _done: usize, _total: usize) {
             self.seen.push(self.reader.all_files().expect("read").len());
         }
-        fn writer_wait(&mut self) {}
+        fn writer_wait(&mut self, _report: &LockWaitReport) {}
     }
     let mut writer = Store::open(&location.db_path).expect("writer");
     let mut watch = Watch {
@@ -1425,12 +1425,14 @@ fn concurrent_rebuilds_wait_for_the_writer_lock_and_both_report_every_file() {
     build(&root, &env);
     let location = locate_index(&root, &root, &env).expect("location");
     let holder = Store::open(&location.db_path).expect("holder");
-    let lock = holder.lock_writer(&mut || {}).expect("lock");
+    let lock = holder
+        .lock_writer(&mut |_: &LockWaitReport| {})
+        .expect("lock");
 
     struct Signal(mpsc::Sender<()>);
     impl IndexHooks for Signal {
         fn progress(&mut self, _done: usize, _total: usize) {}
-        fn writer_wait(&mut self) {
+        fn writer_wait(&mut self, _report: &LockWaitReport) {
             let _ = self.0.send(());
         }
     }
@@ -1562,7 +1564,25 @@ fn stderr_hooks_throttle_and_respect_quiet() {
     every.progress(1, 3);
     every.indexed(&summary);
     every.indexed(&IndexSummary::default());
-    every.writer_wait();
+    let unnamed = LockWaitReport {
+        holder: None,
+        waited: Duration::ZERO,
+    };
+    every.writer_wait(&unnamed);
+    every.writer_wait(&LockWaitReport {
+        holder: Some(Holder {
+            pid: 4242,
+            command: Some("ace reindex".into()),
+        }),
+        waited: Duration::ZERO,
+    });
+    every.writer_wait(&LockWaitReport {
+        holder: Some(Holder {
+            pid: 4242,
+            command: None,
+        }),
+        waited: Duration::from_secs(10),
+    });
     assert_eq!(
         lines(every),
         vec![
@@ -1570,6 +1590,8 @@ fn stderr_hooks_throttle_and_respect_quiet() {
             "[ace] indexing /tmp/m1/maint/a: 1/3 files\u{2026}",
             "[ace] indexed 3 files (1 cached) in 68ms",
             "[ace] another ace process is updating this index; waiting for it to finish",
+            "[ace] another ace process (pid 4242, ace reindex) is updating this index; waiting for it to finish",
+            "[ace] still waiting for another ace process (pid 4242) (10s)",
         ]
     );
     let mut throttled = hooks(false, 60_000);
@@ -1588,7 +1610,7 @@ fn stderr_hooks_throttle_and_respect_quiet() {
     let mut quiet = hooks(true, 0);
     quiet.progress(0, 1);
     quiet.indexed(&summary);
-    quiet.writer_wait();
+    quiet.writer_wait(&unnamed);
     quiet.trace("{\"trace\":1}");
     assert_eq!(lines(quiet), vec!["{\"trace\":1}"]);
 }

@@ -107,3 +107,57 @@ fn real_model_smoke() {
     #[cfg(windows)]
     smoke(EmbedDevice::Dml, EmbedDtype::Q8);
 }
+
+/// A cancelled token terminates the ONNX Runtime run in progress (its own run options).
+#[test]
+fn real_model_call_terminates_on_cancel() {
+    if std::env::var_os("ACE_TEST_REAL_EMBED").is_none() {
+        return;
+    }
+    let dir = cache_dir();
+    let mut embedder = load(&LoadRequest {
+        model: DEFAULT_EMBED_MODEL,
+        fake: false,
+        allow_download: true,
+        cache_dir: &dir,
+        explicit_cache: true,
+        repo_models: None,
+        on_blocked: None,
+        network: None,
+        threads: Some(1),
+        device: EmbedDevice::Cpu,
+        dtype: EmbedDtype::Q8,
+        on_download: Some(&|line| eprintln!("{line}")),
+    })
+    .unwrap_or_else(|error| panic!("{}", error.message()));
+    // A call long enough (several seconds on one thread) to be cancelled in the middle.
+    let texts: Vec<String> = (0..2000)
+        .map(|i| {
+            format!(
+                "function handler{i}(request, response) {}",
+                "token ".repeat(60)
+            )
+        })
+        .collect();
+    let token = ace_core::work::WorkToken::new();
+    embedder.bind(Some(&token));
+    let canceller = {
+        let token = token.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            token.cancel();
+            Instant::now()
+        })
+    };
+    let result = embedder.embed_documents(&texts);
+    let cancelled_at = canceller.join().unwrap();
+    assert_eq!(result.err(), Some(ace_embed::EmbedError::Cancelled));
+    eprintln!(
+        "terminated {} ms after the cancel",
+        cancelled_at.elapsed().as_millis()
+    );
+    assert!(cancelled_at.elapsed() < std::time::Duration::from_secs(2));
+    // Unbound, the same session answers again.
+    embedder.bind(None);
+    assert_eq!(embedder.embed_documents(&texts[..2]).unwrap().len(), 2);
+}

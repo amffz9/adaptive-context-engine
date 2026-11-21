@@ -1,6 +1,7 @@
 //! File discovery and change detection.
 
 use ace_core::text::{compare_code_points, js_lower, looks_minified_text};
+use ace_core::work::WorkToken;
 use rayon::prelude::*;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -32,13 +33,39 @@ const IGNORED_DIRECTORY_NAMES: [&str; 9] = [
 ];
 
 const BINARY_SAMPLE: usize = 8000;
+/// Paths seen between two ticks (and cancellation checks) of a walk or a stat sweep.
+const TICK_EVERY: usize = 1000;
 const MINIFIED_CHECK_EXTENSIONS: [&str; 4] = ["js", "mjs", "cjs", "css"];
 
 /// Every file under `root` that is not hidden, generated or inside an ignored directory, sorted by
 /// code point of the whole path. Unsupported types are candidates too: they are indexed for their
 /// token count only.
 pub fn discover(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    discover_filtered(root, None)
+    discover_filtered(root, None, None)
+}
+
+/// [`discover_respecting_ignore_files`] when `ignore_files`, else [`discover`]. With a token the
+/// walk ticks it (per directory, or per 1,000 entries) and stops once it is cancelled, with an
+/// [`ErrorKind::Interrupted`] error.
+pub fn discover_for(
+    root: &Path,
+    ignore_files: bool,
+    token: Option<&WorkToken>,
+) -> std::io::Result<Vec<PathBuf>> {
+    if ignore_files {
+        walk_respecting_ignore_files(root, token)
+    } else {
+        discover_filtered(root, None, token)
+    }
+}
+
+/// The error of a walk stopped by its token.
+fn interrupted() -> std::io::Error {
+    std::io::Error::new(ErrorKind::Interrupted, "cancelled")
+}
+
+fn is_cancelled(token: Option<&WorkToken>) -> bool {
+    token.is_some_and(WorkToken::is_cancelled)
 }
 
 /// `discover` with an explicit candidate-extension set (lower-case, no dot; matched case-sensitively).
@@ -47,7 +74,7 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
     if extensions.is_empty() {
         return Ok(Vec::new());
     }
-    discover_filtered(root, Some(extensions))
+    discover_filtered(root, Some(extensions), None)
 }
 
 /// `discover`, honouring the project's ignore files the way ripgrep does: nested
@@ -56,6 +83,13 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
 /// The built-in skips (dot entries, `IGNORED_DIRECTORY_NAMES`, generated names) apply on top.
 /// Order is still by code point of the whole path.
 pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    walk_respecting_ignore_files(root, None)
+}
+
+fn walk_respecting_ignore_files(
+    root: &Path,
+    token: Option<&WorkToken>,
+) -> std::io::Result<Vec<PathBuf>> {
     use ignore::{WalkBuilder, WalkState};
     use std::sync::Mutex;
 
@@ -91,7 +125,17 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
     walker.run(|| {
         let found = &found;
         let failure = &failure;
+        let mut seen = 0usize;
         Box::new(move |entry| {
+            seen += 1;
+            if let Some(token) = token
+                && seen.is_multiple_of(TICK_EVERY)
+            {
+                token.tick();
+                if token.is_cancelled() {
+                    return WalkState::Quit;
+                }
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 // An unreadable ignore file or a bad pattern never stops indexing.
@@ -126,6 +170,9 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
     });
     if let Some(error) = failure.into_inner().unwrap_or_else(|e| e.into_inner()) {
         return Err(error);
+    }
+    if is_cancelled(token) {
+        return Err(interrupted());
     }
     let mut found = found.into_inner().unwrap_or_else(|e| e.into_inner());
     found.sort_by_cached_key(|path| path.to_string_lossy().into_owned());
@@ -165,15 +212,27 @@ pub fn inside_git_work_tree(root: &Path) -> bool {
         .any(|directory| directory.join(".git").exists())
 }
 
-fn discover_filtered(root: &Path, extensions: Option<&[&str]>) -> std::io::Result<Vec<PathBuf>> {
+fn discover_filtered(
+    root: &Path,
+    extensions: Option<&[&str]>,
+    token: Option<&WorkToken>,
+) -> std::io::Result<Vec<PathBuf>> {
     let mut pending = vec![resolve_path(root)];
     let mut found: Vec<PathBuf> = Vec::new();
 
     // Breadth-first: each level is listed in parallel and merged in order, then sorted at the end.
     while !pending.is_empty() {
+        if is_cancelled(token) {
+            return Err(interrupted());
+        }
         let listings: Vec<std::io::Result<Listing>> = pending
             .par_iter()
-            .map(|directory| list_directory(directory, extensions))
+            .map(|directory| {
+                if let Some(token) = token {
+                    token.tick();
+                }
+                list_directory(directory, extensions)
+            })
             .collect();
         let mut next = Vec::new();
         for listing in listings {
@@ -316,6 +375,28 @@ pub(crate) fn resolve_path(path: &Path) -> PathBuf {
 /// Parallel `stat` of every path, in order.
 pub fn stat_sweep(paths: &[PathBuf]) -> Vec<FileStat> {
     paths.par_iter().map(|path| stat_one(path)).collect()
+}
+
+/// [`stat_sweep`] that ticks `token` per 1,000 paths and, once it is cancelled, stats nothing
+/// more: the rest read as [`FileStat::Absent`], so the caller must check the token after it.
+pub fn stat_sweep_for(paths: &[PathBuf], token: Option<&WorkToken>) -> Vec<FileStat> {
+    let Some(token) = token else {
+        return stat_sweep(paths);
+    };
+    paths
+        .par_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            if index.is_multiple_of(TICK_EVERY) {
+                token.tick();
+            }
+            if token.is_cancelled() {
+                FileStat::Absent
+            } else {
+                stat_one(path)
+            }
+        })
+        .collect()
 }
 
 fn stat_one(path: &Path) -> FileStat {

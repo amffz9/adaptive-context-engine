@@ -1,8 +1,8 @@
 //! `ace embed`'s engine half: `embed_project`, the `.ace.json` `embedModel` key and the embedder
 //! settings the front end builds from the environment.
 
-use crate::errors::{internal, store_error, usage};
-use crate::indexer::IndexHooks;
+use crate::errors::{cancelled, internal, store_error, usage};
+use crate::indexer::{IndexHooks, Step, check_cancelled};
 use crate::location::password_database_home;
 use ace_core::embedding::{
     BatchSize, DEFAULT_EMBED_BATCH_SIZE, DEFAULT_WRITE_BATCH_SIZE, EmbedDevice, EmbedDtype,
@@ -182,6 +182,7 @@ pub fn embed_error(error: &EmbedError, cache_dir: &Path) -> CliError {
     match error {
         EmbedError::Unavailable { .. } => embed_unavailable_error(error, cache_dir),
         EmbedError::UnknownModel(_) | EmbedError::Runtime(_) => internal(error.message()),
+        EmbedError::Cancelled => cancelled(),
     }
 }
 
@@ -317,10 +318,25 @@ fn locked<T>(
     hooks: &mut dyn IndexHooks,
     write: impl FnOnce(&mut Store) -> Result<T, StoreError>,
 ) -> Result<T, CliError> {
-    let _lock = store
-        .lock_writer(&mut || hooks.writer_wait())
-        .map_err(store_error)?;
+    let _lock = crate::indexer::lock_writer(store, hooks)?;
     write(store).map_err(store_error)
+}
+
+/// One model call of `embed`: stops before it when the work is cancelled, ticks after it, and
+/// reports a terminated call as cancelled.
+fn model_call(
+    embedder: &mut dyn Embedder,
+    texts: &[String],
+    hooks: &mut dyn IndexHooks,
+    step: Step,
+) -> Result<Result<Vec<Vec<f32>>, EmbedError>, CliError> {
+    check_cancelled(hooks)?;
+    let result = embedder.embed_documents(texts);
+    if matches!(result, Err(EmbedError::Cancelled)) || hooks.cancelled() {
+        return Err(cancelled());
+    }
+    hooks.tick(step);
+    Ok(result)
 }
 
 fn width(value: usize, what: &str) -> Result<u32, CliError> {
@@ -426,11 +442,29 @@ pub fn embed_project(
 /// Embeds with batch size, write batch and length sorting: phase 1 links cached texts; phase 2
 /// embeds the rest in length order, `batch` texts per model call (an out-of-memory error halves the
 /// batch and retries), and writes every `write_batch` groups.
+///
+/// The work's token (`hooks.token()`) is checked before every model call and the embedder is
+/// bound to it, so a cancel ends the call in progress; the run then fails as cancelled with every
+/// committed batch kept (vectors inferred since the last commit are dropped). Progress is
+/// reported per committed batch and, between two, per model call.
+pub fn embed_project_with(
+    store: &mut Store,
+    embedder: &mut dyn Embedder,
+    force: bool,
+    options: &EmbedOptions,
+    hooks: &mut dyn IndexHooks,
+) -> Result<EmbedReport, CliError> {
+    embedder.bind(hooks.token());
+    let result = embed_bound(store, embedder, force, options, hooks);
+    embedder.bind(None);
+    result
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "predates the 100-line limit; split it when it is next changed"
 )]
-pub fn embed_project_with(
+fn embed_bound(
     store: &mut Store,
     embedder: &mut dyn Embedder,
     force: bool,
@@ -543,8 +577,7 @@ pub fn embed_project_with(
         let warmup: Vec<String> = (0..warmup_len)
             .map(|i| sample[i * sample.len() / warmup_len].clone())
             .collect();
-        embedder
-            .embed_documents(&warmup)
+        model_call(embedder, &warmup, hooks, Step::TuningBatchSize)?
             .map_err(|error| internal(error.message()))?;
         let mut candidates: Vec<usize> = [1usize, 64, 128, 256]
             .into_iter()
@@ -555,9 +588,13 @@ pub fn embed_project_with(
         }
         for candidate in candidates {
             let started = Instant::now();
-            let run: Result<(), EmbedError> = sample
-                .chunks(candidate)
-                .try_for_each(|chunk| embedder.embed_documents(chunk).map(|_| ()));
+            let mut run: Result<(), EmbedError> = Ok(());
+            for chunk in sample.chunks(candidate) {
+                if let Err(error) = model_call(embedder, chunk, hooks, Step::TuningBatchSize)? {
+                    run = Err(error);
+                    break;
+                }
+            }
             match run {
                 Ok(()) => {
                     let elapsed = ms(started).max(0.01);
@@ -634,7 +671,7 @@ pub fn embed_project_with(
         let end = (start + batch).min(uncached.len());
         let slice = &uncached[start..end];
         let texts: Vec<String> = slice.iter().map(|&i| groups[i].text.clone()).collect();
-        let vectors = match embedder.embed_documents(&texts) {
+        let vectors = match model_call(embedder, &texts, hooks, Step::Embedding)? {
             Ok(vectors) => vectors,
             Err(error) => {
                 let message = error.message();
@@ -663,6 +700,14 @@ pub fn embed_project_with(
                 &mut outcome,
                 &mut timings,
             )?;
+        } else if start < uncached.len() {
+            // Between two committed batches (the last one follows at once): the symbols whose
+            // vectors are ready.
+            let inferred: usize = staged
+                .iter()
+                .map(|(i, _)| groups[*i].symbol_ids.len())
+                .sum();
+            hooks.embed_progress(done + inferred, total);
         }
     }
     flush(

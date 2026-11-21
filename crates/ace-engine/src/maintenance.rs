@@ -85,6 +85,10 @@ pub fn cmd_reindex(
         hooks.notice(line);
     }
     let mut store = Store::open(&index.db_path).map_err(|error| internal(error.to_string()))?;
+    store.set_command("ace reindex");
+    store
+        .bind(hooks.token())
+        .map_err(|error| internal(error.to_string()))?;
     let started = Instant::now();
     let summary =
         indexer::index_project_mode(&root, &mut store, hooks, &env.index, IndexMode::Rebuild)?;

@@ -4,6 +4,7 @@
 
 use crate::{EmbedError, Embedder, EmbedderMetrics};
 use ace_core::embedding::{EmbedDtype, EmbedModel, Pooling, truncate_utf16};
+use ace_core::work::WorkToken;
 use std::path::Path;
 use std::time::Instant;
 
@@ -37,6 +38,8 @@ pub trait Runtime {
         mask: &[i64],
         types: Option<&[i64]>,
     ) -> Result<(Vec<f32>, [usize; 3]), String>;
+    /// Binds the runtime to one piece of work (see [`Embedder::bind`]). Default: not terminable.
+    fn bind(&mut self, _token: Option<&WorkToken>) {}
 }
 
 /// `tokenizers` over `tokenizer.json`, truncation from `tokenizer_config.json`'s
@@ -135,6 +138,8 @@ pub struct Pipeline {
     encoder: Box<dyn TextEncoder>,
     runtime: Box<dyn Runtime>,
     metrics: EmbedderMetrics,
+    /// The work the pipeline is bound to.
+    token: Option<WorkToken>,
 }
 
 impl std::fmt::Debug for Pipeline {
@@ -159,6 +164,7 @@ impl Pipeline {
             encoder,
             runtime,
             metrics: EmbedderMetrics::default(),
+            token: None,
         }
     }
 
@@ -205,10 +211,22 @@ impl Pipeline {
             .runtime
             .wants_token_type_ids()
             .then(|| vec![0i64; ids.len()]);
+        let cancelled =
+            |token: &Option<WorkToken>| token.as_ref().is_some_and(WorkToken::is_cancelled);
+        if cancelled(&self.token) {
+            return Err(EmbedError::Cancelled);
+        }
         let (hidden, shape) = self
             .runtime
             .run([encoded.len(), longest], &ids, &mask, types.as_deref())
-            .map_err(EmbedError::Runtime)?;
+            .map_err(|message| {
+                // A terminated run reports a runtime error; the token says why.
+                if cancelled(&self.token) {
+                    EmbedError::Cancelled
+                } else {
+                    EmbedError::Runtime(message)
+                }
+            })?;
         self.metrics.inference_ms += started.elapsed().as_secs_f64() * 1000.0;
 
         let post = Instant::now();
@@ -287,6 +305,11 @@ impl Embedder for Pipeline {
         vectors
             .pop()
             .ok_or_else(|| EmbedError::Runtime("empty query embedding".into()))
+    }
+
+    fn bind(&mut self, token: Option<&WorkToken>) {
+        self.token = token.cloned();
+        self.runtime.bind(token);
     }
 }
 
@@ -391,6 +414,86 @@ mod tests {
             }),
         );
         (pipeline, spy)
+    }
+
+    /// A run that lasts until the token it is bound to is cancelled, as ONNX Runtime's run does
+    /// until its options are terminated; `runs` counts the runs.
+    struct TerminableRuntime {
+        token: Option<WorkToken>,
+        runs: Rc<RefCell<usize>>,
+    }
+
+    impl Runtime for TerminableRuntime {
+        fn wants_token_type_ids(&self) -> bool {
+            false
+        }
+
+        fn run(
+            &mut self,
+            shape: [usize; 2],
+            _ids: &[i64],
+            _mask: &[i64],
+            _types: Option<&[i64]>,
+        ) -> Result<(Vec<f32>, [usize; 3]), String> {
+            *self.runs.borrow_mut() += 1;
+            let Some(token) = &self.token else {
+                return Ok((
+                    vec![1.0; shape[0] * shape[1] * 384],
+                    [shape[0], shape[1], 384],
+                ));
+            };
+            let deadline = Instant::now() + std::time::Duration::from_secs(60);
+            while !token.is_cancelled() && Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Err("the run was terminated".into())
+        }
+
+        fn bind(&mut self, token: Option<&WorkToken>) {
+            self.token = token.cloned();
+        }
+    }
+
+    #[test]
+    fn a_bound_call_ends_as_cancelled_when_its_token_is_cancelled() {
+        let spy = Rc::new(RefCell::new(Spy::default()));
+        let runs = Rc::new(RefCell::new(0));
+        let mut pipeline = Pipeline::new(
+            embed_model("Snowflake/snowflake-arctic-embed-xs").unwrap(),
+            EmbedDtype::Q8,
+            Box::new(WordEncoder { spy }),
+            Box::new(TerminableRuntime {
+                token: None,
+                runs: runs.clone(),
+            }),
+        );
+        let token = WorkToken::new();
+        pipeline.bind(Some(&token));
+        let canceller = {
+            let token = token.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                token.cancel();
+            })
+        };
+        let started = Instant::now();
+        let result = pipeline.embed_documents(&["a b".to_string()]);
+        canceller.join().unwrap();
+        assert_eq!(result, Err(EmbedError::Cancelled));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // A cancelled token stops the next call before it runs.
+        assert_eq!(
+            pipeline.embed_documents(&["c".to_string()]),
+            Err(EmbedError::Cancelled)
+        );
+        assert_eq!(*runs.borrow(), 1);
+        // Unbound, calls run to their end again.
+        pipeline.bind(None);
+        assert_eq!(
+            pipeline.embed_documents(&["d".to_string()]).unwrap().len(),
+            1
+        );
+        assert_eq!(EmbedError::Cancelled.message(), "cancelled");
     }
 
     #[test]

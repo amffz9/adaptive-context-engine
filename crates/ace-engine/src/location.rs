@@ -192,8 +192,10 @@ pub const REPO_LOCAL_DIR_NAME: &str = ".ace";
 pub const LEGACY_REPO_LOCAL_FILE_NAME: &str = ".ace.db";
 /// The `index.db` file name that cache listing counts and cache directories are recognised by.
 pub const NODE_INDEX_FILE_NAME: &str = "index.db";
-/// Siblings SQLite and the writer lock keep beside an index file (the file itself is `""`).
-const INDEX_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-lock"];
+/// Siblings SQLite and the writer lock keep beside an index file (the file itself is `""`): the
+/// WAL, the shared-memory file, the lock file and the holder file the lock's holder names itself
+/// in.
+const INDEX_FILE_SUFFIXES: [&str; 5] = ["", "-wal", "-shm", "-lock", "-holder"];
 
 /// The directory that holds every per-root index directory.
 ///
@@ -298,7 +300,8 @@ pub fn ensure_repo_local_dir(root: &Path) -> std::io::Result<PathBuf> {
     Ok(directory)
 }
 
-/// The files of the index at `db_path`: the file and the `-wal`, `-shm` and `-lock` siblings.
+/// The files of the index at `db_path`: the file and the `-wal`, `-shm`, `-lock` and `-holder`
+/// siblings.
 pub fn index_files(db_path: &Path) -> Vec<PathBuf> {
     INDEX_FILE_SUFFIXES
         .iter()
@@ -349,7 +352,7 @@ pub fn migrate_repo_local(location: &IndexLocation) -> IndexLocation {
 fn move_legacy_index(legacy: &Path, target: &Path) -> Result<(), String> {
     let store = ace_store::Store::open(legacy).map_err(|error| error.to_string())?;
     let lock = store
-        .lock_writer(&mut || {})
+        .lock_writer(&mut |_: &ace_store::LockWaitReport| {})
         .map_err(|error| error.to_string())?;
     store.checkpoint().map_err(|error| error.to_string())?;
     // Windows cannot rename a file this process still has open.
@@ -360,7 +363,9 @@ fn move_legacy_index(legacy: &Path, target: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(sibling);
     }
     drop(lock);
-    let _ = std::fs::remove_file(&old_files[3]);
+    for sibling in &old_files[3..] {
+        let _ = std::fs::remove_file(sibling);
+    }
     Ok(())
 }
 

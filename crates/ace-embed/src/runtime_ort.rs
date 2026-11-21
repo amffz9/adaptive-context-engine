@@ -9,18 +9,31 @@
 use crate::pipeline::{HfEncoder, Pipeline, Runtime};
 use crate::{Embedder, LoadRequest};
 use ace_core::embedding::{EmbedDevice, EmbedModel};
+use ace_core::work::{Interrupt, WorkToken};
 use ort::environment::Environment;
 use ort::ep::ExecutionProviderDispatch;
-use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
+use ort::session::{RunOptions, Session};
 use ort::value::{Tensor, TensorElementType};
 use std::path::Path;
+use std::sync::Arc;
 
 /// One loaded ONNX session.
 pub struct OrtRuntime {
     session: Session,
     input_names: Vec<String>,
     output_name: String,
+    /// The work the session is bound to: each run then gets its own terminable run options.
+    token: Option<WorkToken>,
+}
+
+/// Ends one run: ONNX Runtime's terminate flag on that run's options only.
+struct Terminate(Arc<RunOptions>);
+
+impl Interrupt for Terminate {
+    fn interrupt(&self) {
+        let _ = self.0.terminate();
+    }
 }
 
 impl std::fmt::Debug for OrtRuntime {
@@ -181,6 +194,7 @@ impl OrtRuntime {
             session,
             input_names,
             output_name,
+            token: None,
         })
     }
 }
@@ -188,6 +202,10 @@ impl OrtRuntime {
 impl Runtime for OrtRuntime {
     fn wants_token_type_ids(&self) -> bool {
         self.input_names.iter().any(|name| name == "token_type_ids")
+    }
+
+    fn bind(&mut self, token: Option<&WorkToken>) {
+        self.token = token.cloned();
     }
 
     fn run(
@@ -218,7 +236,23 @@ impl Runtime for OrtRuntime {
                 other => return Err(format!("the model needs an unsupported input \"{other}\"")),
             }
         }
-        let outputs = self.session.run(inputs).map_err(message)?;
+        // A bound run registers its own options for its length, so a late cancel cannot reach
+        // another run.
+        let run_options = match &self.token {
+            Some(_) => Some(Arc::new(RunOptions::new().map_err(message)?)),
+            None => None,
+        };
+        let _registration = match (&self.token, &run_options) {
+            (Some(token), Some(options)) => {
+                Some(token.register(Arc::new(Terminate(Arc::clone(options)))))
+            }
+            _ => None,
+        };
+        let outputs = match &run_options {
+            Some(options) => self.session.run_with_options(inputs, options.as_ref()),
+            None => self.session.run(inputs),
+        }
+        .map_err(message)?;
         let output = &outputs[self.output_name.as_str()];
         let (out_shape, data): (Vec<i64>, Vec<f32>) = match output.dtype().tensor_type() {
             Some(TensorElementType::Float16) => {

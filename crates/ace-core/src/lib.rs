@@ -14,6 +14,7 @@ pub mod extensions;
 pub mod relevance;
 pub mod request;
 pub mod text;
+pub mod work;
 
 use serde::{Deserialize, Serialize};
 

@@ -9,7 +9,8 @@ repository.workspace = true
 
 [dependencies]
 ace-core.workspace = true
-rusqlite.workspace = true
+# `hooks`: the progress callback that ticks and stops a long statement.
+rusqlite = { workspace = true, features = ["hooks"] }
 serde_json.workspace = true
 xxhash-rust.workspace = true
 

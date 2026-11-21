@@ -124,6 +124,8 @@ pub fn open_context(
         hooks.notice(line);
     }
     let mut store = Store::open(&index.db_path).map_err(store_error)?;
+    store.set_command(format!("ace {}", request.command.name()));
+    store.bind(hooks.token()).map_err(store_error)?;
     let init = if initialize {
         let summary = indexer::index_project_with(&root, &mut store, hooks, &env.index)?;
         if summary.indexed > 0 {

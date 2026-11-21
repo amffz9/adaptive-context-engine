@@ -11,22 +11,25 @@
 use ace_core::body::FileBody;
 use ace_core::envelope::CliError;
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
+use ace_core::work::WorkToken;
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
 use ace_lang::macros::{
     MacroRule, format_macro_spec, load_macro_config, macro_rules_key, merge_macro_rules,
     parse_macro_spec, seed_macro_rules,
 };
-use ace_store::{FileRecord, FileStamp, Store};
+use ace_store::{BulkWriter, FileRecord, FileStamp, LockWait, Store, StoreResult, WriterLock};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::discovery::{self, FileStat};
-use crate::errors::{internal, store_error};
+use crate::errors::{cancelled, internal, store_error};
 use crate::location::now_ms;
+
+pub use ace_store::{Holder, LockWaitReport};
 
 /// Meta value for `referenceExtractorVersion`.
 pub const REFERENCE_EXTRACTOR_VERSION: &str = "9";
@@ -107,12 +110,59 @@ pub struct IndexSummary {
     pub macro_rules: Vec<MacroRule>,
 }
 
-/// Progress and notices go through this, so the front end decides what reaches stderr.
+/// A stage with no per-file or per-batch line of its own, for [`IndexHooks::tick`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Walking the tree.
+    Discovering,
+    /// The stat sweep.
+    CheckingFiles,
+    /// A bulk build's index creation, full-text rebuild and commit.
+    BuildingIndex,
+    /// `--batch-size auto` trials.
+    TuningBatchSize,
+    /// Model calls between two committed batches.
+    Embedding,
+}
+
+impl Step {
+    /// The words of the liveness line.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Step::Discovering => "finding files",
+            Step::CheckingFiles => "checking files",
+            Step::BuildingIndex => "building the index",
+            Step::TuningBatchSize => "choosing the embedding batch size",
+            Step::Embedding => "embedding",
+        }
+    }
+}
+
+/// Progress and notices go through this, so the front end decides what reaches stderr. It also
+/// carries the work's cancellation token, so a host can stop a command and see that it moves.
 pub trait IndexHooks {
     /// Called before each file a full validation checks.
     fn progress(&mut self, done: usize, total: usize);
-    /// Another process holds the writer lock; this one waits.
-    fn writer_wait(&mut self);
+    /// Another process holds the writer lock and this one waits: called at once, then every 5 s
+    /// while the wait lasts.
+    fn writer_wait(&mut self, report: &LockWaitReport);
+    /// The work's token when a host can cancel it (`None`: one-shot, nothing cancels). The engine
+    /// checks it per file, per model call, at each step of a lock wait and between stages, and
+    /// ticks it as the work moves; worker threads tick it during discovery and the stat sweep.
+    fn token(&self) -> Option<&WorkToken> {
+        None
+    }
+    /// Whether the work should stop.
+    fn cancelled(&self) -> bool {
+        self.token().is_some_and(WorkToken::is_cancelled)
+    }
+    /// The work is alive in a stage that prints no progress of its own (called about every
+    /// 250 ms, or per model call). Default: ticks the token.
+    fn tick(&mut self, _step: Step) {
+        if let Some(token) = self.token() {
+            token.tick();
+        }
+    }
     /// The resolved project root, as soon as it is known (commands call this).
     fn root(&mut self, _root: &Path) {}
     /// A command's index run finished with `indexed > 0` (`[ace] indexed N files (C cached) in Tms`).
@@ -136,13 +186,17 @@ pub trait IndexHooks {
     fn shows_notices(&self) -> bool {
         false
     }
-    /// `ace embed` progress after each committed batch (`Embedding <done>/<total>…`). Default:
-    /// dropped.
+    /// `ace embed` progress (`Embedding <done>/<total>…`): after each committed batch, and between
+    /// two after each model call with the symbols whose vectors are ready. Default: dropped.
     fn embed_progress(&mut self, _done: usize, _total: usize) {}
 }
 
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for `embed` progress (indexing uses 5000).
 pub const EMBED_PROGRESS_FALLBACK_MS: f64 = 2000.0;
+
+/// After this long with no line, a [`IndexHooks::tick`] prints one, so a command never looks
+/// stalled.
+pub const SILENCE: Duration = Duration::from_secs(5);
 
 /// The stderr lines of a command: throttled progress, the `indexed` summary, the writer-wait notice
 /// and trace lines. `--quiet` suppresses all but the `ACE_TRACE_STAGES` line. One value per
@@ -152,37 +206,58 @@ pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     quiet: bool,
     /// The resolved project root once the command has found it (progress label, error envelopes).
     pub label: Option<String>,
-    interval: std::time::Duration,
+    interval: Duration,
     last: Instant,
     /// `embed` progress throttle; the first line always prints.
-    embed_interval: std::time::Duration,
+    embed_interval: Duration,
     embed_last: Option<Instant>,
+    /// When the last line was written (the clock starts at creation).
+    last_line: Instant,
+    /// How long without a line before a tick prints one ([`SILENCE`]).
+    silence: Duration,
+    /// The work's token, when a host can cancel it.
+    token: Option<WorkToken>,
     out: W,
 }
 
 impl StderrHooks<std::io::Stderr> {
     /// Hooks writing to the process's stderr.
-    pub fn stderr(quiet: bool, interval: std::time::Duration) -> Self {
+    pub fn stderr(quiet: bool, interval: Duration) -> Self {
         StderrHooks::new(quiet, interval, std::io::stderr())
     }
 }
 
 impl<W: std::io::Write> StderrHooks<W> {
     /// The throttle clock starts now.
-    pub fn new(quiet: bool, interval: std::time::Duration, out: W) -> Self {
+    pub fn new(quiet: bool, interval: Duration, out: W) -> Self {
         StderrHooks {
             quiet,
             label: None,
             interval,
             last: Instant::now(),
-            embed_interval: std::time::Duration::from_millis(EMBED_PROGRESS_FALLBACK_MS as u64),
+            embed_interval: Duration::from_millis(EMBED_PROGRESS_FALLBACK_MS as u64),
             embed_last: None,
+            last_line: Instant::now(),
+            silence: SILENCE,
+            token: None,
             out,
         }
     }
 
+    /// Sets how long without a line before a tick prints one (default [`SILENCE`]).
+    pub fn with_silence(mut self, silence: Duration) -> Self {
+        self.silence = silence;
+        self
+    }
+
+    /// Carries `token`: the engine stops when it is cancelled and ticks it as the work moves.
+    pub fn with_token(mut self, token: WorkToken) -> Self {
+        self.token = Some(token);
+        self
+    }
+
     /// Sets the `embed` progress interval (default [`EMBED_PROGRESS_FALLBACK_MS`]).
-    pub fn with_embed_interval(mut self, interval: std::time::Duration) -> Self {
+    pub fn with_embed_interval(mut self, interval: Duration) -> Self {
         self.embed_interval = interval;
         self
     }
@@ -195,6 +270,7 @@ impl<W: std::io::Write> StderrHooks<W> {
     fn note(&mut self, text: &str) {
         // A closed stderr must not fail the command.
         let _ = writeln!(self.out, "{text}");
+        self.last_line = Instant::now();
     }
 }
 
@@ -215,9 +291,22 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
         self.note(&line);
     }
 
-    fn writer_wait(&mut self) {
+    fn writer_wait(&mut self, report: &LockWaitReport) {
         if !self.quiet {
-            self.note("[ace] another ace process is updating this index; waiting for it to finish");
+            self.note(&writer_wait_line(report));
+        }
+    }
+
+    fn token(&self) -> Option<&WorkToken> {
+        self.token.as_ref()
+    }
+
+    fn tick(&mut self, step: Step) {
+        if let Some(token) = &self.token {
+            token.tick();
+        }
+        if !self.quiet && self.last_line.elapsed() >= self.silence {
+            self.note(&format!("[ace] still working: {}\u{2026}", step.describe()));
         }
     }
 
@@ -270,14 +359,97 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
     }
 }
 
+/// The wait line: at once `[ace] another ace process (pid P, ace reindex) is updating this
+/// index; waiting for it to finish`, then `[ace] still waiting for another ace process (pid P,
+/// ace reindex) (Ns)`. The parenthesis is left out when the holder wrote nothing.
+pub fn writer_wait_line(report: &LockWaitReport) -> String {
+    let holder = match &report.holder {
+        Some(Holder {
+            pid,
+            command: Some(command),
+        }) => format!(" (pid {pid}, {command})"),
+        Some(Holder { pid, command: None }) => format!(" (pid {pid})"),
+        None => String::new(),
+    };
+    if report.waited.is_zero() {
+        format!(
+            "[ace] another ace process{holder} is updating this index; waiting for it to finish"
+        )
+    } else {
+        format!(
+            "[ace] still waiting for another ace process{holder} ({}s)",
+            report.waited.as_secs()
+        )
+    }
+}
+
+/// Takes the writer lock, reporting the wait through `hooks` and stopping when it is cancelled.
+pub(crate) fn lock_writer(
+    store: &Store,
+    hooks: &mut dyn IndexHooks,
+) -> Result<WriterLock, CliError> {
+    struct HooksWait<'a>(&'a mut dyn IndexHooks);
+    impl LockWait for HooksWait<'_> {
+        fn report(&mut self, report: &LockWaitReport) {
+            self.0.writer_wait(report);
+        }
+        fn cancelled(&mut self) -> bool {
+            if let Some(token) = self.0.token() {
+                token.tick();
+            }
+            self.0.cancelled()
+        }
+    }
+    store
+        .lock_writer(&mut HooksWait(hooks))
+        .map_err(store_error)
+}
+
+/// `Err(cancelled)` once the work's token is cancelled.
+pub(crate) fn check_cancelled(hooks: &dyn IndexHooks) -> Result<(), CliError> {
+    if hooks.cancelled() {
+        Err(cancelled())
+    } else {
+        Ok(())
+    }
+}
+
+/// How often [`on_pool`] lets the hooks know the work is alive.
+const BEAT: Duration = Duration::from_millis(250);
+
+/// Runs `work` on `pool` while this thread ticks `hooks` (with `step`) every [`BEAT`] until it
+/// returns. A panic in `work` resumes here.
+fn on_pool<T: Send + 'static>(
+    pool: &rayon::ThreadPool,
+    hooks: &mut dyn IndexHooks,
+    step: Step,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CliError> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    pool.spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        let _ = sender.send(result);
+    });
+    loop {
+        match receiver.recv_timeout(BEAT) {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => hooks.tick(step),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(internal("the worker pool dropped a task"));
+            }
+        }
+    }
+}
+
 /// `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when set, finite and at
 /// least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
-pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> std::time::Duration {
+pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> Duration {
     let ms = value
         .map(ace_core::text::js_number)
         .filter(|ms| ms.is_finite() && *ms >= 0.0)
         .unwrap_or(fallback_ms);
-    std::time::Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(std::time::Duration::MAX)
+    Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX)
 }
 
 /// Whether a run brings the index up to date or rebuilds it from nothing.
@@ -297,7 +469,7 @@ pub struct NoHooks;
 
 impl IndexHooks for NoHooks {
     fn progress(&mut self, _done: usize, _total: usize) {}
-    fn writer_wait(&mut self) {}
+    fn writer_wait(&mut self, _report: &LockWaitReport) {}
     fn trace(&mut self, _line: &str) {}
 }
 
@@ -848,22 +1020,21 @@ pub fn index_project_mode(
 
     let t = Instant::now();
     let respect_ignore_files = discovery::respects_ignore_files(root, options.no_gitignore);
-    if respect_ignore_files && discovery::inside_git_work_tree(root) {
-        // Ignore files may hide files that would otherwise be indexed.
-    }
-    let discovered = pool
-        .install(|| {
-            if respect_ignore_files {
-                discovery::discover_respecting_ignore_files(root)
-            } else {
-                discovery::discover(root)
-            }
-        })
-        .map_err(|error| internal(error.to_string()))?;
+    let token = hooks.token().cloned();
+    let discovered = on_pool(&pool, hooks, Step::Discovering, {
+        let (root, token) = (root.to_path_buf(), token.clone());
+        move || discovery::discover_for(&root, respect_ignore_files, token.as_ref())
+    })?;
+    check_cancelled(hooks)?;
+    let discovered = discovered.map_err(|error| internal(error.to_string()))?;
     trace.discover = millis(t);
 
     let t = Instant::now();
-    let stats = pool.install(|| discovery::stat_sweep(&discovered));
+    let (discovered, stats) = on_pool(&pool, hooks, Step::CheckingFiles, move || {
+        let stats = discovery::stat_sweep_for(&discovered, token.as_ref());
+        (discovered, stats)
+    })?;
+    check_cancelled(hooks)?;
     trace.stat_sweep = millis(t);
 
     let mut root_prefix = root.as_os_str().as_encoded_bytes().to_vec();
@@ -905,11 +1076,7 @@ pub fn index_project_mode(
 
     let mut lock = None;
     if rebuild {
-        lock = Some(
-            store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?,
-        );
+        lock = Some(lock_writer(store, hooks)?);
         // Rows committed by a writer this one waited for count as the rows before the run.
         summary.cached = store.all_files().map_err(store_error)?.len();
         first_rows = None;
@@ -919,12 +1086,9 @@ pub fn index_project_mode(
     trace.macro_rules = millis(t);
 
     let mut trace_mode = "none";
+    check_cancelled(hooks)?;
     if !rebuild && plan.needs_write() {
-        lock = Some(
-            store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?,
-        );
+        lock = Some(lock_writer(store, hooks)?);
         // Validate again from the committed state: another writer may have finished the work.
         let t = Instant::now();
         plan = make_plan(root, store, &candidates, &live, &pool, None)?;
@@ -936,6 +1100,7 @@ pub fn index_project_mode(
     summary.cached = 0;
 
     let mut new_dropped = Dropped::new();
+    let mut meta_written = false;
     let writes = rebuild || plan.needs_write();
     if !writes {
         for done in 0..total {
@@ -949,6 +1114,8 @@ pub fn index_project_mode(
     } else if rebuild || plan.bulk {
         trace_mode = if rebuild { "rebuild" } else { "bulk" };
         let refresh = !rebuild && !plan.versions_ok && !plan.stamps.is_empty();
+        // The closing meta rows commit with the rows, inside the bulk transaction.
+        meta_written = true;
         run_bulk(
             store,
             &candidates,
@@ -978,30 +1145,17 @@ pub fn index_project_mode(
         )?;
     }
 
-    if writes {
+    if writes && !meta_written {
         let t = Instant::now();
-        if plan.snapshot_changed {
-            store
-                .set_meta(META_MACRO_SNAPSHOT, &plan.macros.snapshot_text)
-                .map_err(store_error)?;
-        }
-        if plan.key_changed {
-            store
-                .set_meta(META_MACRO_RULES, &plan.macros.key)
-                .map_err(store_error)?;
-        }
-        let text = format_dropped(&new_dropped);
-        if plan.dropped_text.as_deref() != Some(text.as_str()) {
-            store.set_meta(META_DROPPED, &text).map_err(store_error)?;
-        }
-        if !plan.versions_ok {
-            store
-                .set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)
-                .map_err(store_error)?;
-            store
-                .set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)
-                .map_err(store_error)?;
-        }
+        let rows = closing_meta(&plan, &new_dropped);
+        store
+            .transaction(|store| {
+                for row in &rows {
+                    store.set_meta(row.key, &row.value)?;
+                }
+                Ok(())
+            })
+            .map_err(store_error)?;
         trace.commit += millis(t);
     }
     drop(lock);
@@ -1059,6 +1213,7 @@ fn run_bulk(
     new_dropped: &mut Dropped,
 ) -> Result<(), CliError> {
     let total = candidates.len();
+    let token = hooks.token().cloned();
     let mut writer = store.begin_bulk().map_err(store_error)?;
     crate::pipeline::run(
         pool,
@@ -1066,6 +1221,11 @@ fn run_bulk(
         candidates,
         &|candidate| process_file(candidate, None, true, &plan.macros.rules, false),
         &mut |index, (outcome, times): (Outcome, WorkTimes)| {
+            if let Some(token) = &token {
+                // Dropping the writer on this error rolls the build back.
+                token.tick();
+                token.check().map_err(|_| cancelled())?;
+            }
             hooks.progress(index, total);
             trace.read_hash += times.read_hash;
             trace.parse_extract += times.parse_extract;
@@ -1111,8 +1271,62 @@ fn run_bulk(
         return Err(refresh_failure(failures));
     }
     let t = Instant::now();
-    writer.finish().map_err(store_error)?;
+    write_meta(&mut writer, &closing_meta(plan, new_dropped)).map_err(store_error)?;
+    check_cancelled(hooks)?;
+    writer
+        .finish_with(&mut || hooks.tick(Step::BuildingIndex))
+        .map_err(store_error)?;
     trace.build_indexes = millis(t);
+    Ok(())
+}
+
+/// One meta row a run writes when it ends.
+struct MetaRow {
+    key: &'static str,
+    value: String,
+}
+
+/// The meta rows that record what a writing run used: the macro snapshot and key when they
+/// changed, the dropped-candidate map when it changed, the extractor versions when they were
+/// stale.
+fn closing_meta(plan: &Plan, new_dropped: &Dropped) -> Vec<MetaRow> {
+    let mut rows = Vec::new();
+    if plan.snapshot_changed {
+        rows.push(MetaRow {
+            key: META_MACRO_SNAPSHOT,
+            value: plan.macros.snapshot_text.clone(),
+        });
+    }
+    if plan.key_changed {
+        rows.push(MetaRow {
+            key: META_MACRO_RULES,
+            value: plan.macros.key.clone(),
+        });
+    }
+    let text = format_dropped(new_dropped);
+    if plan.dropped_text.as_deref() != Some(text.as_str()) {
+        rows.push(MetaRow {
+            key: META_DROPPED,
+            value: text,
+        });
+    }
+    if !plan.versions_ok {
+        rows.push(MetaRow {
+            key: META_REFERENCE_VERSION,
+            value: REFERENCE_EXTRACTOR_VERSION.to_string(),
+        });
+        rows.push(MetaRow {
+            key: META_SYMBOL_VERSION,
+            value: SYMBOL_EXTRACTOR_VERSION.to_string(),
+        });
+    }
+    rows
+}
+
+fn write_meta(writer: &mut BulkWriter<'_>, rows: &[MetaRow]) -> StoreResult<()> {
+    for row in rows {
+        writer.set_meta(row.key, &row.value)?;
+    }
     Ok(())
 }
 
@@ -1181,6 +1395,11 @@ fn run_incremental(
     let total = candidates.len();
     let mut done = 0;
     for chunk in candidates.chunks(chunk_size(threads)) {
+        // Every committed chunk is consistent on its own: stopping between two is safe.
+        check_cancelled(hooks)?;
+        if let Some(token) = hooks.token() {
+            token.tick();
+        }
         let t = Instant::now();
         let outcomes = process_chunk(pool, chunk, plan, false);
         trace.process_wall += millis(t);
@@ -1369,9 +1588,7 @@ fn index_supplied(
         || discovery::looks_minified(extension, source)
     {
         if existing.is_some() {
-            let _lock = store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?;
+            let _lock = lock_writer(store, hooks)?;
             store.delete_file(relative).map_err(store_error)?;
         }
         return Ok(false);
@@ -1384,9 +1601,7 @@ fn index_supplied(
         // `lastIndexed` is the only other effect of the touch; skip the write when
         // nothing it stores would change.
         if stamp.mtime_ms != stat.mtime_ms || stamp.size != stat.size {
-            let _lock = store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?;
+            let _lock = lock_writer(store, hooks)?;
             store
                 .touch_file(stamp.id, stat.mtime_ms, stat.size)
                 .map_err(store_error)?;
@@ -1414,9 +1629,7 @@ fn index_supplied(
         parsed,
         body,
     };
-    let _lock = store
-        .lock_writer(&mut || hooks.writer_wait())
-        .map_err(store_error)?;
+    let _lock = lock_writer(store, hooks)?;
     store
         .transaction(|store| {
             store.replace_file(

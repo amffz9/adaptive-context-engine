@@ -13,7 +13,16 @@ pub(crate) fn usage(message: impl Into<String>) -> CliError {
     CliError::new(ErrorCode::Usage, message)
 }
 
-/// A store failure, reported as internal with the store's own message.
+/// Work stopped because its token was cancelled (exit code 130).
+pub(crate) fn cancelled() -> CliError {
+    CliError::new(ErrorCode::Cancelled, "cancelled")
+}
+
+/// A store failure, reported as internal with the store's own message; an interrupted statement
+/// or a stopped lock wait is [`cancelled`].
 pub(crate) fn store_error(error: StoreError) -> CliError {
-    internal(error.to_string())
+    match error {
+        StoreError::Cancelled => cancelled(),
+        other => internal(other.to_string()),
+    }
 }
