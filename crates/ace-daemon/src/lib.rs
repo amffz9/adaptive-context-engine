@@ -32,7 +32,7 @@ pub use jobs::{
     Busy, ClientId, Job, JobId, JobInfo, JobKind, JobState, LongKey, Registration, Ticket, Timing,
     WaitsFor,
 };
-pub use repos::ReposStats;
+pub use repos::{MemoryUse, ReposStats};
 pub use repos_allowance::Allowance;
 pub use runner::{FrontEnd, JobHooks, JobParts, LongCommand, Outcome, Request, StderrListener};
 pub use session_pool::Load;
@@ -102,6 +102,8 @@ pub struct CoreReport {
     pub served: Vec<(JobKind, &'static str, u64)>,
     pub model_loads: u64,
     pub repos: ReposStats,
+    /// The memory total and what open repositories take of it.
+    pub memory: MemoryUse,
     /// Roots `(answered from memory, resolved afresh)`.
     pub roots: (u64, u64),
 }
@@ -116,7 +118,8 @@ impl std::fmt::Display for CoreReport {
         write!(
             f,
             "[ace] core: jobs served: {}; model loads: {}; repositories opened: {}; \
-             connections opened: {}; matrix decodes: {}, reused: {}; roots from memory: {}, \
+             connections opened: {}; matrix decodes: {}, reused: {}; evicted: {}; \
+             WAL checkpoints: {}; open now: {}, allotted {} of {} MiB; roots from memory: {}, \
              resolved: {}",
             if served.is_empty() {
                 "none".to_string()
@@ -128,6 +131,11 @@ impl std::fmt::Display for CoreReport {
             self.repos.connections_opened,
             self.repos.matrix_decodes,
             self.repos.matrix_reuses,
+            self.repos.evictions,
+            self.repos.wal_checkpoints,
+            self.memory.open,
+            self.memory.allotted.div_ceil(1024 * 1024),
+            self.memory.total / (1024 * 1024),
             self.roots.0,
             self.roots.1,
         )
@@ -334,6 +342,7 @@ impl Core {
             served: self.jobs.served(),
             model_loads: self.runner.embed.loads(),
             repos: self.runner.repos.stats(),
+            memory: self.runner.repos.memory(),
             roots: self.runner.roots.counts(),
         }
     }

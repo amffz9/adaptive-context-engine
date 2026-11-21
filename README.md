@@ -399,7 +399,12 @@ takes about 10 ms instead of 31 ms, a hybrid query about 14 ms instead of
 prints. Edits are picked up at once, and other `ace` processes keep working on
 the same index. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory it keeps,
 `"daemonCacheMb"` in `.ace.json` caps one repository's share, and
-`ACE_NO_DAEMON=1` makes it run each call afresh.
+`ACE_NO_DAEMON=1` makes it run each call afresh. The memory goes first to the
+embedding matrix, then to page caches, then to mapping the index file; a
+repository that does not fit gets less (it is still served), and idle
+repositories are closed, least recently used first, to make room for another.
+`ACE_DAEMON_TRACE=1` writes one stderr line per tool call (who answered and how
+long it took) and a summary when the server exits.
 
 The models live in a child process of the server (`ace daemon worker`), started
 on the first call that needs one. It is closed after 3 minutes without a model

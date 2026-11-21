@@ -1,6 +1,8 @@
-//! How one repository's share of the memory total is spent (section 5 of the plan).
+//! How the memory total is shared (section 5 of the plan): one repository's share spent in order
+//! (matrix, caches, mapping), and which idle repositories close to make room for another.
 
 use crate::repos::{CACHE_KIB, DEFAULT_CACHE_KIB, POOLED};
+use std::time::Instant;
 
 /// One repository's share: the matrix it may keep, each connection's page cache, and the mapping
 /// its connections share (counted once).
@@ -52,31 +54,120 @@ pub fn plan_allowance(budget: u64, matrix_need: u64, file_size: u64) -> Allowanc
     }
 }
 
+/// An open repository as eviction sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Share {
+    /// Bytes of its allowance.
+    pub used: u64,
+    /// No connection of it is handed out.
+    pub idle: bool,
+    pub last_used: Instant,
+}
+
+/// Which of `open` to close so that a repository wanting `wanted` bytes gets them out of `total`
+/// (or the whole total, when it wants more): idle ones, least recently used first, until enough
+/// is free. Busy ones are never closed, so the result may leave less than wanted free; the new
+/// repository then gets what is left (it is never refused). Indexes into `open`.
+pub fn plan_evictions(total: u64, wanted: u64, open: &[Share]) -> Vec<usize> {
+    let mut free = total.saturating_sub(open.iter().map(|share| share.used).sum());
+    let target = wanted.min(total);
+    let mut idle: Vec<usize> = (0..open.len()).filter(|&i| open[i].idle).collect();
+    idle.sort_by_key(|&i| open[i].last_used);
+    let mut victims = Vec::new();
+    for i in idle {
+        if free >= target {
+            break;
+        }
+        free += open[i].used;
+        victims.push(i);
+    }
+    victims
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repos::matrix_bytes;
+    use std::time::Duration;
 
     const MIB: u64 = 1024 * 1024;
+    const CACHES: u64 = CACHE_KIB * 1024 * POOLED as u64;
 
+    /// CppCorpus's index file, with 768-wide vectors for 100k symbols.
+    const GENERALS_FILE: u64 = 1024 * MIB;
+
+    /// CppCorpus's decoded matrix.
+    fn generals_matrix() -> u64 {
+        matrix_bytes(100_000, 768)
+    }
+
+    /// Repos table: total 1024 keeps the matrix (about 300 MiB), 32 MiB of caches, and maps
+    /// about 690 MiB.
     #[test]
-    fn the_matrix_comes_first_then_caches_then_the_mapping() {
-        // CppCorpus-like: a 300 MiB matrix, a 1 GiB file, a 1024 MiB total.
-        let plan = plan_allowance(1024 * MIB, 300 * MIB, 1024 * MIB);
-        assert_eq!(plan.matrix, 300 * MIB);
+    fn generals_game_code_in_1024_mib_keeps_its_matrix() {
+        let matrix = generals_matrix();
+        let plan = plan_allowance(1024 * MIB, matrix, GENERALS_FILE);
+        assert_eq!(plan.matrix, matrix);
+        assert!(
+            (290 * MIB..310 * MIB).contains(&plan.matrix),
+            "{}",
+            plan.matrix
+        );
         assert_eq!(plan.cache_kib, CACHE_KIB);
-        assert_eq!(plan.mmap, (1024 - 300 - 32) * MIB);
+        assert_eq!(plan.mmap, 1024 * MIB - matrix - CACHES);
+        assert!((680 * MIB..700 * MIB).contains(&plan.mmap), "{}", plan.mmap);
         assert_eq!(plan.total(), 1024 * MIB);
+    }
 
-        // A 256 MiB total cannot keep the matrix: caches and a mapping only.
-        let plan = plan_allowance(256 * MIB, 300 * MIB, 1024 * MIB);
+    /// Repos table: total 256 cannot keep the matrix (decoded per query); 32 MiB of caches and
+    /// 224 MiB of mapping.
+    #[test]
+    fn generals_game_code_in_256_mib_decodes_per_query() {
+        let plan = plan_allowance(256 * MIB, generals_matrix(), GENERALS_FILE);
         assert_eq!(plan.matrix, 0);
         assert_eq!(plan.cache_kib, CACHE_KIB);
         assert_eq!(plan.mmap, 224 * MIB);
+        assert_eq!(plan.total(), 256 * MIB);
+    }
 
-        // The mapping never exceeds the file.
+    /// The order is matrix, then caches, then mapping: each step gets only what the earlier
+    /// ones leave, and the mapping never exceeds the file.
+    #[test]
+    fn the_matrix_comes_first_then_caches_then_the_mapping() {
+        // Room for the matrix and part of the caches: the caches stay at SQLite's default and
+        // the rest is mapped.
+        let plan = plan_allowance(300 * MIB + 16 * MIB, 300 * MIB, 1024 * MIB);
+        assert_eq!(plan.matrix, 300 * MIB);
+        assert_eq!(plan.cache_kib, DEFAULT_CACHE_KIB);
+        assert_eq!(plan.mmap, 16 * MIB);
+
+        // No vectors: caches, then the whole file when it fits.
         let plan = plan_allowance(1024 * MIB, 0, 12 * MIB);
+        assert_eq!(plan.matrix, 0);
+        assert_eq!(plan.cache_kib, CACHE_KIB);
         assert_eq!(plan.mmap, 12 * MIB);
         assert_eq!(plan.total(), 44 * MIB);
+    }
+
+    #[test]
+    fn an_allowance_never_exceeds_its_budget() {
+        for budget in [
+            0,
+            1,
+            31 * MIB,
+            32 * MIB,
+            33 * MIB,
+            299 * MIB,
+            333 * MIB,
+            4096 * MIB,
+        ] {
+            for matrix in [0, MIB, 300 * MIB] {
+                for file in [0, 12 * MIB, 1024 * MIB] {
+                    let plan = plan_allowance(budget, matrix, file);
+                    assert!(plan.total() <= budget, "{budget} {matrix} {file}: {plan:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -91,5 +182,49 @@ mod tests {
             }
         );
         assert_eq!(plan.total(), 0);
+    }
+
+    fn share(used: u64, idle: bool, age: u64, now: Instant) -> Share {
+        Share {
+            used: used * MIB,
+            idle,
+            last_used: now - Duration::from_secs(age),
+        }
+    }
+
+    /// Repos table: total 1024, A (700, idle) open, B wants 600: A is closed.
+    #[test]
+    fn an_idle_repository_closes_for_one_that_needs_its_memory() {
+        let now = Instant::now();
+        let open = [share(700, true, 10, now)];
+        assert_eq!(plan_evictions(1024 * MIB, 600 * MIB, &open), vec![0]);
+        // B fits beside A: nothing closes.
+        assert!(plan_evictions(1024 * MIB, 300 * MIB, &open).is_empty());
+    }
+
+    #[test]
+    fn idle_repositories_close_least_recently_used_first_and_only_as_many_as_needed() {
+        let now = Instant::now();
+        let open = [
+            share(300, true, 5, now),
+            share(300, true, 50, now),
+            share(300, true, 20, now),
+        ];
+        // 124 free; 400 wanted: the oldest (50 s) closes and leaves 424.
+        assert_eq!(plan_evictions(1024 * MIB, 400 * MIB, &open), vec![1]);
+        // 700 wanted: the two oldest (724 free).
+        assert_eq!(plan_evictions(1024 * MIB, 700 * MIB, &open), vec![1, 2]);
+        // More than the total: everything idle closes.
+        assert_eq!(plan_evictions(1024 * MIB, 5000 * MIB, &open), vec![1, 2, 0]);
+    }
+
+    /// A busy repository is never closed; the newcomer gets what is left (it is never refused).
+    #[test]
+    fn busy_repositories_stay_open() {
+        let now = Instant::now();
+        let open = [share(700, false, 100, now), share(200, true, 1, now)];
+        assert_eq!(plan_evictions(1024 * MIB, 600 * MIB, &open), vec![1]);
+        let open = [share(1024, false, 100, now)];
+        assert!(plan_evictions(1024 * MIB, 600 * MIB, &open).is_empty());
     }
 }

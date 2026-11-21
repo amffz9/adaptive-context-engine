@@ -1,0 +1,380 @@
+//! Repos' memory rows (plans/query-daemon.md, sections 3 and 12): the allowance order on a
+//! synthetic index with vectors, an index too large for the total still answering, five
+//! repositories under a total that fits two (idle ones closed least recently used first, busy ones
+//! never, a newcomer never refused, the sum of allowances never over the total), and the WAL limit
+//! with the truncating checkpoint after the last job.
+
+use super::*;
+use ace_core::embedding::build_embed_text;
+use ace_core::{SymbolInfo, SymbolKind};
+use ace_store::FileRecord;
+use ace_store::vectors::{VectorGroup, embed_text_hash};
+
+const DIM: u32 = 64;
+const CACHES: u64 = CACHE_KIB * 1024 * POOLED as u64;
+
+/// A scratch directory, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("ace-repos-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    /// `count` indexes with the same contents: `files` files of two symbols each, every symbol
+    /// with a `DIM`-wide vector. The stores are closed, so each file holds all its pages.
+    fn indexes(&self, count: usize, files: usize) -> Vec<PathBuf> {
+        (0..count)
+            .map(|i| {
+                let path = self.0.join(format!("index-{i}.db"));
+                synthetic_index(&path, files);
+                path
+            })
+            .collect()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn record(relative_path: &str) -> FileRecord {
+    FileRecord {
+        file_path: format!("/root/{relative_path}"),
+        relative_path: relative_path.to_string(),
+        file_hash: format!("hash-{relative_path}"),
+        total_tokens: 100,
+        mtime_ms: 1_700_000_000_123.5,
+        size: 4096,
+        last_indexed: 1_700_000_000_999,
+        parsed: true,
+        body: None,
+    }
+}
+
+fn symbol(name: &str, line_start: u32) -> SymbolInfo {
+    SymbolInfo {
+        id: None,
+        name: name.to_string(),
+        kind: SymbolKind::Function,
+        line_start,
+        line_end: line_start + 2,
+        doc_comment: None,
+        signature: format!("function {name}()"),
+        tokens: 7,
+        signature_tokens: 3,
+        children: Vec::new(),
+        exported: false,
+        parent: None,
+    }
+}
+
+fn synthetic_index(path: &Path, files: usize) {
+    let mut store = Store::open(path).unwrap();
+    for file in 0..files {
+        let symbols = [
+            symbol(&format!("alpha{file}"), 1),
+            symbol(&format!("beta{file}"), 5),
+        ];
+        store
+            .replace_file(&record(&format!("src/f{file}.ts")), &symbols, &[], &[])
+            .unwrap();
+    }
+    store.ensure_embed_model("fake", DIM, 800).unwrap();
+    let pending = store.pending_embed_symbols().unwrap();
+    let texts: Vec<String> = pending
+        .iter()
+        .map(|p| {
+            build_embed_text(
+                &p.kind,
+                &p.name,
+                &p.signature,
+                p.doc_comment.as_deref(),
+                &p.relative_path,
+                800,
+            )
+        })
+        .collect();
+    let vectors: Vec<Vec<f32>> = (0..texts.len())
+        .map(|i| {
+            (0..DIM)
+                .map(|d| (i as f32 + 1.0) / (d as f32 + 1.0))
+                .collect()
+        })
+        .collect();
+    let ids: Vec<[i64; 1]> = pending.iter().map(|p| [p.id]).collect();
+    let groups: Vec<VectorGroup<'_>> = texts
+        .iter()
+        .zip(&vectors)
+        .zip(&ids)
+        .map(|((text, vector), id)| VectorGroup {
+            hash: embed_text_hash(text),
+            vector,
+            symbol_ids: id,
+        })
+        .collect();
+    store.write_vector_batch("fake", DIM, 800, &groups).unwrap();
+}
+
+fn file_size(path: &Path) -> u64 {
+    std::fs::metadata(path).unwrap().len()
+}
+
+/// The bytes one of `index`'s repository wants with no limit: its matrix, the caches, the file.
+fn wanted(index: &Path, rows: usize) -> u64 {
+    matrix_bytes(rows, DIM as usize) + CACHES + file_size(index)
+}
+
+/// A lookup: a connection, the matrix through Repos, the connection back.
+fn lookup(repos: &Repos, index: &Path) -> Arc<VectorMatrix> {
+    let store = repos.checkout(index, None, None).unwrap();
+    let matrix = repos
+        .matrix(&store)
+        .unwrap()
+        .expect("the index has vectors");
+    repos.checkin(store);
+    matrix
+}
+
+fn allowance_of(repos: &Repos, index: &Path) -> Allowance {
+    repos
+        .list()
+        .into_iter()
+        .find(|info| info.db_path == index)
+        .expect("the repository is open")
+        .allowance
+}
+
+fn open_indexes(repos: &Repos) -> Vec<PathBuf> {
+    let mut open: Vec<PathBuf> = repos.list().into_iter().map(|info| info.db_path).collect();
+    open.sort();
+    open
+}
+
+/// The invariant: the open repositories' allowances add up to at most the total, and the report
+/// says the same.
+fn assert_within_total(repos: &Repos) {
+    let memory = repos.memory();
+    let sum: u64 = repos.list().iter().map(|info| info.allowance.total()).sum();
+    assert_eq!(sum, memory.allotted);
+    assert!(memory.allotted <= memory.total, "{memory:?}");
+}
+
+#[test]
+fn the_allowance_goes_to_the_matrix_then_the_caches_then_the_mapping() {
+    let scratch = Scratch::new("order");
+    let index = scratch.indexes(1, 20).remove(0);
+    let rows = 40;
+    let matrix = matrix_bytes(rows, DIM as usize);
+    let file = file_size(&index);
+
+    // Room for everything but half the file: the matrix is kept, every connection gets its
+    // cache, the rest is mapped.
+    let repos = Repos::new(matrix + CACHES + file / 2, "test");
+    let store = repos.checkout(&index, None, None).unwrap();
+    let limits = store.limits().unwrap();
+    assert_eq!(limits.cache_kib, CACHE_KIB);
+    assert_eq!(limits.mmap_bytes, file / 2);
+    assert_eq!(limits.wal_limit, WAL_LIMIT);
+    repos.checkin(store);
+    assert_eq!(
+        allowance_of(&repos, &index),
+        Allowance {
+            matrix,
+            cache_kib: CACHE_KIB,
+            mmap: file / 2
+        }
+    );
+    assert_eq!(lookup(&repos, &index).symbol_ids.len(), rows);
+    lookup(&repos, &index);
+    assert_eq!(repos.list()[0].matrix_rows, Some(rows));
+    assert_eq!(
+        (repos.stats().matrix_decodes, repos.stats().matrix_reuses),
+        (1, 1)
+    );
+    assert_within_total(&repos);
+
+    // Room for the matrix and a little: SQLite's default cache, the little mapped.
+    let repos = Repos::new(matrix + 4096, "test");
+    let store = repos.checkout(&index, None, None).unwrap();
+    assert_eq!(store.limits().unwrap().cache_kib, DEFAULT_CACHE_KIB);
+    repos.checkin(store);
+    assert_eq!(
+        allowance_of(&repos, &index),
+        Allowance {
+            matrix,
+            cache_kib: DEFAULT_CACHE_KIB,
+            mmap: 4096
+        }
+    );
+    lookup(&repos, &index);
+    assert_eq!(repos.list()[0].matrix_rows, Some(rows));
+}
+
+#[test]
+fn an_index_too_large_for_the_total_still_answers() {
+    let scratch = Scratch::new("oversized");
+    let index = scratch.indexes(1, 20).remove(0);
+    let rows = 40;
+    let matrix = matrix_bytes(rows, DIM as usize);
+
+    // Less than the matrix: not kept (decoded per query), what there is is mapped.
+    let repos = Repos::new(matrix - 1, "test");
+    for _ in 0..3 {
+        assert_eq!(lookup(&repos, &index).symbol_ids.len(), rows);
+    }
+    assert_eq!(repos.list()[0].matrix_rows, None);
+    assert_eq!(
+        (repos.stats().matrix_decodes, repos.stats().matrix_reuses),
+        (3, 0)
+    );
+    assert_eq!(allowance_of(&repos, &index).matrix, 0);
+    assert_within_total(&repos);
+
+    // A zero total: nothing extra at all, and still served.
+    let repos = Repos::new(0, "test");
+    assert_eq!(lookup(&repos, &index).symbol_ids.len(), rows);
+    assert_eq!(allowance_of(&repos, &index).total(), 0);
+    let store = repos.checkout(&index, None, None).unwrap();
+    assert_eq!(store.limits().unwrap().mmap_bytes, 0);
+    repos.checkin(store);
+}
+
+/// Section 12: five repositories under a total that fits two.
+#[test]
+fn five_repositories_under_a_total_that_fits_two() {
+    let scratch = Scratch::new("five");
+    let indexes = scratch.indexes(5, 20);
+    let want = wanted(&indexes[0], 40);
+    let repos = Repos::new(2 * want + want / 2, "test");
+
+    lookup(&repos, &indexes[0]);
+    lookup(&repos, &indexes[1]);
+    assert_eq!(
+        open_indexes(&repos),
+        vec![indexes[0].clone(), indexes[1].clone()]
+    );
+    assert_eq!(allowance_of(&repos, &indexes[0]).total(), want);
+    assert_within_total(&repos);
+
+    // A third: the least recently used idle one (0) closes, its in-use mark with it.
+    lookup(&repos, &indexes[2]);
+    assert_eq!(
+        open_indexes(&repos),
+        vec![indexes[1].clone(), indexes[2].clone()]
+    );
+    assert_eq!(repos.stats().evictions, 1);
+    assert!(
+        ace_store::in_use::lock_for_delete(&indexes[0])
+            .unwrap()
+            .is_some(),
+        "the closed repository still holds its in-use mark"
+    );
+    assert_within_total(&repos);
+
+    // Using 1 again makes 2 the least recently used.
+    lookup(&repos, &indexes[1]);
+    lookup(&repos, &indexes[3]);
+    assert_eq!(
+        open_indexes(&repos),
+        vec![indexes[1].clone(), indexes[3].clone()]
+    );
+    lookup(&repos, &indexes[4]);
+    assert_eq!(
+        open_indexes(&repos),
+        vec![indexes[3].clone(), indexes[4].clone()]
+    );
+    assert_eq!(repos.stats().evictions, 3);
+    assert_within_total(&repos);
+
+    // Every repository answers, whichever is open.
+    for index in &indexes {
+        assert_eq!(lookup(&repos, index).symbol_ids.len(), 40);
+        assert_within_total(&repos);
+    }
+}
+
+#[test]
+fn a_busy_repository_is_never_closed_and_a_newcomer_is_never_refused() {
+    let scratch = Scratch::new("busy");
+    let indexes = scratch.indexes(3, 20);
+    let want = wanted(&indexes[0], 40);
+    let repos = Repos::new(2 * want + want / 2, "test");
+
+    let first = repos.checkout(&indexes[0], None, None).unwrap();
+    let second = repos.checkout(&indexes[1], None, None).unwrap();
+    // Both in use: the third gets what is left (half a share) and still answers.
+    assert_eq!(lookup(&repos, &indexes[2]).symbol_ids.len(), 40);
+    assert_eq!(repos.stats().evictions, 0);
+    assert_eq!(repos.memory().open, 3);
+    let third = allowance_of(&repos, &indexes[2]);
+    assert!(third.total() <= want / 2, "{third:?}");
+    assert_within_total(&repos);
+    repos.checkin(first);
+    repos.checkin(second);
+}
+
+#[test]
+fn the_sum_of_allowances_stays_within_the_total_under_concurrent_lookups() {
+    let scratch = Scratch::new("concurrent");
+    let indexes = Arc::new(scratch.indexes(5, 10));
+    let want = wanted(&indexes[0], 20);
+    let repos = Arc::new(Repos::new(2 * want + want / 3, "test"));
+    let threads: Vec<_> = (0..4)
+        .map(|thread| {
+            let (repos, indexes) = (Arc::clone(&repos), Arc::clone(&indexes));
+            std::thread::spawn(move || {
+                for step in 0..40 {
+                    let index = &indexes[(thread * 7 + step * 3) % indexes.len()];
+                    assert_eq!(lookup(&repos, index).symbol_ids.len(), 20);
+                    assert_within_total(&repos);
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert_within_total(&repos);
+}
+
+fn wal_size(index: &Path) -> u64 {
+    let mut name = index.as_os_str().to_os_string();
+    name.push("-wal");
+    std::fs::metadata(PathBuf::from(name)).map_or(0, |metadata| metadata.len())
+}
+
+#[test]
+fn the_last_job_over_the_wal_limit_checkpoints_and_truncates() {
+    let scratch = Scratch::new("wal");
+    let index = scratch.indexes(1, 2).remove(0);
+    let limit = 64 * 1024;
+    let repos = Repos::new(1 << 30, "test").with_wal_limit(limit);
+
+    let mut writer = repos.checkout(&index, None, None).unwrap();
+    assert_eq!(writer.limits().unwrap().wal_limit, limit);
+    let reader = repos.checkout(&index, None, None).unwrap();
+    writer
+        .set_meta("bench-filler", &"x".repeat(1024 * 1024))
+        .unwrap();
+    assert!(wal_size(&index) > limit, "the write grew the WAL");
+
+    // Not the last connection back: nothing happens (the negative control).
+    repos.checkin(writer);
+    assert!(wal_size(&index) > limit);
+    assert_eq!(repos.stats().wal_checkpoints, 0);
+
+    // The last one back finds the WAL over the limit and truncates it.
+    repos.checkin(reader);
+    assert_eq!(wal_size(&index), 0);
+    assert_eq!(repos.stats().wal_checkpoints, 1);
+
+    // Under the limit: no checkpoint.
+    lookup(&repos, &index);
+    assert_eq!(repos.stats().wal_checkpoints, 1);
+}

@@ -314,8 +314,8 @@ fn serve_worker() -> i32 {
 
 /// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise one server
 /// core serves the tool calls for the process's lifetime, with its models in an embedding worker
-/// (`ACE_DAEMON_TRACE=1` writes the worker's start and end, and the core's report on exit, to
-/// stderr).
+/// (`ACE_DAEMON_TRACE=1` writes one line per tool call, the worker's start and end, and the
+/// core's report on exit, to stderr).
 fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars, exe: Option<PathBuf>) -> i32 {
     let one_shot: Arc<mcp::OneShot> = {
         let (cwd, vars) = (cwd.to_path_buf(), vars.clone());
@@ -334,7 +334,7 @@ fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars, exe: Option<PathBuf
         // Without its own path the host cannot start a worker: models load in-process.
         None => core,
     });
-    let code = mcp::serve_core(root, &core, cwd, vars, &one_shot);
+    let code = mcp::serve_core(root, &core, cwd, vars, &one_shot, trace);
     if trace {
         let _ = writeln!(std::io::stderr(), "{}", core.report());
     }

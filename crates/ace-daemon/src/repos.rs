@@ -5,7 +5,13 @@
 //! at, and an allowance out of the core's memory total. The allowance goes, in this order, to the
 //! matrix, to [`CACHE_KIB`] of page cache per pooled connection, and to a memory mapping of up to
 //! the file's size (step 1.3 measured the mapping as the gain on a large index). What does not fit
-//! is not given: no kept matrix, SQLite's default cache, no mapping. A repository is never refused.
+//! is not given: no kept matrix, SQLite's default cache, no mapping. A repository is never refused:
+//! when the total is short, idle repositories close, least recently used first, and what is still
+//! missing is simply not given.
+//!
+//! Every kept connection has a WAL size limit ([`WAL_LIMIT`]); when the last connection handed out
+//! comes back and the WAL is over the limit (readers kept it from being reset), that job's thread
+//! runs a truncating checkpoint before the job returns.
 //!
 //! An open repository holds the index's in-use mark (a shared lock on `<index>-open`), so a
 //! deleting command run elsewhere deletes nothing while the core has the index open. A deleting
@@ -13,10 +19,10 @@
 //! comes back and is closed, the mark and the matrix are dropped, and the repositories stay
 //! closed (a job that needs one waits) until the deletion is done.
 
-use crate::repos_allowance::{Allowance, plan_allowance};
+use crate::repos_allowance::{Allowance, Share, plan_allowance, plan_evictions};
 use ace_core::work::{Cancelled, WorkToken};
 use ace_store::vectors::{MatrixRead, VectorMatrix};
-use ace_store::{Generation, InUseMark, Store, StoreError, StoreResult};
+use ace_store::{ConnectionLimits, Generation, InUseMark, Store, StoreError, StoreResult};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +35,9 @@ pub const POOLED: usize = 4;
 pub const CACHE_KIB: u64 = 8 * 1024;
 /// SQLite's default page cache (`-2000`), used when the allowance has no room for [`CACHE_KIB`].
 pub const DEFAULT_CACHE_KIB: u64 = 2000;
+/// The WAL size limit of kept connections (64 MiB): what a reset WAL is truncated to, and the size
+/// over which the last job on a repository checkpoints it.
+pub const WAL_LIMIT: u64 = 64 * 1024 * 1024;
 /// Time between two looks while a repository is closed or its connections come back.
 const STEP: Duration = Duration::from_millis(20);
 
@@ -106,6 +115,8 @@ struct Counters {
     matrix_decodes: AtomicU64,
     matrix_reuses: AtomicU64,
     reopened: AtomicU64,
+    evictions: AtomicU64,
+    wal_checkpoints: AtomicU64,
 }
 
 /// What Repos has done so far.
@@ -117,6 +128,21 @@ pub struct ReposStats {
     pub matrix_reuses: u64,
     /// Repositories whose connections were closed and reopened (schema changed, file replaced).
     pub reopened: u64,
+    /// Idle repositories closed to make room for another.
+    pub evictions: u64,
+    /// Truncating checkpoints run when a repository's last job ended over the WAL limit.
+    pub wal_checkpoints: u64,
+}
+
+/// How much of the total the open repositories' allowances take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryUse {
+    /// The total (`ACE_DAEMON_CACHE_MB`), in bytes.
+    pub total: u64,
+    /// The sum of the open repositories' allowances, in bytes (never over `total`).
+    pub allotted: u64,
+    /// Open repositories.
+    pub open: usize,
 }
 
 /// One repository as listed.
@@ -144,12 +170,20 @@ struct Table {
 pub struct Repos {
     /// The memory total for matrices, caches and mappings, in bytes.
     total: u64,
+    /// Each kept connection's WAL size limit, in bytes.
+    wal_limit: u64,
     /// How the host names itself in an index's in-use mark (`ace mcp`).
     role: String,
     table: Mutex<Table>,
     /// Signalled when a closing or an opening ends.
     changed: Condvar,
     counters: Counters,
+}
+
+/// An open repository's share of the total, for eviction.
+struct OpenShare {
+    path: PathBuf,
+    share: Share,
 }
 
 /// A repository's first connection and the in-use mark taken before it.
@@ -189,11 +223,19 @@ impl Repos {
     pub fn new(total: u64, role: &str) -> Repos {
         Repos {
             total,
+            wal_limit: WAL_LIMIT,
             role: role.to_string(),
             table: Mutex::new(Table::default()),
             changed: Condvar::new(),
             counters: Counters::default(),
         }
+    }
+
+    /// These repositories with another WAL size limit than [`WAL_LIMIT`] (tests use a small one).
+    #[must_use]
+    pub fn with_wal_limit(mut self, bytes: u64) -> Repos {
+        self.wal_limit = bytes;
+        self
     }
 
     fn table(&self) -> MutexGuard<'_, Table> {
@@ -268,20 +310,36 @@ impl Repos {
                 }
             },
         };
-        store.set_memory(allowance.cache_kib, allowance.mmap)?;
+        store.set_limits(&ConnectionLimits {
+            cache_kib: allowance.cache_kib,
+            mmap_bytes: allowance.mmap,
+            wal_limit: self.wal_limit,
+        })?;
         Ok(store)
     }
 
     /// Takes a connection back: unbinds it from its job, and keeps it when it is idle (no open
-    /// transaction) and fewer than [`POOLED`] are kept; otherwise closes it.
+    /// transaction) and fewer than [`POOLED`] are kept; otherwise closes it. When it was the last
+    /// one handed out and the WAL is over the limit, it first runs a truncating checkpoint on
+    /// this thread (one that does not wait for other processes).
     pub fn checkin(&self, mut store: Store) {
         let Some(repo) = self.table().repos.get(store.path()).cloned() else {
             return;
         };
         let reusable = store.bind(None).is_ok() && store.is_idle();
+        // Still counted as handed out while it checkpoints, so `close` waits for it.
+        let last = repo.state().out == 1;
+        if last && reusable && store.wal_size() > self.wal_limit {
+            // A failure leaves the WAL as it was; the next last job tries again.
+            if store.checkpoint_now().is_ok() {
+                self.counters
+                    .wal_checkpoints
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        }
         let mut state = repo.state();
         state.out = state.out.saturating_sub(1);
-        if reusable && state.idle.len() < POOLED {
+        if reusable && !state.closed && state.idle.len() < POOLED {
             state.idle.push(store);
         }
     }
@@ -369,14 +427,8 @@ impl Repos {
         let need = matrix_need(&store);
         let file_size = std::fs::metadata(db_path).map_or(0, |m| m.len());
         let wanted = plan_allowance(cap.unwrap_or(u64::MAX), need, file_size).total();
-        let mut free = self.free(&table.repos);
-        while free < wanted.min(self.total) {
-            let Some(victim) = least_recently_used_idle(&table.repos) else {
-                break;
-            };
-            table.repos.remove(&victim);
-            free = self.free(&table.repos);
-        }
+        self.evict_for(&mut table, wanted);
+        let free = self.free(&table.repos);
         let allowance = plan_allowance(free.min(cap.unwrap_or(u64::MAX)), need, file_size);
         let repo = Arc::new(Repo {
             db_path: db_path.to_path_buf(),
@@ -464,13 +516,48 @@ impl Repos {
         self.changed.notify_all();
     }
 
+    /// Closes idle repositories, least recently used first, until `wanted` bytes (or the whole
+    /// total) are free. One that a job took meanwhile stays open.
+    fn evict_for(&self, table: &mut Table, wanted: u64) {
+        let open: Vec<OpenShare> = table
+            .repos
+            .iter()
+            .map(|(path, repo)| {
+                let state = repo.state();
+                OpenShare {
+                    path: path.clone(),
+                    share: Share {
+                        used: state.allowance.total(),
+                        idle: state.out == 0,
+                        last_used: state.last_used,
+                    },
+                }
+            })
+            .collect();
+        let shares: Vec<Share> = open.iter().map(|open| open.share).collect();
+        for victim in plan_evictions(self.total, wanted, &shares) {
+            let path = &open[victim].path;
+            let Some(repo) = table.repos.get(path).cloned() else {
+                continue;
+            };
+            let mut state = repo.state();
+            if state.out > 0 {
+                continue;
+            }
+            // A job that found this entry before it left the table sees `closed` and opens anew.
+            state.closed = true;
+            state.idle.clear();
+            state.matrix = None;
+            state.mark = None;
+            drop(state);
+            table.repos.remove(path);
+            self.counters.evictions.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// What the total leaves after every open repository's allowance.
     fn free(&self, repos: &HashMap<PathBuf, Arc<Repo>>) -> u64 {
-        let used: u64 = repos
-            .values()
-            .map(|repo| repo.state().allowance.total())
-            .sum();
-        self.total.saturating_sub(used)
+        self.total.saturating_sub(allotted(repos))
     }
 
     /// The vector matrix for `store`'s index: the kept one while the generation read in the same
@@ -504,16 +591,19 @@ impl Repos {
     fn keep_matrix(&self, repo: &Repo, matrix: &Arc<VectorMatrix>, generation: Option<Generation>) {
         let bytes = matrix_bytes(matrix.symbol_ids.len(), matrix.dim);
         let file_size = std::fs::metadata(&repo.db_path).map_or(0, |m| m.len());
-        let others: u64 = {
-            let table = self.table();
-            table
-                .repos
-                .values()
-                .filter(|other| !std::ptr::eq(other.as_ref(), repo))
-                .map(|other| other.state().allowance.total())
-                .sum()
-        };
+        // The table stays locked until the allowance is replaced, so no repository is opened
+        // against the old one (the sum of allowances never exceeds the total).
+        let table = self.table();
+        let others: u64 = table
+            .repos
+            .values()
+            .filter(|other| !std::ptr::eq(other.as_ref(), repo))
+            .map(|other| other.state().allowance.total())
+            .sum();
         let mut state = repo.state();
+        if state.closed {
+            return;
+        }
         let budget = self
             .total
             .saturating_sub(others)
@@ -536,6 +626,18 @@ impl Repos {
             matrix_decodes: read(&self.counters.matrix_decodes),
             matrix_reuses: read(&self.counters.matrix_reuses),
             reopened: read(&self.counters.reopened),
+            evictions: read(&self.counters.evictions),
+            wal_checkpoints: read(&self.counters.wal_checkpoints),
+        }
+    }
+
+    /// The total and what the open repositories' allowances take of it.
+    pub fn memory(&self) -> MemoryUse {
+        let table = self.table();
+        MemoryUse {
+            total: self.total,
+            allotted: allotted(&table.repos),
+            open: table.repos.len(),
         }
     }
 
@@ -567,6 +669,14 @@ pub fn matrix_bytes(rows: usize, dim: usize) -> u64 {
     rows as u64 * per_row
 }
 
+/// The sum of `repos`' allowances.
+fn allotted(repos: &HashMap<PathBuf, Arc<Repo>>) -> u64 {
+    repos
+        .values()
+        .map(|repo| repo.state().allowance.total())
+        .sum()
+}
+
 /// The matrix an index would decode, from its embedding status (0 without vectors).
 fn matrix_need(store: &Store) -> u64 {
     match store.embedding_status() {
@@ -578,13 +688,5 @@ fn matrix_need(store: &Store) -> u64 {
     }
 }
 
-fn least_recently_used_idle(repos: &HashMap<PathBuf, Arc<Repo>>) -> Option<PathBuf> {
-    repos
-        .values()
-        .filter_map(|repo| {
-            let state = repo.state();
-            (state.out == 0).then(|| (state.last_used, repo.db_path.clone()))
-        })
-        .min_by_key(|(last_used, _)| *last_used)
-        .map(|(_, path)| path)
-}
+#[cfg(test)]
+mod tests;

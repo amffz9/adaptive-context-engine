@@ -193,6 +193,17 @@ pub struct EmbeddingStatus {
     pub total: u64,
 }
 
+/// What a host that keeps a connection open gives it ([`Store::set_limits`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionLimits {
+    /// Page cache in KiB.
+    pub cache_kib: u64,
+    /// Bytes of the file mapped into memory (`0`: none).
+    pub mmap_bytes: u64,
+    /// Bytes the WAL file is truncated to after a checkpoint resets it.
+    pub wal_limit: u64,
+}
+
 /// SQLite's interrupt for one connection, fired by a cancelled [`WorkToken`].
 struct SqliteInterrupt(rusqlite::InterruptHandle);
 
@@ -418,14 +429,58 @@ impl Store {
         &self.path
     }
 
-    /// Sets the connection's page cache (KiB) and memory mapping (bytes) for a host that keeps
-    /// it open; `0` maps nothing. One-shot never calls this and keeps SQLite's defaults.
-    pub fn set_memory(&self, cache_kib: u64, mmap_bytes: u64) -> StoreResult<()> {
-        let cache_kib = i64::try_from(cache_kib).unwrap_or(i64::MAX);
-        self.conn.pragma_update(None, "cache_size", -cache_kib)?;
-        let mmap_bytes = i64::try_from(mmap_bytes).unwrap_or(i64::MAX);
-        self.conn.pragma_update(None, "mmap_size", mmap_bytes)?;
+    /// Sets the connection's page cache, memory mapping and WAL size limit for a host that keeps
+    /// it open. One-shot never calls this and keeps SQLite's defaults.
+    pub fn set_limits(&self, limits: &ConnectionLimits) -> StoreResult<()> {
+        let signed = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+        self.conn
+            .pragma_update(None, "cache_size", -signed(limits.cache_kib))?;
+        self.conn
+            .pragma_update(None, "mmap_size", signed(limits.mmap_bytes))?;
+        self.conn
+            .pragma_update(None, "journal_size_limit", signed(limits.wal_limit))?;
         Ok(())
+    }
+
+    /// The connection's limits as SQLite reports them (`mmap_size` is capped by the build's
+    /// maximum; a page-count `cache_size` reads as 0 KiB).
+    pub fn limits(&self) -> StoreResult<ConnectionLimits> {
+        let read = |pragma: &str| -> StoreResult<i64> {
+            Ok(self
+                .conn
+                .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?)
+        };
+        let unsigned = |value: i64| u64::try_from(value).unwrap_or(0);
+        Ok(ConnectionLimits {
+            cache_kib: unsigned(-read("cache_size")?),
+            mmap_bytes: unsigned(read("mmap_size")?),
+            wal_limit: unsigned(read("journal_size_limit")?),
+        })
+    }
+
+    /// The size of the index's WAL file in bytes (0 when there is none).
+    pub fn wal_size(&self) -> u64 {
+        let mut name = self.path.as_os_str().to_os_string();
+        name.push("-wal");
+        std::fs::metadata(PathBuf::from(name)).map_or(0, |metadata| metadata.len())
+    }
+
+    /// A truncating checkpoint that does not wait: with another process writing or reading an
+    /// old snapshot it copies what it can and leaves the rest. `true` when the WAL was emptied.
+    pub fn checkpoint_now(&self) -> StoreResult<bool> {
+        self.conn.busy_timeout(Duration::ZERO)?;
+        let result = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(StoreError::from);
+        self.conn.busy_timeout(BUSY_TIMEOUT)?;
+        match result {
+            Ok(busy) => Ok(busy == 0),
+            Err(error) if is_busy(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Whether the index's stored schema version is this build's (a host checks it before

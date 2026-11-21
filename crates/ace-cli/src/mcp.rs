@@ -18,7 +18,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ace_daemon::{Core, JobKind, Outcome, Registration, Request, StderrListener, Ticket};
 use ace_engine::commands::EnvVars;
@@ -499,6 +499,35 @@ pub fn call_text(outcome: &Outcome) -> String {
     }
 }
 
+/// Who answered a tool call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    /// A job of the core (a new one, or a running long command joined).
+    Served,
+    /// The core refused it: another long command runs on the repository.
+    Refused,
+    /// Run one-shot: the core took no job (busy, draining, closing) or the command is not one
+    /// the core runs.
+    OneShot,
+}
+
+impl Route {
+    fn as_str(self) -> &'static str {
+        match self {
+            Route::Served => "served",
+            Route::Refused => "refused",
+            Route::OneShot => "one-shot",
+        }
+    }
+}
+
+/// A tool call's outcome and who produced it.
+#[derive(Debug)]
+struct Answer {
+    outcome: Outcome,
+    route: Route,
+}
+
 /// Runs one tool call: as a job of `core` (a long command that is already running is joined,
 /// and refused when another runs on the repository), or through `one_shot` when the core takes
 /// no job (busy, draining, closing).
@@ -508,29 +537,57 @@ fn run_call(
     key: &str,
     request: &Request,
     one_shot: &OneShot,
-) -> Outcome {
+) -> Answer {
+    let one_shot = || Answer {
+        outcome: one_shot(&request.argv),
+        route: Route::OneShot,
+    };
     if JobKind::of(&request.argv) == JobKind::Other {
-        return one_shot(&request.argv);
+        return one_shot();
     }
     let Ok(registration) = core.register(request) else {
-        return one_shot(&request.argv);
+        return one_shot();
+    };
+    let served = |outcome| Answer {
+        outcome,
+        route: Route::Served,
     };
     match registration {
         Registration::New(ticket) => {
             if !calls.started(key, &ticket) {
                 core.interrupt(&ticket);
             }
-            core.run(&ticket, request)
+            served(core.run(&ticket, request))
         }
         Registration::Joined(ticket) => {
             if !calls.started(key, &ticket) {
                 core.interrupt(&ticket);
             }
-            core.wait(&ticket)
-                .unwrap_or_else(|| Core::refusal(&ticket.job))
+            match core.wait(&ticket) {
+                Some(outcome) => served(outcome),
+                None => Answer {
+                    outcome: Core::refusal(&ticket.job),
+                    route: Route::Refused,
+                },
+            }
         }
-        Registration::Refused(running) => Core::refusal(&running),
+        Registration::Refused(running) => Answer {
+            outcome: Core::refusal(&running),
+            route: Route::Refused,
+        },
     }
+}
+
+/// The trace line of one tool call (`ACE_DAEMON_TRACE=1`): its request id, command, who answered,
+/// exit code and wall time in the server.
+fn trace_line(key: &str, argv: &[String], answer: &Answer, elapsed: Duration) -> String {
+    format!(
+        "[ace] call {key} {}: {} exit {} {:.1} ms",
+        argv.first().map_or("", String::as_str),
+        answer.route.as_str(),
+        answer.outcome.code,
+        elapsed.as_secs_f64() * 1000.0
+    )
 }
 
 /// Serves until stdin closes, with one server core for the process's lifetime: each tool call
@@ -539,6 +596,8 @@ fn run_call(
 /// `notifications/cancelled` interrupts the call's job (cancelling it unless another call follows
 /// the same long command) and no reply is sent. While the core drains (a job did not end after
 /// its cancel) calls run one-shot.
+///
+/// With `trace`, each call writes [`trace_line`] to stderr before its reply.
 ///
 /// When stdin closes, the core takes no more calls and cancels every job but bulk builds, which
 /// are let finish; this returns once every call has ended (a job that never ends after its
@@ -549,6 +608,7 @@ pub fn serve_core(
     cwd: &Path,
     vars: &EnvVars,
     one_shot: &Arc<OneShot>,
+    trace: bool,
 ) -> i32 {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let calls = Arc::new(Calls::default());
@@ -597,7 +657,13 @@ pub fn serve_core(
                 );
                 // Detached: a job that never ends must not keep the process from exiting.
                 std::thread::spawn(move || {
-                    let outcome = run_call(&core, &calls, &key, &request, one_shot.as_ref());
+                    let started = Instant::now();
+                    let answer = run_call(&core, &calls, &key, &request, one_shot.as_ref());
+                    if trace {
+                        let line = trace_line(&key, &request.argv, &answer, started.elapsed());
+                        let _ = writeln!(std::io::stderr(), "{line}");
+                    }
+                    let outcome = answer.outcome;
                     if !calls.ended(&key) {
                         send(
                             &out,
@@ -715,6 +781,32 @@ mod tests {
                 .0
                 .unwrap()["error"]["code"],
             -32601
+        );
+    }
+
+    /// The harness (`bench/ace_bench.py --mcp`) parses these lines to count served calls.
+    #[test]
+    fn a_trace_line_names_the_call_who_answered_and_the_time() {
+        let answer = Answer {
+            outcome: Outcome {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 4,
+            },
+            route: Route::Served,
+        };
+        let argv = ["search".to_string(), "x".to_string()];
+        assert_eq!(
+            trace_line("7", &argv, &answer, Duration::from_micros(9_400)),
+            "[ace] call 7 search: served exit 4 9.4 ms"
+        );
+        let answer = Answer {
+            route: Route::OneShot,
+            ..answer
+        };
+        assert_eq!(
+            trace_line("\"a\"", &argv, &answer, Duration::from_millis(31)),
+            "[ace] call \"a\" search: one-shot exit 4 31.0 ms"
         );
     }
 

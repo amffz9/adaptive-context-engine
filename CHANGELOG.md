@@ -64,6 +64,14 @@
   caches and mappings, and `"daemonCacheMb"` in a repository's `.ace.json` caps that
   repository's share. `ACE_NO_DAEMON=1` restores a fresh run per call; `ACE_DAEMON_TRACE=1`
   prints what the process served on exit.
+- `ace mcp` stays within `ACE_DAEMON_CACHE_MB`: a repository opened when the total is spent
+  closes idle repositories, least recently used first, and gets whatever is left when the others
+  are busy (it is still served, with less kept). Its kept connections have a 64 MiB WAL size
+  limit, and when a repository's last call ends with the WAL over it (other readers kept it from
+  being reset), that call runs a truncating checkpoint before it returns. `ACE_DAEMON_TRACE=1`
+  also writes one line per tool call (`[ace] call 7 search: served exit 0 9.4 ms`: who answered,
+  the core or a one-shot run) and adds evictions, checkpoints and the memory allotted to the exit
+  report.
 - `ace mcp` keeps its embedding models in a child process of its own (`ace daemon worker`,
   hidden), started when a call first needs a model and reached over its standard input and
   output, so GPU and model memory can be handed back by ending a process while the indexes stay
