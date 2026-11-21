@@ -26,6 +26,7 @@ ace-embed.workspace = true
 ace-engine.workspace = true
 ace-daemon.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
 
 [lints]
 workspace = true

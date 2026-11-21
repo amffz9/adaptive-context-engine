@@ -1,16 +1,18 @@
 //! Black-box tests of the `ace` binary for everything that is decided before a command runs:
 //! help, usage errors, exit codes and the shape of parse-failure envelopes.
 
+mod support;
+
 use std::process::{Command, Output};
 
 const HELP: &str = include_str!("fixtures/help.txt");
 
 fn ace(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ace"))
-        .args(args)
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs ace")
+    support::parity::run(
+        Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(args)
+            .env_remove("ACE_ROOT"),
+    )
 }
 
 fn stdout(output: &Output) -> String {
@@ -188,7 +190,7 @@ impl Project {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("runs ace")
+        support::parity::run(&mut self.command(args))
     }
 }
 
@@ -474,7 +476,7 @@ fn indexed_paths(project: &Project, extra_env: &[(&str, &std::path::Path)]) -> V
     for (key, value) in extra_env {
         command.env(key, value);
     }
-    let output = command.output().expect("runs ace");
+    let output = support::parity::run(&mut command);
     let value = json(&output);
     value["data"]["files"]
         .as_array()
@@ -637,4 +639,10 @@ fn search_and_refs_print_one_line_per_symbol() {
         ),
         "{refs}"
     );
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

@@ -16,9 +16,10 @@ pub struct Env {
     pub ace_index_dir: Option<String>,
     pub xdg_cache_home: Option<String>,
     pub home: Option<String>,
-    /// True when a variable that changes Git's repository discovery is set
-    /// (see [`GIT_DISCOVERY_VARS`]).
-    pub git_discovery_var: bool,
+    /// The variables that change Git's repository discovery ([`GIT_DISCOVERY_VARS`]) that are
+    /// set, with their values. Any of them defers the walk to `git rev-parse`, which is given
+    /// exactly these (not the process's own), so a daemon finds the root its client would.
+    pub git_discovery: std::collections::BTreeMap<String, String>,
 }
 
 /// Where the index lives for one root.
@@ -109,7 +110,7 @@ pub fn has_git_discovery_var<N: AsRef<std::ffi::OsStr>>(
 
 /// The enclosing Git work tree, found by walking up to a `.git` entry.
 pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
-    if env.git_discovery_var {
+    if !env.git_discovery.is_empty() {
         return GitProbe::Unknown;
     }
     let Ok(mut directory) = crate::platform::canonicalize(&resolve_path(cwd)) else {
@@ -152,11 +153,15 @@ fn detect_git_root(cwd: &Path, env: &Env) -> Option<PathBuf> {
         GitProbe::Found(root) => Some(root),
         GitProbe::NotRepository => None,
         GitProbe::Unknown => {
-            let output = std::process::Command::new("git")
-                .args(["rev-parse", "--show-toplevel"])
-                .current_dir(cwd)
-                .output()
-                .ok()?;
+            let mut git = std::process::Command::new("git");
+            git.args(["rev-parse", "--show-toplevel"]).current_dir(cwd);
+            for name in GIT_DISCOVERY_VARS {
+                match env.git_discovery.get(name) {
+                    Some(value) => git.env(name, value),
+                    None => git.env_remove(name),
+                };
+            }
+            let output = git.output().ok()?;
             if !output.status.success() {
                 return None;
             }
@@ -197,6 +202,10 @@ pub const NODE_INDEX_FILE_NAME: &str = "index.db";
 /// WAL, the shared-memory file, the lock file, the holder file the lock's holder names itself
 /// in, the in-use mark a host holds while it has the index open, and the file it names itself in.
 const INDEX_FILE_SUFFIXES: [&str; 7] = ["", "-wal", "-shm", "-lock", "-holder", "-open", "-host"];
+/// The siblings that hold the index's data, which a cache listing's size counts: the file, the
+/// WAL and the shared-memory file. The others only say who holds the index, and a host that
+/// keeps it open (the daemon) leaves its name behind.
+const INDEX_DATA_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 
 /// The directory that holds every per-root index directory.
 ///
@@ -486,7 +495,7 @@ fn cache_entry(directory: PathBuf, cwd: &Path) -> Option<CacheEntry> {
     let mut listed = false;
     let mut size_bytes = 0u64;
     for file in [NODE_INDEX_FILE_NAME, INDEX_FILE_NAME] {
-        for suffix in INDEX_FILE_SUFFIXES {
+        for suffix in INDEX_DATA_SUFFIXES {
             if let Some(bytes) = size(format!("{file}{suffix}")) {
                 listed |= suffix.is_empty();
                 size_bytes = size_bytes.saturating_add(bytes);

@@ -402,6 +402,10 @@ impl IndexHooks for JobHooks {
         });
         self.inner.embed_progress(done, total);
     }
+
+    fn answered(&mut self, mode: &str) {
+        self.job.set_answer_mode(mode);
+    }
 }
 
 /// The parts of a core a job runs with.

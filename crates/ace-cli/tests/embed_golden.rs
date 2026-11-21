@@ -6,10 +6,13 @@
 //!
 //! After an intended change to this output, `ACE_BLESS=1 cargo test -p ace-cli --test
 //! embed_golden` re-records the file. Review the resulting diff before committing it.
+
 #![expect(
     clippy::disallowed_methods,
     reason = "tests take their switches from the environment"
 )]
+
+mod support;
 
 use ace_core::embedding::DEFAULT_EMBED_MODEL;
 use ace_core::request::{Command, GlobalOptions, Request};
@@ -91,7 +94,7 @@ impl Scratch {
         for (key, value) in vars {
             command.env(key, value);
         }
-        let output = command.output().expect("runs ace");
+        let output = support::parity::run(&mut command);
         let unscratch = |bytes: &[u8]| {
             String::from_utf8_lossy(bytes).replace(&self.base.to_string_lossy() as &str, "/tmp/m3")
         };
@@ -405,4 +408,10 @@ fn token_less_query_is_answered_by_the_query_vector() {
             assert_eq!(ranks, [1, 2, 3, 4, 5]);
         }
     }
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

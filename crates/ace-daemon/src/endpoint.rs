@@ -11,6 +11,8 @@
 //! | `<name>.stop` | [`StopFile`]: asks that daemon to exit. One older than a daemon's claim is removed. |
 //! | `<name>.spawn` | The start marker of a client that starts a daemon (stage 2.4); removed by the daemon once it listens. |
 //! | `<name>.exit` | [`ExitRecord`]: written by a daemon that exits on purpose. |
+//! | `<name>.misses` | [`Misses`]: per-kind counts of the requests clients ran without that daemon, and the last one. Written by clients. |
+//! | `blocked` | What clients and commands found blocked (`ace_engine::blocked`): the last 20 lines. |
 //!
 //! The socket is bound and connected by its relative name (see [`crate::transport`]), so the
 //! directory may be anywhere.
@@ -20,8 +22,9 @@ use crate::transport::{self, CONNECT_LIMIT, Carrier, Stream, Unreachable};
 use ace_engine::commands::{EnvVars, RunEnv};
 use ace_engine::location::{self, sha256};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -102,6 +105,13 @@ pub struct DaemonDirectory {
 /// The daemon directory for a client in `cwd` with `vars` (and `--root`): `ACE_DAEMON_DIR`; in
 /// repo-local mode `<root>/.ace/daemon/`; otherwise `<cache>/ace/daemon/`.
 pub fn daemon_directory(cwd: &Path, vars: &EnvVars, root_arg: Option<&str>) -> DaemonDirectory {
+    let env = RunEnv::from_vars(cwd, vars).env;
+    let root = location::resolve_root(cwd, &env, root_arg).ok();
+    daemon_directory_for(cwd, vars, root.as_deref())
+}
+
+/// [`daemon_directory`] for a client whose root is already resolved (`None`: it could not be).
+pub fn daemon_directory_for(cwd: &Path, vars: &EnvVars, root: Option<&Path>) -> DaemonDirectory {
     if let Some(dir) = vars.get("ACE_DAEMON_DIR").filter(|dir| !dir.is_empty()) {
         return DaemonDirectory {
             dir: cwd.join(dir),
@@ -109,9 +119,8 @@ pub fn daemon_directory(cwd: &Path, vars: &EnvVars, root_arg: Option<&str>) -> D
         };
     }
     let env = RunEnv::from_vars(cwd, vars).env;
-    let repo_local_root = location::resolve_root(cwd, &env, root_arg)
-        .ok()
-        .and_then(|root| location::index_location(&root, cwd, &env).ok())
+    let repo_local_root = root
+        .and_then(|root| location::index_location(root, cwd, &env).ok())
         .filter(|found| found.repo_local)
         .map(|found| found.root);
     match repo_local_root {
@@ -501,17 +510,14 @@ impl ExitRecord {
 }
 
 /// Connects to the daemon at `location` over the first of `carriers` that works: `AF_UNIX`, then
-/// loopback TCP. The token to send over TCP comes with the stream. The error is the last
+/// loopback TCP. The token to send over TCP comes with the stream. The error holds every
 /// carrier's.
 pub fn connect(
     location: &Location,
     carriers: Carriers,
     limit: Duration,
-) -> Result<Connection, Unreachable> {
-    let mut last = Unreachable {
-        carrier: Carrier::Unix,
-        error: std::io::Error::new(ErrorKind::NotFound, "no carrier"),
-    };
+) -> Result<Connection, ConnectFailed> {
+    let mut attempts = Vec::new();
     if carriers.unix {
         match transport::connect_unix(&location.dir, &location.file_name("sock"), limit) {
             Ok(stream) => {
@@ -520,21 +526,52 @@ pub fn connect(
                     token: None,
                 });
             }
-            Err(error) => last = error,
+            Err(error) => attempts.push(error),
         }
     }
     if carriers.tcp {
-        let port = PortFile::read(location).map_err(|error| Unreachable {
-            carrier: Carrier::Tcp,
-            error,
-        })?;
-        let stream = transport::connect_tcp(port.port, limit)?;
-        return Ok(Connection {
-            stream,
-            token: Some(port.token),
-        });
+        let connected = PortFile::read(location)
+            .map_err(|error| Unreachable {
+                carrier: Carrier::Tcp,
+                error,
+            })
+            .and_then(|port| Ok((transport::connect_tcp(port.port, limit)?, port.token)));
+        match connected {
+            Ok((stream, token)) => {
+                return Ok(Connection {
+                    stream,
+                    token: Some(token),
+                });
+            }
+            Err(error) => attempts.push(error),
+        }
     }
-    Err(last)
+    Err(ConnectFailed { attempts })
+}
+
+/// No carrier connected: each one's error, in the order tried.
+#[derive(Debug)]
+pub struct ConnectFailed {
+    pub attempts: Vec<Unreachable>,
+}
+
+impl ConnectFailed {
+    /// A carrier the system refused (a sandbox, a policy), rather than one with no daemon behind.
+    pub fn refused(&self) -> Option<&Unreachable> {
+        self.attempts
+            .iter()
+            .find(|attempt| attempt.error.kind() == ErrorKind::PermissionDenied)
+    }
+}
+
+impl std::fmt::Display for ConnectFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.attempts.is_empty() {
+            return write!(f, "no carrier to try");
+        }
+        let attempts: Vec<String> = self.attempts.iter().map(ToString::to_string).collect();
+        write!(f, "{}", attempts.join("; "))
+    }
 }
 
 /// A connection to a daemon and the token its first frame carries.
@@ -565,6 +602,80 @@ pub fn clear(location: &Location) {
     }
 }
 
+/// `<name>.misses`: the requests clients ran without that daemon (all but those with the daemon
+/// switched off), counted by kind (`unreachable`, `timed-out`, `failed(<reason>)`), and the last.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Misses {
+    pub counts: BTreeMap<String, u64>,
+    pub last: Option<LastMiss>,
+}
+
+/// The latest miss.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastMiss {
+    pub kind: String,
+    pub detail: String,
+    pub time_ms: u64,
+}
+
+impl Misses {
+    pub fn read(location: &Location) -> Option<Misses> {
+        read_json(&location.file("misses"))
+    }
+
+    /// Adds one miss of `kind`, which becomes the last. Clients record under the file's lock, so
+    /// none is lost to another client recording at the same moment.
+    pub fn record(location: &Location, kind: &str, detail: &str) -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(location.file("misses"))?;
+        file.lock()?;
+        let mut text = Vec::new();
+        file.read_to_end(&mut text)?;
+        let mut misses: Misses = serde_json::from_slice(&text).unwrap_or_default();
+        *misses.counts.entry(kind.to_string()).or_default() += 1;
+        misses.last = Some(LastMiss {
+            kind: kind.to_string(),
+            detail: detail.to_string(),
+            time_ms: now_ms(),
+        });
+        let bytes = serde_json::to_vec_pretty(&misses)
+            .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+        file.set_len(0)?;
+        file.rewind()?;
+        file.write_all(&bytes)
+    }
+}
+
+/// One line of the daemon directory's `blocked` file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedEntry {
+    pub time_ms: u64,
+    pub text: String,
+}
+
+/// The `blocked` file of `dir`, oldest first.
+pub fn blocked_entries(dir: &Path) -> Vec<BlockedEntry> {
+    let Ok(text) = std::fs::read_to_string(dir.join(ace_engine::blocked::FILE_NAME)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let (time, text) = line.split_once(' ')?;
+            Some(BlockedEntry {
+                time_ms: time.parse().ok()?,
+                text: text.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The files a daemon name may have in the directory.
+pub const DAEMON_FILES: [&str; 7] = ["lock", "sock", "port", "json", "stop", "exit", "misses"];
+
 /// Every daemon name with files in `dir`, sorted.
 pub fn names(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -575,7 +686,7 @@ pub fn names(dir: &Path) -> Vec<String> {
         .filter_map(|entry| {
             let file = entry.file_name().into_string().ok()?;
             let (stem, extension) = file.rsplit_once('.')?;
-            (["lock", "sock", "port", "json", "stop", "exit"].contains(&extension)
+            (DAEMON_FILES.contains(&extension)
                 && !stem.is_empty()
                 && stem.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .then(|| stem.to_string())
@@ -593,6 +704,7 @@ pub struct Listed {
     pub status: Option<StatusFile>,
     pub live: bool,
     pub exit: Option<ExitRecord>,
+    pub misses: Option<Misses>,
 }
 
 /// Every daemon in `dir` (which [`locate`] canonicalised), live or stale.
@@ -608,6 +720,7 @@ pub fn list(dir: &Path, carriers: Carriers) -> Vec<Listed> {
                 status: StatusFile::read(&location),
                 live: is_live(&location, carriers),
                 exit: ExitRecord::read(&location),
+                misses: Misses::read(&location),
                 location,
             }
         })

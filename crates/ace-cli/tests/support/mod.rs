@@ -7,6 +7,8 @@
     reason = "each test crate uses a different subset of this module"
 )]
 
+pub mod parity;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -140,7 +142,7 @@ impl Scratch {
         for (key, value) in vars {
             command.env(key, value);
         }
-        let output = command.output().expect("runs ace");
+        let output = parity::run(&mut command);
         Out {
             code: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

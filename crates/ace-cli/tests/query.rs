@@ -6,6 +6,8 @@
 //! After an intended change to query output, `ACE_BLESS=1 cargo test -p ace-cli --test query`
 //! re-records both files. Review the resulting diff before committing it.
 
+mod support;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -58,14 +60,14 @@ fn fixture() -> &'static Fixture {
 
 fn run(fixture: &Fixture, args: &[&str]) -> (Option<i32>, String, String) {
     let root = fixture.root.to_string_lossy().into_owned();
-    let output = Command::new(env!("CARGO_BIN_EXE_ace"))
-        .args(["--root", root.as_str()])
-        .args(args)
-        .current_dir(&fixture.root)
-        .env("ACE_INDEX_DIR", &fixture.index)
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs ace");
+    let output = support::parity::run(
+        Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(["--root", root.as_str()])
+            .args(args)
+            .current_dir(&fixture.root)
+            .env("ACE_INDEX_DIR", &fixture.index)
+            .env_remove("ACE_ROOT"),
+    );
     (
         output.status.code(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -329,4 +331,10 @@ fn q7_the_cutoff_keeps_ties() {
     );
     assert!(brief(&explicit).starts_with(&brief(&stdout)));
     assert!(brief(&explicit).len() > brief(&stdout).len());
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

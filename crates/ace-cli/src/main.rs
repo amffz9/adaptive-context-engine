@@ -1,13 +1,14 @@
 //! Front end: the `ace` binary.
 //!
-//! Flow: parse the arguments, run the command (`ace_engine::commands::run`), render the envelope,
-//! map it to an exit code. Command errors go to stdout in both modes; only unexpected failures use
-//! stderr.
+//! Flow: parse the arguments, offer the command to the daemon when it is on ([`client`]), else
+//! run the command (`ace_engine::commands::run`), render the envelope, map it to an exit code.
+//! Command errors go to stdout in both modes; only unexpected failures use stderr.
 
 // The front end returns errors too; it alone may print (docs/code-standards.md).
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod args;
+mod client;
 #[cfg(test)]
 mod core_tests;
 mod daemon;
@@ -399,8 +400,8 @@ fn main() {
         };
         std::process::exit(code);
     }
-    let outcome = execute(&argv, &cwd, &vars);
-    std::process::exit(emit(&outcome));
+    let exe = std::env::current_exe().ok();
+    std::process::exit(client::run(&argv, &cwd, &vars, exe.as_deref()));
 }
 
 #[cfg(test)]

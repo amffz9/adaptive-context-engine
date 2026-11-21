@@ -3,11 +3,14 @@
 //! caller's build. Each returns what to print and the exit code; `stop` also says what it waits
 //! for as it waits.
 
-use crate::endpoint::{self, Carriers, DaemonDirectory, ExitRecord, Listed, Location, StatusFile};
+use crate::endpoint::{
+    self, Carriers, ConnectFailed, DaemonDirectory, ExitRecord, Listed, Location, Misses,
+    StatusFile,
+};
 use crate::protocol::{
     CancelRequest, ClientRequest, DaemonFrame, DaemonStatus, JobRow, Opening, Report,
 };
-use crate::transport::{ReceiveError, SILENCE, Unreachable};
+use crate::transport::{ReceiveError, SILENCE};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -49,7 +52,7 @@ const NO_DAEMON: &str = "no daemon running";
 /// Why a request got no answer.
 #[derive(Debug)]
 pub enum RequestError {
-    Unreachable(Unreachable),
+    Unreachable(ConnectFailed),
     Io(std::io::Error),
     Receive(ReceiveError),
     /// The connection ended before a final frame.
@@ -110,7 +113,7 @@ pub fn status(target: &Target, json: bool) -> Printed {
     };
     let listed: Vec<Listed> = endpoint::list(&own.dir, target.carriers)
         .into_iter()
-        .filter(|daemon| daemon.live || has_files(&daemon.location))
+        .filter(|daemon| daemon.live || has_files(&daemon.location, &REMAINS))
         .collect();
     let mut entries = Vec::new();
     let mut text = String::new();
@@ -124,10 +127,11 @@ pub fn status(target: &Target, json: bool) -> Printed {
         } else {
             None
         };
-        if !daemon.live {
+        let cleared = !daemon.live && has_files(&daemon.location, &STALE);
+        if cleared {
             endpoint::clear(&daemon.location);
         }
-        describe(&mut text, daemon, mine, report.as_ref());
+        describe(&mut text, daemon, mine, cleared, report.as_ref());
         entries.push(json!({
             "name": daemon.location.name,
             "live": daemon.live,
@@ -135,18 +139,27 @@ pub fn status(target: &Target, json: bool) -> Printed {
             "status": daemon.status,
             "report": report,
             "lastExit": daemon.exit,
-            "cleared": !daemon.live,
+            "misses": daemon.misses,
+            "cleared": cleared,
         }));
     }
+    let blocked = endpoint::blocked_entries(&own.dir);
     if json {
         let value = json!({
             "directory": own.dir,
             "daemons": entries,
+            "blocked": blocked,
         });
         return Printed::line(pretty(&value), 0);
     }
     if listed.iter().all(|daemon| !daemon.live) {
         text.insert_str(0, &format!("{NO_DAEMON}\n"));
+    }
+    if !blocked.is_empty() {
+        let _ = writeln!(text, "blocked (latest last):");
+        for entry in &blocked {
+            let _ = writeln!(text, "  {} ago: {}", ago(entry.time_ms), entry.text);
+        }
     }
     Printed {
         stdout: text,
@@ -169,9 +182,14 @@ fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
-/// Whether anything but the lock file is left of a daemon.
-fn has_files(location: &Location) -> bool {
-    ["sock", "port", "json", "stop", "exit"]
+/// What `status` removes of a daemon that is not running.
+const STALE: [&str; 5] = ["sock", "port", "json", "stop", "exit"];
+/// What makes `status` list a daemon that is not running: its stale files or its misses.
+const REMAINS: [&str; 6] = ["sock", "port", "json", "stop", "exit", "misses"];
+
+/// Whether any of the files `extensions` is left of a daemon.
+fn has_files(location: &Location, extensions: &[&str]) -> bool {
+    extensions
         .iter()
         .any(|extension| location.file(extension).exists())
 }
@@ -185,7 +203,48 @@ fn ago(ms: u64) -> String {
     }
 }
 
-fn describe(text: &mut String, daemon: &Listed, mine: bool, report: Option<&DaemonStatus>) {
+/// The requests clients ran without the daemon:
+/// `  misses: <kind> <n>, ...; last: <kind> <ago> ago (<detail>)`.
+fn describe_misses(text: &mut String, misses: Option<&Misses>) {
+    let Some(misses) = misses.filter(|misses| !misses.counts.is_empty()) else {
+        return;
+    };
+    let counts: Vec<String> = misses
+        .counts
+        .iter()
+        .map(|(kind, count)| format!("{kind} {count}"))
+        .collect();
+    let _ = write!(text, "  misses: {}", counts.join(", "));
+    if let Some(last) = &misses.last {
+        let _ = write!(
+            text,
+            "; last: {} {} ago ({})",
+            last.kind,
+            ago(last.time_ms),
+            last.detail
+        );
+    }
+    text.push('\n');
+}
+
+fn describe(
+    text: &mut String,
+    daemon: &Listed,
+    mine: bool,
+    cleared: bool,
+    report: Option<&DaemonStatus>,
+) {
+    describe_daemon(text, daemon, mine, cleared, report);
+    describe_misses(text, daemon.misses.as_ref());
+}
+
+fn describe_daemon(
+    text: &mut String,
+    daemon: &Listed,
+    mine: bool,
+    cleared: bool,
+    report: Option<&DaemonStatus>,
+) {
     let name = &daemon.location.name;
     let build = if mine { "this build" } else { "another build" };
     if !daemon.live {
@@ -195,7 +254,10 @@ fn describe(text: &mut String, daemon: &Listed, mine: bool, report: Option<&Daem
         } else if let Some(status) = &daemon.status {
             let _ = write!(text, ", pid {} gone without an exit record", status.pid);
         }
-        text.push_str("; its files were removed\n");
+        if cleared {
+            text.push_str("; its files were removed");
+        }
+        text.push('\n');
         return;
     }
     let _ = write!(text, "daemon {name}: live ({build})");
@@ -232,13 +294,14 @@ fn describe(text: &mut String, daemon: &Listed, mine: bool, report: Option<&Daem
         .collect();
     let _ = writeln!(
         text,
-        "  jobs running: {}; served: {}",
+        "  jobs running: {}; served: {}; hybrid queries: {}",
         report.jobs_running,
         if served.is_empty() {
             "none".to_string()
         } else {
             served.join(", ")
-        }
+        },
+        report.hybrid_served
     );
     let _ = writeln!(
         text,

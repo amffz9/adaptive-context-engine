@@ -126,3 +126,9 @@ fn explicit_ordinary_file_inspect_refreshes_only_the_requested_file() {
     // That unrelated cached files stay untouched is a storage property: it is checked by the
     // store tests of the engine, not through the binary.
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

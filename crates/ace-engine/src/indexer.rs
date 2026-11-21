@@ -203,6 +203,9 @@ pub trait IndexHooks {
     /// `ace embed` progress (`Embedding <done>/<total>…`): after each committed batch, and between
     /// two after each model call with the symbols whose vectors are ready. Default: dropped.
     fn embed_progress(&mut self, _done: usize, _total: usize) {}
+    /// `query` answers in `mode` (`lexical`, `hybrid`, `dense`): a host counts the answers
+    /// that used vectors. Default: dropped.
+    fn answered(&mut self, _mode: &str) {}
 }
 
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for `embed` progress (indexing uses 5000).
@@ -529,6 +532,8 @@ pub struct IndexOptions {
     pub trace: bool,
     /// `ACE_NO_GITIGNORE` opts out of ignore files.
     pub no_gitignore: bool,
+    /// The user's global ignore file ([`discovery::global_ignore_file`]).
+    pub global_ignore: Option<PathBuf>,
 }
 
 impl IndexOptions {
@@ -541,6 +546,7 @@ impl IndexOptions {
             no_gitignore: discovery::no_gitignore_opt_out(
                 var(discovery::NO_GITIGNORE_ENV).as_deref(),
             ),
+            global_ignore: discovery::global_ignore_file(&var),
         }
     }
 }
@@ -551,6 +557,7 @@ impl Default for IndexOptions {
             threads: crate::location::worker_count(None),
             trace: false,
             no_gitignore: false,
+            global_ignore: None,
         }
     }
 }
@@ -1067,11 +1074,15 @@ pub fn index_project_mode(
     let cached = first_rows.as_ref().map_or(0, Vec::len);
 
     let t = Instant::now();
-    let respect_ignore_files = discovery::respects_ignore_files(root, options.no_gitignore);
+    let ignore_files = discovery::respects_ignore_files(root, options.no_gitignore).then(|| {
+        discovery::IgnoreFiles {
+            global: options.global_ignore.clone(),
+        }
+    });
     let token = hooks.token().cloned();
     let discovered = on_pool(&pool, hooks, Step::Discovering, {
         let (root, token) = (root.to_path_buf(), token.clone());
-        move || discovery::discover_for(&root, respect_ignore_files, token.as_ref())
+        move || discovery::discover_for(&root, ignore_files.as_ref(), token.as_ref())
     })?;
     check_cancelled(hooks)?;
     let discovered = discovered.map_err(|error| internal(error.to_string()))?;

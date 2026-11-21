@@ -67,7 +67,8 @@ const VALUE_FLAGS: [&str; 19] = [
     "after-context",
 ];
 
-/// Flags every command accepts (`no-daemon` and `foreground` are accepted and ignored).
+/// Flags every command accepts (`no-daemon` is read by [`no_daemon`]; `foreground` is accepted
+/// and ignored).
 const GLOBAL_FLAGS: [&str; 5] = ["json", "quiet", "root", "no-daemon", "foreground"];
 
 /// The result of the left-to-right scan, before any command is interpreted.
@@ -340,6 +341,11 @@ fn first_positional(scanned: &Scanned) -> Option<String> {
         .first()
         .filter(|value| !value.is_empty())
         .cloned()
+}
+
+/// Whether `argv` carries `--no-daemon` (any command takes it): the command runs one-shot.
+pub fn no_daemon(argv: &[String]) -> bool {
+    scan(argv).is_ok_and(|scanned| scanned.has("no-daemon"))
 }
 
 /// Parses `argv` without the program name.

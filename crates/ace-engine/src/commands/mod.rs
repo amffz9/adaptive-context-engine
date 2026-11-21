@@ -63,7 +63,11 @@ impl RunEnv {
                 ace_index_dir: var("ACE_INDEX_DIR"),
                 xdg_cache_home: var("XDG_CACHE_HOME"),
                 home: var("HOME"),
-                git_discovery_var: location::has_git_discovery_var(vars.keys()),
+                git_discovery: vars
+                    .iter()
+                    .filter(|(name, _)| location::has_git_discovery_var([name.as_str()]))
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect(),
             },
             index: IndexOptions::from_vars(var),
             embed: EmbedSettings::from_vars(cwd, var),

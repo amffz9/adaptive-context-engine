@@ -179,16 +179,24 @@ of a large repository) prints `[ace] indexing <root>: <done>/<total> files…` t
 them; `ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is the
 auto-detected Git root, which may be a whole monorepo; pass `--root` to index only part of it.
 
-Every CLI command runs in its own process; there is no background service. Two commands that need
-to write the same index take turns, and the one that waits says so on stderr. The CLI accepts and
-ignores `--no-daemon` from 2.x. Only `ace mcp` keeps state between calls (see
-[Setup with Claude Code](#setup-with-claude-code)); `ACE_NO_DAEMON=1` makes it run each call afresh.
+By default every CLI command runs in its own process; there is no background service. Two
+commands that need to write the same index take turns, and the one that waits says so on stderr.
+Only `ace mcp` keeps state between calls (see [Setup with Claude Code](#setup-with-claude-code));
+`ACE_NO_DAEMON=1` makes it run each call afresh.
 
 `ace daemon run` runs the same server core in the foreground behind a local socket (`AF_UNIX`,
 or loopback TCP with a token where that fails), and `ace daemon status`, `stop [--now]`, `jobs`
-and `cancel <id>|--all` talk to it. It is for development: no command is routed to it and none
-starts it until the daemon becomes the default. Its socket, lock and status files live in
-`~/.cache/ace/daemon/` (`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode.
+and `cancel <id>|--all` talk to it. Its socket, lock and status files live in
+`~/.cache/ace/daemon/` (`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode. Nothing
+starts a daemon by itself yet. With the daemon switched on, every command goes to the running
+daemon and prints exactly what it prints on its own. When no daemon answers, or the daemon fails
+or goes silent for 5 seconds (`ACE_DAEMON_SILENCE_MS`), the command runs on its own, and
+`ace daemon status` counts that miss and shows the last one. The first setting that applies
+decides: `--no-daemon`, then `ACE_NO_DAEMON=1`, then `ACE_DAEMON=0|1`, then `"daemon": false|true`
+in `.ace.json`; the default is off. `ACE_DAEMON_TRACE=1` ends stderr with one line that says how
+the command was answered and how long it took. When the daemon goes silent during `embed` or
+`reindex`, the client reconnects once to join the job. Ctrl-C in the only client of one cancels
+it; in a client that joined, Ctrl-C leaves the job running.
 
 ### Flag syntax
 

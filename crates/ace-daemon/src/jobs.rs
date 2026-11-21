@@ -175,6 +175,10 @@ struct Status {
     ended: Option<Instant>,
     /// Model calls in progress in the embedding worker.
     model_calls: usize,
+    /// The job has made a model call in the embedding worker.
+    embedded: bool,
+    /// The command answered in hybrid mode (a `query` that used vectors and words).
+    hybrid: bool,
 }
 
 /// One job.
@@ -263,6 +267,8 @@ impl Job {
                 cancelled_at: None,
                 ended: None,
                 model_calls: 0,
+                embedded: false,
+                hybrid: false,
             }),
             outcome: Mutex::new(None),
             ended: Condvar::new(),
@@ -358,8 +364,22 @@ impl Job {
 
     /// The job is inside a model call in the embedding worker until the guard is dropped.
     pub fn model_call(&self) -> ModelCall<'_> {
-        self.status().model_calls += 1;
+        let mut status = self.status();
+        status.model_calls += 1;
+        status.embedded = true;
+        drop(status);
         ModelCall { job: self }
+    }
+
+    /// The command answered in `mode` (`lexical`, `hybrid`, `dense`).
+    pub fn set_answer_mode(&self, mode: &str) {
+        self.status().hybrid = mode == "hybrid";
+    }
+
+    /// Whether the job answered in hybrid mode with a vector from the embedding worker.
+    pub fn answered_hybrid(&self) -> bool {
+        let status = self.status();
+        status.hybrid && status.embedded
     }
 
     /// The job loads a model.
@@ -599,6 +619,8 @@ struct Table {
     finished: VecDeque<Arc<Job>>,
     /// Jobs served by kind and final state, for the trace report.
     served: BTreeMap<(JobKind, &'static str), u64>,
+    /// Jobs done that answered in hybrid mode with a vector from the embedding worker.
+    hybrid: u64,
 }
 
 #[derive(Debug)]
@@ -729,6 +751,9 @@ impl Jobs {
                 _ => "cancelled",
             };
             *table.served.entry((job.kind, label)).or_default() += 1;
+            if state == JobState::Done && job.answered_hybrid() {
+                table.hybrid += 1;
+            }
             table.finished.push_back(job);
             while table.finished.len() > FINISHED_KEPT {
                 table.finished.pop_front();
@@ -840,6 +865,11 @@ impl Jobs {
             .iter()
             .map(|((kind, state), count)| (*kind, *state, *count))
             .collect()
+    }
+
+    /// Jobs done that answered in hybrid mode with a vector from the embedding worker.
+    pub fn hybrid_served(&self) -> u64 {
+        self.table().hybrid
     }
 
     /// One watchdog pass (the ticker runs it every [`Timing::every`]).

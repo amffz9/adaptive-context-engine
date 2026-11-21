@@ -42,9 +42,11 @@ Commands:
       It keeps each index open while it runs; commands that delete an index refuse meanwhile.
 
   ace daemon status [--json]
-      Show the daemons of this user: build, pid, carriers, settings, jobs, served counts, and
-      why the last one exited. "ace daemon run" starts one in the foreground (for development;
-      nothing routes commands to it yet).
+      Show the daemons of this user: build, pid, carriers, settings, jobs, served counts, why
+      the last one exited, the commands that ran without one (misses) and what was blocked.
+      "ace daemon run" starts one in the foreground; nothing starts one by itself yet. With
+      the daemon on (ACE_DAEMON=1, or "daemon": true in .ace.json) every command goes to it,
+      and runs without it, with the same output, when it cannot answer.
   ace daemon stop [--now]
       Stop the daemons and wait for them to exit; a bulk embed or reindex is finished first
       unless --now discards it.
@@ -97,6 +99,7 @@ Options:
   --json         Render a machine-readable envelope on stdout
   --quiet        Suppress indexing logs on stderr
   --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
+  --no-daemon    Run this command without the daemon
 
 Flag syntax:
   Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
@@ -116,6 +119,9 @@ Environment:
   ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
   ACE_DAEMON_DIR   Where daemons keep their socket, lock and status (default ~/.cache/ace/daemon)
+  ACE_DAEMON       1 sends commands to the daemon, 0 does not (default off; before .ace.json)
+  ACE_NO_DAEMON    1 runs every command without the daemon (before ACE_DAEMON)
+  ACE_DAEMON_TRACE 1 ends stderr with how the daemon answered the command and how long it took
 
 Exit codes: 0 ok, 1 internal or index in use, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 

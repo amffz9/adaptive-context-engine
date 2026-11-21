@@ -44,19 +44,75 @@ pub fn discover(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     discover_filtered(root, None, None)
 }
 
-/// [`discover_respecting_ignore_files`] when `ignore_files`, else [`discover`]. With a token the
-/// walk ticks it (per directory, or per 1,000 entries) and stops once it is cancelled, with an
-/// [`ErrorKind::Interrupted`] error.
+/// The ignore files a walk honours beyond the project's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IgnoreFiles {
+    /// The user's global ignore file ([`global_ignore_file`]), applied inside a Git work tree.
+    pub global: Option<PathBuf>,
+}
+
+/// [`discover_respecting_ignore_files`] (plus `ignore_files.global`) when `ignore_files` is
+/// given, else [`discover`]. With a token the walk ticks it (per directory, or per 1,000
+/// entries) and stops once it is cancelled, with an [`ErrorKind::Interrupted`] error.
 pub fn discover_for(
     root: &Path,
-    ignore_files: bool,
+    ignore_files: Option<&IgnoreFiles>,
     token: Option<&WorkToken>,
 ) -> std::io::Result<Vec<PathBuf>> {
-    if ignore_files {
-        walk_respecting_ignore_files(root, token)
-    } else {
-        discover_filtered(root, None, token)
+    match ignore_files {
+        Some(ignore_files) => walk_respecting_ignore_files(root, ignore_files, token),
+        None => discover_filtered(root, None, token),
     }
+}
+
+/// The variables [`global_ignore_file`] reads: a request carries them to a daemon.
+pub const GLOBAL_IGNORE_VARS: [&str; 5] = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "XDG_CONFIG_HOME",
+    "HOME",
+    "USERPROFILE",
+];
+
+/// The user's global ignore file, found as git and ripgrep find it but through `var` (the
+/// request's variables, never the process's own): `core.excludesFile` from `GIT_CONFIG_GLOBAL`,
+/// else `~/.gitconfig`, else `$XDG_CONFIG_HOME/git/config` (`~/.config/git/config`), else the
+/// system config (`GIT_CONFIG_SYSTEM`, else `/etc/gitconfig`); without one,
+/// `$XDG_CONFIG_HOME/git/ignore` (`~/.config/git/ignore`). `~` is the home directory: `HOME` on
+/// Unix and `USERPROFILE` on Windows, else the account's.
+pub fn global_ignore_file(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |name: &str| var(name).filter(|value| !value.is_empty());
+    let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = set(home_var)
+        .or_else(crate::platform::password_database_home)
+        .map(PathBuf::from);
+    let config_home = set("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".config")));
+    let excludes = |path: Option<PathBuf>| {
+        let text = std::fs::read(path?).ok()?;
+        excludes_file(&String::from_utf8_lossy(&text), home.as_deref())
+    };
+    let system =
+        set("GIT_CONFIG_SYSTEM").map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from);
+    excludes(set("GIT_CONFIG_GLOBAL").map(PathBuf::from))
+        .or_else(|| excludes(home.as_ref().map(|home| home.join(".gitconfig"))))
+        .or_else(|| excludes(config_home.as_ref().map(|dir| dir.join("git/config"))))
+        .or_else(|| excludes(Some(system)))
+        .or_else(|| config_home.map(|dir| dir.join("git/ignore")))
+}
+
+/// `core.excludesFile` in a git config file's text, read as the `ignore` crate reads it (any
+/// `excludesfile = <path>` line, quotes allowed, `~` replaced by `home`).
+fn excludes_file(config: &str, home: Option<&Path>) -> Option<PathBuf> {
+    static LINE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?im)^\s*excludesfile\s*=\s*"?\s*(\S+?)\s*"?\s*$"#).ok()
+    });
+    let path = LINE.as_ref()?.captures(config)?.get(1)?.as_str();
+    Some(PathBuf::from(match home {
+        Some(home) => path.replace('~', &home.to_string_lossy()),
+        None => path.to_string(),
+    }))
 }
 
 /// The error of a walk stopped by its token.
@@ -78,16 +134,21 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
 }
 
 /// `discover`, honouring the project's ignore files the way ripgrep does: nested
-/// `.gitignore` files with negations, `.git/info/exclude` and the user's global ignore file
-/// (`core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`), all only inside a Git work tree.
+/// `.gitignore` files with negations and `.git/info/exclude`, all only inside a Git work tree.
 /// The built-in skips (dot entries, `IGNORED_DIRECTORY_NAMES`, generated names) apply on top.
-/// Order is still by code point of the whole path.
+/// Order is still by code point of the whole path. The user's global ignore file is added by
+/// [`discover_for`], which is given it.
 pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    walk_respecting_ignore_files(root, None)
+    walk_respecting_ignore_files(root, &IgnoreFiles::default(), None)
 }
 
+/// The walk behind [`discover_for`]. The global ignore file is the one the request names, not
+/// the one the `ignore` crate would find from the process's own variables, and its patterns are
+/// anchored at the root (git anchors them at the work tree's top), not at the process's cwd.
+/// It keeps the global file's place in the precedence: below every project ignore file.
 fn walk_respecting_ignore_files(
     root: &Path,
+    ignore_files: &IgnoreFiles,
     token: Option<&WorkToken>,
 ) -> std::io::Result<Vec<PathBuf>> {
     use ignore::{WalkBuilder, WalkState};
@@ -100,12 +161,21 @@ fn walk_respecting_ignore_files(
     }
     let found: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let failure: Mutex<Option<std::io::Error>> = Mutex::new(None);
-    let walker = WalkBuilder::new(&root)
+    let mut builder = WalkBuilder::new(&root);
+    builder.current_dir(&root);
+    if let Some(global) = &ignore_files.global
+        && global.is_file()
+        && inside_git_work_tree(&root)
+    {
+        // An unreadable file or a bad pattern is skipped, as ripgrep skips it.
+        let _ = builder.add_ignore(global);
+    }
+    let walker = builder
         .standard_filters(false)
         .hidden(false)
         .parents(true)
         .git_ignore(true)
-        .git_global(true)
+        .git_global(false)
         .git_exclude(true)
         .require_git(true)
         .follow_links(false)

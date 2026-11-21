@@ -295,6 +295,7 @@ pub(super) fn cmd_query(
         loader,
         hooks,
     )?;
+    hooks.answered(mode.as_str());
     let store = &context.store;
 
     let terms = build_query_terms(query);

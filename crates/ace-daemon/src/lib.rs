@@ -22,6 +22,7 @@
 //! - [`serve`]: the socket adapter onto the core.
 //! - [`lifecycle`]: a daemon's claim, housekeeping and exit.
 //! - [`control`]: `ace daemon status`, `stop`, `jobs`, `cancel`.
+//! - [`remote`]: the client side: a command sent to the daemon and followed, or a miss.
 //!
 //! Stage 1 hosts the core inside `ace mcp`; stage 2 also hosts it in a daemon.
 
@@ -36,6 +37,7 @@ pub mod frame;
 pub mod jobs;
 pub mod lifecycle;
 pub mod protocol;
+pub mod remote;
 pub mod repos;
 mod repos_allowance;
 pub mod roots;
@@ -124,6 +126,8 @@ impl CoreSettings {
 pub struct CoreReport {
     /// `(kind, final state, count)`.
     pub served: Vec<(JobKind, &'static str, u64)>,
+    /// Queries done in hybrid mode with a vector from the embedding worker.
+    pub hybrid: u64,
     pub model_loads: u64,
     pub repos: ReposStats,
     /// The memory total and what open repositories take of it.
@@ -141,7 +145,7 @@ impl std::fmt::Display for CoreReport {
             .collect();
         write!(
             f,
-            "[ace] core: jobs served: {}; model loads: {}; repositories opened: {}; \
+            "[ace] core: jobs served: {}; hybrid answers: {}; model loads: {}; repositories opened: {}; \
              connections opened: {}; matrix decodes: {}, reused: {}; evicted: {}; \
              WAL checkpoints: {}; open now: {}, allotted {} of {} MiB; roots from memory: {}, \
              resolved: {}",
@@ -150,6 +154,7 @@ impl std::fmt::Display for CoreReport {
             } else {
                 served.join(", ")
             },
+            self.hybrid,
             self.model_loads,
             self.repos.repos_opened,
             self.repos.connections_opened,
@@ -366,6 +371,7 @@ impl Core {
     pub fn report(&self) -> CoreReport {
         CoreReport {
             served: self.jobs.served(),
+            hybrid: self.jobs.hybrid_served(),
             model_loads: self.runner.embed.loads(),
             repos: self.runner.repos.stats(),
             memory: self.runner.repos.memory(),

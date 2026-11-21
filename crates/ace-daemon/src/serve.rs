@@ -296,6 +296,7 @@ impl Server {
                     count: *count,
                 })
                 .collect(),
+            hybrid_served: report.hybrid,
             model_loads: report.model_loads,
             repos: self
                 .core
@@ -425,7 +426,7 @@ impl Server {
             return;
         };
         if answer.route == Route::Refused || held.is_none() {
-            send_outcome(outbox, &outcome, &relay, true);
+            send_outcome(outbox, &outcome, &relay, true, false);
             return;
         }
         let Some((ticket, registered, following)) = held else {
@@ -439,7 +440,8 @@ impl Server {
             self.send_cancelled(outbox, job, by.unwrap_or(BY_WATCHDOG));
             return;
         }
-        send_outcome(outbox, &outcome, &relay, registered == Registered::New);
+        let own = registered == Registered::New;
+        send_outcome(outbox, &outcome, &relay, own, job.answered_hybrid());
     }
 
     /// The end of a job someone other than its client cancelled: `failed(draining)` for a lookup
@@ -516,8 +518,8 @@ fn spawn_watcher(core: Arc<Core>, ticket: Ticket, stream: Arc<Stream>, watch: Ar
 
 /// The end of a request: the stderr this client has not heard yet (only for the job's own
 /// client, `own`, or a refusal), the stdout in parts when it is larger than one frame, the
-/// outcome.
-fn send_outcome(outbox: &Outbox, outcome: &Outcome, relay: &Relay, own: bool) {
+/// outcome (`hybrid`: see [`DaemonFrame::Outcome`]).
+fn send_outcome(outbox: &Outbox, outcome: &Outcome, relay: &Relay, own: bool, hybrid: bool) {
     if own {
         let heard = relay.printed();
         let rest = outcome
@@ -554,6 +556,7 @@ fn send_outcome(outbox: &Outbox, outcome: &Outcome, relay: &Relay, own: bool) {
             stdout: last,
             code: outcome.code,
             parts: if count > 1 { count } else { 0 },
+            hybrid,
         },
         Urgency::Kept,
     );

@@ -141,3 +141,9 @@ fn ace_quiet_suppresses_indexing_logs_on_stderr() {
     assert_eq!(result.code, Some(0), "{}", result.stdout);
     assert_eq!(result.stderr, "");
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

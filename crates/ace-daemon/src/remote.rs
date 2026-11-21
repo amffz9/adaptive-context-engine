@@ -1,0 +1,520 @@
+//! Remote: the client side of a daemon. It sends one command to the daemon of the client's
+//! build, follows its job and says how the command ended there, or why it must run one-shot
+//! instead (a [`Miss`], recorded in `<name>.misses`).
+//!
+//! - Connect over the carriers in order (`AF_UNIX`, then loopback TCP), send `run` with the
+//!   client's argument vector, working directory and the environment variables a command reads
+//!   ([`request_vars`]); the daemon reads none of its own.
+//! - Every frame must come within the silence limit (`ACE_DAEMON_SILENCE_MS`, 5 s). `accepted`
+//!   is confirmed with `ok`; `stderr` frames reach the caller's sink as they arrive; `outcome`,
+//!   `cancelled` and `failed` end the request.
+//! - A lookup that meets silence, a broken connection or a `failed` frame is a miss: the caller
+//!   runs it one-shot (stderr lines already shown may appear again; stdout never does, since it
+//!   comes only at the end). A long command (`embed`, `reindex`) whose daemon went silent or
+//!   away after accepting it connects once more and sends it again, which joins the job if the
+//!   daemon still runs it; it is a miss only when that fails too.
+//! - An interrupt ([`Interrupts::interrupt`], Ctrl-C) ends a lookup's connection at once (the
+//!   daemon cancels the job), and sends `cancel` for a long command, which the daemon honours
+//!   when this client is the job's only one. The client then waits for the job's end at most the
+//!   silence limit.
+//!
+//! Nothing is printed here but the `[ace] blocked:` line of a carrier the system refused while a
+//! daemon is there.
+
+use crate::endpoint::{self, Carriers, ConnectFailed, Location, Misses};
+use crate::jobs::JobId;
+use crate::protocol::{ClientFrame, ClientRequest, DaemonFrame, Opening, Reason, RunRequest};
+use crate::transport::{CONNECT_LIMIT, Carrier, ReceiveError, SILENCE, Stream};
+use ace_engine::commands::EnvVars;
+use ace_engine::discovery::GLOBAL_IGNORE_VARS;
+use ace_engine::location::GIT_DISCOVERY_VARS;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Whether commands use the daemon when no switch says so. Off until stage 2 has been verified
+/// on all three systems (plan step 2.8).
+pub const ON_BY_DEFAULT: bool = false;
+
+/// Whether the daemon is on for one command; the first that applies wins: `--no-daemon`;
+/// `ACE_NO_DAEMON=1`; `ACE_DAEMON=0` or `1`; `"daemon": false` or `true` in `<root>/.ace.json`;
+/// [`ON_BY_DEFAULT`].
+pub fn switched_on(no_daemon_flag: bool, vars: &EnvVars, root: Option<&Path>) -> bool {
+    if no_daemon_flag || vars.get("ACE_NO_DAEMON").is_some_and(|value| value == "1") {
+        return false;
+    }
+    match vars.get("ACE_DAEMON").map(String::as_str) {
+        Some("0") => return false,
+        Some("1") => return true,
+        _ => {}
+    }
+    root.and_then(configured_switch).unwrap_or(ON_BY_DEFAULT)
+}
+
+/// `"daemon": true | false` in `<root>/.ace.json`.
+fn configured_switch(root: &Path) -> Option<bool> {
+    let text = std::fs::read(root.join(".ace.json")).ok()?;
+    let config: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    config.get("daemon")?.as_bool()
+}
+
+/// Names of variables, besides every `ACE_*` one, that a request carries: what the engine reads
+/// (home, cache and git config directories, the discovery variables, the proxies) and `PATH`.
+const CARRIED: [&str; 4] = ["HOME", "USERPROFILE", "XDG_CACHE_HOME", "PATH"];
+const PROXIES: [&str; 8] = [
+    "ALL_PROXY",
+    "all_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
+/// The client's variables that go with a request: every `ACE_*` one, `HOME`, `USERPROFILE`,
+/// `XDG_CACHE_HOME`, `PATH`, the Git discovery variables and the proxy variables.
+pub fn request_vars(vars: &EnvVars) -> EnvVars {
+    vars.iter()
+        .filter(|(name, _)| {
+            name.starts_with("ACE_")
+                || CARRIED
+                    .iter()
+                    .any(|carried| name.eq_ignore_ascii_case(carried))
+                || GIT_DISCOVERY_VARS.contains(&name.as_str())
+                || GLOBAL_IGNORE_VARS.contains(&name.as_str())
+                || PROXIES.contains(&name.as_str())
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+/// How the client waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    /// The longest gap between frames.
+    pub silence: Duration,
+    pub connect: Duration,
+    pub carriers: Carriers,
+}
+
+impl Settings {
+    /// From the client's variables: `ACE_DAEMON_SILENCE_MS` (whole milliseconds, at least 1),
+    /// `ACE_DAEMON_CARRIER`.
+    pub fn from_vars(vars: &EnvVars) -> Settings {
+        let silence = vars
+            .get("ACE_DAEMON_SILENCE_MS")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|millis| *millis > 0)
+            .map_or(SILENCE, Duration::from_millis);
+        Settings {
+            silence,
+            connect: CONNECT_LIMIT,
+            carriers: Carriers::from_vars(vars),
+        }
+    }
+}
+
+/// One command for the daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub argv: Vec<String>,
+    /// The client's working directory.
+    pub cwd: PathBuf,
+    /// What [`request_vars`] keeps of the client's variables.
+    pub env: EnvVars,
+    /// `embed` or `reindex`: it blocks until its job has ended, and rejoins the job once when
+    /// its daemon goes silent or away.
+    pub long: bool,
+    /// `--quiet`: the latest line replayed to a client that joins a job is not shown.
+    pub quiet: bool,
+}
+
+/// Why a command did not get its answer from the daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Miss {
+    /// The daemon is off for the command, or no daemon directory can be used. Not recorded.
+    Disabled,
+    /// No carrier connected, or the request could not be sent.
+    Unreachable { detail: String },
+    /// No frame within the silence limit.
+    TimedOut { detail: String },
+    /// The daemon answered `failed`, or broke the protocol (`internal`): an unexpected or
+    /// malformed frame, or the connection ended before the final frame.
+    Failed { reason: Reason, detail: String },
+}
+
+impl Miss {
+    /// The key it is counted under in `<name>.misses`.
+    pub fn kind(&self) -> String {
+        match self {
+            Miss::Disabled => "disabled".to_string(),
+            Miss::Unreachable { .. } => "unreachable".to_string(),
+            Miss::TimedOut { .. } => "timed-out".to_string(),
+            Miss::Failed { reason, .. } => format!("failed({})", reason.as_str()),
+        }
+    }
+
+    pub fn detail(&self) -> &str {
+        match self {
+            Miss::Disabled => "",
+            Miss::Unreachable { detail }
+            | Miss::TimedOut { detail }
+            | Miss::Failed { detail, .. } => detail,
+        }
+    }
+
+    fn internal(detail: impl Into<String>) -> Miss {
+        Miss::Failed {
+            reason: Reason::Internal,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// How a command sent to the daemon ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The daemon ran it (`job`: none for a long command refused because another runs;
+    /// `hybrid`: see [`DaemonFrame::Outcome`]).
+    Outcome {
+        stdout: String,
+        code: i32,
+        job: Option<JobId>,
+        hybrid: bool,
+    },
+    /// Someone else cancelled the job (`ace daemon cancel`, `ace daemon stop`, the watchdog).
+    Cancelled { job: JobId, by: String },
+    /// The client was interrupted; the job has ended, or the client stopped waiting for it.
+    Interrupted,
+    /// Run it one-shot.
+    Miss(Miss),
+}
+
+impl Answer {
+    /// What `ACE_DAEMON_TRACE` says of it.
+    pub fn describe(&self) -> String {
+        match self {
+            Answer::Outcome {
+                job: Some(job),
+                hybrid: true,
+                ..
+            } => format!("served (job {job}, hybrid)"),
+            Answer::Outcome { job: Some(job), .. } => format!("served (job {job})"),
+            Answer::Outcome { job: None, .. } => "served (refused: already running)".to_string(),
+            Answer::Cancelled { job, by } => format!("cancelled (job {job}, by {by})"),
+            Answer::Interrupted => "interrupted".to_string(),
+            Answer::Miss(Miss::Disabled) => "off".to_string(),
+            Answer::Miss(miss) => format!(
+                "miss {}: {}; ran without the daemon",
+                miss.kind(),
+                miss.detail()
+            ),
+        }
+    }
+}
+
+/// The `ACE_DAEMON_TRACE` line of one command: how it was answered (`route`) and how long it
+/// took.
+pub fn trace_line(route: &str, elapsed: Duration) -> String {
+    format!("[ace] daemon trace: {route} in {} ms", elapsed.as_millis())
+}
+
+/// What an interrupt does now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interruption {
+    /// Exit as an interrupted one-shot would.
+    Exit,
+    /// `cancel` went to the daemon; the request ends with the job.
+    Wait,
+}
+
+#[derive(Debug, Default)]
+enum Following {
+    #[default]
+    Nothing,
+    Lookup(Arc<Stream>),
+    Long(Arc<Stream>),
+    /// `cancel` was sent at this moment.
+    Cancelling(Instant),
+}
+
+/// Where an interrupt (Ctrl-C) finds the client: between requests, following a lookup or a long
+/// command, or waiting for a cancelled long command to end. Shared with the thread that watches
+/// for interrupts.
+#[derive(Debug, Default)]
+pub struct Interrupts {
+    state: Mutex<Following>,
+}
+
+impl Interrupts {
+    fn state(&self) -> MutexGuard<'_, Following> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The client was interrupted: a lookup's connection is closed (the daemon cancels its job)
+    /// and the client exits; a long command's daemon is sent `cancel` and the client waits for
+    /// the job to end. A second interrupt, or one between requests, exits.
+    pub fn interrupt(&self) -> Interruption {
+        let mut state = self.state();
+        match std::mem::take(&mut *state) {
+            Following::Lookup(stream) => {
+                stream.close();
+                Interruption::Exit
+            }
+            Following::Long(stream) => {
+                if stream.send(&ClientFrame::Cancel).is_ok() {
+                    *state = Following::Cancelling(Instant::now());
+                    Interruption::Wait
+                } else {
+                    Interruption::Exit
+                }
+            }
+            Following::Nothing | Following::Cancelling(_) => Interruption::Exit,
+        }
+    }
+
+    fn follow(&self, stream: &Arc<Stream>, long: bool) {
+        let mut state = self.state();
+        if matches!(*state, Following::Nothing) {
+            *state = if long {
+                Following::Long(Arc::clone(stream))
+            } else {
+                Following::Lookup(Arc::clone(stream))
+            };
+        }
+    }
+
+    fn cancelled_at(&self) -> Option<Instant> {
+        match *self.state() {
+            Following::Cancelling(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// The request is over: whether the client had been interrupted.
+    fn finish(&self) -> bool {
+        matches!(std::mem::take(&mut *self.state()), Following::Cancelling(_))
+    }
+}
+
+/// How one connection's request ended.
+enum Attempt {
+    Done(Answer),
+    /// A long command's daemon went silent or away after accepting it.
+    Lost(Miss),
+}
+
+/// Sends `call` to the daemon at `location` and follows it to its end; `sink` gets the job's
+/// stderr as it comes. A miss other than [`Miss::Disabled`] is recorded in `<name>.misses`.
+pub fn run(
+    location: &Location,
+    settings: &Settings,
+    call: &Call,
+    interrupts: &Interrupts,
+    sink: &mut dyn FnMut(&str),
+) -> Answer {
+    let answer = match attempt(location, settings, call, interrupts, sink) {
+        Attempt::Done(answer) => answer,
+        Attempt::Lost(lost) => match attempt(location, settings, call, interrupts, sink) {
+            Attempt::Done(Answer::Miss(again)) => Answer::Miss(rejoin_failed(lost, &again)),
+            Attempt::Done(answer) => answer,
+            Attempt::Lost(again) => Answer::Miss(rejoin_failed(lost, &again)),
+        },
+    };
+    if let Answer::Miss(miss) = &answer
+        && *miss != Miss::Disabled
+    {
+        let _ = Misses::record(location, &miss.kind(), miss.detail());
+    }
+    answer
+}
+
+/// The miss of a long command that could not rejoin its job: the first loss, with why the
+/// second connection did not help.
+fn rejoin_failed(lost: Miss, again: &Miss) -> Miss {
+    let detail = format!("{}; rejoining: {}", lost.detail(), again.detail());
+    match lost {
+        Miss::Disabled => Miss::Disabled,
+        Miss::Unreachable { .. } => Miss::Unreachable { detail },
+        Miss::TimedOut { .. } => Miss::TimedOut { detail },
+        Miss::Failed { reason, .. } => Miss::Failed { reason, detail },
+    }
+}
+
+/// One connection: connect, send, follow.
+fn attempt(
+    location: &Location,
+    settings: &Settings,
+    call: &Call,
+    interrupts: &Interrupts,
+    sink: &mut dyn FnMut(&str),
+) -> Attempt {
+    let connection = match endpoint::connect(location, settings.carriers, settings.connect) {
+        Ok(connection) => connection,
+        Err(failed) => {
+            report_blocked(location, &failed, sink);
+            return Attempt::Done(Answer::Miss(Miss::Unreachable {
+                detail: failed.to_string(),
+            }));
+        }
+    };
+    let stream = Arc::new(connection.stream);
+    let opening = Opening {
+        token: connection.token,
+        request: ClientRequest::Run(RunRequest {
+            argv: call.argv.clone(),
+            cwd: call.cwd.clone(),
+            env: call.env.clone(),
+        }),
+    };
+    if let Err(error) = stream.send(&opening) {
+        stream.close();
+        return Attempt::Done(Answer::Miss(Miss::Unreachable {
+            detail: format!("sending the request: {error}"),
+        }));
+    }
+    let ended = follow(&stream, settings, call, interrupts, sink);
+    stream.close();
+    let interrupted = interrupts.finish();
+    match ended {
+        _ if interrupted => Attempt::Done(Answer::Interrupted),
+        Followed::Answer(answer) => Attempt::Done(answer),
+        Followed::Broke { miss, accepted } if accepted && call.long => Attempt::Lost(miss),
+        Followed::Broke { miss, .. } => Attempt::Done(Answer::Miss(miss)),
+    }
+}
+
+/// How following a request ended.
+enum Followed {
+    Answer(Answer),
+    /// Silence, a broken connection or a protocol error, before or after `accepted`.
+    Broke {
+        miss: Miss,
+        accepted: bool,
+    },
+}
+
+/// The job this client follows.
+#[derive(Debug, Clone, Copy)]
+struct Accepted {
+    job: JobId,
+    joined: bool,
+}
+
+/// Reads the daemon's frames to the final one.
+fn follow(
+    stream: &Arc<Stream>,
+    settings: &Settings,
+    call: &Call,
+    interrupts: &Interrupts,
+    sink: &mut dyn FnMut(&str),
+) -> Followed {
+    let mut accepted: Option<Accepted> = None;
+    let mut stdout = String::new();
+    loop {
+        let limit = match interrupts.cancelled_at() {
+            Some(at) => match settings.silence.checked_sub(at.elapsed()) {
+                Some(left) if !left.is_zero() => left,
+                _ => return Followed::Answer(Answer::Interrupted),
+            },
+            None => settings.silence,
+        };
+        let broke = |miss| Followed::Broke {
+            miss,
+            accepted: accepted.is_some(),
+        };
+        let frame = match stream.receive::<DaemonFrame>(Some(limit)) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => {
+                return broke(Miss::internal(
+                    "the daemon closed the connection before the outcome",
+                ));
+            }
+            Err(ReceiveError::TimedOut) => {
+                return broke(Miss::TimedOut {
+                    detail: format!("no frame for {} ms", limit.as_millis()),
+                });
+            }
+            Err(ReceiveError::Malformed(detail)) => {
+                return broke(Miss::internal(format!("malformed frame: {detail}")));
+            }
+            Err(ReceiveError::Io(error)) => {
+                return broke(Miss::internal(format!("the connection broke: {error}")));
+            }
+        };
+        match frame {
+            DaemonFrame::Accepted { job, joined } if accepted.is_none() => {
+                if let Err(error) = stream.send(&ClientFrame::Ok) {
+                    return broke(Miss::internal(format!("confirming job {job}: {error}")));
+                }
+                accepted = Some(Accepted { job, joined });
+                interrupts.follow(stream, call.long);
+            }
+            DaemonFrame::Alive | DaemonFrame::Progress { done: Some(_), .. } => {}
+            DaemonFrame::Stderr { text } => sink(&text),
+            DaemonFrame::Progress { text, .. } => {
+                // A line the command does not print: shown only as the replayed latest line of
+                // a job this client joined.
+                if accepted.is_some_and(|accepted| accepted.joined) && !call.quiet {
+                    sink(&format!("{text}\n"));
+                }
+            }
+            DaemonFrame::Stdout { text, .. } => stdout.push_str(&text),
+            DaemonFrame::Outcome {
+                stdout: last,
+                code,
+                hybrid,
+                ..
+            } => {
+                stdout.push_str(&last);
+                return Followed::Answer(Answer::Outcome {
+                    stdout,
+                    code,
+                    job: accepted.map(|accepted| accepted.job),
+                    hybrid,
+                });
+            }
+            DaemonFrame::Cancelled { job, by } => {
+                return Followed::Answer(Answer::Cancelled { job, by });
+            }
+            DaemonFrame::Failed { reason, detail } => {
+                return Followed::Answer(Answer::Miss(Miss::Failed { reason, detail }));
+            }
+            other @ (DaemonFrame::Accepted { .. } | DaemonFrame::Report(_)) => {
+                return broke(Miss::internal(format!("unexpected frame: {other:?}")));
+            }
+        }
+    }
+}
+
+/// When a carrier was refused by the system while a daemon holds its lock (so one is there but
+/// this client cannot reach it), says so on the sink and records it in the directory's
+/// `blocked` file.
+fn report_blocked(location: &Location, failed: &ConnectFailed, sink: &mut dyn FnMut(&str)) {
+    let Some(refused) = failed.refused() else {
+        return;
+    };
+    if !endpoint::lock_held(location) {
+        return;
+    }
+    let target = match refused.carrier {
+        Carrier::Unix => location.file("sock").display().to_string(),
+        Carrier::Tcp => format!("loopback TCP ({})", location.file("port").display()),
+    };
+    let line = format!(
+        "[ace] blocked: connect {target} ({}). Running without the daemon. Allow local sockets for ace here, or run \"ace daemon stop\" so a daemon this command can reach replaces it.",
+        refused.error
+    );
+    sink(&format!("{line}\n"));
+    if let Err(error) = ace_engine::blocked::record(&location.dir, &line) {
+        sink(&format!(
+            "[ace] blocked: writing {} ({error}). The entry above was not recorded. ace needs to write under {}.\n",
+            location.dir.join(ace_engine::blocked::FILE_NAME).display(),
+            location.dir.display()
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests;

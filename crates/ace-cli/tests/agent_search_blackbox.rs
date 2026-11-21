@@ -409,3 +409,9 @@ fn definitions_inside_if_guards_are_indexed_their_locals_are_not() {
     let (code, _) = ace_json(&scratch, &["search", "guardedLocal", "--exact"]);
     assert_eq!(code, Some(4));
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

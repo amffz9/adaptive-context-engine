@@ -316,6 +316,12 @@ pub fn run(
     let draining = Instant::now();
     let mut said_waiting = false;
     loop {
+        // The clients of the jobs let finish keep hearing from the daemon: without a frame for
+        // the silence limit they would give a build up and run it again one-shot.
+        if last_heartbeat.elapsed() >= settings.heartbeat {
+            last_heartbeat = Instant::now();
+            server.heartbeat();
+        }
         if !now && stop_requested(location, claim.at).is_some_and(|stop| stop.now) {
             now = true;
             server.cancel_all_for_stop();

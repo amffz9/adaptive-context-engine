@@ -52,7 +52,8 @@ fn a_run_is_accepted_streams_its_stderr_and_ends_with_its_outcome() {
             Some(&DaemonFrame::Outcome {
                 stdout: "hi\n".into(),
                 code: 0,
-                parts: 0
+                parts: 0,
+                hybrid: false,
             })
         );
         // Nothing after the final frame: the daemon ends the connection.
@@ -85,6 +86,7 @@ fn stdout_larger_than_a_frame_arrives_in_numbered_parts() {
                 stdout: last,
                 code,
                 parts,
+                ..
             } => {
                 assert_eq!((last.as_str(), *code, *parts), ("", 0, 2));
             }
@@ -540,7 +542,8 @@ fn no_job_and_no_connection_for_the_idle_time_ends_the_daemon() {
 }
 
 /// Lifecycle: a bulk build running when the source executable is replaced completes and answers;
-/// then the daemon exits.
+/// then the daemon exits. Its client hears the heartbeat all along (a client that heard nothing
+/// for the silence limit would give the build up and run it again one-shot).
 #[test]
 fn a_replaced_source_ends_the_daemon_after_its_bulk_build() {
     let scratch = Scratch::new("replaced");
@@ -564,9 +567,21 @@ fn a_replaced_source_ends_the_daemon_after_its_bulk_build() {
         Some(&DaemonFrame::Outcome {
             stdout: "reindex done\n".into(),
             code: 0,
-            parts: 0
+            parts: 0,
+            hybrid: false,
         })
     );
+    // 1.2 s of build while draining, a heartbeat every 100 ms.
+    let heartbeats = frames
+        .iter()
+        .filter(|frame| {
+            matches!(
+                frame,
+                DaemonFrame::Alive | DaemonFrame::Progress { done: Some(_), .. }
+            )
+        })
+        .count();
+    assert!(heartbeats >= 5, "{heartbeats} heartbeats: {frames:?}");
     assert_eq!(daemon.join(), RunEnd::Exited(ExitCause::Replaced));
 }
 

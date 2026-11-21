@@ -75,6 +75,7 @@ fn run_env(index_dir: &Path) -> RunEnv {
             threads: 2,
             trace: false,
             no_gitignore: true,
+            global_ignore: None,
         },
         embed: Default::default(),
     }

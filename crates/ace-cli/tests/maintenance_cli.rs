@@ -1,6 +1,8 @@
 //! `ace reindex` and `ace cache list | prune | clear` end to end through the binary: usage
 //! errors, exit codes, JSON envelopes and text output on temporary directories.
 
+mod support;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -70,7 +72,7 @@ impl Scratch {
         for (key, value) in vars {
             command.env(key, value);
         }
-        let output = command.output().expect("runs ace");
+        let output = support::parity::run(&mut command);
         Output {
             code: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -608,27 +610,28 @@ fn cache_clear_leaves_repo_local_indexes_alone() {
         (".ace.json", "{\"indexDir\": \".\"}\n"),
     ]);
     let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
-    let status = command
-        .args(["stats", "--quiet"])
-        .current_dir(&scratch.root)
-        .env_remove("ACE_INDEX_DIR")
-        .env("HOME", &scratch.base)
-        .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
-        .env_remove("ACE_ROOT")
-        .status()
-        .expect("runs");
+    let status = support::parity::run(
+        command
+            .args(["stats", "--quiet"])
+            .current_dir(&scratch.root)
+            .env_remove("ACE_INDEX_DIR")
+            .env("HOME", &scratch.base)
+            .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
+            .env_remove("ACE_ROOT"),
+    )
+    .status;
     assert!(status.success());
     let local = scratch.root.join(".ace").join("ace.db");
     assert!(local.exists());
-    let output = Command::new(env!("CARGO_BIN_EXE_ace"))
-        .args(["cache", "clear", "--json"])
-        .current_dir(&scratch.root)
-        .env_remove("ACE_INDEX_DIR")
-        .env("HOME", &scratch.base)
-        .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs");
+    let output = support::parity::run(
+        Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(["cache", "clear", "--json"])
+            .current_dir(&scratch.root)
+            .env_remove("ACE_INDEX_DIR")
+            .env("HOME", &scratch.base)
+            .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
+            .env_remove("ACE_ROOT"),
+    );
     assert_eq!(output.status.code(), Some(0));
     let value: Value = serde_json::from_slice(&output.stdout).expect("json");
     assert_eq!(value["data"]["removed"], serde_json::json!([]));
@@ -1201,15 +1204,15 @@ fn repo_local_cache_clear_warns() {
     let xdg = scratch.base.join("xdg").to_string_lossy().into_owned();
     let home = scratch.base.to_string_lossy().into_owned();
     let run = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_ace"))
-            .args(args)
-            .current_dir(&scratch.root)
-            .env_remove("ACE_INDEX_DIR")
-            .env("HOME", &home)
-            .env("XDG_CACHE_HOME", &xdg)
-            .env_remove("ACE_ROOT")
-            .output()
-            .expect("runs");
+        let output = support::parity::run(
+            Command::new(env!("CARGO_BIN_EXE_ace"))
+                .args(args)
+                .current_dir(&scratch.root)
+                .env_remove("ACE_INDEX_DIR")
+                .env("HOME", &home)
+                .env("XDG_CACHE_HOME", &xdg)
+                .env_remove("ACE_ROOT"),
+        );
         assert_eq!(output.status.code(), Some(0), "{args:?}");
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
@@ -1230,16 +1233,16 @@ fn repo_local_cache_clear_warns() {
 
 /// Runs `ace` in `cwd` in repo-local mode (no `ACE_INDEX_DIR`, caches under `scratch.base`).
 fn run_repo_local(scratch: &Scratch, cwd: &Path, args: &[&str]) -> Output {
-    let vars_removed = Command::new(env!("CARGO_BIN_EXE_ace"))
-        .args(args)
-        .current_dir(cwd)
-        .env_remove("ACE_INDEX_DIR")
-        .env("ACE_NO_DAEMON", "1")
-        .env("HOME", &scratch.base)
-        .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs");
+    let vars_removed = support::parity::run(
+        Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(args)
+            .current_dir(cwd)
+            .env_remove("ACE_INDEX_DIR")
+            .env("ACE_NO_DAEMON", "1")
+            .env("HOME", &scratch.base)
+            .env("XDG_CACHE_HOME", scratch.base.join("xdg"))
+            .env_remove("ACE_ROOT"),
+    );
     Output {
         code: vars_removed.status.code(),
         stdout: String::from_utf8_lossy(&vars_removed.stdout).into_owned(),
@@ -1414,19 +1417,25 @@ fn relative_xdg_cache_home_is_ignored() {
     std::fs::create_dir_all(&home).expect("home");
     let home_text = home.to_string_lossy().into_owned();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ace"));
-    let output = command
-        .args(["locate", "g", "--quiet"])
-        .current_dir(&scratch.root)
-        .env_remove("ACE_INDEX_DIR")
-        .env("HOME", &home_text)
-        .env("XDG_CACHE_HOME", "xdg")
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs");
+    let output = support::parity::run(
+        command
+            .args(["locate", "g", "--quiet"])
+            .current_dir(&scratch.root)
+            .env_remove("ACE_INDEX_DIR")
+            .env("HOME", &home_text)
+            .env("XDG_CACHE_HOME", "xdg")
+            .env_remove("ACE_ROOT"),
+    );
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("g.ts"), "{stdout}");
     assert!(!stdout.contains("root.json"), "{stdout}");
     assert!(!scratch.root.join("xdg").exists());
     assert!(home.join(".cache/ace/indexes").is_dir());
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

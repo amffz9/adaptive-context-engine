@@ -127,10 +127,14 @@ pub enum DaemonFrame {
         text: String,
     },
     /// The command's stdout (after `parts` `stdout` frames, which come first) and exit code.
+    /// `hybrid`: a query answered in hybrid mode with a vector from the embedding worker, the
+    /// answers `status` counts as hybrid queries.
     Outcome {
         stdout: String,
         code: i32,
         parts: u32,
+        #[serde(default)]
+        hybrid: bool,
     },
     Report(Report),
     /// The job was cancelled by someone other than this client (`by`: `ace daemon cancel`,
@@ -180,6 +184,9 @@ pub struct DaemonStatus {
     pub build: String,
     pub jobs_running: usize,
     pub served: Vec<Served>,
+    /// Queries done in hybrid mode with a vector from the embedding worker.
+    #[serde(default)]
+    pub hybrid_served: u64,
     pub model_loads: u64,
     pub repos: Vec<RepoRow>,
     /// Bytes: the memory total and what open repositories are allotted of it.

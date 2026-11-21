@@ -91,6 +91,7 @@ fn run_env(env: Env) -> RunEnv {
             threads: 2,
             trace: false,
             no_gitignore: false,
+            global_ignore: None,
         },
         embed: Default::default(),
     }

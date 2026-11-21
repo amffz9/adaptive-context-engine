@@ -24,7 +24,17 @@
 - `ace daemon run` hosts the server core in the foreground behind a local socket (`AF_UNIX`, with
   loopback TCP and a token as the fall-back), for development until the daemon is the default;
   `ace daemon status [--json]`, `stop [--now]`, `jobs [--all] [--json]` and `cancel <id>|--all`
-  talk to it. Nothing starts it or routes commands to it yet.
+  talk to it. Nothing starts it yet.
+- With the daemon switched on (`ACE_DAEMON=1` or `"daemon": true` in `.ace.json`; `--no-daemon`
+  and `ACE_NO_DAEMON=1` come first), every command goes to a running daemon and prints what it
+  prints on its own. A daemon that is not there, fails, or goes silent for 5 s
+  (`ACE_DAEMON_SILENCE_MS`) makes the command run on its own. `ace daemon status` counts these
+  misses, shows the last one, and lists what was blocked. A silent daemon during `embed` or
+  `reindex` gets one reconnect, which joins the job. `ACE_DAEMON_TRACE=1` prints how each command
+  was answered.
+- The user's global git ignore file is found from the command's own `HOME`, `XDG_CONFIG_HOME`,
+  `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Its patterns are anchored at the project root.
+- `ace cache list` sizes count the index, its WAL and its shared-memory file only.
 - `--in <path|glob>` (repeatable) on `search`, `refs` and `grep` keeps only results under a path
   or matching a glob, and says how many matches it hid.
 - `ace refs a b c` checks several names in one call, one section each.
