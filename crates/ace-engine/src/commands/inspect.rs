@@ -70,6 +70,7 @@ pub(super) fn cmd_inspect(
             &mut context.store,
             &resolved,
             hooks,
+            context.host.as_ref(),
             &env.index,
         )?;
         if validated.indexed {

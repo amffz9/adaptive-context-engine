@@ -454,7 +454,11 @@ impl Watch {
             let intake = Arc::clone(&intake);
             move |event| intake.take(event)
         };
-        let mut watcher = RecommendedWatcher::new(handler, notify::Config::default())?;
+        // Changes only: the default also reports opening and closing (inotify `IN_OPEN`), so
+        // every file a `grep` or a refresh reads would be an event to take and drop, and a large
+        // tree's reads could overflow the queue.
+        let config = notify::Config::default().with_event_kinds(notify::EventKindMask::CORE);
+        let mut watcher = RecommendedWatcher::new(handler, config)?;
         let mut barrier = Barrier::default();
         if PER_DIRECTORY {
             for directory in found.directories {

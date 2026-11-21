@@ -460,6 +460,16 @@ job's id. At most two full index builds run at once; a third waits and says for 
 build that starts alone parses on three quarters of the cores (the rest keeps lookups quick), one
 that starts beside another on half.
 
+**Watcher.** For a repository with at least 1,000 files the daemon watches the tree, so a command
+looks only at the files that changed instead of checking every file. It never answers from a
+stale view: each command waits (up to 50 ms) for a marker file's own event, and when it cannot
+vouch for the change list (no marker, a directory or ignore file changed, events dropped, 5
+minutes since the last full check) it checks every file as before. The marker lives in
+`<root>/.git/ace-watch/` on Windows and in the index directory on Linux; macOS has none yet, so
+there every command checks every file. On CppCorpus (4,500 files) a `search` through the
+daemon takes 70 ms instead of 137 ms without the watcher on Windows, 40 instead of 56 on Linux.
+`ACE_DAEMON_WATCH=0` turns the watcher off.
+
 **In use.** While a daemon (or `ace mcp`) has an index open it marks it in use. `ace cache clear`,
 `ace cache prune` and `ace uninit` run one-shot meanwhile delete nothing and say so: `index in
 use by the ace daemon (ace mcp, pid N): <path>; nothing was deleted. End that process first.`
@@ -474,6 +484,7 @@ reindex instead of refusing).
 | `ACE_DAEMON_IDLE_MS` | 600000 | Idle time before the daemon exits, and before the model worker is closed. |
 | `ACE_DAEMON_GPU_IDLE_MS` | 180000 | The same, while a GPU session is loaded (hands the GPU memory back while the indexes stay open). |
 | `ACE_DAEMON_CACHE_MB` | 1024 | Total memory kept for matrices, caches and mappings. |
+| `ACE_DAEMON_WATCH` | on | `0` turns the watcher off (every command checks every file). |
 | `"daemonCacheMb"` in `.ace.json` | none | Cap for that repository. |
 | `ACE_DAEMON_START_WAIT_MS` | 500 | Wait for a daemon a command just started. |
 | `ACE_DAEMON_SILENCE_MS` | 5000 | Longest gap between frames before the daemon counts as silent. |
@@ -492,10 +503,12 @@ inside it 30-45% slower than the same one-shot command. `powercfg /powerthrottli
 session that has already run gives slightly different vectors for a few inputs than a fresh one,
 so after its first model call the daemon can differ that slightly from a one-shot `ace embed` or
 `ace query`. A daemon started by hand from `target\release\ace.exe` keeps Windows from replacing
-that file; the daemons commands start run from a copy.
+that file; the daemons commands start run from a copy. While a daemon watches a repository, a
+**parent** folder of it cannot be renamed ("Access is denied"; renaming or deleting the repository
+itself works); `ace daemon stop` releases it, and so does the daemon's idle exit.
 
-**Before it becomes the default.** Measured on Windows only. Still to do: the same checks on
-Linux and macOS, and a Rust 1.101 toolchain so Windows starts daemons by itself.
+**Before it becomes the default.** Measured on Windows and on Linux under WSL2. Still to do:
+macOS, and a Rust 1.101 toolchain so Windows starts daemons by itself.
 
 ## Supported languages
 

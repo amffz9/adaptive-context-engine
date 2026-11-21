@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use crate::discovery::{self, FileStat};
 use crate::errors::{cancelled, internal, store_error};
+use crate::host::IndexHost;
 use crate::location::now_ms;
 
 pub use ace_store::{Holder, LockWaitReport};
@@ -1759,21 +1760,23 @@ fn snapshot_of(path: &Path) -> Result<Snapshot, CliError> {
     })
 }
 
-/// Indexes exactly one file (the `inspect` path): a C-family file runs a full `index_project`
-/// first (macro revalidation); then stat, read, stat again, retrying up to 3 times when mtime,
-/// size or inode changed; the file is indexed even under dot or ignored directories.
+/// Indexes exactly one file (the `inspect` path): a C-family file brings the whole index up to
+/// date through `host` first (macro revalidation; a daemon's watch can spare the walk); then
+/// stat, read, stat again, retrying up to 3 times when mtime, size or inode changed; the file is
+/// indexed even under dot or ignored directories.
 pub fn validate_file(
     root: &Path,
     store: &mut Store,
     file: &Path,
     hooks: &mut dyn IndexHooks,
+    host: &dyn IndexHost,
     options: &IndexOptions,
 ) -> Result<ValidatedFile, CliError> {
     let absolute = canonical_file_path(root, file);
     let absolute_text = absolute.to_string_lossy().into_owned();
     let extension = extension_of(&absolute_text);
     let macro_rules = if is_c_family(&extension) {
-        index_project_with(root, store, hooks, options)?.macro_rules
+        host.refresh(root, store, hooks, options)?.macro_rules
     } else {
         Vec::new()
     };

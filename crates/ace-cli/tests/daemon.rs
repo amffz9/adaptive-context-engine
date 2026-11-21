@@ -707,6 +707,80 @@ fn the_daemon_commands_without_a_daemon_and_their_usage() {
     );
 }
 
+/// Watcher (stage 3): `inspect` of a C-family file brings the whole index up to date first (the
+/// macro pass); through the daemon that refresh asks the watch too, so it does not walk, and an
+/// edit to the file is still seen.
+#[test]
+fn inspect_of_a_c_file_asks_the_watch() {
+    let scratch = Scratch::new("daemon-watch-inspect");
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&scratch.root)
+        .status()
+        .expect("runs git");
+    assert!(git.success());
+    for index in 0..1000 {
+        scratch.write(
+            &format!("src/f{index}.ts"),
+            &format!(
+                "export function f{index}() {{ return {index}; }}
+"
+            ),
+        );
+    }
+    scratch.write(
+        "src/audio.cpp",
+        "int play_sound(void) { return 1; }
+",
+    );
+    let root = scratch.root.to_string_lossy().into_owned();
+    let _daemon = Daemon::start(&scratch, &[]);
+    let through_daemon = [("ACE_DAEMON", "1"), ("ACE_TRACE_STAGES", "1")];
+    // The cold walk starts the watch; the next refresh is the watch's first walk.
+    for _ in 0..2 {
+        let walked = ace(
+            &scratch,
+            &["search", "f1", "--root", &root],
+            &through_daemon,
+        );
+        assert_eq!(walked.code, Some(0), "{}{}", walked.stdout, walked.stderr);
+    }
+    let vouched = cfg!(any(windows, target_os = "linux"));
+    let inspect = ["inspect", "src/audio.cpp", "--root", &root];
+    let unchanged = ace(&scratch, &inspect, &through_daemon);
+    assert_eq!(
+        unchanged.code,
+        Some(0),
+        "{}{}",
+        unchanged.stdout,
+        unchanged.stderr
+    );
+    assert!(
+        unchanged.stdout.contains("play_sound"),
+        "{}",
+        unchanged.stdout
+    );
+    assert_eq!(
+        unchanged.stderr.contains("\"walked\":false"),
+        vouched,
+        "{}",
+        unchanged.stderr
+    );
+    scratch.write(
+        "src/audio.cpp",
+        "int stop_sound(void) { return 0; }
+",
+    );
+    let edited = ace(&scratch, &inspect, &through_daemon);
+    assert!(edited.stdout.contains("stop_sound"), "{}", edited.stdout);
+    assert_eq!(
+        edited.stderr.contains("\"walked\":false"),
+        vouched,
+        "{}",
+        edited.stderr
+    );
+}
+
 /// Watcher (stage 3, section 12): an edit made immediately before a command through the daemon
 /// is always seen, and the command lists the tree from the index's rows instead of walking it
 /// (the trace says `"walked":false`). `ACE_TEST_WATCH_RUNS` runs (30 by default; 1,000 by hand).
