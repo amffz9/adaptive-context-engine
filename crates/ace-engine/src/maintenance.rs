@@ -81,6 +81,9 @@ pub fn cmd_reindex(
     let root = location::resolve_root(cwd, &env.env, request.root.as_deref())?;
     hooks.root(&root);
     let index = location::locate_index(&root, cwd, &env.env)?;
+    if let Some(line) = &index.notice {
+        hooks.notice(line);
+    }
     let mut store = Store::open(&index.db_path).map_err(|error| internal(error.to_string()))?;
     let started = Instant::now();
     let summary =
@@ -228,21 +231,34 @@ pub fn run_cache(
         ),
         CacheAction::Clear => {
             let index = location::index_location(&root, cwd, env)?;
-            let selected: Vec<CacheEntry> = if index.repo_local {
-                // Say why nothing is removed.
+            if index.repo_local {
+                // Say why the index itself stays; an earlier build's `<root>/.ace.db` left
+                // beside it is removed.
                 warnings.push(format!(
                     "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
                     index.db_path.to_string_lossy()
                 ));
-                Vec::new()
+                let legacy = root.join(location::LEGACY_REPO_LOCAL_FILE_NAME);
+                let mut removed = Vec::new();
+                if index.db_path.exists() && legacy.exists() {
+                    for file in location::index_files(&legacy) {
+                        match std::fs::remove_file(&file) {
+                            Ok(()) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => return Err(io_error(&error)),
+                        }
+                    }
+                    removed.push(legacy);
+                }
+                (Vec::new(), removed)
             } else {
                 let directory = index.db_path.parent().map(Path::to_path_buf);
-                entries
+                let selected: Vec<CacheEntry> = entries
                     .into_iter()
                     .filter(|entry| Some(&entry.directory) == directory.as_ref())
-                    .collect()
-            };
-            (Vec::new(), remove_selected(&selected)?)
+                    .collect();
+                (Vec::new(), remove_selected(&selected)?)
+            }
         }
     };
     let mut data = Map::new();

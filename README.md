@@ -497,7 +497,10 @@ updated at most once per hour.
 
 Set `ACE_INDEX_DIR` to override the base directory (`<ACE_INDEX_DIR>/<root-hash>/ace.db`).
 Otherwise, `"indexDir": "."` in the root's `.ace.json` keeps the index at
-`<root>/.ace.db`. Other `indexDir` values are rejected. A relative
+`<root>/.ace/ace.db`. The `.ace/` directory holds a `.gitignore` of `*`, so git
+ignores it with no edit to your own `.gitignore`, in linked worktrees too. An
+index an earlier version kept at `<root>/.ace.db` is moved into `.ace/` on first
+use, embeddings included. Other `indexDir` values are rejected. A relative
 `XDG_CACHE_HOME` is ignored, as the XDG specification requires.
 
 Agent sandboxes that only allow writes inside the workspace (Codex
@@ -521,7 +524,8 @@ ace cache clear --all
 the root exists. `prune` defaults to 30 days and also removes indexes whose
 roots no longer exist. `clear` defaults to the current root. These commands
 manage only indexes in the selected user cache; they never remove a repo-local
-index, and `clear` says so when the current root has one. `clear --all` and `prune` remove
+index, and `clear` says so when the current root has one (it does remove a
+`<root>/.ace.db` an earlier version left beside `.ace/ace.db`). `clear --all` and `prune` remove
 only directories that hold an ace index. `ace reindex` resets the active index in place.
 
 ## License

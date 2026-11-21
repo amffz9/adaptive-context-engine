@@ -469,6 +469,17 @@ impl Store {
         self.finish_transaction(result)
     }
 
+    /// Copies the WAL into the database file and truncates it. A reader holding an old snapshot
+    /// leaves part of it in place, which is not an error.
+    pub fn checkpoint(&self) -> StoreResult<()> {
+        let _: (i64, i64, i64) =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        Ok(())
+    }
+
     /// Takes the per-root writer lock, waiting without a timeout. `on_wait` runs once if the lock is
     /// busy. Reads after this returns see the committed state (the store keeps no read transaction
     /// open between calls).

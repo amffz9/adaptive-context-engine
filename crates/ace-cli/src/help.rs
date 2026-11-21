@@ -100,7 +100,7 @@ Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddin
 Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default
 ~/.cache/ace/indexes).
 ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
-.ace.json keeps .ace.db at the root.
+.ace.json keeps the index in <root>/.ace/ace.db.
 Relative paths are resolved from the project root. Only changed files are re-parsed."#;
 
 /// The help text, optionally for one command.

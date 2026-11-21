@@ -26,6 +26,15 @@
 - `ace refs a b c` checks several names in one call, one section each.
 - `ace refs Owner::name` keeps the definitions and references of `name` that belong to `Owner`.
 
+### Upgrading: repo-local indexes move
+
+- With `"indexDir": "."`, the index now lives at `<root>/.ace/ace.db`. The `.ace/` directory
+  holds a `.gitignore` of `*`, so git ignores it with no edit to the repository's `.gitignore`
+  (linked worktrees and non-git roots included). An existing `<root>/.ace.db` is moved there on
+  first use with its embeddings; if it cannot be moved (an older `ace` has it open on Windows)
+  it is used in place for that run. When both exist, `.ace/ace.db` wins, a line names the
+  leftover, and `ace cache clear` removes it.
+
 ### Performance
 
 - Root resolution asks `git rev-parse` only when a variable that changes Git's repository

@@ -101,6 +101,9 @@ pub fn open_context(
     let root = location::resolve_root(cwd, &env.env, request.global.root.as_deref())?;
     hooks.root(&root);
     let index = location::locate_index(&root, cwd, &env.env)?;
+    if let Some(line) = &index.notice {
+        hooks.notice(line);
+    }
     let mut store = Store::open(&index.db_path).map_err(store_error)?;
     let init = if initialize {
         let summary = indexer::index_project_with(&root, &mut store, hooks, &env.index)?;

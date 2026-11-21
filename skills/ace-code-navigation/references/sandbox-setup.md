@@ -80,7 +80,7 @@ The cache is `%LOCALAPPDATA%\ace`. Claude Code runs commands unsandboxed on nati
 
 ### Alternative: keep the index in the repository
 
-Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (dot files are not indexed, but add `.ace.db*` to `.gitignore`) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
+Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace/ace.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (the `.ace/` directory ignores itself in git, so no `.gitignore` edit is needed) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
 
 ## Do not
 

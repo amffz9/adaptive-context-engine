@@ -25,8 +25,11 @@ pub struct Env {
 pub struct IndexLocation {
     pub root: PathBuf,
     pub db_path: PathBuf,
-    /// `true` for `<root>/.ace.db`.
+    /// `true` for `<root>/.ace/ace.db`.
     pub repo_local: bool,
+    /// One line for stderr from preparing the location (a repo-local index that could not be
+    /// moved into `.ace/`, or one left behind beside it).
+    pub notice: Option<String>,
 }
 
 /// What a walk up to a `.git` entry could say about the enclosing work tree.
@@ -182,8 +185,11 @@ pub fn resolve_root(cwd: &Path, env: &Env, root_arg: Option<&str>) -> Result<Pat
 
 /// The Rust index file in a per-root cache directory.
 pub const INDEX_FILE_NAME: &str = "ace.db";
-/// The Rust index file at the root in repo-local mode.
-pub const REPO_LOCAL_FILE_NAME: &str = ".ace.db";
+/// The directory at the root that holds every ace file in repo-local mode (the index as
+/// [`INDEX_FILE_NAME`], models, the daemon directory). It ignores itself in git.
+pub const REPO_LOCAL_DIR_NAME: &str = ".ace";
+/// The repo-local index file of earlier builds, moved into [`REPO_LOCAL_DIR_NAME`] on first use.
+pub const LEGACY_REPO_LOCAL_FILE_NAME: &str = ".ace.db";
 /// The `index.db` file name that cache listing counts and cache directories are recognised by.
 pub const NODE_INDEX_FILE_NAME: &str = "index.db";
 /// Siblings SQLite and the writer lock keep beside an index file (the file itself is `""`).
@@ -243,7 +249,7 @@ pub fn index_directory(root: &Path, cwd: &Path, env: &Env) -> PathBuf {
 ///
 /// `.ace.json` missing, unreadable or invalid JSON means no setting (the macro loader reports bad
 /// JSON); a present `indexDir` other than the string `"."` (including `null`) is a usage error.
-/// Repo-local mode (`<root>/.ace.db`) needs `indexDir: "."` and `ACE_INDEX_DIR` unset.
+/// Repo-local mode (`<root>/.ace/ace.db`) needs `indexDir: "."` and `ACE_INDEX_DIR` unset.
 pub fn index_location(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation, CliError> {
     let root = canonical_root(root);
     let config = std::fs::read(root.join(".ace.json"))
@@ -263,9 +269,10 @@ pub fn index_location(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocatio
     let repo_local = env.ace_index_dir.is_none() && index_dir.is_some();
     if repo_local {
         return Ok(IndexLocation {
-            db_path: root.join(REPO_LOCAL_FILE_NAME),
+            db_path: root.join(REPO_LOCAL_DIR_NAME).join(INDEX_FILE_NAME),
             root,
             repo_local,
+            notice: None,
         });
     }
     let directory = index_directory(&root, cwd, env);
@@ -273,27 +280,113 @@ pub fn index_location(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocatio
         db_path: directory.join(INDEX_FILE_NAME),
         root,
         repo_local,
+        notice: None,
     })
 }
 
-/// Outside repo-local mode: creates the index directory (recursively, mode 0700) and keeps
-/// `root.json`.
-pub fn prepare_index_location(location: &IndexLocation, now_ms: i64) -> std::io::Result<()> {
+/// Creates `<root>/.ace/` with its `.gitignore` (`*`, so git ignores the directory and the file
+/// itself with no edit elsewhere). The `.gitignore` is restored when missing.
+pub fn ensure_repo_local_dir(root: &Path) -> std::io::Result<PathBuf> {
+    let directory = root.join(REPO_LOCAL_DIR_NAME);
+    std::fs::create_dir_all(&directory)?;
+    let ignore = directory.join(".gitignore");
+    if std::fs::symlink_metadata(&ignore).is_err() {
+        std::fs::write(
+            &ignore, "*
+",
+        )?;
+    }
+    Ok(directory)
+}
+
+/// The files of the index at `db_path`: the file and the `-wal`, `-shm` and `-lock` siblings.
+pub fn index_files(db_path: &Path) -> Vec<PathBuf> {
+    INDEX_FILE_SUFFIXES
+        .iter()
+        .map(|suffix| {
+            let mut name = db_path.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        })
+        .collect()
+}
+
+/// Moves an earlier build's `<root>/.ace.db` to `<root>/.ace/ace.db`, keeping its vectors: under
+/// the old writer lock, checkpoints the WAL into the file, renames it and removes the old
+/// siblings. Returns the location to use and an optional line for stderr:
+/// - nothing to move: `location` unchanged, no line;
+/// - both files exist: the new one wins, the line names the leftover (`ace cache clear` removes
+///   it);
+/// - the move fails (an older build holds the file open on Windows): the old file is used for
+///   this run and the line says so; the next run tries again.
+pub fn migrate_repo_local(location: &IndexLocation) -> IndexLocation {
+    let legacy = location.root.join(LEGACY_REPO_LOCAL_FILE_NAME);
+    if !location.repo_local || std::fs::symlink_metadata(&legacy).is_err() {
+        return location.clone();
+    }
+    let mut moved = location.clone();
+    if std::fs::symlink_metadata(&location.db_path).is_ok() {
+        moved.notice = Some(format!(
+            "[ace] leftover index from an earlier ace: {} (this build uses {}); `ace cache clear` removes it.",
+            legacy.display(),
+            location.db_path.display()
+        ));
+        return moved;
+    }
+    match move_legacy_index(&legacy, &location.db_path) {
+        Ok(()) => moved,
+        Err(error) => {
+            moved.db_path = legacy.clone();
+            moved.notice = Some(format!(
+                "[ace] could not move {} to {} ({error}); using it where it is, the next run tries again.",
+                legacy.display(),
+                location.db_path.display()
+            ));
+            moved
+        }
+    }
+}
+
+fn move_legacy_index(legacy: &Path, target: &Path) -> Result<(), String> {
+    let store = ace_store::Store::open(legacy).map_err(|error| error.to_string())?;
+    let lock = store
+        .lock_writer(&mut || {})
+        .map_err(|error| error.to_string())?;
+    store.checkpoint().map_err(|error| error.to_string())?;
+    // Windows cannot rename a file this process still has open.
+    drop(store);
+    std::fs::rename(legacy, target).map_err(|error| error.to_string())?;
+    let old_files = index_files(legacy);
+    for sibling in &old_files[1..3] {
+        let _ = std::fs::remove_file(sibling);
+    }
+    drop(lock);
+    let _ = std::fs::remove_file(&old_files[3]);
+    Ok(())
+}
+
+/// Repo-local mode: creates `<root>/.ace/` and moves an earlier build's index into it.
+/// Otherwise: creates the index directory (recursively, mode 0700) and keeps `root.json`.
+pub fn prepare_index_location(
+    location: &IndexLocation,
+    now_ms: i64,
+) -> std::io::Result<IndexLocation> {
     if location.repo_local {
-        return Ok(());
+        ensure_repo_local_dir(&location.root)?;
+        return Ok(migrate_repo_local(location));
     }
     let Some(directory) = location.db_path.parent() else {
-        return Ok(());
+        return Ok(location.clone());
     };
     crate::platform::create_private_dir(directory)?;
-    touch_root_metadata(location, now_ms)
+    touch_root_metadata(location, now_ms)?;
+    Ok(location.clone())
 }
 
 /// [`index_location`] then [`prepare_index_location`]: what every command but `cache` does.
 pub fn locate_index(root: &Path, cwd: &Path, env: &Env) -> Result<IndexLocation, CliError> {
     let location = index_location(root, cwd, env)?;
-    prepare_index_location(&location, now_ms()).map_err(|e| internal(&e))?;
-    Ok(location)
+    prepare_index_location(&location, now_ms()).map_err(|e| internal(&e))
 }
 
 /// One per-root cache directory `cache list` shows (`CacheEntry`).

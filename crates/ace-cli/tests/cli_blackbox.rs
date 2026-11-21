@@ -168,6 +168,7 @@ fn ace_auto_detects_the_git_root_from_a_subdirectory() {
     );
     assert!(!scratch.path("src/.ace-index.db").exists());
     assert!(!scratch.path("src/.ace.db").exists());
+    assert!(!scratch.path("src/.ace").exists());
 }
 
 #[test]

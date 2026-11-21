@@ -189,6 +189,7 @@ fn iso(ms: i64) -> String {
         root: temp.path().to_path_buf(),
         db_path: temp.join("ace.db"),
         repo_local: false,
+        notice: None,
     };
     touch_root_metadata(&location, ms).expect("touch");
     read_json(&temp.join("root.json"))["lastUsedAt"]
@@ -225,7 +226,7 @@ fn platform_defaults_and_override_precedence() {
     std::fs::write(root.join(".ace.json"), r#"{"indexDir":"."}"#).expect("config");
     let local = index_location(&root, &root, &home).expect("repo-local");
     assert!(local.repo_local);
-    assert_eq!(local.db_path, root.join(".ace.db"));
+    assert_eq!(local.db_path, root.join(".ace").join("ace.db"));
     let override_env = env_with_dir(&temp.join("override"));
     let overridden = index_location(&root, &root, &override_env).expect("override");
     assert!(!overridden.repo_local);
@@ -892,7 +893,8 @@ fn cache_clear_in_a_repo_local_root_warns() {
     let temp = Temp::new("m23");
     let root = temp.mkdir("source");
     std::fs::write(root.join(".ace.json"), r#"{"indexDir":"."}"#).expect("config");
-    std::fs::write(root.join(".ace.db"), "local").expect("local");
+    std::fs::create_dir_all(root.join(".ace")).expect("dir");
+    std::fs::write(root.join(".ace").join("ace.db"), "local").expect("local");
     let env = Env {
         xdg_cache_home: Some(text(&temp.join("xdg"))),
         ..Env::default()
@@ -909,7 +911,7 @@ fn cache_clear_in_a_repo_local_root_warns() {
         envelope.warnings,
         [format!(
             "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
-            text(&root.join(".ace.db"))
+            text(&root.join(".ace").join("ace.db"))
         )]
     );
     assert_eq!(
@@ -917,7 +919,7 @@ fn cache_clear_in_a_repo_local_root_warns() {
         "Removed 0 cached index(es)."
     );
     assert_eq!(
-        std::fs::read_to_string(root.join(".ace.db")).expect("read"),
+        std::fs::read_to_string(root.join(".ace").join("ace.db")).expect("read"),
         "local"
     );
     // A per-user root is not affected.

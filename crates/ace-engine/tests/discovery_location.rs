@@ -983,7 +983,12 @@ fn repo_local_mode_needs_index_dir_dot_and_no_env_override() {
     };
     let location = locate_index(&root, temp.path(), &env).expect("locate");
     assert!(location.repo_local);
-    assert_eq!(location.db_path, root.join(".ace.db"));
+    assert_eq!(location.db_path, root.join(".ace").join("ace.db"));
+    assert_eq!(
+        std::fs::read_to_string(root.join(".ace").join(".gitignore")).expect("gitignore"),
+        "*
+"
+    );
     assert!(
         !temp.path().join("home").exists(),
         "repo-local mode creates nothing in the cache"

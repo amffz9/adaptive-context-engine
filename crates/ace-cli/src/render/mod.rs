@@ -318,11 +318,12 @@ mod tests {
             json!({"action": "clear", "indexes": [], "removed": []}),
         );
         repo_local.warnings = vec![
-            "Repo-local index /r/.ace.db is not managed by ace cache; delete it to rebuild.".into(),
+            "Repo-local index /r/.ace/ace.db is not managed by ace cache; delete it to rebuild."
+                .into(),
         ];
         assert_eq!(
             render_text(&repo_local),
-            "Removed 0 cached index(es).\nRepo-local index /r/.ace.db is not managed by ace cache; delete it to rebuild.\n"
+            "Removed 0 cached index(es).\nRepo-local index /r/.ace/ace.db is not managed by ace cache; delete it to rebuild.\n"
         );
     }
 
