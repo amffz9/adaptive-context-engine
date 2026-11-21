@@ -665,10 +665,10 @@ mod sha256 {
         0xc67178f2,
     ];
 
-    fn compress(state: &mut [u32; 8], block: &[u8]) {
+    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
         let mut w = [0u32; 64];
-        for (index, chunk) in block.chunks_exact(4).enumerate() {
-            w[index] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for (index, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[index] = u32::from_be_bytes(*chunk);
         }
         for index in 16..64 {
             let s0 = w[index - 15].rotate_right(7)
@@ -719,12 +719,12 @@ mod sha256 {
             padded.push(0);
         }
         padded.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-        for block in padded.chunks_exact(64) {
+        for block in padded.as_chunks::<64>().0 {
             compress(&mut state, block);
         }
         let mut out = [0u8; 32];
-        for (chunk, word) in out.chunks_exact_mut(4).zip(state) {
-            chunk.copy_from_slice(&word.to_be_bytes());
+        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+            *chunk = word.to_be_bytes();
         }
         out
     }

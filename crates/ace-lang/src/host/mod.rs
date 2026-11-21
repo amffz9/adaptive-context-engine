@@ -150,7 +150,7 @@ fn attribute<'s>(ctx: &Ctx<'s>, start_tag: Node, name: &str) -> Option<&'s str> 
                 return None;
             }
             let value = find_child(attribute, &["quoted_attribute_value", "attribute_value"])
-                .map(|value| find_child(value, &["attribute_value"]).map_or(value, |inner| inner))
+                .map(|value| find_child(value, &["attribute_value"]).unwrap_or(value))
                 .map_or("", |value| ctx.text(value));
             Some(value)
         })
