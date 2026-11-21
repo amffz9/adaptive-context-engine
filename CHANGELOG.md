@@ -26,6 +26,14 @@
 - `ace refs a b c` checks several names in one call, one section each.
 - `ace refs Owner::name` keeps the definitions and references of `name` that belong to `Owner`.
 
+### Performance
+
+- Root resolution asks `git rev-parse` only when a variable that changes Git's repository
+  discovery is set (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_CEILING_DIRECTORIES`,
+  `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_IMPLICIT_WORK_TREE`, `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_COUNT`), not for any `GIT_*` name. Shells that set `GIT_EDITOR` or `GIT_PAGER`, as
+  agent harnesses do, no longer pay about 16 ms per command.
+
 ### Output
 
 - `ace refs` shows each reference's source line, grouped by file, and collapses long runs of

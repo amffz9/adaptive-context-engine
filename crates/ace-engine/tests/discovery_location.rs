@@ -10,8 +10,8 @@ use ace_engine::discovery::{
     is_generated_name, looks_binary_bytes, looks_binary_text, looks_minified, stat_sweep,
 };
 use ace_engine::location::{
-    Env, GitProbe, cache_directory, canonical_root, find_git_work_tree, locate_index, resolve_root,
-    root_key, touch_root_metadata, worker_count,
+    Env, GIT_DISCOVERY_VARS, GitProbe, cache_directory, canonical_root, find_git_work_tree,
+    has_git_discovery_var, locate_index, resolve_root, root_key, touch_root_metadata, worker_count,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -616,10 +616,10 @@ fn git_walk_defers_to_git_when_it_cannot_decide() {
         find_git_work_tree(&temp.path().join("badfile"), &env_default()),
         GitProbe::Unknown
     );
-    // Any GIT_* variable defers to git.
+    // A discovery GIT_* variable defers to git.
     temp.write("repo/.git/HEAD", "ref: refs/heads/main\n");
     let env = Env {
-        any_git_var: true,
+        git_discovery_var: true,
         ..Env::default()
     };
     assert_eq!(
@@ -639,6 +639,26 @@ fn git_walk_defers_to_git_when_it_cannot_decide() {
 }
 
 #[test]
+fn only_discovery_git_variables_defer_to_git() {
+    // Variables harnesses and shells set routinely leave the walk in charge.
+    let routine = [
+        "GIT_EDITOR",
+        "GIT_ASKPASS",
+        "GIT_TERMINAL_PROMPT",
+        "GIT_PAGER",
+        "PATH",
+    ];
+    assert!(!has_git_discovery_var(routine));
+    assert!(!has_git_discovery_var(["GIT_DIRECTORY", "MY_GIT_DIR"]));
+    for name in GIT_DISCOVERY_VARS {
+        assert!(
+            has_git_discovery_var(routine.iter().copied().chain([name])),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn git_rev_parse_fallback_finds_a_real_repository() {
     let temp = Temp::new("gitreal");
     temp.mkdir("repo/deep");
@@ -652,7 +672,7 @@ fn git_rev_parse_fallback_finds_a_real_repository() {
         return;
     }
     let env = Env {
-        any_git_var: true,
+        git_discovery_var: true,
         ..Env::default()
     };
     assert_eq!(

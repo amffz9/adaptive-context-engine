@@ -45,7 +45,7 @@ pub struct RunEnv {
 }
 
 impl RunEnv {
-    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, `GIT_*`, `ACE_THREADS`,
+    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, the discovery `GIT_*` variables, `ACE_THREADS`,
     /// `ACE_TRACE_STAGES` and the embedder settings from the process environment (`cwd` resolves
     /// a relative `ACE_MODEL_CACHE` or `HOME`).
     pub fn from_process(cwd: &Path) -> Self {
@@ -56,8 +56,9 @@ impl RunEnv {
                 ace_index_dir: var("ACE_INDEX_DIR"),
                 xdg_cache_home: var("XDG_CACHE_HOME"),
                 home: var("HOME"),
-                any_git_var: std::env::vars_os()
-                    .any(|(key, _)| key.to_string_lossy().starts_with("GIT_")),
+                git_discovery_var: location::has_git_discovery_var(
+                    std::env::vars_os().map(|(key, _)| key),
+                ),
             },
             index: IndexOptions::from_env(),
             embed: EmbedSettings::from_process(cwd),

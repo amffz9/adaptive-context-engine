@@ -15,8 +15,9 @@ pub struct Env {
     pub ace_index_dir: Option<String>,
     pub xdg_cache_home: Option<String>,
     pub home: Option<String>,
-    /// True when any `GIT_*` variable is set.
-    pub any_git_var: bool,
+    /// True when a variable that changes Git's repository discovery is set
+    /// (see [`GIT_DISCOVERY_VARS`]).
+    pub git_discovery_var: bool,
 }
 
 /// Where the index lives for one root.
@@ -35,7 +36,7 @@ pub enum GitProbe {
     Found(PathBuf),
     /// No `.git` entry up to the filesystem root.
     NotRepository,
-    /// Git itself could answer differently (`GIT_*` variable, other owner, device boundary,
+    /// Git itself could answer differently (a discovery `GIT_*` variable, other owner, device boundary,
     /// unreadable marker): ask `git rev-parse`.
     Unknown,
 }
@@ -77,9 +78,34 @@ fn ensure_directory(path: &str, source: &str, cwd: &Path) -> Result<PathBuf, Cli
     }
 }
 
+/// The variables that change which work tree `git rev-parse --show-toplevel` reports, so the
+/// walk must defer to Git when one is set. Others (`GIT_EDITOR`, `GIT_PAGER`, ...) do not.
+/// `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` carry `-c` settings such as `core.worktree`.
+pub const GIT_DISCOVERY_VARS: [&str; 8] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+];
+
+/// True when any of `names` (environment variable names) is in [`GIT_DISCOVERY_VARS`].
+pub fn has_git_discovery_var<N: AsRef<std::ffi::OsStr>>(
+    names: impl IntoIterator<Item = N>,
+) -> bool {
+    names.into_iter().any(|name| {
+        GIT_DISCOVERY_VARS
+            .iter()
+            .any(|known| name.as_ref() == *known)
+    })
+}
+
 /// The enclosing Git work tree, found by walking up to a `.git` entry.
 pub fn find_git_work_tree(cwd: &Path, env: &Env) -> GitProbe {
-    if env.any_git_var {
+    if env.git_discovery_var {
         return GitProbe::Unknown;
     }
     let Ok(mut directory) = crate::platform::canonicalize(&resolve_path(cwd)) else {
