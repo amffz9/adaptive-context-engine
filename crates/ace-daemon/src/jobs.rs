@@ -457,6 +457,12 @@ impl Job {
         self.tell(line, false);
     }
 
+    /// Keeps a line for clients who join later without passing it to the attached ones: the
+    /// job's latest progress, which the command itself prints only every few seconds.
+    pub fn keep_line(&self, line: &str) {
+        self.status().last_line = Some(line.to_string());
+    }
+
     fn tell(&self, line: &str, printed: bool) {
         let listeners: Vec<StderrListener> = {
             let mut status = self.status();
@@ -988,9 +994,9 @@ mod tests {
         assert!(!jobs.cancel(999));
     }
 
-    /// The same long command joins (and hears the latest line first); a different one, the same
-    /// one with other arguments, or any `--force` is refused with the running job; another root
-    /// is independent.
+    /// The same long command joins (and hears the latest line first, a kept one included); a
+    /// different one, the same one with other arguments, or any `--force` is refused with the
+    /// running job; another root is independent.
     #[test]
     fn long_commands_join_or_are_refused() {
         let jobs = Jobs::new(4, Timing::default());
@@ -999,7 +1005,8 @@ mod tests {
         else {
             panic!("a new job");
         };
-        first.job.broadcast("Embedding 1200/9000\u{2026}");
+        first.job.broadcast("Embedding 0/9000\u{2026}");
+        first.job.keep_line("Embedding 1200/9000\u{2026}");
         let heard = Arc::new(Mutex::new(Vec::<String>::new()));
         let listener: StderrListener = {
             let heard = Arc::clone(&heard);

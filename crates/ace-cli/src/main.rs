@@ -26,7 +26,7 @@ use ace_daemon::{
 };
 use ace_embed::{DefaultLoader, EmbedderLoader};
 use ace_engine::commands::EnvVars;
-use ace_engine::host::{IndexHost, OneShotIndex};
+use ace_engine::host::{IndexHost, OneShotIndex, OneShotWithRoot, ResolvedRoot};
 use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, IndexHooks, StderrHooks, progress_interval};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -127,8 +127,12 @@ trait Services {
     fn loader(&self) -> &dyn EmbedderLoader;
 }
 
-/// One-shot: stderr hooks, a new connection, the default loader.
-struct OneShot;
+/// One-shot: stderr hooks, a new connection, the default loader, and the root when the client
+/// already resolved it.
+#[derive(Debug, Default)]
+struct OneShot {
+    root: Option<ResolvedRoot>,
+}
 
 impl Services for OneShot {
     type Hooks = StderrHooks;
@@ -142,7 +146,10 @@ impl Services for OneShot {
     }
 
     fn host(&self) -> Arc<dyn IndexHost> {
-        Arc::new(OneShotIndex)
+        match &self.root {
+            Some(root) => Arc::new(OneShotWithRoot(root.clone())),
+            None => Arc::new(OneShotIndex),
+        }
     }
 
     fn loader(&self) -> &dyn EmbedderLoader {
@@ -174,7 +181,17 @@ impl Services for JobParts {
 /// Runs one command line for a request whose working directory is `cwd` and whose environment
 /// is `vars`. Reads no process state, so `ace mcp` can serve many requests in one process.
 fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
-    execute_with(argv, cwd, vars, &OneShot)
+    execute_resolved(argv, cwd, vars, None)
+}
+
+/// [`execute`] one-shot with the root its caller resolved for the same request, if any.
+fn execute_resolved(
+    argv: &[String],
+    cwd: &Path,
+    vars: &EnvVars,
+    root: Option<ResolvedRoot>,
+) -> Outcome {
+    execute_with(argv, cwd, vars, &OneShot { root })
 }
 
 /// [`execute`] with the hooks, index host and loader of `services`.

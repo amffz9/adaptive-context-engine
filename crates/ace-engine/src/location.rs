@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// The environment the resolution reads, passed in so tests need no process state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env {
     pub ace_root: Option<String>,
     pub ace_index_dir: Option<String>,
@@ -20,6 +20,26 @@ pub struct Env {
     /// set, with their values. Any of them defers the walk to `git rev-parse`, which is given
     /// exactly these (not the process's own), so a daemon finds the root its client would.
     pub git_discovery: std::collections::BTreeMap<String, String>,
+}
+
+impl Env {
+    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME` and the discovery `GIT_*` variables
+    /// from `vars`: what root resolution and the index location read. Cheap, unlike the rest of
+    /// [`crate::commands::RunEnv::from_vars`], which reads the git configuration's ignore file.
+    pub fn from_vars(vars: &crate::commands::EnvVars) -> Env {
+        let var = |name: &str| vars.get(name).cloned();
+        Env {
+            ace_root: var("ACE_ROOT"),
+            ace_index_dir: var("ACE_INDEX_DIR"),
+            xdg_cache_home: var("XDG_CACHE_HOME"),
+            home: var("HOME"),
+            git_discovery: vars
+                .iter()
+                .filter(|(name, _)| has_git_discovery_var([name.as_str()]))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        }
+    }
 }
 
 /// Where the index lives for one root.

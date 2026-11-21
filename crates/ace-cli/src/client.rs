@@ -11,14 +11,15 @@
 //! `ACE_DAEMON_TRACE=1` ends stderr with one line: how the command was answered and how long it
 //! took.
 
-use crate::{Outcome, args, emit, execute};
+use crate::{Outcome, args, emit, execute_resolved};
 use ace_core::request::Command;
 use ace_daemon::control::{self, Target};
 use ace_daemon::endpoint::{self, Carriers, DaemonDirectory, Location};
 use ace_daemon::launcher::{self, Origin};
 use ace_daemon::remote::{self, Answer, Call, Interruption, Interrupts, Miss, Settings};
-use ace_engine::commands::{EnvVars, RunEnv};
-use ace_engine::location;
+use ace_engine::commands::EnvVars;
+use ace_engine::host::ResolvedRoot;
+use ace_engine::location::{self, Env};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -42,9 +43,15 @@ pub fn run(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> i
     code
 }
 
-/// One-shot, and what the trace says of it.
-fn one_shot(argv: &[String], cwd: &Path, vars: &EnvVars, route: String) -> (i32, String) {
-    (emit(&execute(argv, cwd, vars)), route)
+/// One-shot (with the root [`destination`] resolved, if it did), and what the trace says of it.
+fn one_shot(
+    argv: &[String],
+    cwd: &Path,
+    vars: &EnvVars,
+    root: Option<ResolvedRoot>,
+    route: String,
+) -> (i32, String) {
+    (emit(&execute_resolved(argv, cwd, vars, root)), route)
 }
 
 /// Runs the command where it belongs; its exit code and route.
@@ -54,7 +61,7 @@ fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i3
     };
     let daemon = match destination(argv, cwd, vars, exe, &mut stderr) {
         Ok(daemon) => daemon,
-        Err(local) => return one_shot(argv, cwd, vars, local),
+        Err(local) => return one_shot(argv, cwd, vars, local.root.map(|root| *root), local.route),
     };
     let answer = daemon.run(&watch_interrupts(), &mut stderr);
     let route = answer.describe();
@@ -72,7 +79,7 @@ fn route(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> (i3
             (1, route)
         }
         Answer::Interrupted => exit_interrupted(),
-        Answer::Miss(_) => one_shot(argv, cwd, vars, route),
+        Answer::Miss(_) => one_shot(argv, cwd, vars, daemon.root, route),
     }
 }
 
@@ -82,6 +89,17 @@ pub struct ForDaemon {
     location: Location,
     settings: Settings,
     call: Call,
+    /// The root resolved on the way, for a one-shot run after a miss.
+    root: Option<ResolvedRoot>,
+}
+
+/// A command the client runs itself ([`destination`]'s `Err`): what the trace says of it, and
+/// the root resolved on the way, which the one-shot run uses instead of resolving it again.
+#[derive(Debug, Clone)]
+pub struct Local {
+    pub route: String,
+    /// Boxed: it would make every `Err` of [`destination`] large.
+    pub root: Option<Box<ResolvedRoot>>,
 }
 
 impl ForDaemon {
@@ -100,35 +118,56 @@ impl ForDaemon {
 
 /// Where one command line, run from the client's `cwd` with its variables, goes: to the daemon
 /// of this build when the daemon is on for the command's root (started from `exe` when none runs
-/// and the system allows it), else `Err` with what the trace says of running it in the client:
-/// help or a usage error, the daemon off, no build id, no usable daemon directory (said on
-/// `blocked` as an `[ace] blocked:` line), or repo-local `uninit` (whose daemons this stops).
-/// Shared by the CLI and `ace mcp`.
+/// and the system allows it), else `Err` ([`Local`]) with what the trace says of running it in
+/// the client: help or a usage error, the daemon off, no build id, no usable daemon directory
+/// (said on `blocked` as an `[ace] blocked:` line), or repo-local `uninit` (whose daemons this
+/// stops). Either way the root resolved here goes along, so a one-shot run does not resolve it
+/// again. Shared by the CLI and `ace mcp`.
 pub fn destination(
     argv: &[String],
     cwd: &Path,
     vars: &EnvVars,
     exe: Option<&Path>,
     blocked: &mut dyn FnMut(&str),
-) -> Result<ForDaemon, String> {
+) -> Result<ForDaemon, Local> {
     let request = match args::parse_args(argv) {
         Ok(request) if !matches!(request.command, Command::Help { .. }) => request,
-        _ => return Err("local (help or usage)".to_string()),
+        _ => {
+            return Err(Local {
+                route: "local (help or usage)".to_string(),
+                root: None,
+            });
+        }
     };
-    let env = RunEnv::from_vars(cwd, vars).env;
-    let root = location::resolve_root(cwd, &env, request.global.root.as_deref()).ok();
-    if !remote::switched_on(args::no_daemon(argv), vars, root.as_deref()) {
-        return Err(Answer::Miss(Miss::Disabled).describe());
+    let env = Env::from_vars(vars);
+    let root_arg = request.global.root.clone();
+    let resolved = location::resolve_root(cwd, &env, root_arg.as_deref())
+        .ok()
+        .map(|root| ResolvedRoot {
+            cwd: cwd.to_path_buf(),
+            env: env.clone(),
+            root_arg,
+            root,
+        });
+    let root = resolved.as_ref().map(|resolved| resolved.root.as_path());
+    let local = |route: String| Local {
+        route,
+        root: resolved.clone().map(Box::new),
+    };
+    if !remote::switched_on(args::no_daemon(argv), vars, root) {
+        return Err(local(Answer::Miss(Miss::Disabled).describe()));
     }
-    let no_build = || "off (no build id)".to_string();
+    let no_build = || local("off (no build id)".to_string());
     let exe = exe.ok_or_else(no_build)?;
     let build = endpoint::build_id(exe).map_err(|_| no_build())?;
-    let directory = endpoint::daemon_directory_for(cwd, vars, root.as_deref());
+    let directory = endpoint::daemon_directory_for(cwd, vars, root);
     let host = endpoint::host_name(vars);
     if matches!(request.command, Command::Uninit(_)) && directory.repo_local {
         let force = matches!(&request.command, Command::Uninit(uninit) if uninit.force);
         stop_repository_daemons(directory, host, build, vars, force);
-        return Err("local (uninit removes the repository's daemons)".to_string());
+        return Err(local(
+            "local (uninit removes the repository's daemons)".to_string(),
+        ));
     }
     let location = endpoint::locate(&directory, &host, &build).map_err(|unusable| {
         blocked(&format!(
@@ -136,7 +175,7 @@ pub fn destination(
 ",
             directory.dir.display()
         ));
-        "off (daemon directory unusable)".to_string()
+        local("off (daemon directory unusable)".to_string())
     })?;
     let images = if directory.repo_local {
         location.dir.join("bin")
@@ -163,6 +202,7 @@ pub fn destination(
         location,
         settings,
         call,
+        root: resolved,
     })
 }
 

@@ -65,3 +65,41 @@ impl IndexHost for OneShotIndex {
         Ok(store.load_vector_matrix()?.map(Arc::new))
     }
 }
+
+/// A root resolved for one request: the working directory, environment and `--root` it was
+/// resolved from, and the canonical root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRoot {
+    pub cwd: PathBuf,
+    pub env: Env,
+    pub root_arg: Option<String>,
+    pub root: PathBuf,
+}
+
+/// [`OneShotIndex`] for a command whose caller already resolved its root (a client does, to
+/// decide where the command goes): the root of that same request is not resolved again.
+#[derive(Debug, Clone)]
+pub struct OneShotWithRoot(pub ResolvedRoot);
+
+impl IndexHost for OneShotWithRoot {
+    fn resolve_root(
+        &self,
+        cwd: &Path,
+        env: &Env,
+        root_arg: Option<&str>,
+    ) -> Result<PathBuf, CliError> {
+        let known = &self.0;
+        if known.cwd == cwd && known.env == *env && known.root_arg.as_deref() == root_arg {
+            return Ok(known.root.clone());
+        }
+        location::resolve_root(cwd, env, root_arg)
+    }
+
+    fn checkout(&self, root: &Path, db_path: &Path) -> StoreResult<Store> {
+        OneShotIndex.checkout(root, db_path)
+    }
+
+    fn vector_matrix(&self, store: &Store) -> StoreResult<Option<Arc<VectorMatrix>>> {
+        OneShotIndex.vector_matrix(store)
+    }
+}

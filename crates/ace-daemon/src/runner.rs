@@ -19,7 +19,8 @@ use ace_embed::EmbedderLoader;
 use ace_engine::commands::EnvVars;
 use ace_engine::host::{IndexHost, Released};
 use ace_engine::indexer::{
-    BulkTurn, IndexHooks, IndexSummary, StderrHooks, Step, WriterTurn, writer_wait_line,
+    BulkTurn, IndexHooks, IndexSummary, StderrHooks, Step, WriterTurn, embed_progress_line,
+    writer_wait_line,
 };
 use ace_engine::location::Env;
 use ace_store::vectors::VectorMatrix;
@@ -400,6 +401,7 @@ impl IndexHooks for JobHooks {
             total,
             unit: "embedded",
         });
+        self.job.keep_line(&embed_progress_line(done, total));
         self.inner.embed_progress(done, total);
     }
 

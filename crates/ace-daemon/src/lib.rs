@@ -64,7 +64,8 @@ pub use repos_allowance::Allowance;
 pub use runner::{FrontEnd, JobHooks, JobParts, LongCommand, Outcome, Request, StderrListener};
 pub use session_pool::Load;
 
-use ace_engine::commands::{EnvVars, RunEnv};
+use ace_engine::commands::EnvVars;
+use ace_engine::location::Env;
 use embed_link::EmbedLink;
 use runner::Runner;
 use std::sync::Arc;
@@ -245,7 +246,7 @@ impl Core {
     /// A long command's key: its parse and the root it resolves to (as the command will).
     fn long_key(&self, request: &Request) -> Option<LongKey> {
         let long = self.front.long_command(&request.argv)?;
-        let env = RunEnv::from_vars(&request.cwd, &request.vars).env;
+        let env = Env::from_vars(&request.vars);
         let root = self
             .runner
             .roots

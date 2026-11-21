@@ -372,8 +372,13 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
             return;
         }
         self.embed_last = Some(now);
-        self.note(&format!("Embedding {done}/{total}\u{2026}"));
+        self.note(&embed_progress_line(done, total));
     }
+}
+
+/// The `ace embed` progress line: `Embedding 1200/9000…`.
+pub fn embed_progress_line(done: usize, total: usize) -> String {
+    format!("Embedding {done}/{total}\u{2026}")
 }
 
 /// The wait line: at once `[ace] another ace process (pid P, ace reindex) is updating this

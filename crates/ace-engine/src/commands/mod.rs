@@ -58,17 +58,7 @@ impl RunEnv {
     pub fn from_vars(cwd: &Path, vars: &EnvVars) -> Self {
         let var = |name: &str| vars.get(name).cloned();
         RunEnv {
-            env: Env {
-                ace_root: var("ACE_ROOT"),
-                ace_index_dir: var("ACE_INDEX_DIR"),
-                xdg_cache_home: var("XDG_CACHE_HOME"),
-                home: var("HOME"),
-                git_discovery: vars
-                    .iter()
-                    .filter(|(name, _)| location::has_git_discovery_var([name.as_str()]))
-                    .map(|(name, value)| (name.clone(), value.clone()))
-                    .collect(),
-            },
+            env: Env::from_vars(vars),
             index: IndexOptions::from_vars(var),
             embed: EmbedSettings::from_vars(cwd, var),
         }

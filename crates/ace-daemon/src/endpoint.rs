@@ -19,8 +19,8 @@
 
 use crate::protocol::PROTOCOL;
 use crate::transport::{self, CONNECT_LIMIT, Carrier, Stream, Unreachable};
-use ace_engine::commands::{EnvVars, RunEnv};
-use ace_engine::location::{self, sha256};
+use ace_engine::commands::EnvVars;
+use ace_engine::location::{self, Env, sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -105,7 +105,7 @@ pub struct DaemonDirectory {
 /// The daemon directory for a client in `cwd` with `vars` (and `--root`): `ACE_DAEMON_DIR`; in
 /// repo-local mode `<root>/.ace/daemon/`; otherwise `<cache>/ace/daemon/`.
 pub fn daemon_directory(cwd: &Path, vars: &EnvVars, root_arg: Option<&str>) -> DaemonDirectory {
-    let env = RunEnv::from_vars(cwd, vars).env;
+    let env = Env::from_vars(vars);
     let root = location::resolve_root(cwd, &env, root_arg).ok();
     daemon_directory_for(cwd, vars, root.as_deref())
 }
@@ -118,7 +118,7 @@ pub fn daemon_directory_for(cwd: &Path, vars: &EnvVars, root: Option<&Path>) -> 
             repo_local: false,
         };
     }
-    let env = RunEnv::from_vars(cwd, vars).env;
+    let env = Env::from_vars(vars);
     let repo_local_root = root
         .and_then(|root| location::index_location(root, cwd, &env).ok())
         .filter(|found| found.repo_local)
@@ -520,7 +520,16 @@ pub fn connect(
     limit: Duration,
 ) -> Result<Connection, ConnectFailed> {
     let mut attempts = Vec::new();
-    if carriers.unix {
+    // No socket file, no daemon behind it: said without creating a socket, which on Windows
+    // alone costs about a millisecond (the common case of a command that finds no daemon).
+    let socket_missing = std::fs::symlink_metadata(location.file("sock"))
+        .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+    if carriers.unix && socket_missing {
+        attempts.push(Unreachable {
+            carrier: Carrier::Unix,
+            error: std::io::Error::new(ErrorKind::NotFound, "no socket file"),
+        });
+    } else if carriers.unix {
         match transport::connect_unix(&location.dir, &location.file_name("sock"), limit) {
             Ok(stream) => {
                 return Ok(Connection {
