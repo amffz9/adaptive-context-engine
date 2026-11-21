@@ -123,6 +123,10 @@ pub fn os_error_code(error: &std::io::Error) -> Option<(&'static str, &'static s
 /// unset). Reads the `files` source (`/etc/passwd`) only: no unsafe `getpwuid_r` call, so an
 /// account known only to another NSS source (LDAP, systemd-homed) gets `None`.
 #[cfg(not(unix))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the account's profile directory, the same for every request of this user"
+)]
 pub fn password_database_home() -> Option<String> {
     // Windows has no passwd file: the profile directory is the home.
     std::env::var("USERPROFILE")

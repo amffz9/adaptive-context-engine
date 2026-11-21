@@ -96,6 +96,10 @@ fn unknown_flag_with_json_emits_an_error_envelope() {
     assert_eq!(envelope["suggestions"], serde_json::json!([]));
     assert_eq!(envelope["stats"], serde_json::json!({}));
     assert_eq!(envelope["schemaVersion"], 1);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "compares with the test's own directory"
+    )]
     let cwd = std::env::current_dir().expect("cwd");
     assert_eq!(envelope["root"], cwd.to_string_lossy().as_ref());
     // Key order is the declared order, and the text ends with a newline.

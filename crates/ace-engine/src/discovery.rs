@@ -135,11 +135,15 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
 /// Environment switch that turns ignore-file handling off (any value but empty, `0`, `false`).
 pub const NO_GITIGNORE_ENV: &str = "ACE_NO_GITIGNORE";
 
-/// Whether discovery should honour ignore files for `root`: neither `ACE_NO_GITIGNORE` nor
-/// `"respectGitignore": false` in `<root>/.ace.json` opts out.
-pub fn respects_ignore_files(root: &Path) -> bool {
-    let opted_out_by_env = std::env::var(NO_GITIGNORE_ENV)
-        .is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false"));
+/// Whether an `ACE_NO_GITIGNORE` value opts out (any value but empty, `0`, `false`).
+pub fn no_gitignore_opt_out(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !matches!(value.trim(), "" | "0" | "false"))
+}
+
+/// Whether discovery should honour ignore files for `root`: neither `ACE_NO_GITIGNORE`
+/// (`opted_out_by_env`, see [`no_gitignore_opt_out`]) nor `"respectGitignore": false` in
+/// `<root>/.ace.json` opts out.
+pub fn respects_ignore_files(root: &Path, opted_out_by_env: bool) -> bool {
     if opted_out_by_env {
         return false;
     }
@@ -286,16 +290,11 @@ pub fn is_discoverable_path(root: &Path, file_path: &Path, extensions: &[&str]) 
     has_supported_extension(name, extensions) && !is_generated_name(name)
 }
 
-/// Resolves one path: absolute, `.` and `..` folded, no trailing separator. A
-/// relative path is taken against the process working directory.
+/// Folds `.` and `..` and drops a trailing separator. Callers pass absolute paths (the
+/// request's working directory joined first); the process working directory is never read,
+/// since a long-lived host serves requests from many directories.
 pub(crate) fn resolve_path(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
+    let absolute = path.to_path_buf();
     let mut resolved = PathBuf::new();
     for component in absolute.components() {
         match component {

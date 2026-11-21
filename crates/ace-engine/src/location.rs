@@ -164,7 +164,7 @@ fn detect_git_root(cwd: &Path, env: &Env) -> Option<PathBuf> {
             if root.is_empty() {
                 None
             } else {
-                Some(resolve_path(Path::new(root)))
+                Some(resolve_against(cwd, root))
             }
         }
     }
@@ -215,7 +215,6 @@ pub fn cache_directory(cwd: &Path, env: &Env) -> PathBuf {
             let home = env
                 .home
                 .clone()
-                .or_else(|| std::env::var("HOME").ok())
                 .or_else(password_database_home)
                 .unwrap_or_else(|| "/".to_string());
             Path::new(&home).join(".cache")
@@ -875,10 +874,7 @@ mod tests {
             ..Env::default()
         };
         let base = cache_directory(Path::new("/w"), &env);
-        let expected = std::env::var("HOME")
-            .ok()
-            .or_else(password_database_home)
-            .unwrap_or_else(|| "/".to_string());
+        let expected = password_database_home().unwrap_or_else(|| "/".to_string());
         assert_eq!(
             base,
             resolve_path(&Path::new("/w").join(expected).join(".cache/ace/indexes"))

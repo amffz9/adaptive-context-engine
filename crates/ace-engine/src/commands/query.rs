@@ -123,6 +123,7 @@ fn embed_query_text(
         explicit_cache: env.embed.cache_explicit,
         repo_models: repo_models.as_deref(),
         on_blocked: Some(&note_refused),
+        network: Some(&env.embed.network),
         threads: env.embed.threads,
         device,
         dtype,

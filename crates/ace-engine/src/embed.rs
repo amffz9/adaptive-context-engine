@@ -51,7 +51,19 @@ pub struct EmbedSettings {
     pub env_batch_size: Option<String>,
     /// `ACE_EMBED_WRITE_BATCH_SIZE`, raw.
     pub env_write_batch_size: Option<String>,
+    /// Where downloads come from and through which proxy.
+    pub network: ace_embed::Network,
 }
+
+/// The proxy variables, first set wins.
+const PROXY_VARS: [&str; 6] = [
+    "ALL_PROXY",
+    "all_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+];
 
 impl EmbedSettings {
     /// Reads the settings through `var` (the process environment in production): `ACE_EMBEDDER`
@@ -86,12 +98,14 @@ impl EmbedSettings {
             env_dtype: var("ACE_EMBED_DTYPE"),
             env_batch_size: var("ACE_EMBED_BATCH_SIZE"),
             env_write_batch_size: var("ACE_EMBED_WRITE_BATCH_SIZE"),
+            network: ace_embed::Network {
+                endpoint: var("ACE_HF_ENDPOINT"),
+                proxy: PROXY_VARS
+                    .iter()
+                    .find_map(|name| var(name).filter(|value| !value.trim().is_empty())),
+                no_proxy: var("NO_PROXY").or_else(|| var("no_proxy")),
+            },
         }
-    }
-
-    /// [`EmbedSettings::from_vars`] over the process environment.
-    pub fn from_process(cwd: &Path) -> Self {
-        EmbedSettings::from_vars(cwd, |name| std::env::var(name).ok())
     }
 }
 

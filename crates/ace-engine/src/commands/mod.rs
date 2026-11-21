@@ -44,26 +44,45 @@ pub struct RunEnv {
     pub embed: EmbedSettings,
 }
 
+/// A request's environment variables (name to value; entries not valid Unicode are dropped).
+pub type EnvVars = std::collections::BTreeMap<String, String>;
+
 impl RunEnv {
-    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, the discovery `GIT_*` variables, `ACE_THREADS`,
-    /// `ACE_TRACE_STAGES` and the embedder settings from the process environment (`cwd` resolves
-    /// a relative `ACE_MODEL_CACHE` or `HOME`).
-    pub fn from_process(cwd: &Path) -> Self {
-        let var = |name: &str| std::env::var(name).ok();
+    /// `ACE_ROOT`, `ACE_INDEX_DIR`, `XDG_CACHE_HOME`, `HOME`, the discovery `GIT_*` variables,
+    /// `ACE_THREADS`, `ACE_TRACE_STAGES`, `ACE_NO_GITIGNORE`, the embedder settings and the
+    /// download endpoint and proxies from `vars` (`cwd` resolves a relative `ACE_MODEL_CACHE` or
+    /// `HOME`). The engine reads its environment nowhere else, so one process can serve requests
+    /// that each carry their own.
+    pub fn from_vars(cwd: &Path, vars: &EnvVars) -> Self {
+        let var = |name: &str| vars.get(name).cloned();
         RunEnv {
             env: Env {
                 ace_root: var("ACE_ROOT"),
                 ace_index_dir: var("ACE_INDEX_DIR"),
                 xdg_cache_home: var("XDG_CACHE_HOME"),
                 home: var("HOME"),
-                git_discovery_var: location::has_git_discovery_var(
-                    std::env::vars_os().map(|(key, _)| key),
-                ),
+                git_discovery_var: location::has_git_discovery_var(vars.keys()),
             },
-            index: IndexOptions::from_env(),
-            embed: EmbedSettings::from_process(cwd),
+            index: IndexOptions::from_vars(var),
+            embed: EmbedSettings::from_vars(cwd, var),
         }
     }
+
+    /// [`RunEnv::from_vars`] over the process environment.
+    pub fn from_process(cwd: &Path) -> Self {
+        RunEnv::from_vars(cwd, &process_vars())
+    }
+}
+
+/// The process environment as [`EnvVars`]: the one place the engine reads it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the sanctioned read of the process environment"
+)]
+pub fn process_vars() -> EnvVars {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
 }
 
 /// The opened index for one resolved root.

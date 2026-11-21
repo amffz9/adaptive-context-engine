@@ -85,6 +85,7 @@ fn run_env(env: Env) -> RunEnv {
         index: IndexOptions {
             threads: 2,
             trace: false,
+            no_gitignore: false,
         },
         embed: Default::default(),
     }

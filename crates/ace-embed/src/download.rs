@@ -1,9 +1,11 @@
 //! Model download (feature `download`). Only `ace embed` downloads. Files come from
 //! `https://huggingface.co/<repo>/resolve/main/<file>` into `<cache>/<repo>/<file>`, written as
 //! `<file>.part-<pid>` and renamed into place so an interrupted download never looks complete. A
-//! file that is already present is not fetched again. Proxy settings come from the environment
-//! (`ALL_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), TLS trust from the platform's root store.
+//! file that is already present is not fetched again. Proxy settings come with the request
+//! ([`Network`]: the client's `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), TLS trust
+//! from the platform's root store.
 
+use crate::Network;
 use crate::files::model_file_path;
 use ace_core::embedding::EmbedModel;
 use std::fs;
@@ -13,11 +15,32 @@ use ureq::config::Config;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Hub base URL; `ACE_HF_ENDPOINT` overrides it (tests, mirrors).
-fn endpoint() -> String {
-    match std::env::var("ACE_HF_ENDPOINT") {
-        Ok(value) if !value.trim().is_empty() => value.trim().trim_end_matches('/').to_string(),
+fn endpoint(network: &Network) -> String {
+    match network.endpoint.as_deref() {
+        Some(value) if !value.trim().is_empty() => value.trim().trim_end_matches('/').to_string(),
         _ => "https://huggingface.co".to_string(),
     }
+}
+
+/// Whether `host` matches a `NO_PROXY` list (exact host, `.suffix` or `suffix`, or `*`).
+pub fn bypasses_proxy(no_proxy: &str, host: &str) -> bool {
+    no_proxy
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let suffix = entry.trim_start_matches('.');
+            entry == "*" || host == suffix || host.ends_with(&format!(".{suffix}"))
+        })
+}
+
+/// The host of an `http(s)://host[:port]/...` URL.
+fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _)| host)
 }
 
 /// The URL of one repository file at revision `main`.
@@ -32,8 +55,19 @@ pub fn part_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn agent() -> ureq::Agent {
+fn agent(network: &Network, base: &str) -> ureq::Agent {
+    let proxy = network
+        .proxy
+        .as_deref()
+        .filter(|_| {
+            !network
+                .no_proxy
+                .as_deref()
+                .is_some_and(|list| bypasses_proxy(list, url_host(base)))
+        })
+        .and_then(|url| ureq::Proxy::new(url).ok());
     let config = Config::builder()
+        .proxy(proxy)
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::Rustls)
@@ -51,10 +85,11 @@ pub fn fetch_missing(
     cache_dir: &Path,
     model: &EmbedModel,
     required: &[&str],
+    network: &Network,
     notify: &dyn Fn(&str),
 ) -> Result<(), String> {
-    let base = endpoint();
-    let agent = agent();
+    let base = endpoint(network);
+    let agent = agent(network, &base);
     for file in required {
         let path = model_file_path(cache_dir, model, file);
         if path.is_file() {
@@ -219,7 +254,10 @@ mod tests {
         let called = std::cell::Cell::new(false);
         // Every file exists, so no request is made (this test has no network) and nothing is
         // announced.
-        fetch_missing(&dir, model, &required, &|_| called.set(true)).unwrap();
+        fetch_missing(&dir, model, &required, &Network::default(), &|_| {
+            called.set(true)
+        })
+        .unwrap();
         assert!(!called.get());
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -233,7 +271,7 @@ mod tests {
         let target = dir.join("repo/onnx/m.onnx");
         let lines = std::cell::RefCell::new(Vec::new());
         let notify = |line: &str| lines.borrow_mut().push(line.to_string());
-        let agent = agent();
+        let agent = agent(&Network::default(), &base);
         fetch_one(
             &agent,
             &format!("{base}/repo/m.onnx"),

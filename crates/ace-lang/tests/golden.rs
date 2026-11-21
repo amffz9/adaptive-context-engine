@@ -22,6 +22,10 @@ fn inline_goldens_file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/inline_goldens.jsonl")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 fn blessing() -> bool {
     std::env::var_os("ACE_BLESS").is_some_and(|value| !value.is_empty())
 }

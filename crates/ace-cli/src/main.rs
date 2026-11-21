@@ -15,7 +15,7 @@ mod render;
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::Command;
 use ace_embed::DefaultLoader;
-use ace_engine::embed::EmbedSettings;
+use ace_engine::commands::EnvVars;
 use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, StderrHooks, progress_interval};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -121,15 +121,9 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
-/// The embedder settings, read through `var` (the process environment in production):
-/// `ACE_EMBEDDER` exactly `fake`, `ACE_EMBED_MODEL` raw, the model cache directory
-/// (`ACE_MODEL_CACHE`, else `<HOME>/.cache/ace/models`, both resolved against `cwd`, else the
-/// password-database home) and `ACE_THREADS` when it is a positive integer.
-fn embed_settings(cwd: &Path, var: impl Fn(&str) -> Option<String>) -> EmbedSettings {
-    EmbedSettings::from_vars(cwd, var)
-}
-
-fn execute(argv: &[String], cwd: &Path) -> Outcome {
+/// Runs one command line for a request whose working directory is `cwd` and whose environment
+/// is `vars`. Reads no process state, so `ace mcp` can serve many requests in one process.
+fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
     let cwd_text = cwd.to_string_lossy().into_owned();
     let request = match args::parse_args(argv) {
         Ok(request) => request,
@@ -139,13 +133,12 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
         return Outcome::stdout(format!("{}\n", help::help_text(command.as_deref())), 0);
     }
     // Read once per process; both passes of a command share the throttle.
-    let interval_var = std::env::var("ACE_PROGRESS_INTERVAL_MS").ok();
+    let interval_var = vars.get("ACE_PROGRESS_INTERVAL_MS").cloned();
     let interval = progress_interval(interval_var.as_deref(), PROGRESS_FALLBACK_MS);
     let embed_interval = progress_interval(interval_var.as_deref(), EMBED_PROGRESS_FALLBACK_MS);
     let mut hooks =
         StderrHooks::stderr(request.global.quiet, interval).with_embed_interval(embed_interval);
-    let mut env = ace_engine::commands::RunEnv::from_process(cwd);
-    env.embed = embed_settings(cwd, |name| std::env::var(name).ok());
+    let env = ace_engine::commands::RunEnv::from_vars(cwd, vars);
     if let Command::DumpIndex = request.command {
         // Hidden: newline-delimited JSON on stdout, errors as for any command.
         return match ace_engine::commands::dump_index(&request, cwd, &env, &mut hooks) {
@@ -189,17 +182,22 @@ fn emit(outcome: &Outcome) -> i32 {
     outcome.code
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the front end reads the process working directory once"
+)]
 fn main() {
     let argv: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg: OsString| arg.to_string_lossy().into_owned())
         .collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let vars = ace_engine::commands::process_vars();
     // `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
     if argv.first().map(String::as_str) == Some("mcp") {
         let code = match mcp::parse(&argv, &cwd) {
             Ok(root) => mcp::serve(root.as_deref(), &mut |line: &[String]| {
-                let outcome = execute(line, &cwd);
+                let outcome = execute(line, &cwd, &vars);
                 (outcome.stdout, outcome.code)
             }),
             Err(message) => {
@@ -209,13 +207,14 @@ fn main() {
         };
         std::process::exit(code);
     }
-    let outcome = execute(&argv, &cwd);
+    let outcome = execute(&argv, &cwd, &vars);
     std::process::exit(emit(&outcome));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ace_engine::embed::EmbedSettings;
 
     fn strings(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| part.to_string()).collect()
@@ -322,10 +321,53 @@ mod tests {
         assert!(json.stdout.ends_with("}\n"));
     }
 
+    /// One process serves two requests that carry different environments (index directory,
+    /// root, model cache) and each gets what a separate process would have printed.
+    #[test]
+    fn each_request_runs_with_its_own_environment() {
+        let base = std::env::temp_dir().join(format!("ace-two-envs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(base.join(name)).expect("mkdir");
+            std::fs::write(
+                base.join(name).join(format!("{name}.ts")),
+                format!(
+                    "export const {name} = 1;
+"
+                ),
+            )
+            .expect("write");
+        }
+        let run = |name: &str| {
+            let vars: EnvVars = [
+                ("ACE_INDEX_DIR", base.join(format!("idx-{name}"))),
+                ("ACE_ROOT", base.join(name)),
+                ("ACE_MODEL_CACHE", base.join(format!("models-{name}"))),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string_lossy().into_owned()))
+            .collect();
+            execute(
+                &strings(&["locate", name, "--json", "--quiet"]),
+                &base,
+                &vars,
+            )
+        };
+        let one = run("one");
+        let two = run("two");
+        assert_eq!(one.code, 0, "{}", one.stdout);
+        assert_eq!(two.code, 0, "{}", two.stdout);
+        assert!(one.stdout.contains("one.ts") && !one.stdout.contains("two.ts"));
+        assert!(two.stdout.contains("two.ts") && !two.stdout.contains("one.ts"));
+        assert!(base.join("idx-one").is_dir() && base.join("idx-two").is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn help_and_unknown_commands_do_not_reach_the_engine() {
         let cwd = Path::new("/work");
-        let help = execute(&strings(&["--help"]), cwd);
+        let vars = EnvVars::new();
+        let help = execute(&strings(&["--help"]), cwd, &vars);
         assert_eq!(help.code, 0);
         assert!(
             help.stdout
@@ -333,10 +375,10 @@ mod tests {
         );
         assert!(help.stdout.ends_with("Only changed files are re-parsed.\n"));
 
-        let json_help = execute(&strings(&["--json"]), cwd);
+        let json_help = execute(&strings(&["--json"]), cwd, &vars);
         assert_eq!(json_help.stdout, help.stdout);
 
-        let unknown = execute(&strings(&["bogus"]), cwd);
+        let unknown = execute(&strings(&["bogus"]), cwd, &vars);
         assert_eq!(unknown.code, 2);
         assert!(
             unknown
@@ -348,7 +390,7 @@ mod tests {
     #[test]
     fn embed_settings_come_from_the_environment() {
         let read = |pairs: &'static [(&'static str, &'static str)]| {
-            embed_settings(Path::new("/work"), move |name: &str| {
+            EmbedSettings::from_vars(Path::new("/work"), move |name: &str| {
                 pairs
                     .iter()
                     .find(|(key, _)| *key == name)

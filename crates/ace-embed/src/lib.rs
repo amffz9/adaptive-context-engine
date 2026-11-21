@@ -55,6 +55,17 @@ pub trait Embedder {
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError>;
 }
 
+/// Download settings, carried by the request rather than read from the process environment.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Network {
+    /// `ACE_HF_ENDPOINT`: the Hub base URL (default `https://huggingface.co`).
+    pub endpoint: Option<String>,
+    /// The first of `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` (either case) that is set.
+    pub proxy: Option<String>,
+    /// `NO_PROXY`: comma-separated hosts or suffixes that bypass the proxy (`*` for all).
+    pub no_proxy: Option<String>,
+}
+
 /// What to load.
 #[derive(Clone, Copy)]
 pub struct LoadRequest<'a> {
@@ -72,6 +83,8 @@ pub struct LoadRequest<'a> {
     pub repo_models: Option<&'a Path>,
     /// Called once per operation the environment refused while finding the model.
     pub on_blocked: Option<&'a dyn Fn(&resolve::Blocked)>,
+    /// Download endpoint and proxy (`None`: the Hub, no proxy).
+    pub network: Option<&'a Network>,
     /// `ACE_THREADS` when set; runtimes may ignore it.
     pub threads: Option<usize>,
     /// Inference device (`--device`, `.ace.json` `embedDevice`, `ACE_EMBED_DEVICE`).
@@ -192,8 +205,14 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
         #[cfg(feature = "download")]
         if request.allow_download {
             let notify: &dyn Fn(&str) = request.on_download.unwrap_or(&|_| {});
-            download::fetch_missing(request.cache_dir, model, &required, notify)
-                .map_err(&unavailable)?;
+            download::fetch_missing(
+                request.cache_dir,
+                model,
+                &required,
+                request.network.unwrap_or(&Network::default()),
+                notify,
+            )
+            .map_err(&unavailable)?;
         } else {
             return Err(unavailable(files::missing_file_detail(&missing)));
         }
@@ -241,6 +260,7 @@ mod tests {
             explicit_cache: false,
             repo_models: None,
             on_blocked: None,
+            network: None,
             threads: None,
             device: EmbedDevice::Cpu,
             dtype: EmbedDtype::Q8,

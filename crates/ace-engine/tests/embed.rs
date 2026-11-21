@@ -87,6 +87,7 @@ fn options() -> IndexOptions {
     IndexOptions {
         threads: 2,
         trace: false,
+        no_gitignore: false,
     }
 }
 

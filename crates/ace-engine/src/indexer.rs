@@ -301,19 +301,26 @@ impl IndexHooks for NoHooks {
     fn trace(&mut self, _line: &str) {}
 }
 
-/// Settings read from the environment by the commands (`ACE_THREADS`, `ACE_TRACE_STAGES`).
+/// Settings the commands read from the request environment (`ACE_THREADS`, `ACE_TRACE_STAGES`,
+/// `ACE_NO_GITIGNORE`).
 #[derive(Debug, Clone)]
 pub struct IndexOptions {
     pub threads: usize,
     pub trace: bool,
+    /// `ACE_NO_GITIGNORE` opts out of ignore files.
+    pub no_gitignore: bool,
 }
 
 impl IndexOptions {
-    /// `ACE_THREADS` (default all cores) and `ACE_TRACE_STAGES=1` from the process environment.
-    pub fn from_env() -> Self {
+    /// `ACE_THREADS` (default all cores), `ACE_TRACE_STAGES=1` and `ACE_NO_GITIGNORE`, read
+    /// through `var`.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
         IndexOptions {
-            threads: crate::location::worker_count(std::env::var("ACE_THREADS").ok().as_deref()),
-            trace: std::env::var("ACE_TRACE_STAGES").ok().as_deref() == Some("1"),
+            threads: crate::location::worker_count(var("ACE_THREADS").as_deref()),
+            trace: var("ACE_TRACE_STAGES").as_deref() == Some("1"),
+            no_gitignore: discovery::no_gitignore_opt_out(
+                var(discovery::NO_GITIGNORE_ENV).as_deref(),
+            ),
         }
     }
 }
@@ -323,6 +330,7 @@ impl Default for IndexOptions {
         IndexOptions {
             threads: crate::location::worker_count(None),
             trace: false,
+            no_gitignore: false,
         }
     }
 }
@@ -806,15 +814,6 @@ fn build_pool(threads: usize) -> Result<rayon::ThreadPool, CliError> {
         .map_err(|error| internal(format!("could not start the worker pool: {error}")))
 }
 
-/// Brings the index for `root` up to date (options from the environment).
-pub fn index_project(
-    root: &Path,
-    store: &mut Store,
-    hooks: &mut dyn IndexHooks,
-) -> Result<IndexSummary, CliError> {
-    index_project_with(root, store, hooks, &IndexOptions::from_env())
-}
-
 /// Brings the index for `root` (canonical) up to date.
 pub fn index_project_with(
     root: &Path,
@@ -848,7 +847,7 @@ pub fn index_project_mode(
     let cached = first_rows.as_ref().map_or(0, Vec::len);
 
     let t = Instant::now();
-    let respect_ignore_files = discovery::respects_ignore_files(root);
+    let respect_ignore_files = discovery::respects_ignore_files(root, options.no_gitignore);
     if respect_ignore_files && discovery::inside_git_work_tree(root) {
         // Ignore files may hide files that would otherwise be indexed.
     }

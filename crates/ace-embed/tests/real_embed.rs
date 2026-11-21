@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 //! Real-model smoke test: runs only with `ACE_TEST_REAL_EMBED=1` and a runtime feature (`cargo test
 //! -p ace-embed --features runtime-ort`). Downloads the default model into `ACE_MODEL_CACHE` (or a
 //! scratch directory under the system temp directory) on first use.
@@ -40,6 +44,7 @@ fn smoke(device: EmbedDevice, dtype: EmbedDtype) {
         explicit_cache: true,
         repo_models: None,
         on_blocked: None,
+        network: None,
         threads: None,
         device,
         dtype,

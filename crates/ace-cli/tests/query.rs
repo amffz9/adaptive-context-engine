@@ -85,6 +85,10 @@ fn normalise(text: &str, root: &Path) -> Option<Value> {
 
 /// Runs every recorded example; returns how many ran and the differences. With `ACE_BLESS` set
 /// the recording is rewritten with what the binary printed and nothing differs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 fn compare(name: &str) -> (usize, Vec<String>) {
     let fixture = fixture();
     let mut spec = read_recording(name);

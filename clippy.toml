@@ -11,3 +11,14 @@ allow-dbg-in-tests = true
 # Clippy's defaults, written down so a change to them is a reviewed decision.
 too-many-lines-threshold = 100
 too-many-arguments-threshold = 7
+
+# The engine reads no process state: one long-lived host serves requests that each carry their own
+# environment and working directory (`RunEnv::from_vars`). The front end and
+# `commands::process_vars` are the sanctioned readers and say so with `#[expect]`.
+disallowed-methods = [
+    { path = "std::env::var", reason = "take it from RunEnv (the request's environment)" },
+    { path = "std::env::var_os", reason = "take it from RunEnv (the request's environment)" },
+    { path = "std::env::vars", reason = "take it from RunEnv (the request's environment)" },
+    { path = "std::env::vars_os", reason = "take it from RunEnv (the request's environment)" },
+    { path = "std::env::current_dir", reason = "take the request's working directory" },
+]

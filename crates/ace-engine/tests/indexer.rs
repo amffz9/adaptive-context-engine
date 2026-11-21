@@ -1,5 +1,9 @@
 //! Tests for the indexer and the command functions on temporary trees.
 //! Each test uses its own root and index directory; nothing reads the process environment.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 
 use ace_core::request::{
     Command, GlobalOptions, InspectRequest, LsRequest, QueryRequest, RefsRequest, Request,
@@ -60,6 +64,7 @@ fn run_env(index_dir: &Path, threads: usize) -> RunEnv {
         index: IndexOptions {
             threads,
             trace: false,
+            no_gitignore: false,
         },
         embed: Default::default(),
     }

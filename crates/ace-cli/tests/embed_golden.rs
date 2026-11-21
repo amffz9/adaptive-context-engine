@@ -6,6 +6,10 @@
 //!
 //! After an intended change to this output, `ACE_BLESS=1 cargo test -p ace-cli --test
 //! embed_golden` re-records the file. Review the resulting diff before committing it.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 
 use ace_core::embedding::DEFAULT_EMBED_MODEL;
 use ace_core::request::{Command, GlobalOptions, Request};
