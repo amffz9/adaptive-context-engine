@@ -42,9 +42,8 @@ impl SpawnWorker for ProcessWorker {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            /// `CREATE_NO_WINDOW`: a host without a console must not open one for its worker.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+            // A host without a console must not open one for its worker.
+            command.creation_flags(crate::creation_flags::CREATE_NO_WINDOW);
         }
         let mut child = command.spawn()?;
         let missing = || std::io::Error::other("the worker's pipes were not created");

@@ -1,12 +1,14 @@
-//! Auto-start on Unix (the Launcher): a client that finds no daemon starts one through the
-//! trampoline, from a copy of its executable, and the daemon shares nothing with it.
+//! Auto-start (the Launcher), on Unix and on Windows built with Rust 1.101 or newer
+//! (`launcher::SUPPORTED`): a client that finds no daemon starts one through the trampoline, from
+//! a copy of its executable, and the daemon shares nothing with it.
 //!
 //! - The pipe test: the client's stdout and stderr are pipes read to end-of-file; the reads end
 //!   with the client although the daemon lives on. The daemon has null standard input and
 //!   output, `daemon.log` as standard error, a session of its own and its directory as working
-//!   directory.
+//!   directory (checked on Linux); its parent, the trampoline, has exited (checked on Windows).
 //! - The tree-kill tests: SIGKILL to the client's process group, to every process in its
-//!   session, and the close of its terminal leave the daemon serving.
+//!   session, and the close of its terminal leave the daemon serving; on Windows, so does
+//!   `taskkill /T /F` on the task that ran the client.
 //! - Replacing the source executable by `cp` (which succeeds: the daemon runs the image) and by
 //!   rename ends the daemon within 6 s.
 //! - 16 first commands at once: one daemon, one image copy, the same output.
@@ -15,13 +17,18 @@
 //!   moments during a workload never change an output and leave the index intact.
 //!
 //! The back-off is driven by moving the start marker's attempt time back, not by waiting.
-
-#![cfg(unix)]
+//!
+//! Where clients start no daemon (Windows built with an older compiler) these tests are skipped,
+//! and one checks instead that a command runs one-shot and starts nothing.
 
 mod support;
 
 use ace_daemon::endpoint::{self, DaemonDirectory, ExitRecord, Location, SpawnMarker, StatusFile};
+use ace_daemon::launcher;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -31,6 +38,14 @@ use support::Scratch;
 /// the test gave it.
 const IDLE_MS: &str = "60000";
 const TRACE: &str = "[ace] daemon trace: ";
+
+/// Whether clients start daemons here; says so when they do not.
+fn startable() -> bool {
+    if !launcher::SUPPORTED {
+        eprintln!("skipped: clients start no daemon on this system (Windows before Rust 1.101)");
+    }
+    launcher::SUPPORTED
+}
 
 /// Polls `check` every 20 ms for up to 30 s.
 fn eventually(what: &str, check: impl Fn() -> bool) {
@@ -311,6 +326,7 @@ fn spawn(command: &mut Command) -> Child {
 }
 
 /// Whether process `pid` runs.
+#[cfg(unix)]
 fn alive(pid: u32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -320,7 +336,18 @@ fn alive(pid: u32) -> bool {
         .success()
 }
 
+/// Whether process `pid` runs.
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("tasklist runs");
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
 /// SIGKILL to `target` (a pid, or `-<pgid>` for a process group).
+#[cfg(unix)]
 fn kill(target: &str) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", target])
@@ -328,7 +355,18 @@ fn kill(target: &str) {
         .status();
 }
 
+/// Ends process `target` (a pid) at once.
+#[cfg(windows)]
+fn kill(target: &str) {
+    let _ = Command::new("taskkill")
+        .args(["/F", "/PID", target])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Whether `program` can be run.
+#[cfg(unix)]
 fn have(program: &str) -> bool {
     Command::new("sh")
         .args(["-c", &format!("command -v {program} >/dev/null")])
@@ -337,12 +375,14 @@ fn have(program: &str) -> bool {
 }
 
 /// The parent and process group of `pid`.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ids {
     ppid: u32,
     pgid: u32,
 }
 
+#[cfg(unix)]
 fn ids(pid: u32) -> Ids {
     let out = Command::new("ps")
         .args(["-o", "ppid=", "-o", "pgid=", "-p", &pid.to_string()])
@@ -359,8 +399,39 @@ fn ids(pid: u32) -> Ids {
     }
 }
 
+/// The parent of process `pid`, and whether that parent still runs.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Parent {
+    pid: u32,
+    /// A process with the parent's pid that was created before `pid` runs (not a later one that
+    /// reused the number).
+    alive: bool,
+}
+
+#[cfg(windows)]
+fn parent(pid: u32) -> Parent {
+    let script = format!(
+        "$c = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; \
+         $p = Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.ParentProcessId)\"; \
+         \"$($c.ParentProcessId) $([int]($null -ne $p -and $p.CreationDate -le $c.CreationDate))\""
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("powershell runs");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    assert_eq!(words.len(), 2, "{text}");
+    Parent {
+        pid: words[0].parse().expect("a pid"),
+        alive: words[1] == "1",
+    }
+}
+
 /// `sh -c` text that runs `ace search alpha` with the place's variables and then sleeps, as a
 /// harness's task would.
+#[cfg(unix)]
 fn task_script(place: &Place) -> String {
     format!(
         "'{}' search alpha >/dev/null 2>&1; sleep 60",
@@ -393,6 +464,9 @@ fn still_serving(place: &Place, pid: u32) {
 /// deep for an absolute socket path.
 #[test]
 fn a_first_command_starts_a_daemon_that_has_nothing_of_the_client() {
+    if !startable() {
+        return;
+    }
     let mut place = Place::new("as-first");
     place.daemon_dir = place.scratch.base.join("d".repeat(60)).join("e".repeat(60));
     let reference = place.one_shot(&["search", "alpha"]);
@@ -410,12 +484,22 @@ fn a_first_command_starts_a_daemon_that_has_nothing_of_the_client() {
         ace_engine::platform::canonicalize(&place.exe).expect("exe")
     );
     assert_eq!(status.start_failures, 0);
-    let ids = ids(pid);
-    assert_eq!(
-        ids.pgid, pid,
-        "a process group (and session) of its own: {ids:?}"
-    );
-    assert_ne!(ids.ppid, first.pid, "{ids:?}");
+    #[cfg(unix)]
+    {
+        let ids = ids(pid);
+        assert_eq!(
+            ids.pgid, pid,
+            "a process group (and session) of its own: {ids:?}"
+        );
+        assert_ne!(ids.ppid, first.pid, "{ids:?}");
+    }
+    #[cfg(windows)]
+    {
+        // Started by the trampoline, which has exited: a tree kill of the client cannot reach it.
+        let parent = parent(pid);
+        assert_ne!(parent.pid, first.pid, "{parent:?}");
+        assert!(!parent.alive, "the trampoline still runs: {parent:?}");
+    }
     assert!(
         place.marker().is_none(),
         "the daemon removed the start marker"
@@ -452,6 +536,7 @@ fn a_first_command_starts_a_daemon_that_has_nothing_of_the_client() {
 }
 
 /// SIGKILL to the process group of the task that started the daemon leaves the daemon serving.
+#[cfg(unix)]
 #[test]
 fn the_daemon_outlives_its_starters_process_group() {
     let place = Place::new("as-group");
@@ -471,6 +556,7 @@ fn the_daemon_outlives_its_starters_process_group() {
 
 /// SIGKILL to every process in the session of the task that started the daemon leaves the
 /// daemon serving.
+#[cfg(unix)]
 #[test]
 fn the_daemon_outlives_its_starters_session() {
     if !have("setsid") || !have("pkill") {
@@ -520,15 +606,76 @@ fn the_daemon_outlives_its_starters_terminal() {
     still_serving(&place, pid);
 }
 
+/// `taskkill /T /F` on the task that started the daemon (what a harness does to a background
+/// task's tree) leaves the daemon serving: the daemon's parent, the trampoline, had exited.
+#[cfg(windows)]
+#[test]
+fn the_daemon_outlives_a_tree_kill_of_its_starter() {
+    if !startable() {
+        return;
+    }
+    let place = Place::new("as-tree");
+    // `ping` waits a minute (`timeout` refuses an input that is not a console).
+    let script = format!(
+        "\"{}\" search alpha >NUL 2>&1 & ping -n 60 127.0.0.1 >NUL",
+        place.exe.display()
+    );
+    let mut task = Command::new("cmd");
+    // `/s`: cmd takes the text between the outer quotes as written (std's quoting is not cmd's).
+    task.args(["/d", "/s", "/c"])
+        .raw_arg(format!("\"{script}\""))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    with_vars(&mut task, &place);
+    let mut task = task.spawn().expect("starts the task");
+    let pid = place.wait_for_daemon();
+    let killed = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &task.id().to_string()])
+        .stdout(Stdio::null())
+        .status()
+        .expect("taskkill runs");
+    assert!(killed.success(), "taskkill /T /F");
+    task.wait().expect("the task ends");
+    still_serving(&place, pid);
+}
+
+/// Writes `from` over `to`, as `cp` does: `to` gets the new contents and a new modification time.
+/// That fails while `to` runs (ETXTBSY on Linux, a sharing violation on Windows).
+fn overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let copied = Command::new("cp").arg(from).arg(to).status()?;
+        if copied.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("cp exited with {copied}")))
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Not `std::fs::copy`, which keeps the modification time on Windows.
+        let mut source = std::fs::File::open(from)?;
+        let mut target = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(to)?;
+        std::io::copy(&mut source, &mut target).map(|_| ())
+    }
+}
+
 /// The daemon runs a copy of the executable: `cp` over the source succeeds (over a running
-/// executable it would fail with ETXTBSY) and ends the daemon within 6 s, as renaming it away
-/// does.
+/// executable it would fail) and ends the daemon within 6 s, as renaming it away does.
 #[test]
 fn replacing_the_source_executable_ends_the_daemon() {
+    if !startable() {
+        return;
+    }
     let mut place = Place::new("as-replace");
     let bin = place.scratch.base.join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
-    let source = bin.join("ace");
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let source = bin.join(format!("ace{suffix}"));
     std::fs::copy(env!("CARGO_BIN_EXE_ace"), &source).expect("copies ace");
     place.exe = source.clone();
 
@@ -537,12 +684,11 @@ fn replacing_the_source_executable_ends_the_daemon() {
     let location = place.location();
     let pid = place.daemon().expect("a daemon");
     let started = Instant::now();
-    let copied = Command::new("cp")
-        .arg(env!("CARGO_BIN_EXE_ace"))
-        .arg(&source)
-        .status()
-        .expect("cp runs");
-    assert!(copied.success(), "cp over the source fails while it runs");
+    let copied = overwrite(Path::new(env!("CARGO_BIN_EXE_ace")), &source);
+    assert!(
+        copied.is_ok(),
+        "copying over the source fails while it runs: {copied:?}"
+    );
     eventually("the daemon exits", || !alive(pid));
     assert!(started.elapsed() < Duration::from_secs(6));
     assert_eq!(
@@ -556,7 +702,7 @@ fn replacing_the_source_executable_ends_the_daemon() {
     let location = place.location();
     let pid = place.daemon().expect("a daemon of the new build");
     let started = Instant::now();
-    std::fs::rename(&source, bin.join("ace-old")).expect("renames the source");
+    std::fs::rename(&source, bin.join(format!("ace-old{suffix}"))).expect("renames the source");
     eventually("the daemon exits", || !alive(pid));
     assert!(started.elapsed() < Duration::from_secs(6));
     assert_eq!(
@@ -569,6 +715,9 @@ fn replacing_the_source_executable_ends_the_daemon() {
 /// daemon, one image copy, the same output from every client.
 #[test]
 fn sixteen_first_commands_start_one_daemon() {
+    if !startable() {
+        return;
+    }
     let mut place = Place::new("as-sixteen");
     // A cache of its own, so the image is copied here exactly once.
     place.cache = place.scratch.base.join("cache");
@@ -633,6 +782,9 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 /// daemon carries the count.
 #[test]
 fn failed_starts_back_off_and_status_shows_them() {
+    if !startable() {
+        return;
+    }
     let mut place = Place::new("as-backoff");
     place.cache = place.scratch.base.join("cache");
     let blocked_images = place.cache.join("ace").join("daemon-bin");
@@ -712,6 +864,9 @@ fn failed_starts_back_off_and_status_shows_them() {
 /// that one dies too the client says daemons cannot outlive a command here.
 #[test]
 fn daemons_killed_with_their_command_stop_being_started() {
+    if !startable() {
+        return;
+    }
     let place = Place::new("as-sandbox");
     let reference = place.one_shot(&["search", "alpha"]);
     let first = place.run(&["search", "alpha"]);
@@ -785,6 +940,9 @@ impl Lcg {
 /// file): every output equals one-shot's and the index passes `PRAGMA integrity_check`.
 #[test]
 fn daemons_killed_at_seeded_moments_change_no_output() {
+    if !startable() {
+        return;
+    }
     let place = Place::new("as-kills");
     let seed = ace_engine::commands::process_vars()
         .get("ACE_TEST_SEED")
@@ -848,4 +1006,24 @@ fn daemons_killed_at_seeded_moments_change_no_output() {
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .expect("integrity_check");
     assert_eq!(integrity, "ok", "seed {seed}");
+}
+
+/// Where clients start no daemon (Windows built with a compiler older than Rust 1.101), a command
+/// with the daemon on runs one-shot (a miss), prints what one-shot prints, and starts nothing: no
+/// marker, no daemon, no image.
+#[test]
+fn without_auto_start_a_command_runs_one_shot_and_starts_nothing() {
+    if launcher::SUPPORTED {
+        eprintln!("skipped: clients start daemons on this system");
+        return;
+    }
+    let mut place = Place::new("as-off");
+    place.cache = place.scratch.base.join("cache");
+    let reference = place.one_shot(&["search", "alpha"]);
+    let run = place.run(&["search", "alpha"]);
+    assert_eq!(run.printed(), reference.printed());
+    assert!(run.route.starts_with("miss unreachable"), "{run:?}");
+    assert!(place.marker().is_none(), "{:?}", place.marker());
+    assert!(place.daemon().is_none());
+    assert!(!place.cache.join("ace").join("daemon-bin").exists());
 }

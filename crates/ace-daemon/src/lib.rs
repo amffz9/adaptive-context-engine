@@ -33,6 +33,8 @@
 
 pub mod adapter;
 pub mod control;
+#[cfg(windows)]
+mod creation_flags;
 pub mod embed_link;
 pub mod endpoint;
 pub mod frame;

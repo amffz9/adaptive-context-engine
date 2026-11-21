@@ -141,8 +141,13 @@ pub fn main(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<PathBuf>) -
         DaemonCommand::Spawn(launch) => {
             return match launcher::trampoline(&launch) {
                 Ok(_) => 0,
+                // The error is also in the start marker, where the client reads it. On Windows
+                // the trampoline's standard handles are values from the client that mean nothing
+                // here (it is started with `inherit_handles(false)`), so it writes to none.
                 Err(error) => {
-                    eprintln!("[ace] error: {error}");
+                    if !cfg!(windows) {
+                        eprintln!("[ace] error: {error}");
+                    }
                     1
                 }
             };

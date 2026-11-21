@@ -5,20 +5,26 @@
 //!   marker `<name>.spawn` says an attempt is under way or the back-off after failed attempts has
 //!   not passed (30 s after an attempt that failed once, then 2 min, 8 min, 32 min, 1 h). The
 //!   one client that creates the marker runs the trampoline, `ace daemon spawn`, from its own
-//!   executable (the source) in a process group of its own, and waits for it to exit.
+//!   executable (the source) in a process group of its own, and waits for it to exit. On Windows
+//!   the trampoline is started holding none of the client's handles (`inherit_handles(false)`)
+//!   and with no console.
 //! - [`trampoline`] (`ace daemon spawn`): makes sure the image (a copy of the source, see
 //!   [`place_image`]) exists, starts `ace daemon run` from it with null standard input and output
 //!   and `daemon.log` as standard error, and exits without waiting. The daemon then leaves the
 //!   trampoline's process group for a session of its own ([`detach`]): `setsid` fails for a group
-//!   leader, which is why the trampoline is one and the daemon is not.
+//!   leader, which is why the trampoline is one and the daemon is not. On Windows the daemon is
+//!   started in a process group and hidden console of its own instead.
 //! - The daemon removes the marker once it listens and carries the failures before it into its
 //!   status file. A daemon that is gone without an exit record before its idle time (killed with
 //!   the sandbox or task it was born in) counts as one more failed start, made when it started
 //!   ([`account_for_dead`]), so a place where daemons cannot outlive a command stops starting
 //!   them.
 //!
-//! Auto-start runs on Unix ([`SUPPORTED`]). Windows needs `inherit_handles(false)` for the
-//! trampoline (Rust 1.101, plan step 2.5); only [`spawn_trampoline`] differs there.
+//! Auto-start runs on Unix, and on Windows when built with Rust 1.101 or newer ([`SUPPORTED`]):
+//! the trampoline needs `inherit_handles(false)`, which the build script detects as the cfg
+//! `ace_inherit_handles` (plan step 2.5). Built with an older compiler, Windows starts no daemon
+//! (`ace daemon run` by hand works): std's start would let the daemon hold the client's standard
+//! output pipe, so whoever reads it would wait for the daemon's whole life.
 
 use crate::endpoint::{self, ExitRecord, Location, SpawnMarker, StatusFile};
 use std::ffi::OsString;
@@ -28,8 +34,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Whether clients start daemons on this system.
-pub const SUPPORTED: bool = cfg!(unix);
+/// Whether clients start daemons on this system: Unix, and Windows built with Rust 1.101 or newer.
+pub const SUPPORTED: bool = cfg!(any(unix, all(windows, ace_inherit_handles)));
 /// `ACE_DAEMON_START_WAIT_MS` when unset: how long a client waits for a daemon it (or another
 /// client) just started.
 pub const START_WAIT: Duration = Duration::from_millis(500);
@@ -313,9 +319,34 @@ fn spawn_trampoline(launch: &Launch) -> std::io::Result<std::process::Child> {
         .spawn()
 }
 
-/// Windows starts no daemon until the trampoline can be started holding none of the client's
-/// handles (`inherit_handles(false)`, Rust 1.101; plan step 2.5).
-#[cfg(not(unix))]
+/// Starts `<source> daemon spawn …` holding none of the client's handles, in the daemon directory,
+/// with no console and in a process group of its own. Without `inherit_handles(false)` the
+/// trampoline, and through it the daemon, would hold every inheritable handle of the client: the
+/// caller's stdout pipe among them. The trampoline's standard handles are unusable that way (the
+/// values std passes mean nothing in it), so it writes to none of them.
+#[cfg(all(windows, ace_inherit_handles))]
+#[expect(
+    clippy::incompatible_msrv,
+    reason = "compiled only by Rust 1.101 or newer (`ace_inherit_handles`, see build.rs); \
+              `rust-version` stays at what the rest needs"
+)]
+fn spawn_trampoline(launch: &Launch) -> std::io::Result<std::process::Child> {
+    use crate::creation_flags::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+    use std::os::windows::process::CommandExt;
+    Command::new(&launch.origin.source)
+        .args(launch.args("spawn"))
+        .current_dir(&launch.location.dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .inherit_handles(false)
+        .spawn()
+}
+
+/// Windows built with a compiler older than Rust 1.101 starts no daemon: the trampoline cannot be
+/// started holding none of the client's handles (`inherit_handles(false)`; plan step 2.5).
+#[cfg(not(any(unix, all(windows, ace_inherit_handles))))]
 fn spawn_trampoline(_launch: &Launch) -> std::io::Result<std::process::Child> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -418,12 +449,21 @@ fn image_and_daemon(launch: &Launch) -> Result<u32, String> {
             format!("[ace] daemon image copied to {}\n", image.path.display()).as_bytes(),
         );
     }
-    let child = Command::new(&image.path)
+    let mut daemon = Command::new(&image.path);
+    daemon
         .args(launch.args("run"))
         .current_dir(&launch.location.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log)
+        .stderr(log);
+    #[cfg(windows)]
+    {
+        use crate::creation_flags::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        use std::os::windows::process::CommandExt;
+        // A hidden console of its own, shared by the `git` it runs; no terminal's close reaches it.
+        daemon.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    let child = daemon
         .spawn()
         .map_err(|error| format!("starting the image {}: {error}", image.path.display()))?;
     Ok(child.id())

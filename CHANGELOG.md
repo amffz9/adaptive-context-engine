@@ -39,7 +39,10 @@
   `cargo build` and `cargo install` over `ace` succeed and end it; its output goes to `daemon.log`.
   Failed starts, and daemons gone within their idle time without an exit record, back off the next
   start for 30 s, 2 min, 8 min, 32 min, then 1 h; `ace daemon status` shows the failures, the last
-  error and the next attempt. Windows does not start daemons yet.
+  error and the next attempt. Windows starts daemons the same way when `ace` is built with Rust
+  1.101 or newer (the trampoline is started with `inherit_handles(false)`, with no console, and
+  the daemon in a hidden console and process group of its own, so a tree kill of the command
+  spares it); built with an older Rust it starts none.
 - The user's global git ignore file is found from the command's own `HOME`, `XDG_CONFIG_HOME`,
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Its patterns are anchored at the project root.
 - `ace cache list` sizes count the index, its WAL and its shared-memory file only.

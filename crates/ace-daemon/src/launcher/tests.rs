@@ -235,8 +235,9 @@ fn a_daemon_gone_without_an_exit_record_counts_once() {
     assert!(SpawnMarker::read(&location).is_none());
 }
 
-#[cfg(unix)]
-mod unix {
+/// Where clients start daemons (Unix; Windows built with Rust 1.101 or newer).
+#[cfg(any(unix, all(windows, ace_inherit_handles)))]
+mod startable {
     use super::*;
 
     fn run_start(launch: &Launch) -> (Start, Vec<String>) {

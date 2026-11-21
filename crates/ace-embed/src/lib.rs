@@ -222,7 +222,7 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
                 request.network.unwrap_or(&Network::default()),
                 notify,
             )
-            .map_err(&unavailable)?;
+            .map_err(unavailable)?;
         } else {
             return Err(unavailable(files::missing_file_detail(&missing)));
         }
