@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use ace_daemon::{Core, JobKind, Outcome, Registration, Request, StderrListener, Ticket};
+use ace_daemon::adapter::{self, Begin};
+use ace_daemon::{Core, JobKind, JobLine, Outcome, Request, StderrListener, Ticket};
 use ace_engine::commands::EnvVars;
 use serde_json::{Map, Value, json};
 
@@ -530,7 +531,8 @@ struct Answer {
 
 /// Runs one tool call: as a job of `core` (a long command that is already running is joined,
 /// and refused when another runs on the repository), or through `one_shot` when the core takes
-/// no job (busy, draining, closing).
+/// no job (busy, draining, closing). A call the client cancelled before its job was registered
+/// interrupts the job at once.
 fn run_call(
     core: &Core,
     calls: &Calls,
@@ -545,36 +547,23 @@ fn run_call(
     if JobKind::of(&request.argv) == JobKind::Other {
         return one_shot();
     }
-    let Ok(registration) = core.register(request) else {
-        return one_shot();
-    };
-    let served = |outcome| Answer {
-        outcome,
-        route: Route::Served,
-    };
-    match registration {
-        Registration::New(ticket) => {
-            if !calls.started(key, &ticket) {
-                core.interrupt(&ticket);
-            }
-            served(core.run(&ticket, request))
+    let answered = adapter::answer(core, request, |ticket, _| {
+        if calls.started(key, ticket) {
+            Begin::Follow
+        } else {
+            Begin::Interrupt
         }
-        Registration::Joined(ticket) => {
-            if !calls.started(key, &ticket) {
-                core.interrupt(&ticket);
-            }
-            match core.wait(&ticket) {
-                Some(outcome) => served(outcome),
-                None => Answer {
-                    outcome: Core::refusal(&ticket.job),
-                    route: Route::Refused,
-                },
-            }
-        }
-        Registration::Refused(running) => Answer {
-            outcome: Core::refusal(&running),
+    });
+    match (answered.outcome, answered.route) {
+        (Some(outcome), adapter::Route::Served) => Answer {
+            outcome,
+            route: Route::Served,
+        },
+        (Some(outcome), adapter::Route::Refused) => Answer {
+            outcome,
             route: Route::Refused,
         },
+        _ => one_shot(),
     }
 }
 
@@ -684,7 +673,8 @@ pub fn serve_core(
 fn progress_listener(out: &Arc<Mutex<std::io::Stdout>>, token: Value) -> StderrListener {
     let out = Arc::clone(out);
     let count = AtomicU64::new(0);
-    Arc::new(move |line: &str| {
+    Arc::new(move |line: JobLine<'_>| {
+        let line = line.text;
         let progress = count.fetch_add(1, Ordering::Relaxed) + 1;
         send(
             &out,

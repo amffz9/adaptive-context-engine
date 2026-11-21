@@ -21,6 +21,10 @@
   ace equivalent of common grep/ripgrep flags (`-w`, `-E`, `--glob`, `-m`, ...).
 - `ace mcp [--root path]` serves `search`, `refs`, `grep`, `inspect`, `query` and `locate` as MCP
   tools over stdio.
+- `ace daemon run` hosts the server core in the foreground behind a local socket (`AF_UNIX`, with
+  loopback TCP and a token as the fall-back), for development until the daemon is the default;
+  `ace daemon status [--json]`, `stop [--now]`, `jobs [--all] [--json]` and `cancel <id>|--all`
+  talk to it. Nothing starts it or routes commands to it yet.
 - `--in <path|glob>` (repeatable) on `search`, `refs` and `grep` keeps only results under a path
   or matching a glob, and says how many matches it hid.
 - `ace refs a b c` checks several names in one call, one section each.

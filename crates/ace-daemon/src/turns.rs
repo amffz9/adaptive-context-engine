@@ -181,7 +181,7 @@ impl WriterGate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jobs::{JobState, Jobs, Timing};
+    use crate::jobs::{JobState, Jobs, Progress, Timing};
     use std::sync::mpsc;
 
     fn job(jobs: &Jobs, word: &str) -> Arc<Job> {
@@ -197,7 +197,11 @@ mod tests {
         let jobs = Jobs::new(8, Timing::default());
         let gate = Arc::new(WriterGate::default());
         let first = job(&jobs, "reindex");
-        first.set_progress("120/900 files".into());
+        first.set_progress(Progress {
+            done: 120,
+            total: 900,
+            unit: "files",
+        });
         let held = gate.acquire(&index(), &first, &mut |_| {}).unwrap();
         assert_eq!(gate.holder(&index()), Some(first.id));
 
@@ -268,7 +272,11 @@ mod tests {
         let slots = Arc::new(BulkSlots::default());
         let a = job(&jobs, "reindex");
         let b = job(&jobs, "reindex");
-        a.set_progress("10/90 files".into());
+        a.set_progress(Progress {
+            done: 10,
+            total: 90,
+            unit: "files",
+        });
         let held_a = slots.acquire(&(), &a, &mut |_| {}).unwrap();
         let held_b = slots.acquire(&(), &b, &mut |_| {}).unwrap();
         assert_eq!(slots.holders(&()), [a.id, b.id]);

@@ -184,6 +184,12 @@ to write the same index take turns, and the one that waits says so on stderr. Th
 ignores `--no-daemon` from 2.x. Only `ace mcp` keeps state between calls (see
 [Setup with Claude Code](#setup-with-claude-code)); `ACE_NO_DAEMON=1` makes it run each call afresh.
 
+`ace daemon run` runs the same server core in the foreground behind a local socket (`AF_UNIX`,
+or loopback TCP with a token where that fails), and `ace daemon status`, `stop [--now]`, `jobs`
+and `cancel <id>|--all` talk to it. It is for development: no command is routed to it and none
+starts it until the daemon becomes the default. Its socket, lock and status files live in
+`~/.cache/ace/daemon/` (`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode.
+
 ### Flag syntax
 
 Value flags (`--max`, `--level`, `--root`, `--from`, `--kinds`, `--kind`,

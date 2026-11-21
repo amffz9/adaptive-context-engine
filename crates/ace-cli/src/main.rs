@@ -10,6 +10,7 @@
 mod args;
 #[cfg(test)]
 mod core_tests;
+mod daemon;
 mod help;
 mod mcp;
 mod render;
@@ -292,9 +293,9 @@ fn with_worker(core: Core, exe: PathBuf, trace: bool) -> Core {
     core.with_worker(Arc::new(spawner), on_event)
 }
 
-/// `ace daemon worker` (hidden): the embedding worker of the `ace mcp` that started it, serving
-/// its sessions on stdin and stdout until stdin ends. It ends itself when a model call does not
-/// stop after it was terminated, or a load runs too long.
+/// `ace daemon worker` (hidden): the embedding worker of the host (`ace mcp` or the daemon) that
+/// started it, serving its sessions on stdin and stdout until stdin ends. It ends itself when a
+/// model call does not stop after it was terminated, or a load runs too long.
 fn serve_worker() -> i32 {
     let settings = WorkerSettings::default();
     let mut input = std::io::stdin().lock();
@@ -378,6 +379,15 @@ fn main() {
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let vars = ace_engine::commands::process_vars();
+    // `ace daemon status|stop|jobs|cancel`, and `run` (hidden): a daemon in the foreground.
+    if argv.first().map(String::as_str) == Some("daemon") {
+        std::process::exit(daemon::main(
+            &argv,
+            &cwd,
+            &vars,
+            std::env::current_exe().ok(),
+        ));
+    }
     // `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
     if argv.first().map(String::as_str) == Some("mcp") {
         let code = match mcp::parse(&argv, &cwd) {

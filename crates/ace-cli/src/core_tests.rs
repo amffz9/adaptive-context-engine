@@ -386,7 +386,9 @@ fn cancelling_a_job_stops_it() {
     let mut request = fixture.request(&argv);
     request.on_stderr = Some({
         let heard = Arc::clone(&heard);
-        Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_string()))
+        Arc::new(move |line: ace_daemon::JobLine<'_>| {
+            heard.lock().unwrap().push(line.text.to_string())
+        })
     });
     let ticket = new_job(&core, &request);
     let job = &ticket.job;

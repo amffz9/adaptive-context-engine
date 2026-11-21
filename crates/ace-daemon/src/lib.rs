@@ -12,25 +12,45 @@
 //!   inherited pipes that holds the sessions (or, in tests, from a pool in the core's process).
 //! - [`runner`]: one command as a job, through the front end's own parse-and-execute body.
 //! - [`roots`]: resolved roots remembered while they hold.
+//! - [`adapter`]: what every adapter does with a request (`ace mcp`'s and the socket's).
 //!
-//! Stage 1 hosts the core inside `ace mcp`; stage 2 moves it into a daemon.
+//! The daemon (stage 2), which hosts a core behind a local socket:
+//!
+//! - [`endpoint`]: the daemon directory, its files, the build id and the endpoint key.
+//! - [`transport`]: connecting, listening, frames with deadlines, outboxes ([`frame`] is the
+//!   framing it shares with the worker's pipes, [`protocol`] the messages).
+//! - [`serve`]: the socket adapter onto the core.
+//! - [`lifecycle`]: a daemon's claim, housekeeping and exit.
+//! - [`control`]: `ace daemon status`, `stop`, `jobs`, `cancel`.
+//!
+//! Stage 1 hosts the core inside `ace mcp`; stage 2 also hosts it in a daemon.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod adapter;
+pub mod control;
 pub mod embed_link;
+pub mod endpoint;
+pub mod frame;
 pub mod jobs;
+pub mod lifecycle;
+pub mod protocol;
 pub mod repos;
 mod repos_allowance;
 pub mod roots;
 pub mod runner;
+pub mod serve;
 pub mod session_pool;
+#[cfg(test)]
+mod test_support;
+pub mod transport;
 pub mod turns;
 
 pub use embed_link::host::{LinkEvent, LinkTiming, OnLinkEvent, SpawnWorker, WorkerLink};
 pub use jobs::{
-    Busy, ClientId, Job, JobId, JobInfo, JobKind, JobState, LongKey, Registration, Ticket, Timing,
-    WaitsFor,
+    Busy, ClientId, Job, JobId, JobInfo, JobKind, JobLine, JobState, LongKey, Progress,
+    Registration, Ticket, Timing, WaitsFor,
 };
 pub use repos::{MemoryUse, ReposStats};
 pub use repos_allowance::Allowance;
@@ -57,6 +77,9 @@ pub struct CoreSettings {
     pub timing: Timing,
     /// When an idle embedding worker is closed.
     pub worker: LinkTiming,
+    /// How the host names itself in the in-use marks of the indexes it keeps open
+    /// ([`MCP_ROLE`] or [`DAEMON_ROLE`]).
+    pub role: &'static str,
 }
 
 impl Default for CoreSettings {
@@ -66,6 +89,7 @@ impl Default for CoreSettings {
             max_jobs: MAX_JOBS,
             timing: Timing::default(),
             worker: LinkTiming::default(),
+            role: MCP_ROLE,
         }
     }
 }
@@ -158,8 +182,10 @@ impl std::fmt::Debug for Core {
     }
 }
 
-/// How the host names itself in the in-use marks of the indexes it keeps open.
-pub const HOST_ROLE: &str = "ace mcp";
+/// The in-use mark of a core hosted by `ace mcp`.
+pub const MCP_ROLE: &str = "ace mcp";
+/// The in-use mark of a core hosted by the daemon.
+pub const DAEMON_ROLE: &str = "ace daemon";
 
 impl Core {
     /// A core that runs commands through `front`. Nothing is opened or loaded until a job
@@ -169,7 +195,7 @@ impl Core {
         Core {
             runner: Runner {
                 jobs: Arc::clone(&jobs),
-                repos: Arc::new(repos::Repos::new(settings.cache_bytes, HOST_ROLE)),
+                repos: Arc::new(repos::Repos::new(settings.cache_bytes, settings.role)),
                 gate: Arc::new(turns::WriterGate::default()),
                 bulk: Arc::new(turns::BulkSlots::default()),
                 embed: EmbedLink::InProcess(Arc::new(session_pool::SessionPool::default())),

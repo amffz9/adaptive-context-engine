@@ -38,6 +38,19 @@ Commands:
       Protocol tools on stdio (newline-delimited JSON-RPC), for agents that take MCP servers.
       It keeps each index open while it runs; commands that delete an index refuse meanwhile.
 
+  ace daemon status [--json]
+      Show the daemons of this user: build, pid, carriers, settings, jobs, served counts, and
+      why the last one exited. "ace daemon run" starts one in the foreground (for development;
+      nothing routes commands to it yet).
+  ace daemon stop [--now]
+      Stop the daemons and wait for them to exit; a bulk embed or reindex is finished first
+      unless --now discards it.
+  ace daemon jobs [--all] [--json]
+      List the jobs a daemon runs: id, state, progress, clients, command (--all: of every
+      repository).
+  ace daemon cancel <id> | --all
+      Cancel a running job, or every job.
+
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.
       Hybrid (lexical + embedding) ranking is used automatically once "ace embed" has run;
@@ -66,12 +79,13 @@ Commands:
       Remove indexes unused for 30 days (default) and missing roots.
   ace cache clear [--root <path> | --all]
       Remove the current root's cached index, or every cached index.
-      prune and clear delete nothing while "ace mcp" has one of the indexes open.
+      prune and clear delete nothing while "ace mcp" or a daemon has one of the indexes open.
 
   ace uninit [--root <path>] [--force]
       Remove the current root's index: its cache directory, or <root>/.ace/ in repo-local mode.
-      Deletes nothing while "ace mcp" has the index open. Run inside a server, it closes the
-      index first; --force cancels an embed or reindex running there instead of refusing.
+      Deletes nothing while "ace mcp" or a daemon has the index open. Run inside one, it
+      closes the index first; --force cancels an embed or reindex running there instead of
+      refusing.
 
   ace reindex
       Force a full reindex and save cache.
@@ -98,6 +112,7 @@ Environment:
   ACE_EMBED_BATCH_SIZE        Inference batch size or "auto" (default 16)
   ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
+  ACE_DAEMON_DIR   Where daemons keep their socket, lock and status (default ~/.cache/ace/daemon)
 
 Exit codes: 0 ok, 1 internal or index in use, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 

@@ -77,7 +77,9 @@ fn listen(request: &mut Request) -> Arc<std::sync::Mutex<Vec<String>>> {
     let heard = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     request.on_stderr = Some({
         let heard = Arc::clone(&heard);
-        Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_string()))
+        Arc::new(move |line: ace_daemon::JobLine<'_>| {
+            heard.lock().unwrap().push(line.text.to_string())
+        })
     });
     heard
 }

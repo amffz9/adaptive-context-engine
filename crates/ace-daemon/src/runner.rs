@@ -9,7 +9,7 @@
 //! writer gate and the bulk slots. A panic is caught and answered as an internal failure.
 
 use crate::embed_link::{EmbedLink, JobLoader};
-use crate::jobs::{Job, JobKind, Jobs, WaitsFor};
+use crate::jobs::{Job, JobKind, Jobs, Progress, WaitsFor};
 use crate::repos::Repos;
 use crate::roots::{RootMemo, RootVars};
 use crate::turns::{BulkSlots, WriterGate};
@@ -294,7 +294,7 @@ impl JobHooks {
     /// clients even under `--quiet`.
     fn wait_line(inner: &mut StderrHooks<JobStderr>, job: &Job, quiet: bool, line: &str) {
         if quiet {
-            job.broadcast(line);
+            job.announce(line);
         }
         inner.notice(line);
     }
@@ -303,7 +303,11 @@ impl JobHooks {
 impl IndexHooks for JobHooks {
     fn progress(&mut self, done: usize, total: usize) {
         self.job.set_running();
-        self.job.set_progress(format!("{done}/{total} files"));
+        self.job.set_progress(Progress {
+            done,
+            total,
+            unit: "files",
+        });
         self.inner.progress(done, total);
     }
 
@@ -316,7 +320,7 @@ impl IndexHooks for JobHooks {
                 .and_then(|holder| holder.command.clone()),
         });
         if self.quiet {
-            self.job.broadcast(&writer_wait_line(report));
+            self.job.announce(&writer_wait_line(report));
         }
         self.inner.writer_wait(report);
     }
@@ -391,7 +395,11 @@ impl IndexHooks for JobHooks {
     }
 
     fn embed_progress(&mut self, done: usize, total: usize) {
-        self.job.set_progress(format!("{done}/{total} embedded"));
+        self.job.set_progress(Progress {
+            done,
+            total,
+            unit: "embedded",
+        });
         self.inner.embed_progress(done, total);
     }
 }

@@ -16,8 +16,7 @@ use std::path::PathBuf;
 
 /// The protocol version every frame carries.
 pub const PROTOCOL: u32 = 1;
-/// The largest frame body.
-pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+pub use crate::frame::{FrameError, MAX_FRAME};
 
 /// A call's id on one connection.
 pub type CallId = u64;
@@ -106,82 +105,15 @@ impl FromWorker {
     }
 }
 
-/// A frame: the version and one message.
-#[derive(Debug, Serialize, Deserialize)]
-struct Frame<T> {
-    v: u32,
-    msg: T,
-}
-
-/// Why a frame could not be read.
-#[derive(Debug)]
-pub enum FrameError {
-    Io(std::io::Error),
-    /// Too long, not JSON of the expected shape, or another protocol version.
-    Malformed(String),
-}
-
-impl std::fmt::Display for FrameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            FrameError::Io(error) => write!(f, "{error}"),
-            FrameError::Malformed(detail) => write!(f, "malformed frame: {detail}"),
-        }
-    }
-}
-
 /// Writes one frame and flushes.
 pub fn write_frame<T: Serialize>(out: &mut dyn Write, msg: &T) -> std::io::Result<()> {
-    let body = serde_json::to_vec(&Frame { v: PROTOCOL, msg })
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    if body.len() > MAX_FRAME {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("a frame of {} bytes is over the limit", body.len()),
-        ));
-    }
-    let length = u32::try_from(body.len())
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let mut bytes = Vec::with_capacity(body.len() + 4);
-    bytes.extend_from_slice(&length.to_le_bytes());
-    bytes.extend_from_slice(&body);
-    out.write_all(&bytes)?;
-    out.flush()
+    crate::frame::write(out, PROTOCOL, msg)
 }
 
 /// Reads one frame: `None` at the end of input between frames. A length over [`MAX_FRAME`] is
 /// refused without reading the body.
 pub fn read_frame<T: DeserializeOwned>(input: &mut dyn Read) -> Result<Option<T>, FrameError> {
-    let mut length = [0u8; 4];
-    let mut filled = 0;
-    while filled < length.len() {
-        match input.read(&mut length[filled..]) {
-            Ok(0) if filled == 0 => return Ok(None),
-            Ok(0) => {
-                return Err(FrameError::Io(std::io::ErrorKind::UnexpectedEof.into()));
-            }
-            Ok(read) => filled += read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(FrameError::Io(error)),
-        }
-    }
-    let length = u32::from_le_bytes(length) as usize;
-    if length > MAX_FRAME {
-        return Err(FrameError::Malformed(format!(
-            "a frame of {length} bytes is over the limit"
-        )));
-    }
-    let mut body = vec![0u8; length];
-    input.read_exact(&mut body).map_err(FrameError::Io)?;
-    let frame: Frame<T> =
-        serde_json::from_slice(&body).map_err(|error| FrameError::Malformed(error.to_string()))?;
-    if frame.v != PROTOCOL {
-        return Err(FrameError::Malformed(format!(
-            "protocol {} (this build speaks {PROTOCOL})",
-            frame.v
-        )));
-    }
-    Ok(Some(frame.msg))
+    crate::frame::read(input, PROTOCOL)
 }
 
 /// [`Network`] on the wire.

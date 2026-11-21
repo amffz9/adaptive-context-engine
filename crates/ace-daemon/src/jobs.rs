@@ -33,8 +33,32 @@ pub type JobId = u64;
 /// One client of a job, unique within the job.
 pub type ClientId = u64;
 
-/// Called with each stderr line a job writes, as it writes it.
-pub type StderrListener = Arc<dyn Fn(&str) + Send + Sync>;
+/// One line of a job's, as its clients hear it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobLine<'a> {
+    pub text: &'a str,
+    /// The command wrote it to its stderr, as one-shot prints it. Otherwise it is for the
+    /// job's clients only: a wait line under `--quiet`, or the latest line replayed to a client
+    /// that joins.
+    pub printed: bool,
+}
+
+/// Called with each line a job writes or announces, as it does.
+pub type StderrListener = Arc<dyn Fn(JobLine<'_>) + Send + Sync>;
+
+/// How far a job has got: `done` of `total` `unit` (`120/900 files`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    pub unit: &'static str,
+}
+
+impl std::fmt::Display for Progress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{} {}", self.done, self.total, self.unit)
+    }
+}
 
 /// What a job runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -132,7 +156,7 @@ struct Client {
 struct Status {
     state: JobState,
     waits_for: Option<WaitsFor>,
-    progress: Option<String>,
+    progress: Option<Progress>,
     /// The last stderr line, for a client that joins.
     last_line: Option<String>,
     root: Option<PathBuf>,
@@ -186,7 +210,7 @@ pub struct JobInfo {
     pub argv: Vec<String>,
     pub state: JobState,
     pub waits_for: Option<WaitsFor>,
-    pub progress: Option<String>,
+    pub progress: Option<Progress>,
     pub root: Option<PathBuf>,
     pub index: Option<PathBuf>,
     /// Clients attached now.
@@ -261,7 +285,7 @@ impl Job {
             argv: self.argv.clone(),
             state: status.state,
             waits_for: status.waits_for.clone(),
-            progress: status.progress.clone(),
+            progress: status.progress,
             root: status.root.clone(),
             index: status.index.clone(),
             clients: status.clients.len(),
@@ -276,7 +300,7 @@ impl Job {
 
     /// `<command>, <progress>` for another job's wait line.
     pub fn describe(&self) -> String {
-        match &self.status().progress {
+        match self.status().progress {
             Some(progress) => format!("{}, {progress}", self.command()),
             None => self.command(),
         }
@@ -314,8 +338,13 @@ impl Job {
         self.status().in_bulk = in_bulk;
     }
 
-    pub fn set_progress(&self, progress: String) {
+    pub fn set_progress(&self, progress: Progress) {
         self.status().progress = Some(progress);
+    }
+
+    /// How far the job has got.
+    pub fn progress(&self) -> Option<Progress> {
+        self.status().progress
     }
 
     /// The job waits (gate, slot or lock); the watchdog leaves it alone until it runs again.
@@ -370,7 +399,10 @@ impl Job {
             (id, status.last_line.clone())
         };
         if let (Some(listener), Some(line)) = (listener, last_line) {
-            listener(&line);
+            listener(JobLine {
+                text: &line,
+                printed: false,
+            });
         }
         id
     }
@@ -396,6 +428,16 @@ impl Job {
 
     /// Passes one stderr line to every attached client and keeps it for those who join later.
     pub fn broadcast(&self, line: &str) {
+        self.tell(line, true);
+    }
+
+    /// Passes a line the command does not print (a wait line under `--quiet`) to every attached
+    /// client, and keeps it for those who join later.
+    pub fn announce(&self, line: &str) {
+        self.tell(line, false);
+    }
+
+    fn tell(&self, line: &str, printed: bool) {
         let listeners: Vec<StderrListener> = {
             let mut status = self.status();
             status.last_line = Some(line.to_string());
@@ -406,7 +448,10 @@ impl Job {
                 .collect()
         };
         for listener in listeners {
-            listener(line);
+            listener(JobLine {
+                text: line,
+                printed,
+            });
         }
     }
 
@@ -928,7 +973,7 @@ mod tests {
         let heard = Arc::new(Mutex::new(Vec::<String>::new()));
         let listener: StderrListener = {
             let heard = Arc::clone(&heard);
-            Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_string()))
+            Arc::new(move |line: JobLine<'_>| heard.lock().unwrap().push(line.text.to_string()))
         };
         let Ok(Registration::Joined(joined)) =
             jobs.submit(&argv(&["embed"]), key("/r", "embed", false), Some(listener))
