@@ -1,6 +1,7 @@
 //! `ace mcp` with its server core, driven like an MCP client: every tool answers what the CLI
-//! prints one-shot, the process keeps one model load and one repository open across calls, an
-//! edit is seen at once, and a matrix rebuilt by another process is decoded again.
+//! prints one-shot, the process keeps one model load (in its embedding worker) and one repository
+//! open across calls, an edit is seen at once, a matrix rebuilt by another process is decoded
+//! again, and the worker never outlives its host.
 
 mod support;
 
@@ -8,14 +9,18 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use support::Scratch;
 
-/// A running `ace mcp` and the replies it has written.
+/// A running `ace mcp`, the replies it has written and its stderr lines.
 struct Server {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
+    stderr: Arc<Mutex<Vec<String>>>,
+    stderr_reader: Option<JoinHandle<()>>,
 }
 
 impl Server {
@@ -44,11 +49,52 @@ impl Server {
                 }
             }
         });
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let stderr_reader = {
+            let pipe = child.stderr.take().expect("stderr");
+            let stderr = Arc::clone(&stderr);
+            std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines() {
+                    let Ok(line) = line else { break };
+                    stderr.lock().expect("stderr lines").push(line);
+                }
+            })
+        };
         let stdin = child.stdin.take();
         Server {
             child,
             stdin,
             lines,
+            stderr,
+            stderr_reader: Some(stderr_reader),
+        }
+    }
+
+    /// The pid of the embedding worker the server has started (from its trace line).
+    fn worker_pid(&self) -> u32 {
+        let begun = Instant::now();
+        loop {
+            let started = self
+                .stderr
+                .lock()
+                .expect("stderr lines")
+                .iter()
+                .rev()
+                .find_map(|line| {
+                    line.strip_prefix("[ace] worker: started (pid ")?
+                        .strip_suffix(')')?
+                        .parse::<u32>()
+                        .ok()
+                });
+            if let Some(pid) = started {
+                return pid;
+            }
+            assert!(
+                begun.elapsed() < Duration::from_secs(30),
+                "no worker started: {:?}",
+                self.stderr.lock().expect("stderr lines")
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -106,13 +152,36 @@ impl Server {
     /// Closes stdin and returns the core's report line from stderr.
     fn finish(mut self) -> String {
         drop(self.stdin.take());
-        let output = self.child.wait_with_output().expect("exits");
-        assert_eq!(output.status.code(), Some(0));
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
+        let status = self.child.wait().expect("exits");
+        assert_eq!(status.code(), Some(0));
+        if let Some(reader) = self.stderr_reader.take() {
+            reader.join().expect("stderr read");
+        }
+        self.stderr
+            .lock()
+            .expect("stderr lines")
+            .iter()
             .find(|line| line.starts_with("[ace] core:"))
             .expect("the core's report")
-            .to_string()
+            .clone()
+    }
+}
+
+/// Whether process `pid` runs.
+fn alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist runs");
+        String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    } else {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .expect("kill runs")
+            .success()
     }
 }
 
@@ -243,6 +312,8 @@ fn the_core_keeps_state_across_calls_and_follows_other_processes() {
     let expected = one_shot(&scratch, &["query", "decode the vector matrix"]);
     assert_eq!(server.call(5, "ace_query", query), expected);
 
+    let worker = server.worker_pid();
+    assert_ne!(worker, server.child.id());
     let report = server.finish();
     assert!(report.contains("model loads: 1;"), "{report}");
     assert!(report.contains("repositories opened: 1;"), "{report}");
@@ -333,4 +404,30 @@ fn deleting_from_a_shell_refuses_while_the_server_holds_the_index() {
     let out = scratch.ace_in(&scratch.base, &["cache", "clear", "--root", &root], &[]);
     assert_eq!(out.code, Some(0), "{}", out.both());
     assert!(!index.exists());
+}
+
+/// Lifecycle row: the host killed hard while its worker holds a model: the worker exits at the
+/// end of its input within a few seconds (nothing is killed by pid).
+#[test]
+fn the_worker_exits_when_its_host_is_killed() {
+    let scratch = scratch();
+    assert!(!one_shot(&scratch, &["embed"]).1);
+    let mut server = Server::start(&scratch);
+    let expected = one_shot(&scratch, &["query", "open the store"]);
+    assert_eq!(
+        server.call(1, "ace_query", json!({"text": "open the store"})),
+        expected
+    );
+    let worker = server.worker_pid();
+    assert!(alive(worker), "the worker runs while its host does");
+    server.child.kill().expect("kill the host");
+    server.child.wait().expect("the host ends");
+    let killed = Instant::now();
+    while alive(worker) {
+        assert!(
+            killed.elapsed() < Duration::from_secs(5),
+            "the worker outlived its host by 5 s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

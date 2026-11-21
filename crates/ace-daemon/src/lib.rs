@@ -8,6 +8,8 @@
 //! - [`turns`]: the order of this core's writers in front of each index's writer lock, and the
 //!   bulk-build slots.
 //! - [`session_pool`]: loaded embedders.
+//! - [`embed_link`]: how jobs get embeddings: from the embedding worker, a child process on
+//!   inherited pipes that holds the sessions (or, in tests, from a pool in the core's process).
 //! - [`runner`]: one command as a job, through the front end's own parse-and-execute body.
 //! - [`roots`]: resolved roots remembered while they hold.
 //!
@@ -16,6 +18,7 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod embed_link;
 pub mod jobs;
 pub mod repos;
 mod repos_allowance;
@@ -24,6 +27,7 @@ pub mod runner;
 pub mod session_pool;
 pub mod turns;
 
+pub use embed_link::host::{LinkEvent, LinkTiming, OnLinkEvent, SpawnWorker, WorkerLink};
 pub use jobs::{
     Busy, ClientId, Job, JobId, JobInfo, JobKind, JobState, LongKey, Registration, Ticket, Timing,
     WaitsFor,
@@ -34,8 +38,10 @@ pub use runner::{FrontEnd, JobHooks, JobParts, LongCommand, Outcome, Request, St
 pub use session_pool::Load;
 
 use ace_engine::commands::{EnvVars, RunEnv};
+use embed_link::EmbedLink;
 use runner::Runner;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Jobs running at once before a request is refused as busy.
 pub const MAX_JOBS: usize = 16;
@@ -49,6 +55,8 @@ pub struct CoreSettings {
     pub cache_bytes: u64,
     pub max_jobs: usize,
     pub timing: Timing,
+    /// When an idle embedding worker is closed.
+    pub worker: LinkTiming,
 }
 
 impl Default for CoreSettings {
@@ -57,21 +65,32 @@ impl Default for CoreSettings {
             cache_bytes: DEFAULT_CACHE_MB * 1024 * 1024,
             max_jobs: MAX_JOBS,
             timing: Timing::default(),
+            worker: LinkTiming::default(),
         }
     }
 }
 
 impl CoreSettings {
-    /// `ACE_DAEMON_CACHE_MB` (a whole number of MiB; `0` keeps nothing extra) from the host's
-    /// environment; anything unreadable is the default.
+    /// From the host's environment: `ACE_DAEMON_CACHE_MB` (a whole number of MiB; `0` keeps
+    /// nothing extra), and `ACE_DAEMON_IDLE_MS` and `ACE_DAEMON_GPU_IDLE_MS` for the embedding
+    /// worker; anything unreadable is the default.
     pub fn from_vars(vars: &EnvVars) -> CoreSettings {
-        let cache_mb = vars
-            .get("ACE_DAEMON_CACHE_MB")
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_CACHE_MB);
+        let number = |name: &str| {
+            vars.get(name)
+                .and_then(|value| value.trim().parse::<u64>().ok())
+        };
+        let defaults = CoreSettings::default();
         CoreSettings {
-            cache_bytes: cache_mb.saturating_mul(1024 * 1024),
-            ..CoreSettings::default()
+            cache_bytes: number("ACE_DAEMON_CACHE_MB")
+                .unwrap_or(DEFAULT_CACHE_MB)
+                .saturating_mul(1024 * 1024),
+            worker: LinkTiming {
+                idle: number("ACE_DAEMON_IDLE_MS")
+                    .map_or(defaults.worker.idle, Duration::from_millis),
+                gpu_idle: number("ACE_DAEMON_GPU_IDLE_MS")
+                    .map_or(defaults.worker.gpu_idle, Duration::from_millis),
+            },
+            ..defaults
         }
     }
 }
@@ -120,6 +139,7 @@ pub struct Core {
     jobs: Arc<jobs::Jobs>,
     runner: Runner,
     front: Arc<dyn FrontEnd>,
+    settings: CoreSettings,
 }
 
 impl std::fmt::Debug for Core {
@@ -135,7 +155,7 @@ pub const HOST_ROLE: &str = "ace mcp";
 
 impl Core {
     /// A core that runs commands through `front`. Nothing is opened or loaded until a job
-    /// needs it.
+    /// needs it. Its sessions are in its own process until [`Core::with_worker`].
     pub fn new(settings: CoreSettings, front: Arc<dyn FrontEnd>) -> Core {
         let jobs = Arc::new(jobs::Jobs::new(settings.max_jobs, settings.timing));
         Core {
@@ -144,19 +164,37 @@ impl Core {
                 repos: Arc::new(repos::Repos::new(settings.cache_bytes, HOST_ROLE)),
                 gate: Arc::new(turns::WriterGate::default()),
                 bulk: Arc::new(turns::BulkSlots::default()),
-                sessions: Arc::new(session_pool::SessionPool::default()),
+                embed: EmbedLink::InProcess(Arc::new(session_pool::SessionPool::default())),
                 roots: Arc::new(roots::RootMemo::default()),
             },
             jobs,
             front,
+            settings,
         }
     }
 
-    /// This core with sessions loaded through `load` instead of `ace_embed::load` (a test's
-    /// own embedder).
+    /// This core with its sessions in-process, loaded through `load` instead of
+    /// `ace_embed::load` (a test's own embedder).
     #[must_use]
     pub fn with_loader(mut self, load: Arc<Load>) -> Core {
-        self.runner.sessions = Arc::new(session_pool::SessionPool::with_load(load));
+        self.runner.embed =
+            EmbedLink::InProcess(Arc::new(session_pool::SessionPool::with_load(load)));
+        self
+    }
+
+    /// This core with its sessions in an embedding worker that `spawner` starts when a job first
+    /// needs a model (and again after it has gone); `on_event` hears it start and end.
+    #[must_use]
+    pub fn with_worker(
+        mut self,
+        spawner: Arc<dyn SpawnWorker>,
+        on_event: Option<Arc<OnLinkEvent>>,
+    ) -> Core {
+        self.runner.embed = EmbedLink::Worker(Arc::new(WorkerLink::new(
+            spawner,
+            self.settings.worker,
+            on_event,
+        )));
         self
     }
 
@@ -294,7 +332,7 @@ impl Core {
     pub fn report(&self) -> CoreReport {
         CoreReport {
             served: self.jobs.served(),
-            model_loads: self.runner.sessions.loads(),
+            model_loads: self.runner.embed.loads(),
             repos: self.runner.repos.stats(),
             roots: self.runner.roots.counts(),
         }

@@ -401,6 +401,14 @@ the same index. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory it keeps,
 `"daemonCacheMb"` in `.ace.json` caps one repository's share, and
 `ACE_NO_DAEMON=1` makes it run each call afresh.
 
+The models live in a child process of the server (`ace daemon worker`), started
+on the first call that needs one. It is closed after 3 minutes without a model
+call when it holds a GPU session (`ACE_DAEMON_GPU_IDLE_MS`), otherwise after 10
+(`ACE_DAEMON_IDLE_MS`), which hands the GPU memory back while the indexes stay
+open; the next hybrid query starts it again. It exits with the server, even
+when the server is killed, and a model crash or a model call that will not
+stop costs the worker, not the server.
+
 `ace_embed` and `ace_reindex` run inside the server too. With a progress token
 their progress lines arrive as progress notifications. An `ace_embed` call
 while the same embed runs follows that run to its result; a different long

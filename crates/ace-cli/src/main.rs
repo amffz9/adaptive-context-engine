@@ -16,7 +16,12 @@ mod render;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::{Command, GlobalOptions, Request};
-use ace_daemon::{Core, CoreSettings, FrontEnd, JobHooks, JobParts, LongCommand};
+use ace_daemon::embed_link::process::{ProcessWorker, WORKER_ARGS};
+use ace_daemon::embed_link::worker::{self, WorkerExit, WorkerSettings};
+use ace_daemon::session_pool::SessionPool;
+use ace_daemon::{
+    Core, CoreSettings, FrontEnd, JobHooks, JobParts, LinkEvent, LongCommand, OnLinkEvent,
+};
 use ace_embed::{DefaultLoader, EmbedderLoader};
 use ace_engine::commands::EnvVars;
 use ace_engine::host::{IndexHost, OneShotIndex};
@@ -259,15 +264,59 @@ impl FrontEnd for Cli {
     }
 }
 
-/// A server core that runs commands through [`execute_with`].
+/// A server core that runs commands through [`execute_with`], its sessions in-process (tests; the
+/// host adds its worker with [`with_worker`]).
 fn new_core(settings: CoreSettings) -> Core {
     Core::new(settings, Arc::new(Cli))
 }
 
+/// `core` with its sessions in an embedding worker: `<exe> daemon worker`, whose stderr lines go
+/// to this process's stderr. With `trace`, the worker's start and end are written there too.
+fn with_worker(core: Core, exe: PathBuf, trace: bool) -> Core {
+    let spawner = ProcessWorker {
+        exe,
+        on_stderr: Arc::new(|line: &str| {
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }),
+    };
+    let on_event: Option<Arc<OnLinkEvent>> = trace.then(|| {
+        Arc::new(|event: LinkEvent| {
+            let line = match event {
+                LinkEvent::Started { pid } => format!("[ace] worker: started (pid {pid})"),
+                LinkEvent::Ended { pid: Some(pid) } => format!("[ace] worker: ended (pid {pid})"),
+                LinkEvent::Ended { pid: None } => "[ace] worker: ended".to_string(),
+            };
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }) as Arc<OnLinkEvent>
+    });
+    core.with_worker(Arc::new(spawner), on_event)
+}
+
+/// `ace daemon worker` (hidden): the embedding worker of the `ace mcp` that started it, serving
+/// its sessions on stdin and stdout until stdin ends. It ends itself when a model call does not
+/// stop after it was terminated, or a load runs too long.
+fn serve_worker() -> i32 {
+    let settings = WorkerSettings::default();
+    let mut input = std::io::stdin().lock();
+    worker::serve(
+        &mut input,
+        Box::new(std::io::stdout()),
+        Arc::new(SessionPool::default()),
+        settings,
+        std::process::id(),
+        Arc::new(move |cause: WorkerExit| {
+            let _ = writeln!(std::io::stderr(), "{}", cause.describe(&settings));
+            std::process::exit(3);
+        }),
+    );
+    0
+}
+
 /// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise one server
-/// core serves the tool calls for the process's lifetime (`ACE_DAEMON_TRACE=1` writes its report
-/// to stderr on exit).
-fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars) -> i32 {
+/// core serves the tool calls for the process's lifetime, with its models in an embedding worker
+/// (`ACE_DAEMON_TRACE=1` writes the worker's start and end, and the core's report on exit, to
+/// stderr).
+fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars, exe: Option<PathBuf>) -> i32 {
     let one_shot: Arc<mcp::OneShot> = {
         let (cwd, vars) = (cwd.to_path_buf(), vars.clone());
         Arc::new(move |line: &[String]| execute(line, &cwd, &vars).into())
@@ -278,9 +327,15 @@ fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars) -> i32 {
             (mcp::call_text(&outcome), outcome.code)
         });
     }
-    let core = Arc::new(new_core(CoreSettings::from_vars(vars)));
+    let trace = vars.get("ACE_DAEMON_TRACE").map(String::as_str) == Some("1");
+    let core = new_core(CoreSettings::from_vars(vars));
+    let core = Arc::new(match exe {
+        Some(exe) => with_worker(core, exe, trace),
+        // Without its own path the host cannot start a worker: models load in-process.
+        None => core,
+    });
     let code = mcp::serve_core(root, &core, cwd, vars, &one_shot);
-    if vars.get("ACE_DAEMON_TRACE").map(String::as_str) == Some("1") {
+    if trace {
         let _ = writeln!(std::io::stderr(), "{}", core.report());
     }
     code
@@ -317,12 +372,16 @@ fn main() {
         .skip(1)
         .map(|arg: OsString| arg.to_string_lossy().into_owned())
         .collect();
+    // The embedding worker of an `ace mcp` (hidden).
+    if argv.iter().map(String::as_str).eq(WORKER_ARGS) {
+        std::process::exit(serve_worker());
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let vars = ace_engine::commands::process_vars();
     // `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
     if argv.first().map(String::as_str) == Some("mcp") {
         let code = match mcp::parse(&argv, &cwd) {
-            Ok(root) => serve_mcp(root.as_deref(), &cwd, &vars),
+            Ok(root) => serve_mcp(root.as_deref(), &cwd, &vars, std::env::current_exe().ok()),
             Err(message) => {
                 eprintln!("{message}");
                 2

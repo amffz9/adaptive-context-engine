@@ -4,14 +4,14 @@
 //! The front end's parse-and-execute body is handed to the core as a [`FrontEnd`] (the core
 //! cannot depend on the binary). Runner calls it with the request's working directory and
 //! environment and a [`JobParts`]: a host that lends kept connections and the kept matrix (and
-//! closes repositories before a deletion), a loader backed by the [`SessionPool`], and hooks that
+//! closes repositories before a deletion), a loader backed by the core's [`EmbedLink`], and hooks that
 //! are one-shot's [`StderrHooks`] writing into the job, plus the job's token, its state, the
 //! writer gate and the bulk slots. A panic is caught and answered as an internal failure.
 
+use crate::embed_link::{EmbedLink, JobLoader};
 use crate::jobs::{Job, JobKind, Jobs, WaitsFor};
 use crate::repos::Repos;
 use crate::roots::{RootMemo, RootVars};
-use crate::session_pool::{PooledLoader, SessionPool};
 use crate::turns::{BulkSlots, WriterGate};
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::work::{Cancelled, WorkToken};
@@ -136,7 +136,7 @@ struct JobHost {
     jobs: Arc<Jobs>,
     repos: Arc<Repos>,
     roots: Arc<RootMemo>,
-    sessions: Arc<SessionPool>,
+    embed: EmbedLink,
     root_vars: RootVars,
 }
 
@@ -188,7 +188,7 @@ impl IndexHost for JobHost {
             self.jobs.cancel(job.id);
         }
         for directory in db_paths.iter().filter_map(|path| path.parent()) {
-            self.sessions.forget_under(directory);
+            self.embed.forget_under(directory);
         }
         let closed = self
             .repos
@@ -203,7 +203,7 @@ impl IndexHost for JobHost {
 pub struct JobParts {
     job: Arc<Job>,
     host: Arc<dyn IndexHost>,
-    loader: PooledLoader,
+    loader: JobLoader,
     gate: Arc<WriterGate>,
     bulk: Arc<BulkSlots>,
     stderr: JobStderr,
@@ -394,7 +394,7 @@ pub(crate) struct Runner {
     pub repos: Arc<Repos>,
     pub gate: Arc<WriterGate>,
     pub bulk: Arc<BulkSlots>,
-    pub sessions: Arc<SessionPool>,
+    pub embed: EmbedLink,
     pub roots: Arc<RootMemo>,
 }
 
@@ -435,10 +435,10 @@ impl Runner {
                 jobs: Arc::clone(&self.jobs),
                 repos: Arc::clone(&self.repos),
                 roots: Arc::clone(&self.roots),
-                sessions: Arc::clone(&self.sessions),
+                embed: self.embed.clone(),
                 root_vars: RootVars::from_vars(&request.vars),
             }),
-            loader: PooledLoader::new(Arc::clone(&self.sessions), Arc::clone(job)),
+            loader: self.embed.loader(job),
             gate: Arc::clone(&self.gate),
             bulk: Arc::clone(&self.bulk),
             stderr: stderr.clone(),

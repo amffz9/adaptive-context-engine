@@ -64,6 +64,16 @@
   caches and mappings, and `"daemonCacheMb"` in a repository's `.ace.json` caps that
   repository's share. `ACE_NO_DAEMON=1` restores a fresh run per call; `ACE_DAEMON_TRACE=1`
   prints what the process served on exit.
+- `ace mcp` keeps its embedding models in a child process of its own (`ace daemon worker`,
+  hidden), started when a call first needs a model and reached over its standard input and
+  output, so GPU and model memory can be handed back by ending a process while the indexes stay
+  open. The worker is closed after 3 minutes without a model call while it holds a GPU session
+  (`ACE_DAEMON_GPU_IDLE_MS`), otherwise after 10 (`ACE_DAEMON_IDLE_MS`), and started again on
+  the next need. It exits when `ace mcp` ends, however it ends. A cancelled call ends only its own
+  model call; a model call that does not stop 10 s after that ends the worker, not the server.
+  When the worker dies during a call, the call is sent once more to a new worker; when that one
+  dies too, the call fails with an internal error rather than answering a lexical result. A
+  model that failed to load is not tried again for 60 s.
 
 ### Output
 

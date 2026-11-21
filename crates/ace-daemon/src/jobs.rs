@@ -12,7 +12,9 @@
 //! A job that is `waiting` (for a writer or bulk turn, or another process's writer lock) or
 //! `loading` (a model) is never touched by the watchdog. A job still not ended some time after it
 //! was cancelled (a thread blocked where no cancel reaches) makes the core drain: it accepts no
-//! more jobs, and its host serves them elsewhere.
+//! more jobs, and its host serves them elsewhere. A job inside a model call in the embedding
+//! worker gets longer first, because the worker ends itself when a call does not stop, which ends
+//! the call.
 
 use crate::runner::Outcome;
 use ace_core::work::WorkToken;
@@ -147,6 +149,8 @@ struct Status {
     last_tick: Instant,
     cancelled_at: Option<Instant>,
     ended: Option<Instant>,
+    /// Model calls in progress in the embedding worker.
+    model_calls: usize,
 }
 
 /// One job.
@@ -234,6 +238,7 @@ impl Job {
                 last_tick: now,
                 cancelled_at: None,
                 ended: None,
+                model_calls: 0,
             }),
             outcome: Mutex::new(None),
             ended: Condvar::new(),
@@ -320,6 +325,12 @@ impl Job {
             status.state = JobState::Waiting;
             status.waits_for = Some(waits_for);
         }
+    }
+
+    /// The job is inside a model call in the embedding worker until the guard is dropped.
+    pub fn model_call(&self) -> ModelCall<'_> {
+        self.status().model_calls += 1;
+        ModelCall { job: self }
     }
 
     /// The job loads a model.
@@ -447,9 +458,14 @@ impl Job {
     fn watch(&self, now: Instant, timing: &Timing) -> Verdict {
         let mut status = self.status();
         if status.state == JobState::Cancelling {
+            let limit = if status.model_calls > 0 {
+                timing.end_after_cancel + timing.model_call_grace
+            } else {
+                timing.end_after_cancel
+            };
             let stuck = status
                 .cancelled_at
-                .is_some_and(|at| now.duration_since(at) >= timing.end_after_cancel);
+                .is_some_and(|at| now.duration_since(at) >= limit);
             return if stuck { Verdict::Stuck } else { Verdict::Fine };
         }
         let ticks = self.token.ticks();
@@ -477,6 +493,18 @@ impl Job {
     }
 }
 
+/// A job's model call in the embedding worker, while it lasts.
+#[derive(Debug)]
+pub struct ModelCall<'a> {
+    job: &'a Job,
+}
+
+impl Drop for ModelCall<'_> {
+    fn drop(&mut self) {
+        self.job.status().model_calls -= 1;
+    }
+}
+
 /// What one watchdog look found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
@@ -498,6 +526,9 @@ pub struct Timing {
     pub cancel_after: Duration,
     /// Not ended this long after a cancel: the core drains.
     pub end_after_cancel: Duration,
+    /// Longer for a job inside a model call: the worker ends itself when a call has not stopped
+    /// 10 s after its `terminate`, which ends the call.
+    pub model_call_grace: Duration,
 }
 
 impl Default for Timing {
@@ -507,6 +538,7 @@ impl Default for Timing {
             stall_after: Duration::from_secs(30),
             cancel_after: Duration::from_secs(90),
             end_after_cancel: Duration::from_secs(10),
+            model_call_grace: Duration::from_secs(10),
         }
     }
 }
@@ -975,6 +1007,7 @@ mod tests {
             stall_after: Duration::from_millis(30),
             cancel_after: Duration::from_millis(90),
             end_after_cancel: Duration::from_millis(60),
+            model_call_grace: Duration::from_millis(200),
         };
         let jobs = Jobs::new(4, timing);
         let silent = jobs.register(&argv(&["search", "a"])).unwrap();
@@ -1002,6 +1035,29 @@ mod tests {
         jobs.watch();
         assert_eq!(jobs.draining(), Some(silent.id));
         assert_eq!(jobs.register(&argv(&["search", "d"])).err(), Some(Busy));
+    }
+
+    /// A job inside a model call in the worker gets the model-call grace after its cancel before
+    /// it counts as stuck: the worker ends a call that does not stop.
+    #[test]
+    fn a_job_in_a_model_call_gets_the_worker_its_grace() {
+        let timing = Timing {
+            every: Duration::from_secs(3600),
+            stall_after: Duration::from_secs(3600),
+            cancel_after: Duration::from_secs(3600),
+            end_after_cancel: Duration::from_millis(30),
+            model_call_grace: Duration::from_millis(300),
+        };
+        let jobs = Jobs::new(4, timing);
+        let job = jobs.register(&argv(&["query", "a"])).unwrap();
+        let call = job.model_call();
+        jobs.cancel(job.id);
+        std::thread::sleep(Duration::from_millis(60));
+        jobs.watch();
+        assert_eq!(jobs.draining(), None);
+        drop(call);
+        jobs.watch();
+        assert_eq!(jobs.draining(), Some(job.id));
     }
 
     /// Closing cancels everything but bulk builds and refuses new jobs; the table is settled

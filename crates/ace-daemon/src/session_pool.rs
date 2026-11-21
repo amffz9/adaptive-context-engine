@@ -1,12 +1,14 @@
-//! SessionPool: loaded embedders kept between jobs (in the host until step 1.6 moves them into a
-//! worker child).
+//! SessionPool: loaded embedders kept between jobs, in the embedding worker (`ace daemon worker`)
+//! or, for tests, in the host itself.
 //!
 //! A session is one loaded embedder, named by a [`SessionKey`]: the directory its files resolve
 //! to, the model, precision, device, thread count, and the model file's length and modification
 //! time, so a replaced file loads afresh. At most [`MAX_SESSIONS`] are kept; a new one evicts the
-//! least recently used idle one, and when none is idle the new one serves its job only. Each
-//! model call has the session to itself and is bound to the calling job's token, so cancelling
-//! the job ends that call only; a session whose call was cut short is discarded, not reused.
+//! least recently used idle one, and when none is idle the new one serves its caller only. A
+//! failed load is remembered for [`FAILED_LOAD_KEPT`] and answered with the same error. A
+//! [`Lease`] keeps its session from eviction; each model call has the session to itself and is
+//! bound to a token of its own, so ending that call reaches no other; a session whose call was
+//! cut short is discarded, not reused.
 
 use crate::jobs::Job;
 use ace_core::embedding::{EmbedDevice, EmbedDtype, embed_model};
@@ -15,10 +17,12 @@ use ace_embed::{EmbedError, Embedder, EmbedderLoader, EmbedderMetrics, LoadReque
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Sessions kept at once.
 pub const MAX_SESSIONS: usize = 2;
+/// How long a failed load is answered from memory instead of being tried again.
+pub const FAILED_LOAD_KEPT: Duration = Duration::from_secs(60);
 
 /// What makes two loads the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +35,13 @@ pub struct SessionKey {
     pub fake: bool,
     /// The model file's length and modification time (`None` when it is missing).
     pub model_file: Option<(u64, SystemTime)>,
+}
+
+impl SessionKey {
+    /// Whether the session runs on a GPU (or may: `auto`), so its memory is wanted back sooner.
+    pub fn on_gpu(&self) -> bool {
+        !self.fake && self.device != EmbedDevice::Cpu
+    }
 }
 
 /// The key for `request`, resolving the model's directory as a load would (refused reads go to
@@ -110,6 +121,16 @@ impl Session {
     }
 }
 
+/// A load that failed, answered from memory for [`FAILED_LOAD_KEPT`].
+#[derive(Debug)]
+struct Failure {
+    key: SessionKey,
+    /// A load that may download is not answered by the failure of one that may not.
+    allow_download: bool,
+    at: Instant,
+    error: EmbedError,
+}
+
 /// How a session is loaded: `ace_embed::load`, or a test's own embedder.
 pub type Load = dyn Fn(&LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> + Send + Sync;
 
@@ -117,6 +138,7 @@ pub type Load = dyn Fn(&LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError
 #[derive(Default)]
 pub struct SessionPool {
     sessions: Mutex<Vec<Arc<Session>>>,
+    failures: Mutex<Vec<Failure>>,
     /// Serialises loads, so jobs that need the same key wait for one load.
     loading: Mutex<()>,
     loads: AtomicU64,
@@ -179,18 +201,36 @@ impl SessionPool {
         Some(Arc::clone(session))
     }
 
-    /// The session for `request`, loading it through `ace_embed::load` when absent (`job` is
-    /// `loading` meanwhile). One load per key: a job that needs a key being loaded waits for it.
-    fn session(&self, request: &LoadRequest<'_>, job: &Job) -> Result<Arc<Session>, EmbedError> {
+    /// The failure remembered for `key`, forgetting those older than [`FAILED_LOAD_KEPT`].
+    fn failure(&self, key: &SessionKey, allow_download: bool) -> Option<EmbedError> {
+        let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        failures.retain(|failure| failure.at.elapsed() < FAILED_LOAD_KEPT);
+        failures
+            .iter()
+            .find(|failure| &failure.key == key && failure.allow_download == allow_download)
+            .map(|failure| failure.error.clone())
+    }
+
+    /// A lease on the session for `request`, loading it through `ace_embed::load` when absent
+    /// (`on_loading(true)` before the load, `on_loading(false)` after it). One load per key: a
+    /// caller that needs a key being loaded waits for it.
+    pub fn lease(
+        self: &Arc<Self>,
+        request: &LoadRequest<'_>,
+        on_loading: &dyn Fn(bool),
+    ) -> Result<Lease, EmbedError> {
         let key = session_key(request)?;
         if let Some(session) = self.find(&key) {
-            return Ok(session);
+            return Ok(self.lent(session, false));
         }
         let _loading = self.loading.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(session) = self.find(&key) {
-            return Ok(session);
+            return Ok(self.lent(session, false));
         }
-        job.set_loading();
+        if let Some(error) = self.failure(&key, request.allow_download) {
+            return Err(error);
+        }
+        on_loading(true);
         // Refused reads were reported while resolving the key.
         let request_without_report = LoadRequest {
             on_blocked: None,
@@ -200,16 +240,26 @@ impl SessionPool {
             Some(load) => load(&request_without_report),
             None => ace_embed::load(&request_without_report),
         };
-        job.set_running();
-        let embedder = loaded?;
+        on_loading(false);
+        let embedder = match loaded {
+            Ok(embedder) => embedder,
+            Err(error) => {
+                self.failures
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Failure {
+                        key,
+                        allow_download: request.allow_download,
+                        at: Instant::now(),
+                        error: error.clone(),
+                    });
+                return Err(error);
+            }
+        };
         self.loads.fetch_add(1, Ordering::Relaxed);
         let session = Arc::new(Session {
             // A download (never for a lookup) may have created the model file meanwhile.
-            key: session_key(&LoadRequest {
-                on_blocked: None,
-                ..*request
-            })
-            .unwrap_or(key),
+            key: session_key(&request_without_report).unwrap_or(key),
             model: embedder.model().to_string(),
             dimension: embedder.dimension(),
             max_chars: embedder.max_chars(),
@@ -218,7 +268,15 @@ impl SessionPool {
             last_used: Mutex::new(Instant::now()),
         });
         self.keep(&session);
-        Ok(session)
+        Ok(self.lent(session, true))
+    }
+
+    fn lent(self: &Arc<Self>, session: Arc<Session>, fresh: bool) -> Lease {
+        Lease {
+            pool: Arc::clone(self),
+            session,
+            fresh,
+        }
     }
 
     /// Keeps `session`, evicting the least recently used idle one when the pool is full; with
@@ -252,7 +310,69 @@ impl SessionPool {
     }
 }
 
-/// The loader a job's command uses: embedders from the pool, each call bound to the job's token.
+/// A session lent out: kept from eviction while the lease lives.
+pub struct Lease {
+    pool: Arc<SessionPool>,
+    session: Arc<Session>,
+    /// The session was loaded for this lease.
+    pub fresh: bool,
+}
+
+impl std::fmt::Debug for Lease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lease")
+            .field("session", &self.session)
+            .field("fresh", &self.fresh)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Lease {
+    pub fn key(&self) -> &SessionKey {
+        &self.session.key
+    }
+
+    pub fn model(&self) -> &str {
+        &self.session.model
+    }
+
+    pub fn dimension(&self) -> usize {
+        self.session.dimension
+    }
+
+    pub fn max_chars(&self) -> usize {
+        self.session.max_chars
+    }
+
+    pub fn dtype(&self) -> EmbedDtype {
+        self.session.dtype
+    }
+
+    pub fn metrics(&self) -> EmbedderMetrics {
+        self.session.embedder().metrics()
+    }
+
+    /// Runs one model call with the session to itself, bound to `token` (cancelling it ends this
+    /// call only). A call cut short leaves the session in doubt, so it is discarded.
+    pub fn call<T>(
+        &self,
+        token: &WorkToken,
+        run: impl FnOnce(&mut dyn Embedder) -> Result<T, EmbedError>,
+    ) -> Result<T, EmbedError> {
+        let mut embedder = self.session.embedder();
+        embedder.bind(Some(token));
+        let result = run(embedder.as_mut());
+        embedder.bind(None);
+        drop(embedder);
+        if matches!(result, Err(EmbedError::Cancelled)) || token.is_cancelled() {
+            self.pool.discard(&self.session);
+        }
+        result
+    }
+}
+
+/// The loader of a job in a core that keeps its sessions in-process (tests): embedders from the
+/// pool, each call bound to the job's token.
 #[derive(Debug)]
 pub struct PooledLoader {
     pool: Arc<SessionPool>,
@@ -267,10 +387,15 @@ impl PooledLoader {
 
 impl EmbedderLoader for PooledLoader {
     fn load(&self, request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> {
-        let session = self.pool.session(request, &self.job)?;
+        let lease = self.pool.lease(request, &|loading| {
+            if loading {
+                self.job.set_loading();
+            } else {
+                self.job.set_running();
+            }
+        })?;
         Ok(Box::new(Leased {
-            pool: Arc::clone(&self.pool),
-            session,
+            lease,
             token: self.job.token.clone(),
         }))
     }
@@ -278,57 +403,39 @@ impl EmbedderLoader for PooledLoader {
 
 /// A kept session lent to one command.
 struct Leased {
-    pool: Arc<SessionPool>,
-    session: Arc<Session>,
+    lease: Lease,
     token: WorkToken,
-}
-
-impl Leased {
-    /// Runs one model call with the session to itself, bound to the job's token.
-    fn call<T>(
-        &mut self,
-        run: impl FnOnce(&mut dyn Embedder) -> Result<T, EmbedError>,
-    ) -> Result<T, EmbedError> {
-        let mut embedder = self.session.embedder();
-        embedder.bind(Some(&self.token));
-        let result = run(embedder.as_mut());
-        embedder.bind(None);
-        drop(embedder);
-        if matches!(result, Err(EmbedError::Cancelled)) || self.token.is_cancelled() {
-            // A call cut short may leave the session in doubt: never reuse it.
-            self.pool.discard(&self.session);
-        }
-        result
-    }
 }
 
 impl Embedder for Leased {
     fn model(&self) -> &str {
-        &self.session.model
+        self.lease.model()
     }
 
     fn dimension(&self) -> usize {
-        self.session.dimension
+        self.lease.dimension()
     }
 
     fn max_chars(&self) -> usize {
-        self.session.max_chars
+        self.lease.max_chars()
     }
 
     fn dtype(&self) -> EmbedDtype {
-        self.session.dtype
+        self.lease.dtype()
     }
 
     fn metrics(&self) -> EmbedderMetrics {
-        self.session.embedder().metrics()
+        self.lease.metrics()
     }
 
     fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
-        self.call(|embedder| embedder.embed_documents(texts))
+        self.lease
+            .call(&self.token, |embedder| embedder.embed_documents(texts))
     }
 
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
-        self.call(|embedder| embedder.embed_query(text))
+        self.lease
+            .call(&self.token, |embedder| embedder.embed_query(text))
     }
 
     /// Calls are bound to the job's token already.
@@ -336,87 +443,4 @@ impl Embedder for Leased {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::jobs::{Jobs, Timing};
-
-    fn request(fake: bool, model: &'static str) -> LoadRequest<'static> {
-        LoadRequest {
-            model,
-            fake,
-            allow_download: false,
-            cache_dir: Path::new("/nonexistent-ace-models"),
-            explicit_cache: true,
-            repo_models: None,
-            on_blocked: None,
-            network: None,
-            threads: None,
-            device: EmbedDevice::Cpu,
-            dtype: EmbedDtype::Q8,
-            on_download: None,
-        }
-    }
-
-    #[test]
-    fn one_load_serves_every_job_with_the_same_key() {
-        let jobs = Jobs::new(4, Timing::default());
-        let pool = Arc::new(SessionPool::default());
-        let first = PooledLoader::new(Arc::clone(&pool), jobs.register(&["query".into()]).unwrap());
-        let second =
-            PooledLoader::new(Arc::clone(&pool), jobs.register(&["query".into()]).unwrap());
-        let a = first
-            .load(&request(true, "fake"))
-            .unwrap()
-            .embed_query("x")
-            .unwrap();
-        let b = second
-            .load(&request(true, "fake"))
-            .unwrap()
-            .embed_query("x")
-            .unwrap();
-        assert_eq!(a, b);
-        assert_eq!(pool.loads(), 1);
-        assert_eq!(pool.len(), 1);
-        // Another precision is another session.
-        let fp32 = LoadRequest {
-            dtype: EmbedDtype::Fp32,
-            ..request(true, "fake")
-        };
-        first.load(&fp32).unwrap();
-        assert_eq!(pool.loads(), 2);
-    }
-
-    #[test]
-    fn a_missing_model_fails_like_a_load_and_keeps_nothing() {
-        let jobs = Jobs::new(4, Timing::default());
-        let pool = Arc::new(SessionPool::default());
-        let loader =
-            PooledLoader::new(Arc::clone(&pool), jobs.register(&["query".into()]).unwrap());
-        let pooled = loader
-            .load(&request(false, "Snowflake/snowflake-arctic-embed-xs"))
-            .err()
-            .unwrap();
-        let direct = ace_embed::load(&request(false, "Snowflake/snowflake-arctic-embed-xs"))
-            .err()
-            .unwrap();
-        assert_eq!(pooled, direct);
-        assert!(pool.is_empty());
-        assert_eq!(
-            loader.load(&request(false, "nope")).err(),
-            Some(EmbedError::UnknownModel("nope".into()))
-        );
-    }
-
-    #[test]
-    fn a_cancelled_job_discards_the_session_it_used() {
-        let jobs = Jobs::new(4, Timing::default());
-        let pool = Arc::new(SessionPool::default());
-        let job = jobs.register(&["query".into()]).unwrap();
-        let loader = PooledLoader::new(Arc::clone(&pool), Arc::clone(&job));
-        let mut embedder = loader.load(&request(true, "fake")).unwrap();
-        assert_eq!(pool.len(), 1);
-        jobs.cancel(job.id);
-        let _ = embedder.embed_query("x");
-        assert!(pool.is_empty());
-    }
-}
+pub(crate) mod tests;

@@ -28,6 +28,21 @@ pub struct ModelSources<'a> {
     pub repo_models: Option<&'a Path>,
 }
 
+/// The operation of a refused read of the model cache.
+pub const READING_MODEL_CACHE: &str = "reading the model cache";
+
+/// Every operation a [`Blocked`] names.
+const OPERATIONS: [&str; 1] = [READING_MODEL_CACHE];
+
+/// The operation named `name` (one sent over a pipe), or reading the model cache for a name this
+/// build does not know.
+pub fn operation_named(name: &str) -> &'static str {
+    OPERATIONS
+        .into_iter()
+        .find(|operation| *operation == name)
+        .unwrap_or(READING_MODEL_CACHE)
+}
+
 /// An operation the environment refused, reported on stderr every time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocked {
@@ -148,7 +163,7 @@ pub fn resolve(
     let mut blocked = Vec::new();
     if let Holding::Refused { path, error } = &user {
         blocked.push(Blocked {
-            operation: "reading the model cache",
+            operation: READING_MODEL_CACHE,
             path: path.clone(),
             error: error.clone(),
         });

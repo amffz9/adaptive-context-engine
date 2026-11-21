@@ -30,6 +30,7 @@ dependencies = [
  "ace-embed",
  "ace-engine",
  "ace-store",
+ "serde",
  "serde_json",
 ]
 
