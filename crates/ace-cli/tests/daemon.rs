@@ -706,3 +706,83 @@ fn the_daemon_commands_without_a_daemon_and_their_usage() {
         bogus.stdout
     );
 }
+
+/// Watcher (stage 3, section 12): an edit made immediately before a command through the daemon
+/// is always seen, and the command lists the tree from the index's rows instead of walking it
+/// (the trace says `"walked":false`). `ACE_TEST_WATCH_RUNS` runs (30 by default; 1,000 by hand).
+#[test]
+fn an_edit_made_just_before_a_command_is_always_seen() {
+    let scratch = Scratch::new("daemon-watch");
+    // A Git work tree (the marker's place on Windows) of 1,000 files (the least the watcher
+    // vouches for).
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&scratch.root)
+        .status()
+        .expect("runs git");
+    assert!(git.success());
+    for index in 0..1000 {
+        scratch.write(
+            &format!("src/f{index}.ts"),
+            &format!("export function f{index}() {{ return {index}; }}\n"),
+        );
+    }
+    let root = scratch.root.to_string_lossy().into_owned();
+    let _daemon = Daemon::start(&scratch, &[]);
+    let through_daemon = [("ACE_DAEMON", "1"), ("ACE_TRACE_STAGES", "1")];
+    let cold = ace(
+        &scratch,
+        &["search", "f1", "--root", &root],
+        &through_daemon,
+    );
+    assert_eq!(cold.code, Some(0), "{}", cold.stderr);
+    assert!(cold.stderr.contains("\"walked\":true"), "{}", cold.stderr);
+    // The cold walk found 1,000 files and started the watch; the next refresh walks once more,
+    // as the watch's first walk.
+    let first = ace(
+        &scratch,
+        &["search", "f1", "--root", &root],
+        &through_daemon,
+    );
+    assert!(first.stderr.contains("\"walked\":true"), "{}", first.stderr);
+    let unchanged = ace(
+        &scratch,
+        &["search", "f1", "--root", &root],
+        &through_daemon,
+    );
+    let vouched = cfg!(any(windows, target_os = "linux"));
+    assert_eq!(
+        unchanged.stderr.contains("\"walked\":false"),
+        vouched,
+        "{}",
+        unchanged.stderr
+    );
+    let runs: usize = ace_engine::commands::process_vars()
+        .get("ACE_TEST_WATCH_RUNS")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(30);
+    for run in 0..runs {
+        scratch.write(
+            "src/f0.ts",
+            &format!("export function edited{run}() {{ return {run}; }}\n"),
+        );
+        let name = format!("edited{run}");
+        let out = ace(
+            &scratch,
+            &["search", &name, "--root", &root],
+            &through_daemon,
+        );
+        assert!(out.stdout.contains(&name), "run {run}: {}", out.stdout);
+        assert!(
+            out.stderr.contains("indexed 1 files"),
+            "run {run}: {}",
+            out.stderr
+        );
+        assert_eq!(
+            out.stderr.contains("\"walked\":false"),
+            vouched,
+            "run {run}: {}",
+            out.stderr
+        );
+    }
+}

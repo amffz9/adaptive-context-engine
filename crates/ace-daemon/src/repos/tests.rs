@@ -407,3 +407,36 @@ fn a_connection_that_ran_a_bulk_build_is_not_kept() {
     assert_eq!(repos.stats().connections_opened, 2);
     repos.checkin(next);
 }
+
+/// Stage 3: a repository gets a watch once a walk found enough files, and loses it when it is
+/// closed; with watching off, or below the minimum, it never gets one.
+#[test]
+fn a_watch_starts_after_a_large_enough_walk_and_ends_with_close() {
+    let scratch = Scratch::new("watch");
+    let root = scratch.0.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let index = scratch.indexes(1, 2).remove(0);
+    let settings = WatchSettings {
+        min_files: 10,
+        ..WatchSettings::default()
+    };
+    let repos = Arc::new(Repos::new(1 << 30, "test").with_watching(settings));
+    let store = repos.checkout(&index, None, None).unwrap();
+    repos.walked(&index, &root, 9);
+    assert!(repos.watch(&index, &root).is_none());
+    repos.walked(&index, &root, 10);
+    let watch = repos.watch(&index, &root).expect("a watch");
+    assert_eq!(watch.root(), root);
+    repos.checkin(store);
+    drop(repos.close(std::slice::from_ref(&index), None).unwrap());
+    assert!(repos.watch(&index, &root).is_none());
+
+    let off = Repos::new(1 << 30, "test").with_watching(WatchSettings {
+        enabled: false,
+        ..settings
+    });
+    let store = off.checkout(&index, None, None).unwrap();
+    off.walked(&index, &root, 1000);
+    assert!(off.watch(&index, &root).is_none());
+    off.checkin(store);
+}

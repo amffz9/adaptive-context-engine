@@ -6,6 +6,7 @@
 //! the decoded matrix while the index's vector generation is unchanged and remember resolved
 //! roots. Commands run the same code either way.
 
+use crate::indexer::{self, IndexHooks, IndexOptions, IndexSummary};
 use crate::location::{self, Env};
 use ace_core::envelope::CliError;
 use ace_store::vectors::VectorMatrix;
@@ -38,6 +39,23 @@ pub trait IndexHost: Send + Sync + std::fmt::Debug {
     /// Every linked vector of the current model (`None` when there are none), decoded from
     /// `store` or kept while the index's vector generation is unchanged.
     fn vector_matrix(&self, store: &Store) -> StoreResult<Option<Arc<VectorMatrix>>>;
+
+    /// Brings the index of `root` (`store` is its connection) up to date. Default: the full walk
+    /// ([`indexer::index_project_with`]); a host that watches the root may look only at what
+    /// changed ([`indexer::refresh_index`]).
+    fn refresh(
+        &self,
+        root: &Path,
+        store: &mut Store,
+        hooks: &mut dyn IndexHooks,
+        options: &IndexOptions,
+    ) -> Result<IndexSummary, CliError> {
+        indexer::index_project_with(root, store, hooks, options)
+    }
+
+    /// A command wrote the index outside a refresh (`inspect` of one file indexes it even when a
+    /// walk would not list it), so the next refresh must walk. Default: nothing.
+    fn wrote_outside_refresh(&self, _store: &Store) {}
 
     /// A deleting command (`cache clear`, `cache prune`, `uninit`) is about to delete the indexes
     /// `db_paths`. A host closes what it keeps open there first: it cancels the lookups using

@@ -13,6 +13,8 @@
 //! - [`runner`]: one command as a job, through the front end's own parse-and-execute body.
 //! - [`roots`]: resolved roots remembered while they hold.
 //! - [`adapter`]: what every adapter does with a request (`ace mcp`'s and the socket's).
+//! - [`watcher`] (stage 3): which files changed since a repository's last refresh, when that can
+//!   be proved, so the refresh need not walk the tree.
 //!
 //! The daemon (stage 2), which hosts a core behind a local socket:
 //!
@@ -53,6 +55,7 @@ pub mod session_pool;
 mod test_support;
 pub mod transport;
 pub mod turns;
+pub mod watcher;
 
 pub use embed_link::host::{LinkEvent, LinkTiming, OnLinkEvent, SpawnWorker, WorkerLink};
 pub use jobs::{
@@ -88,6 +91,8 @@ pub struct CoreSettings {
     /// How the host names itself in the in-use marks of the indexes it keeps open
     /// ([`MCP_ROLE`] or [`DAEMON_ROLE`]).
     pub role: &'static str,
+    /// How repositories are watched (stage 3).
+    pub watch: watcher::WatchSettings,
 }
 
 impl Default for CoreSettings {
@@ -98,14 +103,16 @@ impl Default for CoreSettings {
             timing: Timing::default(),
             worker: LinkTiming::default(),
             role: MCP_ROLE,
+            watch: watcher::WatchSettings::default(),
         }
     }
 }
 
 impl CoreSettings {
     /// From the host's environment: `ACE_DAEMON_CACHE_MB` (a whole number of MiB; `0` keeps
-    /// nothing extra), and `ACE_DAEMON_IDLE_MS` and `ACE_DAEMON_GPU_IDLE_MS` for the embedding
-    /// worker; anything unreadable is the default.
+    /// nothing extra), `ACE_DAEMON_IDLE_MS` and `ACE_DAEMON_GPU_IDLE_MS` for the embedding
+    /// worker, and `ACE_DAEMON_WATCH=0` to refresh by walking (no watcher); anything unreadable is
+    /// the default.
     pub fn from_vars(vars: &EnvVars) -> CoreSettings {
         let number = |name: &str| {
             vars.get(name)
@@ -121,6 +128,10 @@ impl CoreSettings {
                     .map_or(defaults.worker.idle, Duration::from_millis),
                 gpu_idle: number("ACE_DAEMON_GPU_IDLE_MS")
                     .map_or(defaults.worker.gpu_idle, Duration::from_millis),
+            },
+            watch: watcher::WatchSettings {
+                enabled: vars.get("ACE_DAEMON_WATCH").map(|value| value.trim()) != Some("0"),
+                ..defaults.watch
             },
             ..defaults
         }
@@ -206,7 +217,10 @@ impl Core {
         Core {
             runner: Runner {
                 jobs: Arc::clone(&jobs),
-                repos: Arc::new(repos::Repos::new(settings.cache_bytes, settings.role)),
+                repos: Arc::new(
+                    repos::Repos::new(settings.cache_bytes, settings.role)
+                        .with_watching(settings.watch),
+                ),
                 gate: Arc::new(turns::WriterGate::default()),
                 bulk: Arc::new(turns::BulkSlots::default()),
                 embed: EmbedLink::InProcess(Arc::new(session_pool::SessionPool::default())),

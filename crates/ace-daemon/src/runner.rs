@@ -13,14 +13,15 @@ use crate::jobs::{Job, JobKind, Jobs, Progress, WaitsFor};
 use crate::repos::Repos;
 use crate::roots::{RootMemo, RootVars};
 use crate::turns::{BulkSlots, WriterGate};
+use crate::watcher::WalkKey;
 use ace_core::envelope::{CliError, ErrorCode};
 use ace_core::work::{Cancelled, WorkToken};
 use ace_embed::EmbedderLoader;
 use ace_engine::commands::EnvVars;
 use ace_engine::host::{IndexHost, Released};
 use ace_engine::indexer::{
-    BulkTurn, IndexHooks, IndexSummary, StderrHooks, Step, WriterTurn, embed_progress_line,
-    writer_wait_line,
+    BulkTurn, IndexHooks, IndexOptions, IndexSummary, StderrHooks, Step, WriterTurn,
+    embed_progress_line, refresh_index, writer_wait_line,
 };
 use ace_engine::location::Env;
 use ace_store::vectors::VectorMatrix;
@@ -163,6 +164,30 @@ impl IndexHost for JobHost {
 
     fn vector_matrix(&self, store: &Store) -> StoreResult<Option<Arc<VectorMatrix>>> {
         self.repos.matrix(store)
+    }
+
+    /// Looks only at what the repository's watch saw change, when it can vouch for that.
+    fn refresh(
+        &self,
+        root: &Path,
+        store: &mut Store,
+        hooks: &mut dyn IndexHooks,
+        options: &IndexOptions,
+    ) -> Result<IndexSummary, CliError> {
+        let Some(watch) = self.repos.watch(store.path(), root) else {
+            let refreshed = refresh_index(root, store, hooks, options, None)?;
+            self.repos.walked(store.path(), root, refreshed.files);
+            return Ok(refreshed.summary);
+        };
+        let key = WalkKey::of(options);
+        let seen = watch.changed(&key);
+        let refreshed = refresh_index(root, store, hooks, options, seen.changed.paths())?;
+        watch.refreshed(&seen, &refreshed, key);
+        Ok(refreshed.summary)
+    }
+
+    fn wrote_outside_refresh(&self, store: &Store) {
+        self.repos.wrote_outside(store.path());
     }
 
     /// Refuses while a long command runs on one of `db_paths` (unless `force`, which cancels

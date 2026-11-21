@@ -17,7 +17,7 @@ pub use debug::dump_index;
 use crate::embed::EmbedSettings;
 use crate::errors::{internal, store_error};
 use crate::host::{IndexHost, OneShotIndex};
-use crate::indexer::{self, IndexHooks, IndexOptions, IndexSummary};
+use crate::indexer::{IndexHooks, IndexOptions, IndexSummary};
 use crate::location::{self, Env};
 use ace_core::envelope::{CliError, Envelope};
 use ace_core::request::{Command, Request};
@@ -148,7 +148,7 @@ pub fn open_context_in(
             if !initialize {
                 return Ok(IndexSummary::default());
             }
-            let summary = indexer::index_project_with(&root, &mut store, hooks, &env.index)?;
+            let summary = host.refresh(&root, &mut store, hooks, &env.index)?;
             if summary.indexed > 0 {
                 hooks.indexed(&summary);
             }

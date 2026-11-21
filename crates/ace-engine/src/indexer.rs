@@ -20,7 +20,7 @@ use ace_lang::macros::{
 use ace_store::{BulkWriter, FileRecord, FileStamp, LockWait, Store, StoreResult, WriterLock};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -819,6 +819,7 @@ fn make_plan(
     live: &HashSet<String>,
     pool: &rayon::ThreadPool,
     known_rows: Option<Vec<FileStamp>>,
+    macros_unchanged: bool,
 ) -> Result<Plan, CliError> {
     let rows = match known_rows {
         Some(rows) => rows,
@@ -843,7 +844,16 @@ fn make_plan(
             .map_err(store_error)?
             .as_deref()
             == Some(SYMBOL_EXTRACTOR_VERSION);
-    let macros = macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?;
+    let macros = match (&stored_snapshot, &stored_key) {
+        // No C-family file and no `.ace.json` changed: the stored pass stands. Its rules are
+        // needed only to extract C-family files, and none is read.
+        (Some(snapshot), Some(key)) if macros_unchanged => MacroPass {
+            rules: Vec::new(),
+            key: key.clone(),
+            snapshot_text: snapshot.clone(),
+        },
+        _ => macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?,
+    };
     let snapshot_changed = stored_snapshot.as_deref() != Some(macros.snapshot_text.as_str());
     let key_changed = stored_key.as_deref() != Some(macros.key.as_str());
     let stamps: HashMap<String, FileStamp> = rows
@@ -1015,11 +1025,19 @@ struct Trace {
 }
 
 impl Trace {
-    fn line(&self, mode: &str, threads: usize, files: usize, indexed: usize) -> String {
+    fn line(
+        &self,
+        mode: &str,
+        walked: bool,
+        threads: usize,
+        files: usize,
+        indexed: usize,
+    ) -> String {
         let round = |value: f64| (value * 1000.0).round() / 1000.0;
         json!({
             "trace": "index-stages",
             "mode": mode,
+            "walked": walked,
             "threads": threads,
             "files": files,
             "indexed": indexed,
@@ -1056,13 +1074,37 @@ pub fn index_project_with(
     index_project_mode(root, store, hooks, options, IndexMode::Normal)
 }
 
+/// What a refresh did, for a host that watches the root.
+#[derive(Debug, Clone, Default)]
+pub struct Refreshed {
+    pub summary: IndexSummary,
+    /// The tree was walked (discovery and the stat sweep), as opposed to listed from the rows.
+    pub walked: bool,
+    /// Candidate files: what a later refresh looks at.
+    pub files: usize,
+}
+
+/// [`index_project_with`] for a host that may know which files changed. `changed`, when given,
+/// holds every path (relative, `/`-separated) that can differ on disk from what the index last
+/// saw; the listing a walk would give is then rebuilt from the index's rows and dropped-candidate
+/// map, with only those paths stat'ed. A changed path that only a walk can judge (a directory, a
+/// path with rows below it, a name that could be a new candidate) makes it walk after all. What
+/// changes how a walk lists or reads files (ignore files, `.ace.json`) cannot be told this way:
+/// the caller passes `None` for those. With no C-family path changed the stored macro-rule pass
+/// is kept as it is.
+pub fn refresh_index(
+    root: &Path,
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    changed: Option<&BTreeSet<String>>,
+) -> Result<Refreshed, CliError> {
+    refresh_mode(root, store, hooks, options, IndexMode::Normal, changed)
+}
+
 /// [`index_project_with`] in the given mode. `Rebuild` has the same discovery, stat sweep,
 /// macro-rule pass, per-file filters, progress calls and meta rows as `Normal`, but always takes
 /// the writer lock and writes every candidate again; per-file errors never fail it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the 100-line limit; split it when it is next changed"
-)]
 pub fn index_project_mode(
     root: &Path,
     store: &mut Store,
@@ -1070,14 +1112,23 @@ pub fn index_project_mode(
     options: &IndexOptions,
     mode: IndexMode,
 ) -> Result<IndexSummary, CliError> {
-    let rebuild = mode == IndexMode::Rebuild;
-    let started = Instant::now();
-    let mut trace = Trace::default();
-    let pool = build_pool(options.threads)?;
-    // Read once: the count here and the plan below both need the stamps.
-    let mut first_rows = Some(store.all_files().map_err(store_error)?);
-    let cached = first_rows.as_ref().map_or(0, Vec::len);
+    refresh_mode(root, store, hooks, options, mode, None).map(|refreshed| refreshed.summary)
+}
 
+/// Every path a walk finds under the root, with its stat.
+struct Listing {
+    discovered: Vec<PathBuf>,
+    stats: Vec<FileStat>,
+}
+
+/// Discovery and the stat sweep.
+fn walk(
+    root: &Path,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    pool: &rayon::ThreadPool,
+    trace: &mut Trace,
+) -> Result<Listing, CliError> {
     let t = Instant::now();
     let ignore_files = discovery::respects_ignore_files(root, options.no_gitignore).then(|| {
         discovery::IgnoreFiles {
@@ -1085,7 +1136,7 @@ pub fn index_project_mode(
         }
     });
     let token = hooks.token().cloned();
-    let discovered = on_pool(&pool, hooks, Step::Discovering, {
+    let discovered = on_pool(pool, hooks, Step::Discovering, {
         let (root, token) = (root.to_path_buf(), token.clone());
         move || discovery::discover_for(&root, ignore_files.as_ref(), token.as_ref())
     })?;
@@ -1094,12 +1145,121 @@ pub fn index_project_mode(
     trace.discover = millis(t);
 
     let t = Instant::now();
-    let (discovered, stats) = on_pool(&pool, hooks, Step::CheckingFiles, move || {
+    let (discovered, stats) = on_pool(pool, hooks, Step::CheckingFiles, move || {
         let stats = discovery::stat_sweep_for(&discovered, token.as_ref());
         (discovered, stats)
     })?;
     check_cancelled(hooks)?;
     trace.stat_sweep = millis(t);
+    Ok(Listing { discovered, stats })
+}
+
+/// `root` joined with the `/`-separated `relative` one component at a time, as discovery joins
+/// entry names.
+fn join_relative(root: &Path, relative: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in relative.split('/') {
+        path.push(part);
+    }
+    path
+}
+
+/// The listing a walk would give, from the rows and the dropped-candidate map with only the
+/// `changed` paths stat'ed; `None` when a changed path needs the walk (see [`refresh_index`]).
+fn listing_from_rows(
+    root: &Path,
+    rows: &[FileStamp],
+    dropped: &Dropped,
+    changed: &BTreeSet<String>,
+) -> Option<Listing> {
+    let mut known: BTreeMap<&str, FileStat> = rows
+        .iter()
+        .map(|row| {
+            let stat = FileStat::File {
+                mtime_ms: row.mtime_ms,
+                size: row.size,
+            };
+            (row.relative_path.as_str(), stat)
+        })
+        .collect();
+    for (path, (bits, size)) in dropped {
+        known.entry(path.as_str()).or_insert(FileStat::File {
+            mtime_ms: f64::from_bits(*bits),
+            size: *size,
+        });
+    }
+    for relative in changed {
+        let absolute = join_relative(root, relative);
+        if let Some(stat) = known.get_mut(relative.as_str()) {
+            *stat = discovery::stat_sweep(std::slice::from_ref(&absolute)).pop()?;
+            if *stat == FileStat::NotFile {
+                return None;
+            }
+            continue;
+        }
+        let prefix = format!("{relative}/");
+        let holds_rows = known
+            .range(prefix.as_str()..)
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(&prefix));
+        let segments: Vec<&str> = relative.split('/').collect();
+        if holds_rows || absolute.is_dir() || discovery::could_list(&segments) {
+            return None;
+        }
+    }
+    let mut listing: Vec<(PathBuf, FileStat)> = known
+        .into_iter()
+        .map(|(relative, stat)| (join_relative(root, relative), stat))
+        .collect();
+    listing.sort_by_cached_key(|(path, _)| path.to_string_lossy().into_owned());
+    let (discovered, stats) = listing.into_iter().unzip();
+    Some(Listing { discovered, stats })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
+fn refresh_mode(
+    root: &Path,
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    mode: IndexMode,
+    changed: Option<&BTreeSet<String>>,
+) -> Result<Refreshed, CliError> {
+    let rebuild = mode == IndexMode::Rebuild;
+    let started = Instant::now();
+    let mut trace = Trace::default();
+    let pool = build_pool(options.threads)?;
+    // Read once: the count here and the plan below both need the stamps.
+    let mut first_rows = Some(store.all_files().map_err(store_error)?);
+    let cached = first_rows.as_ref().map_or(0, Vec::len);
+
+    let from_rows = match (changed, &first_rows) {
+        (Some(changed), Some(rows)) if !rebuild => {
+            let t = Instant::now();
+            let dropped_text = store.get_meta(META_DROPPED).map_err(store_error)?;
+            let dropped = parse_dropped(dropped_text.as_deref());
+            let listing = listing_from_rows(root, rows, &dropped, changed);
+            trace.stat_sweep = millis(t);
+            listing
+        }
+        _ => None,
+    };
+    let walked = from_rows.is_none();
+    // Listed from the rows, the tree differs only at `changed`, whose watcher sends a walk for
+    // any `.ace.json` change.
+    let macros_unchanged = !walked
+        && changed.is_some_and(|paths| {
+            !paths
+                .iter()
+                .any(|relative| is_c_family(&extension_of(relative)))
+        });
+    let Listing { discovered, stats } = match from_rows {
+        Some(listing) => listing,
+        None => walk(root, hooks, options, &pool, &mut trace)?,
+    };
 
     let mut root_prefix = root.as_os_str().as_encoded_bytes().to_vec();
     if root_prefix.last() != Some(&b'/') {
@@ -1146,7 +1306,15 @@ pub fn index_project_mode(
         first_rows = None;
     }
     let t = Instant::now();
-    let mut plan = make_plan(root, store, &candidates, &live, &pool, first_rows)?;
+    let mut plan = make_plan(
+        root,
+        store,
+        &candidates,
+        &live,
+        &pool,
+        first_rows,
+        macros_unchanged,
+    )?;
     trace.macro_rules = millis(t);
 
     let mut trace_mode = "none";
@@ -1155,7 +1323,15 @@ pub fn index_project_mode(
         lock = Some(lock_writer(store, hooks)?);
         // Validate again from the committed state: another writer may have finished the work.
         let t = Instant::now();
-        plan = make_plan(root, store, &candidates, &live, &pool, None)?;
+        plan = make_plan(
+            root,
+            store,
+            &candidates,
+            &live,
+            &pool,
+            None,
+            macros_unchanged,
+        )?;
         trace.macro_rules += millis(t);
     }
     summary.removed = plan.removed.len();
@@ -1236,9 +1412,14 @@ pub fn index_project_mode(
 
     summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if options.trace {
-        hooks.trace(&trace.line(trace_mode, options.threads, total, summary.indexed));
+        let line = trace.line(trace_mode, walked, options.threads, total, summary.indexed);
+        hooks.trace(&line);
     }
-    Ok(summary)
+    Ok(Refreshed {
+        summary,
+        walked,
+        files: total,
+    })
 }
 
 /// Chunk size for the worker pool: big enough to keep every worker busy, small enough to bound

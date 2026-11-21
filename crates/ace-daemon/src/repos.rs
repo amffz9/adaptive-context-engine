@@ -20,6 +20,7 @@
 //! closed (a job that needs one waits) until the deletion is done.
 
 use crate::repos_allowance::{Allowance, Share, plan_allowance, plan_evictions};
+use crate::watcher::{Watch, WatchSettings};
 use ace_core::work::{Cancelled, WorkToken};
 use ace_store::vectors::{MatrixRead, VectorMatrix};
 use ace_store::{ConnectionLimits, Generation, InUseMark, Store, StoreError, StoreResult};
@@ -99,11 +100,24 @@ struct Repo {
     state: Mutex<RepoState>,
     /// Held while the matrix is read, so concurrent queries decode it once.
     decoding: Mutex<()>,
+    /// The watch of the repository's root, started by the first refresh (stage 3).
+    watch: Mutex<Option<WatchSlot>>,
+}
+
+/// A repository's watch, or the root it could not be started for.
+#[derive(Debug)]
+struct WatchSlot {
+    root: PathBuf,
+    watch: Option<Arc<Watch>>,
 }
 
 impl Repo {
     fn state(&self) -> MutexGuard<'_, RepoState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn watch_slot(&self) -> MutexGuard<'_, Option<WatchSlot>> {
+        self.watch.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -178,6 +192,7 @@ pub struct Repos {
     /// Signalled when a closing or an opening ends.
     changed: Condvar,
     counters: Counters,
+    watching: WatchSettings,
 }
 
 /// An open repository's share of the total, for eviction.
@@ -228,7 +243,15 @@ impl Repos {
             table: Mutex::new(Table::default()),
             changed: Condvar::new(),
             counters: Counters::default(),
+            watching: WatchSettings::default(),
         }
+    }
+
+    /// These repositories with other watch settings than the default.
+    #[must_use]
+    pub fn with_watching(mut self, settings: WatchSettings) -> Repos {
+        self.watching = settings;
+        self
     }
 
     /// These repositories with another WAL size limit than [`WAL_LIMIT`] (tests use a small one).
@@ -452,6 +475,7 @@ impl Repos {
                 closed: false,
             }),
             decoding: Mutex::new(()),
+            watch: Mutex::new(None),
         });
         table.repos.insert(db_path.to_path_buf(), Arc::clone(&repo));
         self.counters.repos_opened.fetch_add(1, Ordering::Relaxed);
@@ -495,6 +519,7 @@ impl Repos {
                     state.idle.clear();
                     state.matrix = None;
                     state.mark = None;
+                    *repo.watch_slot() = None;
                     break;
                 }
                 drop(state);
@@ -558,8 +583,55 @@ impl Repos {
             state.matrix = None;
             state.mark = None;
             drop(state);
+            *repo.watch_slot() = None;
             table.repos.remove(path);
             self.counters.evictions.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The watch of `root`, whose open index file is `db_path`; `None` when there is none (see
+    /// [`Repos::walked`]).
+    pub fn watch(&self, db_path: &Path, root: &Path) -> Option<Arc<Watch>> {
+        let repo = self.table().repos.get(db_path).cloned()?;
+        let slot = repo.watch_slot();
+        slot.as_ref()
+            .filter(|kept| kept.root == root)
+            .and_then(|kept| kept.watch.clone())
+    }
+
+    /// A refresh without a watch walked `root` and found `files` candidates: a repository large
+    /// enough for the watcher to vouch for gets a watch (once; the next walk is its first).
+    pub fn walked(&self, db_path: &Path, root: &Path, files: usize) {
+        if !self.watching.enabled || files < self.watching.min_files {
+            return;
+        }
+        let Some(repo) = self.table().repos.get(db_path).cloned() else {
+            return;
+        };
+        let mut slot = repo.watch_slot();
+        if slot.as_ref().is_some_and(|kept| kept.root == root) {
+            return;
+        }
+        *slot = Some(WatchSlot {
+            root: root.to_path_buf(),
+            watch: Watch::start(root, db_path, self.watching)
+                .ok()
+                .map(Arc::new),
+        });
+    }
+
+    /// A command wrote the index `db_path` outside a refresh: its watch stops vouching until a
+    /// refresh has walked.
+    pub fn wrote_outside(&self, db_path: &Path) {
+        let Some(repo) = self.table().repos.get(db_path).cloned() else {
+            return;
+        };
+        if let Some(watch) = repo
+            .watch_slot()
+            .as_ref()
+            .and_then(|slot| slot.watch.as_ref())
+        {
+            watch.wrote_outside();
         }
     }
 

@@ -72,6 +72,9 @@ pub(super) fn cmd_inspect(
             hooks,
             &env.index,
         )?;
+        if validated.indexed {
+            context.host.wrote_outside_refresh(&context.store);
+        }
         let indexed = context
             .store
             .file_by_path(&validated.relative_path)

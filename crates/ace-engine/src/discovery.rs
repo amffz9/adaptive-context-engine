@@ -404,19 +404,25 @@ pub fn is_discoverable_path(root: &Path, file_path: &Path, extensions: &[&str]) 
         .components()
         .map(|component| component.as_os_str().to_string_lossy().into_owned())
         .collect();
-    let Some((name, directories)) = names.split_last() else {
+    could_list(&names)
+        && names
+            .last()
+            .is_some_and(|name| has_supported_extension(name, extensions))
+}
+
+/// Whether a walk could list the path with these segments (relative to the root), judged by
+/// name alone: no hidden or empty segment, no ignored directory, not a generated name.
+pub fn could_list<S: AsRef<str>>(segments: &[S]) -> bool {
+    let Some((name, directories)) = segments.split_last() else {
         return false;
     };
-    if names.iter().any(|segment| segment.starts_with('.')) {
-        return false;
-    }
-    if directories
+    !segments
         .iter()
-        .any(|segment| is_ignored_directory(segment))
-    {
-        return false;
-    }
-    has_supported_extension(name, extensions) && !is_generated_name(name)
+        .any(|segment| segment.as_ref().is_empty() || segment.as_ref().starts_with('.'))
+        && !directories
+            .iter()
+            .any(|segment| is_ignored_directory(segment.as_ref()))
+        && !is_generated_name(name.as_ref())
 }
 
 /// Folds `.` and `..` and drops a trailing separator. Callers pass absolute paths (the
