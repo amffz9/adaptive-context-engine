@@ -203,8 +203,23 @@ fn reindex_changes_links_and_recreated_tables_get_a_new_epoch() {
     }
     let rebuilt = generation(&store);
     assert_eq!(rebuilt.epoch, before.epoch, "the tables were not dropped");
-    assert_ne!(rebuilt.links, before.links);
+    assert_eq!(
+        rebuilt.links,
+        before.links + 1,
+        "moved once, not once per link"
+    );
     drop(store);
+    // The link triggers the build dropped are back, so other writers move the counter again.
+    let raw = Connection::open(scratch.db()).expect("raw");
+    let triggers: i64 = raw
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'vgen_%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("triggers");
+    assert_eq!(triggers, 5);
+    drop(raw);
 
     // A build with another schema drops and recreates every table.
     let raw = Connection::open(scratch.db()).expect("raw");
@@ -215,6 +230,22 @@ fn reindex_changes_links_and_recreated_tables_get_a_new_epoch() {
     let recreated = generation(&store);
     assert_ne!(recreated.epoch, before.epoch);
     assert_eq!((recreated.links, recreated.content), (0, 0));
+}
+
+#[test]
+fn a_bulk_build_that_is_rolled_back_keeps_the_link_triggers() {
+    let scratch = Scratch::new("gen-bulk-rollback");
+    let mut store = embedded(&scratch);
+    let before = generation(&store);
+    drop(store.begin_bulk().expect("bulk"));
+    assert_eq!(generation(&store), before);
+    let raw = Connection::open(scratch.db()).expect("raw");
+    raw.execute(
+        "DELETE FROM symbol_vectors WHERE symbolId = (SELECT MIN(symbolId) FROM symbol_vectors)",
+        [],
+    )
+    .expect("delete link");
+    assert_eq!(generation(&store).links, before.links + 1);
 }
 
 #[test]

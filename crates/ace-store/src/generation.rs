@@ -5,6 +5,7 @@
 //!   tables were dropped and recreated, or that was deleted and rebuilt, gets another one.
 //! - `vectorLinks`: moved by every insert, replacement or delete of a `symbol_vectors` row,
 //!   including deletes that cascade from symbols or files.
+//!   A bulk build moves it once instead ([`Store::pause_link_triggers`]).
 //! - `vectorContent`: moved by every update or delete of a `vector_cache` row (a new vector is
 //!   not in any matrix until a link moves `vectorLinks`).
 //!
@@ -50,6 +51,19 @@ DROP TRIGGER IF EXISTS vgen_links_ad;
 DROP TRIGGER IF EXISTS vgen_content_au;
 DROP TRIGGER IF EXISTS vgen_content_ad;
 ";
+
+/// The three link triggers, which a bulk build drops while it deletes and relinks every
+/// `symbol_vectors` row: firing once per row they cost it two `meta` updates per symbol (9% of a
+/// rebuild of this repository, step 1.9).
+const DROP_LINK_TRIGGERS: &str = "
+DROP TRIGGER vgen_links_ai;
+DROP TRIGGER vgen_links_au;
+DROP TRIGGER vgen_links_ad;
+";
+
+/// Moves `vectorLinks` once, for all the link changes of a bulk build.
+const MOVE_LINKS: &str =
+    "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'vectorLinks'";
 
 /// How many of the five triggers exist.
 const TRIGGER_COUNT: &str = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN \
@@ -117,6 +131,26 @@ impl Store {
             Ok(())
         })();
         let _ = self.finish_transaction(result);
+    }
+
+    /// Inside a bulk build's transaction: drops the link triggers when the index has all five,
+    /// and says whether it did. [`Store::resume_link_triggers`] puts them back before the
+    /// commit; a rollback restores them with everything else, so no other connection ever sees
+    /// the index without them.
+    pub(crate) fn pause_link_triggers(&self) -> StoreResult<bool> {
+        if self.generation_triggers()? != ALL_TRIGGERS {
+            return Ok(false);
+        }
+        self.conn.execute_batch(DROP_LINK_TRIGGERS)?;
+        Ok(true)
+    }
+
+    /// Ends [`Store::pause_link_triggers`]: moves `vectorLinks` once and creates the dropped
+    /// triggers again.
+    pub(crate) fn resume_link_triggers(&self) -> StoreResult<()> {
+        self.conn.execute_batch(MOVE_LINKS)?;
+        self.conn.execute_batch(TRIGGERS)?;
+        Ok(())
     }
 
     /// The generation as the caller's transaction sees it: `None` when the index has no

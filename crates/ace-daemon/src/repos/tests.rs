@@ -1,8 +1,9 @@
 //! Repos' memory rows (plans/query-daemon.md, sections 3 and 12): the allowance order on a
 //! synthetic index with vectors, an index too large for the total still answering, five
 //! repositories under a total that fits two (idle ones closed least recently used first, busy ones
-//! never, a newcomer never refused, the sum of allowances never over the total), and the WAL limit
-//! with the truncating checkpoint after the last job.
+//! never, a newcomer never refused, the sum of allowances never over the total), the WAL limit
+//! with the truncating checkpoint after the last job, and connections that ran a bulk build not
+//! being kept.
 
 use super::*;
 use ace_core::embedding::build_embed_text;
@@ -377,4 +378,28 @@ fn the_last_job_over_the_wal_limit_checkpoints_and_truncates() {
     // Under the limit: no checkpoint.
     lookup(&repos, &index);
     assert_eq!(repos.stats().wal_checkpoints, 1);
+}
+
+#[test]
+fn a_connection_that_ran_a_bulk_build_is_not_kept() {
+    let scratch = Scratch::new("bulk");
+    let index = scratch.indexes(1, 2).remove(0);
+    let repos = Repos::new(1 << 30, "test");
+
+    // The negative control: a connection that only read is kept and handed out again.
+    let reader = repos.checkout(&index, None, None).unwrap();
+    assert!(!reader.ran_bulk_build());
+    repos.checkin(reader);
+    let again = repos.checkout(&index, None, None).unwrap();
+    assert_eq!(repos.stats().connections_opened, 1);
+
+    // A bulk build (rolled back here) marks its connection, which is closed when it comes back.
+    let mut builder = again;
+    drop(builder.begin_bulk().unwrap());
+    assert!(builder.ran_bulk_build());
+    repos.checkin(builder);
+    let next = repos.checkout(&index, None, None).unwrap();
+    assert!(!next.ran_bulk_build());
+    assert_eq!(repos.stats().connections_opened, 2);
+    repos.checkin(next);
 }

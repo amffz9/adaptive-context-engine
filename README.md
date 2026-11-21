@@ -179,9 +179,10 @@ of a large repository) prints `[ace] indexing <root>: <done>/<total> files…` t
 them; `ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is the
 auto-detected Git root, which may be a whole monorepo; pass `--root` to index only part of it.
 
-Every command runs in its own process; there is no background service. Two commands that need to
-write the same index take turns, and the one that waits says so on stderr. `--no-daemon` and
-`ACE_NO_DAEMON` from 2.x are accepted and ignored.
+Every CLI command runs in its own process; there is no background service. Two commands that need
+to write the same index take turns, and the one that waits says so on stderr. The CLI accepts and
+ignores `--no-daemon` from 2.x. Only `ace mcp` keeps state between calls (see
+[Setup with Claude Code](#setup-with-claude-code)); `ACE_NO_DAEMON=1` makes it run each call afresh.
 
 ### Flag syntax
 
@@ -270,6 +271,10 @@ For example, a project-level Windows configuration can contain:
 GPU execution is most useful for a large initial or forced embedding run.
 Incremental runs reuse cached vectors, and embedding one query is small enough
 that GPU startup and transfer overhead may erase the inference speedup.
+
+On DirectML, a model session that has already run gives slightly different vectors for a few
+inputs than a fresh one. `ace mcp` keeps its sessions between calls, so after its first model call
+its vectors can differ that slightly from a one-shot `ace embed` or `ace query`.
 
 Precision precedence is `--dtype`, then `"embedDtype"` in `.ace.json`, then
 `ACE_EMBED_DTYPE`, then `q8`. Supported values are `q8`, `fp16`, and `fp32`.
@@ -394,15 +399,19 @@ the project root like any other command (nearest Git root, `--root`, or
 The server stays up for the session and keeps each repository's index open
 (memory-mapped), the decoded embedding matrix and the loaded model between
 calls, so repeated lookups skip the start-up cost (on this repository a search
-takes about 10 ms instead of 31 ms, a hybrid query about 14 ms instead of
-150 ms). Each call runs on its own thread and the answers equal what the CLI
+takes about 21 ms instead of 40 ms one-shot, a hybrid query about 25 ms instead
+of 167 ms, and on a 143k-symbol repository a hybrid query 205 ms instead of
+1 s). Each call runs on its own thread and the answers equal what the CLI
 prints. Edits are picked up at once, and other `ace` processes keep working on
 the same index. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory it keeps,
 `"daemonCacheMb"` in `.ace.json` caps one repository's share, and
 `ACE_NO_DAEMON=1` makes it run each call afresh. The memory goes first to the
 embedding matrix, then to page caches, then to mapping the index file; a
 repository that does not fit gets less (it is still served), and idle
-repositories are closed, least recently used first, to make room for another.
+repositories are closed, least recently used first, to make room for another;
+otherwise an index stays open until the server exits. Its kept connections
+limit the write-ahead log to 64 MiB, and the last call out of a repository
+resets a log that other readers let grow past that.
 `ACE_DAEMON_TRACE=1` writes one stderr line per tool call (who answered and how
 long it took) and a summary when the server exits.
 
@@ -414,12 +423,19 @@ open; the next hybrid query starts it again. It exits with the server, even
 when the server is killed, and a model crash or a model call that will not
 stop costs the worker, not the server.
 
+On Windows, a process without a window, as `ace mcp` and its worker are, runs under
+power throttling (EcoQoS) from a few seconds after it starts, which can make an embed or a
+rebuild inside the server slower than the same one-shot command. `powercfg /powerthrottling
+disable /path "C:\path\to\ace.exe"`, run from an administrator prompt, exempts the executable.
+
 `ace_embed` and `ace_reindex` run inside the server too. With a progress token
 their progress lines arrive as progress notifications. An `ace_embed` call
 while the same embed runs follows that run to its result; a different long
 command on the same repository (`ace_reindex`, or `ace_embed` with `force`) is
 refused with the running job's id. At most two full index builds run at once;
-a third waits and says for which job. Cancelling the call cancels the embed,
+a third waits and says for which job. A build that starts alone parses on three
+quarters of the cores (the rest keeps lookups quick meanwhile), one that starts
+beside another on half. Cancelling the call cancels the embed,
 which keeps every batch it wrote, so the next embed resumes. When the client
 closes the server, running lookups and embeds are cancelled and a running
 rebuild is let finish.
@@ -586,9 +602,9 @@ ace uninit [--root /path/to/project] [--force]
 `<root>/.ace/` in repo-local mode, after which the repository can be deleted.
 While `ace mcp` has an index open, `cache clear`, `cache prune` and `uninit`
 run from a shell delete nothing and name the server and its pid (exit 1); end
-that process first. Inside the server they first close the index; `uninit`
-refuses while an embed or reindex runs on it there, and `--force` cancels that
-job instead.
+that process (or the MCP session that started it) first; `ace mcp` offers no
+tool for them. After the server exits the index files are free again, on
+Windows too.
 
 ## License
 

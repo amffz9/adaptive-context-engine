@@ -319,14 +319,15 @@ impl Repos {
     }
 
     /// Takes a connection back: unbinds it from its job, and keeps it when it is idle (no open
-    /// transaction) and fewer than [`POOLED`] are kept; otherwise closes it. When it was the last
+    /// transaction), has run no bulk build ([`Store::ran_bulk_build`]) and fewer than [`POOLED`]
+    /// are kept; otherwise closes it. When it was the last
     /// one handed out and the WAL is over the limit, it first runs a truncating checkpoint on
     /// this thread (one that does not wait for other processes).
     pub fn checkin(&self, mut store: Store) {
         let Some(repo) = self.table().repos.get(store.path()).cloned() else {
             return;
         };
-        let reusable = store.bind(None).is_ok() && store.is_idle();
+        let reusable = store.bind(None).is_ok() && store.is_idle() && !store.ran_bulk_build();
         // Still counted as handed out while it checkpoints, so `close` waits for it.
         let last = repo.state().out == 1;
         if last && reusable && store.wal_size() > self.wal_limit {
@@ -338,10 +339,17 @@ impl Repos {
             }
         }
         let mut state = repo.state();
-        state.out = state.out.saturating_sub(1);
         if reusable && !state.closed && state.idle.len() < POOLED {
+            state.out = state.out.saturating_sub(1);
             state.idle.push(store);
+            return;
         }
+        // Closed before it stops counting as handed out: `close` must not see the repository
+        // free while this file is still open (Windows then refuses the deletion that follows).
+        drop(state);
+        drop(store);
+        let mut state = repo.state();
+        state.out = state.out.saturating_sub(1);
     }
 
     /// The open repository for `db_path`, opening it (and a first connection, returned) when it

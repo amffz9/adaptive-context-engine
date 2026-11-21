@@ -241,6 +241,8 @@ pub struct Store {
     /// The relink configuration of the current write session: `None`
     /// until read; reset when a transaction starts and after every vector write.
     relink: RefCell<Option<Option<vectors::RelinkConfig>>>,
+    /// A bulk build has run on this connection ([`Store::begin_bulk`]).
+    bulk_built: bool,
 }
 
 fn now_ms() -> i64 {
@@ -383,6 +385,7 @@ impl Store {
             bound: None,
             prepared: RefCell::new(BTreeSet::new()),
             relink: RefCell::new(None),
+            bulk_built: false,
         };
         store.ensure_schema()?;
         store.ensure_generation();
@@ -492,6 +495,14 @@ impl Store {
     /// No transaction is open (a kept connection may be reused).
     pub fn is_idle(&self) -> bool {
         self.conn.is_autocommit()
+    }
+
+    /// A bulk build has run on this connection, finished or not. A host does not keep such a
+    /// connection: the next bulk build on it loads its rows about 25% slower than on a new one
+    /// (measured on Windows in step 1.9 of the query-daemon plan), and its page cache holds the
+    /// pages of the build.
+    pub fn ran_bulk_build(&self) -> bool {
+        self.bulk_built
     }
 
     fn stmt(&self, sql: &'static str) -> StoreResult<CachedStatement<'_>> {
@@ -698,6 +709,7 @@ impl Store {
             ));
         }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.bulk_built = true;
         self.invalidate_relink();
         let relinker = match self.bulk_relinker() {
             Ok(relinker) => relinker,
@@ -706,14 +718,16 @@ impl Store {
                 return Err(error);
             }
         };
-        let writer = BulkWriter {
+        let mut writer = BulkWriter {
             store: self,
             finished: false,
             interner: refs_blob::Interner::fresh(),
             relinker,
+            links_paused: false,
         };
         writer.store.conn.flush_prepared_statement_cache();
         writer.store.conn.execute_batch(schema::DROP_TRIGGERS)?;
+        writer.links_paused = writer.store.pause_link_triggers()?;
         writer.store.conn.execute_batch(refs_blob::DELETE_ALL)?;
         // `symbol_vectors` goes with the symbol rows; `vector_cache` and the embed meta keys stay,
         // so unchanged texts relink as the rows are inserted again.
@@ -1539,6 +1553,9 @@ pub struct BulkWriter<'a> {
     interner: refs_blob::Interner,
     /// Relinks inserted symbols to cached vectors; `None` when the root has no embed model.
     relinker: Option<vectors::Relinker>,
+    /// The vector-link triggers are dropped until `finish`, which moves the counter once
+    /// ([`Store::pause_link_triggers`]).
+    links_paused: bool,
 }
 
 impl BulkWriter<'_> {
@@ -1582,6 +1599,9 @@ impl BulkWriter<'_> {
         conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild')")?;
         step();
         conn.execute_batch(schema::TRIGGERS)?;
+        if self.links_paused {
+            self.store.resume_link_triggers()?;
+        }
         step();
         conn.execute_batch("COMMIT")?;
         self.finished = true;

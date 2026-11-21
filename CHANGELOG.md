@@ -56,8 +56,9 @@
   connections (memory-mapped, with a larger page cache), the decoded vector matrix while the
   index's vectors are unchanged, the loaded embedding model, and resolved roots. Each lookup tool
   call runs as a job on its own thread, so a slow call no longer holds up the others; replies keep
-  their request ids. On this repository a search call takes about 10 ms instead of 31 ms one-shot
-  and a hybrid query about 14 ms instead of 150 ms. Output is unchanged. Writes a lookup makes
+  their request ids. On this repository a search call takes about 21 ms instead of 40 ms one-shot
+  and a hybrid query about 25 ms instead of 167 ms (205 ms instead of 1 s on a 143k-symbol
+  repository). Output is unchanged. Writes a lookup makes
   after an edit are ordered inside the process before the writer lock; with a progress token
   the call's wait lines arrive as progress notifications, `--quiet` or not. An MCP cancellation
   cancels the call's job. `ACE_DAEMON_CACHE_MB` (default 1024) caps the memory kept for matrices,
@@ -68,7 +69,9 @@
   closes idle repositories, least recently used first, and gets whatever is left when the others
   are busy (it is still served, with less kept). Its kept connections have a 64 MiB WAL size
   limit, and when a repository's last call ends with the WAL over it (other readers kept it from
-  being reset), that call runs a truncating checkpoint before it returns. `ACE_DAEMON_TRACE=1`
+  being reset), that call runs a truncating checkpoint before it returns. A connection that ran a
+  full index build is closed afterwards rather than kept, since the next build on it would load
+  its rows about a quarter slower. `ACE_DAEMON_TRACE=1`
   also writes one line per tool call (`[ace] call 7 search: served exit 0 9.4 ms`: who answered,
   the core or a one-shot run) and adds evictions, checkpoints and the memory allotted to the exit
   report.
@@ -81,7 +84,13 @@
   model call; a model call that does not stop 10 s after that ends the worker, not the server.
   When the worker dies during a call, the call is sent once more to a new worker; when that one
   dies too, the call fails with an internal error rather than answering a lexical result. A
-  model that failed to load is not tried again for 60 s.
+  model that failed to load is not tried again for 60 s. On DirectML a session that has already
+  run gives slightly different vectors for a few inputs than a fresh one, so after its first model
+  call `ace mcp` can differ that slightly from a one-shot `ace embed` or `ace query`.
+- On Windows, `ace mcp` and its worker have no window, so Windows runs them under power
+  throttling (EcoQoS) from a few seconds after they start, and CPU-bound work inside them
+  (embedding, parsing) can run 30-45% slower than in a one-shot command. ace does not opt out
+  yet; `powercfg /powerthrottling disable /path <ace.exe>` exempts the executable (README).
 
 ### Output
 
@@ -108,7 +117,10 @@
   progress lines as progress notifications. A repeat of the running command follows it to its
   result; another long command on the same repository, or any `force`, is refused with
   `[ace] error: ace embed is already running (job N)`. At most two full index builds run at once
-  in the server; a third waits with `[ace] waiting for job N (ace reindex, 120/900 files)…`.
+  in the server; a third waits with `[ace] waiting for job N (ace reindex, 120/900 files)…`. A
+  build that starts alone parses on three quarters of the cores, leaving the rest to lookups (on
+  CppCorpus its rebuild is about 3% longer than on all of them, and a search meanwhile stays
+  near its usual time instead of several times it), one that starts beside another on half.
   Cancelling the call cancels the job when no other call follows it. When stdin closes, lookups
   and embeds are cancelled and a rebuild is let finish; a job that does not stop 10 s after its
   cancel is left behind, and while one is, later calls run one-shot.
@@ -125,9 +137,10 @@
   names itself in `<index>-host`). `ace cache clear`, `ace cache prune`, `ace uninit` and the
   recovery from a corrupt index then delete nothing and exit 1 with
   `index in use by the ace daemon (ace mcp, pid N): <path>; nothing was deleted. End that process
-  first.` instead of failing part-way (on Windows, with os error 32). Run inside the server they
-  close the index first; `uninit` there refuses while an embed or reindex runs on the index, and
-  `--force` cancels it. Exit code 1 now also means "index in use" (JSON code `in_use`).
+  first.` instead of failing part-way (on Windows, with os error 32). `ace mcp` has no tool for
+  them; the server core runs them by closing the index first (`uninit` there refuses while an
+  embed or reindex runs on the index, and `--force` cancels it), for the standalone daemon to
+  come. Exit code 1 now also means "index in use" (JSON code `in_use`).
 
 ### Indexing and the store
 

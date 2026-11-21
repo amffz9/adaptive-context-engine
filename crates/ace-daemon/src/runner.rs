@@ -261,11 +261,19 @@ impl Drop for BulkHeld {
     }
 }
 
-/// Threads a bulk build parses on in a core: half the machine's cores.
-fn bulk_threads() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZeroUsize::get)
-        .div_ceil(2)
+/// Threads a bulk build parses on in a core, given how many bulk builds hold a slot with it
+/// included. Alone it takes three quarters of the machine's cores: the quarter left keeps the
+/// lookups served meanwhile, here or in another process, at their usual time (step 1.9 measured a
+/// search at 24 ms instead of 135 ms during a CppCorpus rebuild on all 16 cores, for a
+/// rebuild 3% longer). Beside another build each takes an equal share (half at
+/// [`crate::turns::BULK_SLOTS`]). The count is taken once, when the build starts.
+fn bulk_threads(running: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    if running <= 1 {
+        cores - cores / 4
+    } else {
+        cores.div_ceil(running)
+    }
 }
 
 impl std::fmt::Debug for JobHooks {
@@ -347,8 +355,9 @@ impl IndexHooks for JobHooks {
             JobHooks::wait_line(inner, job, *quiet, line);
         })?;
         job.set_in_bulk(true);
+        let running = bulk.holders(&()).len();
         Ok(Some(BulkTurn {
-            threads: bulk_threads(),
+            threads: bulk_threads(running),
             held: Box::new(BulkHeld {
                 _turn: turn,
                 job: Arc::clone(job),
@@ -472,5 +481,19 @@ impl Runner {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bulk_threads;
+
+    #[test]
+    fn a_lone_bulk_build_leaves_a_quarter_of_the_cores_and_two_share_them() {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        assert_eq!(bulk_threads(1), cores - cores / 4);
+        assert_eq!(bulk_threads(0), bulk_threads(1));
+        assert!(bulk_threads(1) >= 1);
+        assert_eq!(bulk_threads(2), cores.div_ceil(2));
     }
 }
