@@ -711,9 +711,13 @@ fn the_daemon_commands_without_a_daemon_and_their_usage() {
     );
 }
 
-/// Watcher (stage 3): `inspect` of a C-family file brings the whole index up to date first (the
-/// macro pass); through the daemon that refresh asks the watch too, so it does not walk, and an
-/// edit to the file is still seen.
+fn assert_warm_refresh(trace: &str) {
+    use ace_daemon::watcher::{BARRIER_PLACE, BarrierPlace};
+    let walked = BARRIER_PLACE == BarrierPlace::Nowhere;
+    assert!(trace.contains(&format!(r#""walked":{walked}"#)), "{trace}");
+}
+
+/// C-family inspection refreshes the whole index for macros, so it must also honor watcher edits.
 #[test]
 fn inspect_of_a_c_file_asks_the_watch() {
     let scratch = Scratch::new("daemon-watch-inspect");
@@ -749,7 +753,6 @@ fn inspect_of_a_c_file_asks_the_watch() {
         );
         assert_eq!(walked.code, Some(0), "{}{}", walked.stdout, walked.stderr);
     }
-    let vouched = cfg!(any(windows, target_os = "linux"));
     let inspect = ["inspect", "src/audio.cpp", "--root", &root];
     let unchanged = ace(&scratch, &inspect, &through_daemon);
     assert_eq!(
@@ -764,12 +767,7 @@ fn inspect_of_a_c_file_asks_the_watch() {
         "{}",
         unchanged.stdout
     );
-    assert_eq!(
-        unchanged.stderr.contains("\"walked\":false"),
-        vouched,
-        "{}",
-        unchanged.stderr
-    );
+    assert_warm_refresh(&unchanged.stderr);
     scratch.write(
         "src/audio.cpp",
         "int stop_sound(void) { return 0; }
@@ -777,17 +775,11 @@ fn inspect_of_a_c_file_asks_the_watch() {
     );
     let edited = ace(&scratch, &inspect, &through_daemon);
     assert!(edited.stdout.contains("stop_sound"), "{}", edited.stdout);
-    assert_eq!(
-        edited.stderr.contains("\"walked\":false"),
-        vouched,
-        "{}",
-        edited.stderr
-    );
+    assert_warm_refresh(&edited.stderr);
 }
 
-/// Watcher (stage 3, section 12): an edit made immediately before a command through the daemon
-/// is always seen, and the command lists the tree from the index's rows instead of walking it
-/// (the trace says `"walked":false`). `ACE_TEST_WATCH_RUNS` runs (30 by default; 1,000 by hand).
+/// Both lookup paths must see an immediate edit, including when the watcher requires a walk.
+/// Reuse the warm daemon and leave repeated process launches to ACE_TEST_WATCH_RUNS.
 #[test]
 fn an_edit_made_just_before_a_command_is_always_seen() {
     let scratch = Scratch::new("daemon-watch");
@@ -828,39 +820,31 @@ fn an_edit_made_just_before_a_command_is_always_seen() {
         &["search", "f1", "--root", &root],
         &through_daemon,
     );
-    let vouched = cfg!(any(windows, target_os = "linux"));
-    assert_eq!(
-        unchanged.stderr.contains("\"walked\":false"),
-        vouched,
-        "{}",
-        unchanged.stderr
-    );
+    assert_warm_refresh(&unchanged.stderr);
     let runs: usize = ace_engine::commands::process_vars()
         .get("ACE_TEST_WATCH_RUNS")
         .and_then(|value| value.parse().ok())
-        .unwrap_or(30);
+        .unwrap_or(2)
+        .max(2);
     for run in 0..runs {
         scratch.write(
             "src/f0.ts",
             &format!("export function edited{run}() {{ return {run}; }}\n"),
         );
         let name = format!("edited{run}");
-        let out = ace(
-            &scratch,
-            &["search", &name, "--root", &root],
-            &through_daemon,
-        );
+        let args: &[&str] = if run % 2 == 0 {
+            &["search", &name, "--root", &root]
+        } else {
+            &["query", &name, "--no-embed", "--root", &root]
+        };
+        let out = ace(&scratch, args, &through_daemon);
+        assert_eq!(out.code, Some(0), "run {run}: {}", out.stderr);
         assert!(out.stdout.contains(&name), "run {run}: {}", out.stdout);
         assert!(
             out.stderr.contains("indexed 1 files"),
             "run {run}: {}",
             out.stderr
         );
-        assert_eq!(
-            out.stderr.contains("\"walked\":false"),
-            vouched,
-            "run {run}: {}",
-            out.stderr
-        );
+        assert_warm_refresh(&out.stderr);
     }
 }

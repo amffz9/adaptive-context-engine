@@ -956,6 +956,7 @@ mod tests {
         })
     }
 
+    /// Command classification determines whether disconnecting cancels or detaches work.
     #[test]
     fn kinds_follow_the_first_word() {
         assert_eq!(JobKind::of(&argv(&["search", "x"])), JobKind::Lookup);
@@ -969,6 +970,7 @@ mod tests {
         assert_eq!(JobKind::of(&argv(&["--help"])), JobKind::Other);
     }
 
+    /// Finished jobs must remain visible without consuming admission slots.
     #[test]
     fn the_table_is_capped_and_finished_jobs_are_listed() {
         let jobs = Jobs::new(2, Timing::default());
@@ -985,6 +987,7 @@ mod tests {
         assert_eq!(jobs.served(), vec![(JobKind::Lookup, "done", 1)]);
     }
 
+    /// Late cancellation must leave completed jobs alone and report that nothing changed.
     #[test]
     fn cancel_sets_the_token_of_a_running_job_only() {
         let jobs = Jobs::new(4, Timing::default());
@@ -1085,6 +1088,7 @@ mod tests {
         assert!(second.job.token.is_cancelled());
     }
 
+    /// Only silent work should trigger cancellation and eventually stop new admissions.
     #[test]
     fn the_watchdog_stalls_then_cancels_silent_jobs_but_not_waiting_ones() {
         let timing = Timing {
@@ -1099,7 +1103,10 @@ mod tests {
         let waiting = jobs.register(&argv(&["search", "b"])).unwrap();
         let ticking = jobs.register(&argv(&["search", "c"])).unwrap();
         waiting.set_waiting(WaitsFor::Job(silent.id));
-        let stalled = silent.status().last_tick + Duration::from_millis(40);
+        let before = Duration::from_nanos(1);
+        let stalled = silent.status().last_tick + jobs.shared.timing.stall_after;
+        jobs.shared.watch_at(stalled - before);
+        assert_eq!(silent.state(), JobState::Running);
         ticking.token.tick();
         jobs.shared.watch_at(stalled);
         assert_eq!(silent.state(), JobState::Stalled);
@@ -1110,7 +1117,9 @@ mod tests {
         jobs.shared.watch_at(stalled);
         assert_eq!(silent.state(), JobState::Running);
         ticking.token.tick();
-        let timeout = stalled + Duration::from_millis(100);
+        let timeout = stalled + jobs.shared.timing.cancel_after;
+        jobs.shared.watch_at(timeout - before);
+        assert_eq!(silent.state(), JobState::Stalled);
         jobs.shared.watch_at(timeout);
         assert!(silent.token.is_cancelled());
         assert_eq!(silent.state(), JobState::Cancelling);
@@ -1119,8 +1128,10 @@ mod tests {
         assert_eq!(jobs.draining(), None);
         // Cancellation records its own timestamp when the token fires.
         let cancelled = silent.status().cancelled_at.unwrap();
-        jobs.shared
-            .watch_at(timeout.max(cancelled) + Duration::from_millis(80));
+        let stuck = cancelled + jobs.shared.timing.end_after_cancel;
+        jobs.shared.watch_at(stuck - before);
+        assert_eq!(jobs.draining(), None);
+        jobs.shared.watch_at(stuck);
         assert_eq!(jobs.draining(), Some(silent.id));
         assert_eq!(jobs.register(&argv(&["search", "d"])).err(), Some(Busy));
     }
