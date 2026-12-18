@@ -259,7 +259,11 @@ fn writes_during_calls_are_never_lost() {
 #[test]
 fn each_unknown_cause() {
     let fixture = fixture("watch-causes", settings());
-    assert_eq!(fixture.changed(), Changed::Unknown(Cause::NoWalk));
+    // An unavailable barrier takes precedence over NoWalk in a real request.
+    assert_eq!(
+        fixture.watch.changed_without_barrier(&fixture.key).changed,
+        Changed::Unknown(Cause::NoWalk)
+    );
     fixture.walk();
     if !has_barrier() {
         assert_eq!(fixture.changed(), Changed::Unknown(Cause::NoBarrier));
@@ -363,7 +367,18 @@ fn a_link_to_a_file_is_unknown() {
         // Windows without the privilege to make links.
         return;
     }
-    assert_eq!(fixture.changed(), Changed::Unknown(Cause::Links));
+    let changed = fixture.changed();
+    if has_barrier() {
+        assert_eq!(changed, Changed::Unknown(Cause::Links));
+    } else {
+        // Without ordered events the link notification may still be in flight.
+        // The caller must walk, and that scan must detect the link.
+        assert!(matches!(
+            changed,
+            Changed::Unknown(Cause::NoBarrier | Cause::Links)
+        ));
+        assert!(scan(&fixture.root).links);
+    }
 }
 
 /// The files a full walk lists under `root`.
