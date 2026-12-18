@@ -15,6 +15,7 @@ mod daemon;
 mod help;
 mod mcp;
 mod render;
+mod setup;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
 use ace_core::request::{Command, GlobalOptions, Request};
@@ -416,6 +417,9 @@ fn main() {
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let vars = ace_engine::commands::process_vars();
+    if argv.first().is_some_and(|arg| arg == "setup") {
+        std::process::exit(setup::main(&argv[1..], &cwd, &vars));
+    }
     // `ace daemon status|stop|jobs|cancel`, and `run` (hidden): a daemon in the foreground.
     if argv.first().map(String::as_str) == Some("daemon") {
         std::process::exit(daemon::main(

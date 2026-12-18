@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+### Review fixes
+
+- Multi-file inspect excludes omitted paths from the error count.
+- The Windows installer protects unrelated files and existing backup directories.
+  Remote sources require HTTPS and must serve files without redirects.
+- Linux and macOS release jobs invoke the packaging script through `sh` and
+  check the unpacked executable's exit status and help text.
+
 ### Added
+
+- `ace setup` previews Codex and Claude Code settings, bundled skills and optional
+  project instructions. Use `--agent codex` or `--agent claude` with `--apply`
+  to install, `--check` to verify files and `--rollback` to restore the last change.
 
 - Release packaging: `scripts/package.ps1` (Windows x64, proven) and `scripts/package.sh` (Linux,
   macOS, unverified) build a locked release, check the binary's dynamic dependencies, and write an

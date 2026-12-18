@@ -34,7 +34,7 @@ against upstream license files in the release process and need an owner's eye be
 
 ## Rust crates
 
-187 crates reachable from `ace-cli` through normal dependencies on any target,
+196 crates reachable from `ace-cli` through normal dependencies on any target,
 with the license expression each declares in its manifest. The full license text of each is in
 its source package (crates.io) or repository.
 
@@ -42,30 +42,30 @@ its source package (crates.io) or repository.
 
 | License expression | Crates |
 |---|---|
-| `MIT OR Apache-2.0` | 96 |
-| `MIT` | 38 |
-| `Apache-2.0 OR MIT` | 6 |
+| `MIT OR Apache-2.0` | 102 |
+| `MIT` | 39 |
+| `Apache-2.0 OR MIT` | 7 |
 | `MIT/Apache-2.0` | 6 |
-| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 5 |
 | `Unlicense OR MIT` | 5 |
+| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 5 |
 | `ISC` | 4 |
 | `Apache-2.0` | 3 |
-| `Apache-2.0 OR ISC OR MIT` | 2 |
-| `Apache-2.0/MIT` | 2 |
-| `Unlicense/MIT` | 2 |
-| `CDLA-Permissive-2.0` | 2 |
 | `BSD-3-Clause` | 2 |
-| `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 |
-| `Apache-2.0 OR MIT OR Zlib` | 2 |
+| `Unlicense/MIT` | 2 |
+| `MIT OR Apache-2.0 OR LGPL-2.1-or-later` | 2 |
+| `CDLA-Permissive-2.0` | 2 |
 | `Zlib OR Apache-2.0 OR MIT` | 2 |
-| `(MIT OR Apache-2.0) AND Unicode-3.0` | 1 |
-| `Apache-2.0 / MIT` | 1 |
+| `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 |
+| `Apache-2.0/MIT` | 2 |
+| `Apache-2.0 OR MIT OR Zlib` | 2 |
+| `Apache-2.0 OR ISC OR MIT` | 2 |
 | `CC0-1.0` | 1 |
-| `BSL-1.0` | 1 |
-| `MIT OR Apache-2.0 OR LGPL-2.1-or-later` | 1 |
-| `Apache-2.0 AND ISC` | 1 |
 | `Zlib` | 1 |
 | `Apache-2.0 OR BSL-1.0` | 1 |
+| `Apache-2.0 AND ISC` | 1 |
+| `Apache-2.0 / MIT` | 1 |
+| `BSL-1.0` | 1 |
+| `(MIT OR Apache-2.0) AND Unicode-3.0` | 1 |
 
 ### Crates
 
@@ -75,9 +75,9 @@ its source package (crates.io) or repository.
 | aho-corasick | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick |
 | base64 | 0.13.1 | MIT/Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-set |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | bstr | 1.13.1 | MIT OR Apache-2.0 | https://github.com/BurntSushi/bstr |
 | bumpalo | 3.20.3 | MIT OR Apache-2.0 | https://github.com/fitzgen/bumpalo |
 | bytes | 1.12.1 | MIT | https://github.com/tokio-rs/bytes |
@@ -106,10 +106,12 @@ its source package (crates.io) or repository.
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 | https://github.com/sfackler/rust-fallible-iterator |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | https://github.com/sfackler/fallible-streaming-iterator |
 | fancy-regex | 0.17.0 | MIT | https://github.com/fancy-regex/fancy-regex |
+| fastrand | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand |
 | fnv | 1.0.7 | Apache-2.0 / MIT | https://github.com/servo/rust-fnv |
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
+| getrandom | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | globset | 0.4.21 | Unlicense OR MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/globset |
 | half | 2.7.1 | MIT OR Apache-2.0 | https://github.com/VoidStarKat/half-rs |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
@@ -156,13 +158,14 @@ its source package (crates.io) or repository.
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | https://github.com/cryptocorrosion/cryptocorrosion |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 |
 | quote | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote |
+| r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
+| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
 | rand | 0.9.5 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon |
 | rayon-cond | 0.4.0 | Apache-2.0/MIT | https://github.com/cuviper/rayon-cond |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon |
-| r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
 | regex | 1.13.1 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-automata | 0.4.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-syntax | 0.8.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
@@ -201,13 +204,18 @@ its source package (crates.io) or repository.
 | subtle | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle |
 | syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
+| tempfile | 3.27.0 | MIT OR Apache-2.0 | https://github.com/Stebalien/tempfile |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | tokenizers | 0.23.2 | Apache-2.0 | https://github.com/huggingface/tokenizers |
+| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| toml_edit | 0.25.12+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | tree-sitter | 0.25.10 | MIT | https://github.com/tree-sitter/tree-sitter |
 | tree-sitter-bash | 0.25.1 | MIT | https://github.com/tree-sitter/tree-sitter-bash |
-| tree-sitter-cpp | 0.23.4 | MIT | https://github.com/tree-sitter/tree-sitter-cpp |
 | tree-sitter-c-sharp | 0.23.5 | MIT | https://github.com/tree-sitter/tree-sitter-c-sharp |
+| tree-sitter-cpp | 0.23.4 | MIT | https://github.com/tree-sitter/tree-sitter-cpp |
 | tree-sitter-css | 0.25.0 | MIT | https://github.com/tree-sitter/tree-sitter-css |
 | tree-sitter-go | 0.25.0 | MIT | https://github.com/tree-sitter/tree-sitter-go |
 | tree-sitter-html | 0.23.2 | MIT | https://github.com/tree-sitter/tree-sitter-html |
@@ -252,6 +260,7 @@ its source package (crates.io) or repository.
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| winnow | 1.0.5 | MIT | https://github.com/winnow-rs/winnow |
 | wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/wit-bindgen |
 | xxhash-rust | 0.8.19 | BSL-1.0 | https://github.com/DoumanAsh/xxhash-rust |
 | zerocopy | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | https://github.com/google/zerocopy |

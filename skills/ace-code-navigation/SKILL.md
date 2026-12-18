@@ -28,7 +28,7 @@ Use `ace` as the default navigation tool for supported code files instead of bro
 
 ## Blocked by a sandbox
 
-An `ace` command that fails with `[ace] error: Permission denied (os error 13)`, `Operation not permitted (os error 1)`, `sqlite: unable to open database file`, or `sqlite: attempt to write a readonly database` has hit the sandbox's write policy on ACE's cache, `~/.cache/ace` (or `%LOCALAPPDATA%\ace`). The message may not name the path. The index is fine. Every `ace` command, read-only ones included, writes to that cache, and writing it is not a change to the repository.
+An `ace` command that fails with `[ace] error: Permission denied (os error 13)`, `Operation not permitted (os error 1)`, `sqlite: unable to open database file`, or `sqlite: attempt to write a readonly database` has hit the sandbox's write policy on ACE's cache, `~/.cache/ace` by default. The message may not name the path. The index is fine. Every `ace` command, read-only ones included, writes to that cache, and writing it is not a change to the repository.
 
 1. Rerun the same command with the harness's unsandboxed retry: `dangerouslyDisableSandbox` in Claude Code, an escalated-permissions request in Codex. Say that `ace` needs to write its index cache. One retry, same command.
 2. Finish the task with `ace`. Do not substitute grep or whole-file reads, and do not delete or move the cache.

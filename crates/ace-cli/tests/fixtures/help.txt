@@ -94,6 +94,9 @@ Commands:
       Remove the current root's cached index, or every cached index.
       prune and clear delete nothing while "ace mcp" or a daemon has one of the indexes open.
 
+  ace setup [--agent codex|claude] [--project] [--check | --apply | --rollback]
+      Preview agent skill and cache permissions. Use --apply to write, --project for instructions.
+
   ace uninit [--root <path>] [--force]
       Remove the current root's index: its cache directory, or <root>/.ace/ in repo-local mode.
       Deletes nothing while "ace mcp" or a daemon has the index open. Run inside one, it

@@ -26,6 +26,9 @@ ace-embed.workspace = true
 ace-engine.workspace = true
 ace-daemon.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+tempfile = "3"
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 signal-hook.workspace = true
 
 [dev-dependencies]

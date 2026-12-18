@@ -1,9 +1,12 @@
 # Adaptive Context Engine (ACE)
 
-A CLI tool that gives AI coding agents efficient, multi-level codebase
-retrieval using tree-sitter AST parsing. Instead of reading entire files,
-agents run `ace inspect` and get only what they need — typically saving
-85–95% of context tokens.
+ACE uses tree-sitter to index code for AI coding agents. Use `ace inspect`
+to read a symbol list, signatures, selected definitions or a full file.
+
+**Project status** — The daemon is opt-in and release archives are unpublished.
+See the [release roadmap](plans/roadmap.md) for verification and blockers,
+the [changelog](CHANGELOG.md) for changes and the [backlog](TODO.md) for ideas.
+The first command after upgrading rebuilds older indexes because extraction changed.
 
 ## CLI first, MCP optional
 
@@ -37,13 +40,17 @@ scripts/package.ps1                                   # writes dist/ace-<version
 scripts/install.ps1 -Archive dist\ace-3.0.0-x86_64-pc-windows-msvc.zip
 ```
 
+**Use a dedicated ACE directory.** The installer accepts an empty directory or
+an existing ACE package with matching executable metadata and no unrelated files.
+Keep shared directories such as `.cargo\bin` separate. Use a trusted local archive
+and checksum or a direct HTTPS source with `-From` and `-Version`. Redirects are disabled.
+
 `install.ps1` verifies the checksum before extracting anything, installs into
 `%LOCALAPPDATA%\Programs\ace\bin` (`-InstallDir` changes it; the directory is added to your user
 `PATH` unless you pass `-NoPath`), runs `ace --help`, and restores the previous version if that
 fails. A running daemon keeps the old build until you run `ace daemon stop`.
 
-Linux and macOS archives (`scripts/package.sh`, `.github/workflows/release.yml`) are written but
-**unverified**: they have never been run on those systems. Until they are, build from source.
+Linux and macOS packaging remains **unverified**. Build from source on those systems.
 
 ### Build from source
 
@@ -538,10 +545,10 @@ closed, least recently used first, to make room for another. A repository no com
 5 minutes is closed as well (`ACE_DAEMON_REPO_IDLE_MS`); the next command opens it again and
 checks every file once; a standalone `ace mcp` does the same. Connections keep the write-ahead log to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
 
-**Windows.** A process without a window, as the daemon and its worker are, runs under power
-throttling (EcoQoS) from a few seconds after it starts, which can make an embed or a rebuild
-inside it 30-45% slower than the same one-shot command. `powercfg /powerthrottling disable /path
-"C:\path\to\ace.exe"`, run from an administrator prompt, exempts the executable. On DirectML a
+**Windows.** Leave the default power policy in place. The latest
+[measurements](plans/roadmap.md#1-stabilize-the-daemon) showed little change in rebuild
+times with throttling disabled. The embedding comparison had only two samples under load.
+On DirectML a
 session that has already run gives slightly different vectors for a few inputs than a fresh one,
 so after its first model call the daemon can differ that slightly from a one-shot `ace embed` or
 `ace query`. A daemon started by hand from `target\release\ace.exe` keeps Windows from replacing
@@ -550,12 +557,16 @@ that file; the daemons commands start run from a copy. While a daemon watches a 
 itself works); the daemon releases it 5 minutes after the last command on that repository
 (`ACE_DAEMON_REPO_IDLE_MS`), and `ace daemon stop` at once.
 
-**Before it becomes the default.** Measured on Windows and on Linux under WSL2. Still to do:
-macOS, and a Rust 1.101 toolchain so Windows starts daemons by itself.
+**Rollout.** Windows builds compiled with Rust 1.100 require manual daemon startup.
+Auto-start tests passed on 1.101.0-beta.7. Stable Windows auto-start, native Linux
+and macOS checks remain open.
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, HTML, Svelte, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.
+TypeScript, TSX, JavaScript, JSX, HTML, Svelte, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C, C++, SQL, JSON, YAML.
+
+ACE treats `.c` as C and `.C` and `.h` as C++ on all platforms.
+See [language coverage](docs/language-test-coverage.md) for parser limitations.
 
 SQL and YAML are currently supported for indexing and file inspection, but do not yet expose symbol extraction.
 
@@ -658,11 +669,46 @@ the refresh flow.
   recommended agent workflow.
 - Short aliases work: `ace i`, `ace f`, `ace s`, `ace r`, `ace l`, `ace q`.
 
+## Set up Codex or Claude Code
+
+Run `ace setup` to preview changes for detected agents. No index, daemon or model is
+needed. Choose an agent explicitly to install the bundled navigation skill and
+allow its sandbox to write to the shared ACE cache across repositories.
+
+```sh
+ace setup
+ace setup --agent codex --apply
+ace setup --agent claude --project --apply
+ace setup --check
+ace setup --agent claude --project --rollback
+```
+
+| Agent | User settings | Skill directory | Optional project file |
+| --- | --- | --- | --- |
+| Codex | `~/.codex/config.toml` | `~/.agents/skills/ace-code-navigation` | `AGENTS.md` |
+| Claude Code | `~/.claude/settings.json` | `~/.claude/skills/ace-code-navigation` | `CLAUDE.md` |
+
+ACE respects `CODEX_HOME` and `CLAUDE_CONFIG_DIR` for settings. An existing Codex
+skill under `$CODEX_HOME/skills` is updated in place. Review the listed files
+before applying. Setup replaces bundled skill files, merges the cache path into
+the existing write list and leaves the sandbox mode unchanged. It may reformat
+Claude JSON. With `--project`, it also appends a marked note in the current directory.
+
+`--check` reads the files and exits 1 if changes are pending or no agent is
+detected. It cannot verify permissions in a running session. Restart the agent
+after changing settings. For a custom `ACE_INDEX_DIR`, verify that the preview
+points to a dedicated directory before granting write access.
+
+Each agent keeps **one backup** in `ace-setup-backup.json` beside its settings.
+Keep it private because it contains the full contents of changed files.
+An unchanged apply preserves the backup. Roll back with the same agent and,
+for project changes, the same directory and `--project`. Rollback stops if a
+file has since been edited. Created directories and the lock file can remain.
+
 ## Index location and cache management
 
-Indexes live at `$XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db` on macOS
-and Linux (default `~/.cache/ace/indexes`), and at
-`%LOCALAPPDATA%\ace\indexes\<root-hash>\ace.db` on Windows.
+Indexes default to `~/.cache/ace/indexes/<root-hash>/ace.db` on all platforms,
+including Windows. An absolute `XDG_CACHE_HOME` replaces `~/.cache`.
 The key is the first 16 hexadecimal characters of SHA-256 of the canonical
 project root, so symlink aliases share an index. Moving a repository creates a
 new key. `root.json` records its root, creation time, and last use; last use is
