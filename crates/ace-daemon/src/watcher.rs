@@ -16,9 +16,11 @@
 //! [`Changed::Unknown`] (the refresh walks, as without a watcher) whenever the watch could not be
 //! made exact: no barrier or its event did not come; events were lost (an overflow or an error,
 //! until a walk has run); a directory, an ignore file or `.ace.json` changed; the tree has a
-//! symbolic link to a file (its target can change unseen); no walk has run since the watch
-//! began, or the last one used other ignore settings, is [`MAX_AGE`] old or found under
-//! [`MIN_FILES`] candidates; more than [`MAX_PATHS`] paths changed; or a command wrote the index
+//! symbolic link to a file (its target can change unseen); a `.gitignore` above the root or
+//! `.git/info/exclude` differs from what the last walk saw (stamped, not watched); a file could
+//! not be read at the last walk or refresh and no walk since read every file; no walk has run
+//! since the watch began, or the last one used other ignore settings, is [`MAX_AGE`] old or found
+//! under [`MIN_FILES`] candidates; more than [`MAX_PATHS`] paths changed; or a command wrote the index
 //! outside a refresh.
 //!
 //! What a refresh was told is forgotten only once it has committed ([`Watch::refreshed`]): a
@@ -106,6 +108,11 @@ pub enum Cause {
     BarrierMissed,
     /// No walk has run since the watch began.
     NoWalk,
+    /// An ignore file outside the watch changed (a `.gitignore` above the root), or
+    /// `.git/info/exclude` did where no event said so.
+    IgnoreFile,
+    /// A file could not be read at the last walk or refresh, and no walk since found all readable.
+    Unreadable,
     /// The last walk used other ignore settings.
     OtherSettings,
     /// The last walk is older than the settings' `max_age`.
@@ -142,6 +149,7 @@ impl Changed {
 pub struct Seen {
     pub changed: Changed,
     mark: Mark,
+    ignore_files: Vec<IgnoreFile>,
 }
 
 /// The point in the event stream a call stands at: every event counted up to `seq` was caused by
@@ -167,19 +175,41 @@ struct IgnoreFile {
     len: Option<u64>,
 }
 
+/// The ignore files a walk reads that the watch cannot be sure to hear of: a `.gitignore` in
+/// each directory above `root`, and `.git/info/exclude` (on Linux its folder may not have existed
+/// when the watch began). Each is stamped with its modification time and size, or its absence.
+fn outside_ignore_files(root: &Path) -> Vec<IgnoreFile> {
+    let above = root
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(".gitignore"));
+    let exclude = root.join(".git").join("info").join("exclude");
+    above
+        .chain(std::iter::once(exclude))
+        .map(|path| IgnoreFile::of(&path))
+        .collect()
+}
+
+impl IgnoreFile {
+    fn of(path: &Path) -> IgnoreFile {
+        let metadata = std::fs::metadata(path).ok();
+        IgnoreFile {
+            path: path.to_path_buf(),
+            modified: metadata.as_ref().and_then(|m| m.modified().ok()),
+            len: metadata.as_ref().map(std::fs::Metadata::len),
+        }
+    }
+}
+
 impl WalkKey {
     /// The key of a refresh run with `options`.
     pub fn of(options: &IndexOptions) -> WalkKey {
         WalkKey {
             no_gitignore: options.no_gitignore,
-            global_ignore: options.global_ignore.as_ref().map(|path| {
-                let metadata = std::fs::metadata(path).ok();
-                IgnoreFile {
-                    path: path.clone(),
-                    modified: metadata.as_ref().and_then(|m| m.modified().ok()),
-                    len: metadata.as_ref().map(std::fs::Metadata::len),
-                }
-            }),
+            global_ignore: options
+                .global_ignore
+                .as_ref()
+                .map(|path| IgnoreFile::of(path)),
         }
     }
 }
@@ -189,6 +219,8 @@ struct LastWalk {
     at: Instant,
     key: WalkKey,
     files: usize,
+    /// The ignore files outside the events' reach, as they were before the walk began.
+    ignore_files: Vec<IgnoreFile>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -207,6 +239,8 @@ struct Pending {
     /// The latest event only a walk can follow.
     unknown: Option<Unknown>,
     links: bool,
+    /// A file could not be read: a change of its permissions need not be an event.
+    unreadable: bool,
     /// A directory was created: on Linux it needs a watch of its own.
     new_directories: bool,
     /// Marker files whose event has arrived.
@@ -521,9 +555,11 @@ impl Watch {
             seq: pending.seq,
             at: Instant::now(),
         };
+        let ignore_files = outside_ignore_files(&self.root);
         let unknown = |cause| Seen {
             changed: Changed::Unknown(cause),
             mark,
+            ignore_files: ignore_files.clone(),
         };
         if pending.links {
             return unknown(Cause::Links);
@@ -540,6 +576,12 @@ impl Watch {
         if walk.key != *key {
             return unknown(Cause::OtherSettings);
         }
+        if walk.ignore_files != ignore_files {
+            return unknown(Cause::IgnoreFile);
+        }
+        if pending.unreadable {
+            return unknown(Cause::Unreadable);
+        }
         if walk.at.elapsed() > self.settings.max_age {
             return unknown(Cause::Stale);
         }
@@ -549,6 +591,7 @@ impl Watch {
         Seen {
             changed: Changed::Exactly(pending.paths.keys().cloned().collect()),
             mark,
+            ignore_files,
         }
     }
 
@@ -633,6 +676,12 @@ impl Watch {
         let mark = seen.mark;
         let mut pending = self.shared().pending();
         pending.paths.retain(|_, seq| *seq > mark.seq);
+        // Only a walk that read every file clears it.
+        pending.unreadable = if refreshed.walked {
+            refreshed.unreadable > 0
+        } else {
+            pending.unreadable || refreshed.unreadable > 0
+        };
         if refreshed.walked {
             if pending.unknown.is_some_and(|found| found.seq <= mark.seq) {
                 pending.unknown = None;
@@ -641,6 +690,7 @@ impl Watch {
                 at: mark.at,
                 key,
                 files: refreshed.files,
+                ignore_files: seen.ignore_files.clone(),
             });
         }
     }

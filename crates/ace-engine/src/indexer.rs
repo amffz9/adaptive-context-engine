@@ -1083,6 +1083,8 @@ pub struct Refreshed {
     pub walked: bool,
     /// Candidate files: what a later refresh looks at.
     pub files: usize,
+    /// Files that could not be stat'ed or read in this refresh.
+    pub unreadable: usize,
 }
 
 /// [`index_project_with`] for a host that may know which files changed. `changed`, when given,
@@ -1420,6 +1422,7 @@ fn refresh_mode(
         summary,
         walked,
         files: total,
+        unreadable: failures.len(),
     })
 }
 

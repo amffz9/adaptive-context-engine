@@ -52,10 +52,16 @@ impl Fixture {
     }
 
     fn commit(&self, seen: &Seen, walked: bool) {
+        self.commit_unreadable(seen, walked, 0);
+    }
+
+    /// A refresh that committed, with `unreadable` files it could not read.
+    fn commit_unreadable(&self, seen: &Seen, walked: bool, unreadable: usize) {
         let refreshed = Refreshed {
             summary: IndexSummary::default(),
             walked,
             files: 10,
+            unreadable,
         };
         self.watch.refreshed(seen, &refreshed, self.key.clone());
     }
@@ -358,4 +364,151 @@ fn a_link_to_a_file_is_unknown() {
         return;
     }
     assert_eq!(fixture.changed(), Changed::Unknown(Cause::Links));
+}
+
+/// The files a full walk lists under `root`.
+fn walk_set(root: &Path) -> BTreeSet<String> {
+    let ignore_files = ace_engine::discovery::IgnoreFiles::default();
+    ace_engine::discovery::discover_for(root, Some(&ignore_files), None)
+        .unwrap()
+        .iter()
+        .filter_map(|path| path.strip_prefix(root).ok())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
+/// Gap: a `.gitignore` in a directory above the root is outside the watch. It applies when the
+/// root is a folder of a larger work tree (no `.git` of its own: git's rule, the walk's too).
+/// The walk's listing changes, so the answer is `Unknown` until one walk has run.
+#[test]
+fn an_ignore_file_above_the_root_is_unknown_until_a_walk() {
+    let mut fixture = fixture("watch-above", settings());
+    let outer = fixture.root.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(outer.join(".git")).unwrap();
+    std::fs::remove_dir_all(fixture.root.join(".git")).unwrap();
+    fixture.watch = Watch::start(
+        &fixture.root,
+        &fixture._scratch.path.join("index").join("ace.db"),
+        settings(),
+    )
+    .unwrap();
+    fixture.walk();
+    if !has_barrier() || BARRIER_PLACE == BarrierPlace::GitDir {
+        // Windows puts the marker under the root's own `.git`: without one it never vouches.
+        assert!(matches!(fixture.changed(), Changed::Unknown(_)));
+        return;
+    }
+    let above = outer.join(".gitignore");
+    let before = walk_set(&fixture.root);
+    assert_eq!(fixture.changed(), exactly(&[]));
+    for text in ["a.rs\n", "a.rs\nb.rs\n", "a.rs\n"] {
+        std::fs::write(&above, text).unwrap();
+        assert_ne!(walk_set(&fixture.root), before, "the walk sees {text:?}");
+        assert_eq!(fixture.changed(), Changed::Unknown(Cause::IgnoreFile));
+        fixture.walk();
+        assert_eq!(fixture.changed(), exactly(&[]));
+    }
+    std::fs::remove_file(&above).unwrap();
+    assert_eq!(walk_set(&fixture.root), before);
+    assert_eq!(fixture.changed(), Changed::Unknown(Cause::IgnoreFile));
+}
+
+/// Gap: `.git/info` did not exist when the watch began (on Linux the folder then has no watch),
+/// and is created later with an `exclude` file in it.
+#[test]
+fn an_exclude_file_in_a_folder_created_after_the_watch_began_is_unknown() {
+    let mut fixture = fixture("watch-info", settings());
+    let info = fixture.root.join(".git").join("info");
+    std::fs::remove_dir_all(&info).unwrap();
+    fixture.watch = Watch::start(
+        &fixture.root,
+        &fixture._scratch.path.join("index").join("ace.db"),
+        settings(),
+    )
+    .unwrap();
+    fixture.walk();
+    if !has_barrier() {
+        return;
+    }
+    let before = walk_set(&fixture.root);
+    assert_eq!(fixture.changed(), exactly(&[]));
+    std::fs::create_dir(&info).unwrap();
+    std::fs::write(info.join("exclude"), "a.rs\n").unwrap();
+    assert_ne!(
+        walk_set(&fixture.root),
+        before,
+        "the walk sees the exclude file"
+    );
+    assert!(matches!(fixture.changed(), Changed::Unknown(_)));
+    fixture.walk();
+    assert_eq!(fixture.changed(), exactly(&[]));
+    // Edited again after the walk, in the folder that had no watch at the start.
+    std::fs::write(info.join("exclude"), "a.rs\nb.rs\n").unwrap();
+    assert!(matches!(fixture.changed(), Changed::Unknown(_)));
+}
+
+/// Gap: a file unreadable at the last walk or refresh may become readable with no event the
+/// watch asked for. The watcher does not vouch until a walk has read every file.
+#[test]
+fn a_file_unreadable_at_the_last_refresh_is_unknown_until_a_walk_reads_all() {
+    let fixture = fixture("watch-unreadable", settings());
+    fixture.walk();
+    if !has_barrier() {
+        return;
+    }
+    assert_eq!(fixture.changed(), exactly(&[]));
+    // An incremental refresh that could not read a file it was told of.
+    fixture.write("src/a.rs", "fn edited() {}\n");
+    let seen = fixture.watch.changed(&fixture.key);
+    assert_eq!(seen.changed, exactly(&["src/a.rs"]));
+    fixture.commit_unreadable(&seen, false, 1);
+    assert_eq!(fixture.changed(), Changed::Unknown(Cause::Unreadable));
+    // The walk it causes still finds one: the answer stays `Unknown`.
+    let seen = fixture.watch.changed(&fixture.key);
+    fixture.commit_unreadable(&seen, true, 1);
+    assert_eq!(fixture.changed(), Changed::Unknown(Cause::Unreadable));
+    let seen = fixture.watch.changed(&fixture.key);
+    fixture.commit_unreadable(&seen, true, 0);
+    assert_eq!(fixture.changed(), exactly(&[]));
+}
+
+/// The same with a real refresh and a real unreadable file (Linux; not as root, which reads it).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refresh_that_could_not_read_a_file_reports_it_to_the_watch() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = fixture("watch-unreadable-real", settings());
+    let path = fixture.root.join("src").join("a.rs");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        return;
+    }
+    let mut store =
+        ace_store::Store::open(&fixture._scratch.path.join("index").join("ace.db")).unwrap();
+    let options = IndexOptions::default();
+    let seen = fixture.watch.changed(&fixture.key);
+    let refreshed = ace_engine::indexer::refresh_index(
+        &fixture.root,
+        &mut store,
+        &mut ace_engine::indexer::NoHooks,
+        &options,
+        seen.changed.paths(),
+    )
+    .unwrap();
+    assert_eq!(refreshed.unreadable, 1);
+    fixture
+        .watch
+        .refreshed(&seen, &refreshed, fixture.key.clone());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(fixture.changed(), Changed::Unknown(_)));
+    let seen = fixture.watch.changed(&fixture.key);
+    let refreshed = ace_engine::indexer::refresh_index(
+        &fixture.root,
+        &mut store,
+        &mut ace_engine::indexer::NoHooks,
+        &options,
+        seen.changed.paths(),
+    )
+    .unwrap();
+    assert_eq!(refreshed.unreadable, 0);
 }

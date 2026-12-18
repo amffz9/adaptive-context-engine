@@ -181,6 +181,11 @@
 
 ### Indexing and the store
 
+- The daemon's watcher no longer vouches for a stale index in three cases: a `.gitignore` in a
+  directory above the repository root or `.git/info/exclude` changed (including a `.git/info`
+  folder created after the watch began, on Linux), and a file could not be read at the last
+  refresh. Each makes the next refresh walk the tree; an unreadable file keeps it walking until a
+  walk reads every file.
 - A cold build or rebuild records its macro rules, dropped-file list and extractor versions in
   the same transaction as its rows, so a build that stops part way leaves nothing half-recorded.
 - An index whose schema version cannot be read (a damaged or busy file) now fails to open with
