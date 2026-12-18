@@ -1,0 +1,95 @@
+# Builds release archives and checksums for a version tag and uploads them as WORKFLOW ARTIFACTS
+# ONLY. It does not create a GitHub Release, publish anywhere, or use any secret.
+#
+# Status: only the windows-x64 row has been proven (locally, with scripts/package.ps1,
+# scripts/dry-run.ps1 and scripts/install-test.ps1). The Linux and macOS rows run scripts/package.sh,
+# which has never been run natively: treat their first run as a test of the script.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+jobs:
+  check-tag:
+    name: tag matches Cargo version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the tag with cargo metadata
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            sed -n 's/.*"name":"ace-cli","version":"\([^"]*\)".*/\1/p')
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag=$tag cargo=$version"
+          [ -n "$version" ] && [ "$tag" = "$version" ] || { echo "tag v$tag does not match Cargo version $version" >&2; exit 1; }
+
+  package:
+    name: package (${{ matrix.target }})
+    needs: check-tag
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, proven: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, proven: false }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, proven: false }
+          - { os: macos-14, target: aarch64-apple-darwin, proven: false }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, proven: false }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the stable Rust toolchain
+        shell: bash
+        run: rustup update stable --no-self-update && rustup show active-toolchain
+      - name: Install build prerequisites (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/package.ps1 -Target ${{ matrix.target }}
+      - name: Package (Linux, macOS; unverified script)
+        if: runner.os != 'Windows'
+        shell: sh
+        run: scripts/package.sh ${{ matrix.target }}
+      - name: Smoke-test the Windows archive and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem dist -Filter *.zip).FullName
+          scripts/dry-run.ps1 -Archive $zip -Work "$env:RUNNER_TEMP\dry-run" -SourceDir crates/ace-core/src
+          scripts/install-test.ps1 -Archive $zip -Work "$env:RUNNER_TEMP\install-test"
+      - name: Smoke-test the archive (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: sh
+        run: |
+          set -eu
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum -c ./*.sha256; else shasum -a 256 -c ./*.sha256; fi
+          mkdir "$RUNNER_TEMP/unpack" && tar -xzf ./*.tar.gz -C "$RUNNER_TEMP/unpack"
+          "$RUNNER_TEMP"/unpack/*/ace --help | head -3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ace-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  # PUBLISHING IS DELIBERATELY NOT IMPLEMENTED.
+  # When the owner decides to publish, add a job here that `needs: package`, downloads the
+  # artifacts, and creates the release (for example with `gh release create` and a token scoped
+  # to contents: write). Publish only tested artifacts, and only for a tag that passed check-tag.
+  #
+  # publish:
+  #   needs: package
+  #   runs-on: ubuntu-latest
+  #   permissions: { contents: write }
+  #   steps:
+  #     - uses: actions/download-artifact@v4
+  #     - run: echo "TODO: create the release and upload the archives and .sha256 files"

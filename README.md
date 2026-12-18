@@ -24,6 +24,29 @@ Warm cache hit is near-instant.
 
 ## Install
 
+### Release archive (Windows x64)
+
+A release archive holds `ace.exe`, `DirectML.dll` (optional GPU support; ace falls back to the CPU
+without it), `LICENSE` and `THIRD-PARTY-NOTICES.md`. It needs the Microsoft Visual C++
+2015-2022 Redistributable (x64), which most Windows 11 machines already have. Archives are built
+with `scripts/package.ps1` and come with a `.sha256` file; no release has been published yet, so
+build one yourself:
+
+```powershell
+scripts/package.ps1                                   # writes dist/ace-<version>-<target>.zip + .sha256
+scripts/install.ps1 -Archive dist\ace-3.0.0-x86_64-pc-windows-msvc.zip
+```
+
+`install.ps1` verifies the checksum before extracting anything, installs into
+`%LOCALAPPDATA%\Programs\ace\bin` (`-InstallDir` changes it; the directory is added to your user
+`PATH` unless you pass `-NoPath`), runs `ace --help`, and restores the previous version if that
+fails. A running daemon keeps the old build until you run `ace daemon stop`.
+
+Linux and macOS archives (`scripts/package.sh`, `.github/workflows/release.yml`) are written but
+**unverified**: they have never been run on those systems. Until they are, build from source.
+
+### Build from source
+
 ACE is a single native binary, `ace`. Build it from source with the Rust toolchain from
 [rustup](https://rustup.rs); the version pinned in `rust-toolchain.toml` is installed
 automatically on the first `cargo` run.

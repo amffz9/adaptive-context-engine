@@ -63,6 +63,26 @@ select OS/architecture, verify checksums before extraction, stage in a user-owne
 directory and restore the previous version on failed smoke tests. Publish only
 tested artifacts from a version tag matching Cargo metadata.
 
+Status (scripts and workflow written; nothing published):
+
+- Proven on Windows x64 (this machine, MSVC, Rust 1.100): `scripts/package.ps1` locked build,
+  dumpbin dependency check (ONNX Runtime is linked statically; only `DirectML.dll` ships beside
+  `ace.exe`, the VC++ runtime is a prerequisite), zip and `.sha256` (byte-identical on a second
+  packaging run); `scripts/dry-run.ps1` from an unpacked archive with no cargo on PATH and a fresh
+  home: help, index, lexical query, daemon run/status/stop, corrupt archive rejected, hybrid query
+  with a copied model; `scripts/install-test.ps1`: fresh install, upgrade, corrupt archive,
+  failed smoke test with rollback.
+- Not proven on Windows: upgrade with a running daemon (the daemon runs from a copy in the cache
+  and the installer does not stop it; not exercised), `ace` auto-start of the daemon (needs Rust
+  1.101), a clean host without the VC++ runtime, Windows arm64 (not in the matrix), the
+  workflow itself (never run on GitHub), model download over the network.
+- Unverified: Linux x64/arm64 and macOS arm64/x64 (`scripts/package.sh`: syntax-checked with
+  `sh -n` only; the dependency allowlist for ldd/otool is a guess), ONNX Runtime availability for
+  those targets, a POSIX installer (none exists).
+- Open before distribution: confirm the copyright holder in `LICENSE`; vendored
+  `tree-sitter-scss` has no upstream license file; check ONNX Runtime's bundled third-party notices
+  and the DirectML redistribution terms (see `THIRD-PARTY-NOTICES.md`).
+
 ## 3. Improve extraction with fixtures first
 
 - Compare the existing C++ grammar against C fixtures covering macros, typedefs,
