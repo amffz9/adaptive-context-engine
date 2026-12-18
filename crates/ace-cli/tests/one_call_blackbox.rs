@@ -232,6 +232,23 @@ fn several_files_stop_at_the_output_limit_and_say_what_was_left_out() {
     assert_eq!(alone.code, Some(0));
     let huge: String = std::iter::repeat_n(body.as_str(), 4).collect();
     scratch.write("huge.ts", &huge);
+    let omitted = scratch
+        .ace(&[
+            "inspect",
+            "huge.ts",
+            "missing.ts",
+            "--level",
+            "L3",
+            "--json",
+            "--quiet",
+        ])
+        .json();
+    assert_eq!(omitted["stats"]["inspected"], 1);
+    assert_eq!(omitted["stats"]["errors"], 0);
+    assert_eq!(
+        omitted["data"]["omitted"],
+        serde_json::json!(["missing.ts"])
+    );
     let first = scratch.ace(&["inspect", "huge.ts", "big1.ts", "--level", "L3", "--quiet"]);
     assert_eq!(first.code, Some(0));
     assert!(first.stdout.starts_with("huge.ts  (~"));

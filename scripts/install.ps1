@@ -7,7 +7,7 @@
   smoke test, and restores the previous version if the smoke test (or the swap) fails.
 
 .PARAMETER From
-  Directory or http(s) base URL that holds ace-<version>-<target>.zip and its .sha256 file.
+  Directory or direct HTTPS base URL holding the archive and checksum. Redirects are disabled.
 .PARAMETER Archive
   Path to one archive (its .sha256 must sit beside it). Overrides -From.
 .PARAMETER Version
@@ -38,21 +38,50 @@ function Get-Target {
     }
 }
 
-function Get-Checksum([string]$path) { (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-Checksum([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+function Assert-AceDirectory([string]$path) {
+    $dir = Get-Item -LiteralPath $path -Force
+    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a dedicated ACE directory at $path"
+    }
+    $files = @(Get-ChildItem -LiteralPath $path -Force)
+    if (!$files.Count) { return }
+    $allowed = 'ace.exe', 'DirectML.dll', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'BUILD-INFO.txt'
+    foreach ($file in $files) {
+        if ($file.PSIsContainer -or $file.Name -notin $allowed -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to replace unrelated content at $($file.FullName)"
+        }
+    }
+    if ('BUILD-INFO.txt' -notin $files.Name -or 'ace.exe' -notin $files.Name) {
+        throw "No ACE package metadata in $path"
+    }
+    $hash = Get-Checksum (Join-Path $path 'ace.exe')
+    if ("ace.exe sha256: $hash" -notin (Get-Content -LiteralPath (Join-Path $path 'BUILD-INFO.txt'))) {
+        throw "Installed executable does not match the ACE package in $path"
+    }
+}
 
 $target = Get-Target
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("ace-install-" + [guid]::NewGuid().ToString('N'))
+$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir).TrimEnd('\')
+$parent = Split-Path $InstallDir -Parent
+if (!$parent) { throw 'Choose a dedicated ACE installation directory.' }
+$id = [guid]::NewGuid().ToString('N')
+$work = Join-Path $parent ".ace-install-$id"
+$previous = Join-Path $parent ".ace-backup-$id"
+New-Item -ItemType Directory -Force $parent | Out-Null
 New-Item -ItemType Directory $work | Out-Null
 try {
     # --- select and fetch the archive ------------------------------------------------------------
     if (-not $Archive) {
         if (-not $From) { throw 'Give -Archive <zip> or -From <directory-or-url>.' }
-        if ($From -match '^https?://') {
-            if (-not $Version) { throw '-Version is required with a URL source.' }
+        if ($From -match '^\w+://') {
+            if ($From -notmatch '^https://') { throw 'Remote installs require HTTPS.' }
+            if ($Version -notmatch '^\d+\.\d+\.\d+([-+][a-z0-9.+-]+)?$') { throw 'A valid -Version is required with a URL source.' }
             $leaf = "ace-$Version-$target.zip"
             $Archive = Join-Path $work $leaf
-            Invoke-WebRequest "$($From.TrimEnd('/'))/$leaf" -OutFile $Archive
-            Invoke-WebRequest "$($From.TrimEnd('/'))/$leaf.sha256" -OutFile "$Archive.sha256"
+            Invoke-WebRequest "$($From.TrimEnd('/'))/$leaf" -MaximumRedirection 0 -OutFile $Archive
+            Invoke-WebRequest "$($From.TrimEnd('/'))/$leaf.sha256" -MaximumRedirection 0 -OutFile "$Archive.sha256"
         } else {
             $pattern = if ($Version) { "ace-$Version-$target.zip" } else { "ace-*-$target.zip" }
             $rx = "^ace-(\d+(?:\.\d+)*)(?:-.+)?-$([regex]::Escape($target))\.zip$"
@@ -64,51 +93,53 @@ try {
             $Archive = $found.FullName
         }
     }
-    $Archive = (Resolve-Path $Archive).Path
+    $Archive = (Resolve-Path -LiteralPath $Archive).Path
     $sumFile = "$Archive.sha256"
-    if (-not (Test-Path $sumFile)) { throw "Checksum file missing: $sumFile" }
+    if (-not (Test-Path -LiteralPath $sumFile)) { throw "Checksum file missing: $sumFile" }
 
     # --- verify before extracting ----------------------------------------------------------------
-    $expected = ((Get-Content $sumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+    $expected = ((Get-Content -LiteralPath $sumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
     $actual = Get-Checksum $Archive
     if ($expected -ne $actual) { throw "Checksum mismatch for $Archive`n  expected $expected`n  actual   $actual`nNothing was extracted or changed." }
     Write-Host "Checksum OK ($actual)"
 
     # --- stage next to the install directory (same volume, so the swap is a rename) --------------
-    $parent = Split-Path $InstallDir -Parent
-    New-Item -ItemType Directory -Force $parent | Out-Null
-    $leafDir = Split-Path $InstallDir -Leaf
-    $staging = Join-Path $parent "$leafDir.new"
-    $previous = Join-Path $parent "$leafDir.previous"
-    foreach ($d in $staging, $previous) { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
     $unpack = Join-Path $work 'unpack'
-    Expand-Archive $Archive $unpack
-    $top = Get-ChildItem $unpack -Directory | Select-Object -First 1
-    if (-not $top -or -not (Test-Path (Join-Path $top.FullName 'ace.exe'))) { throw 'Archive does not contain <name>\ace.exe.' }
-    Move-Item $top.FullName $staging
+    Expand-Archive -LiteralPath $Archive -DestinationPath $unpack
+    $top = Get-ChildItem -LiteralPath $unpack -Directory | Select-Object -First 1
+    if (-not $top -or -not (Test-Path -LiteralPath (Join-Path $top.FullName 'ace.exe'))) { throw 'Archive does not contain <name>\ace.exe.' }
+    $staging = $top.FullName
 
     # --- swap, smoke test, roll back on failure --------------------------------------------------
-    $hadPrevious = Test-Path $InstallDir
-    if ($hadPrevious) { Move-Item $InstallDir $previous }
+    $hadPrevious = Test-Path -LiteralPath $InstallDir
+    if ($hadPrevious) {
+        Assert-AceDirectory $InstallDir
+        [IO.Directory]::Move($InstallDir, $previous)
+    }
+    $swapped = $false
     try {
-        Move-Item $staging $InstallDir
+        [IO.Directory]::Move($staging, $InstallDir)
+        $swapped = $true
         $exe = Join-Path $InstallDir 'ace.exe'
         $help = & $exe --help 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0 -or $help -notmatch 'Adaptive Context Engine') {
             throw "Smoke test failed: 'ace --help' exited $LASTEXITCODE."
         }
+        Assert-AceDirectory $InstallDir
         Write-Host 'Smoke test OK (ace --help)'
     } catch {
         Write-Warning $_.Exception.Message
-        if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
+        if ($swapped) { [IO.Directory]::Move($InstallDir, $staging) }
         if ($hadPrevious) {
-            Move-Item $previous $InstallDir
+            [IO.Directory]::Move($previous, $InstallDir)
             Write-Warning "Restored the previous version in $InstallDir"
         }
-        if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
         exit 1
     }
-    if ($hadPrevious) { Remove-Item $previous -Recurse -Force }
+    if ($hadPrevious) {
+        Assert-AceDirectory $previous
+        Remove-Item -LiteralPath $previous -Recurse -Force
+    }
 
     if (-not $NoPath) {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -120,5 +151,5 @@ try {
     Write-Host "Installed ace to $InstallDir"
     if ($hadPrevious) { Write-Host 'A running ace daemon still runs the old build; stop it with `ace daemon stop`.' }
 } finally {
-    if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

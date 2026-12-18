@@ -205,31 +205,31 @@ pub(super) fn cmd_inspect_many(
                 }
             })
         });
-        let (entry, tokens) = match result {
-            Ok((data, tokens)) => (
-                json!({
-                    "path": path,
-                    "data": data,
-                    "stats": {"estimatedTokens": tokens, "returnedTokens": tokens},
-                }),
-                tokens,
-            ),
+        let tokens = match result {
+            Ok((_, tokens)) => tokens,
             Err(error) if error.code == ErrorCode::Cancelled => return Err(error),
-            Err(error) => {
-                let tokens = estimate_tokens(&error.message);
-                let entry = json!({"path": path, "error": error.to_body()});
-                errors.push(error);
-                (entry, tokens)
-            }
+            Err(ref error) => estimate_tokens(&error.message),
         };
         if !files.is_empty() && used.saturating_add(tokens) > INSPECT_BUDGET_TOKENS {
             omitted.extend(&paths[index..]);
             break;
         }
+        let entry = match result {
+            Ok((data, _)) => {
+                shown += 1;
+                json!({
+                    "path": path,
+                    "data": data,
+                    "stats": {"estimatedTokens": tokens, "returnedTokens": tokens},
+                })
+            }
+            Err(error) => {
+                let entry = json!({"path": path, "error": error.to_body()});
+                errors.push(error);
+                entry
+            }
+        };
         used = used.saturating_add(tokens);
-        if entry.get("data").is_some() {
-            shown += 1;
-        }
         files.push(entry);
     }
     if shown == 0 {

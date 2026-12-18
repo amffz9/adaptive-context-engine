@@ -63,4 +63,17 @@ Check 'restored ace.exe runs' ($LASTEXITCODE -eq 0 -and $h -match 'Adaptive Cont
 $r = Install @('-From', (Split-Path $Archive -Parent))
 Check 'select from directory' ($r.Code -eq 0 -and $r.Out -match 'Checksum OK')
 
+foreach ($dir in "$install.new", "$install.previous") {
+    New-Item -ItemType Directory $dir | Out-Null
+    Set-Content -LiteralPath "$dir\keep.txt" 'keep'
+}
+$r = Install @('-Archive', $Archive)
+Check 'upgrade preserves existing siblings' ($r.Code -eq 0 -and
+    (Test-Path "$install.new\keep.txt") -and (Test-Path "$install.previous\keep.txt"))
+Set-Content -LiteralPath "$install\keep.txt" 'keep'
+$r = Install @('-Archive', $Archive)
+Check 'shared directory rejected' ($r.Code -ne 0 -and (Test-Path "$install\keep.txt") -and (Hash "$install\ace.exe") -eq $goodHash)
+$r = Install @('-From', 'http://example.invalid', '-Version', '3.0.0')
+Check 'HTTP rejected before download' ($r.Code -ne 0 -and $r.Out -match 'require HTTPS')
+
 if ($fail) { Write-Host "$fail check(s) failed"; exit 1 } else { Write-Host 'all checks passed' }
