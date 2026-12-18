@@ -1,5 +1,7 @@
 # ACE Improvement TODO
 
+See the [release roadmap](plans/roadmap.md) for sequencing, decisions and verification.
+
 ## Output Improvements
 
 - [ ] Add terminal colorization to text output (file paths, symbol names, scores, section headers)
@@ -38,7 +40,7 @@
 
 - [ ] `.c` files (headers already use the C++ grammar)
 - [ ] Upper-case extensions on Linux
-- [ ] JavaScript and CSS inside HTML `<script>` and `<style>` blocks
+- [x] JavaScript and CSS inside HTML `<script>` and `<style>` blocks
 - [ ] Import records for Rust `use`, C# `using`, Bash `source` and SCSS `@use` / `@forward`
 - [ ] C# and TypeScript interface members
 - [ ] Re-extract only C-family files when the macro rules change

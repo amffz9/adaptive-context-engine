@@ -1,0 +1,95 @@
+# ACE release roadmap
+
+Review of query-daemon at 2e8d054, 2026-12-17. These are proposed acceptance criteria.
+Keep the daemon opt-in while validating it. Packaging can proceed independently.
+
+## 1. Stabilize the daemon
+
+Use [the rollout measurements and limits](query-daemon.md#10-verification-by-measurement)
+for comparisons. Record commit, compiler, OS, hardware, provider, power policy, corpus
+and cold/warm state with each result. Keep WSL2 results separate from native Linux.
+
+1. **Release idle repositories.** Start with five idle minutes, measured from last
+   completed use. Reuse the repository pool's eviction checks under its lock. Skip
+   active jobs, refreshes, waiters and checked-out stores. Detach eligible entries
+   atomically, close the watcher and store before releasing the in-use mark, and
+   prevent reopening during teardown. Test with a controllable clock, concurrent
+   checkout at expiry, another busy repository, Windows parent rename, and an edit
+   while closed that must appear on first reopen. Measure reopen cost before tuning.
+2. **Bound stale results.** Add fixtures for an ancestor ignore edit, creation of
+   Linux Git info/exclude after startup and recovery of unreadable files. Compare
+   each with a full walk. Invalidate on observable changes, retry incomplete walks
+   and retain the five-minute fallback for unobservable changes. Document the bound.
+3. **Windows startup.** The installed 1.100 compiler exercises the fallback.
+   Test both sides of the compiler gate. On the enabled build verify pipe EOF,
+   terminal close, simultaneous first clients, launch failure and back-off. Measure
+   first command with and without the copied image. Preserve older compiler support.
+4. **Power policy.** Repeat rebuild and embedding measurements under normal Windows
+   defaults and process-local opt-out for daemon and worker. Compare wall time, CPU
+   and foreground responsiveness on AC and battery. Keep the OS default pending
+   evidence. Offer an explicit process-local override if the gain holds. Avoid
+   machine-wide changes. Previous opt-out timings cannot establish default performance.
+5. **Platform checks.** Run the workspace matrix on a PR. After the workflow is on
+   the default branch, manual CI can also run CPU model and cancellation checks.
+   Run the full real_embed suite locally on DirectML hardware. Exercise CoreML
+   separately on macOS, compare repeated and fresh rankings and record any drift.
+   Verify signed image launch, relative sockets, terminal close and FSEvents under
+   churn on macOS. Keep full walks until event ordering is established. Run native
+   Linux and live sandbox cases listed in [Open](query-daemon.md#open), including
+   denied cache/socket access and GPU fallback. CI alone cannot establish these.
+
+Merge the opt-in branch after review and green workspace checks. Switch the default
+in a separate change only after step 2.7 passes on all three platforms and Windows
+auto-start works on stable. Update help fixtures, README, skill and changelog together.
+Verify forced one-shot mode and rollback by reverting the default switch.
+
+## 2. Ship a reproducible package
+
+Build locked release artifacts on native Linux x64/arm64, macOS arm64/x64 and
+Windows x64. First prove ONNX Runtime availability for each target. Inspect dynamic
+dependencies and stage required libraries beside the executable with tested loader
+paths. Inventory Rust and bundled native licenses, confirm the MIT copyright holder
+and add the missing root license and notices before distribution.
+
+Produce checksums and archives in a dry run. On clean hosts without Cargo, unpack
+outside the checkout, test help, indexing, hybrid query, daemon stop and upgrade
+with a running daemon. Verify a corrupt archive is rejected. Installers should
+select OS/architecture, verify checksums before extraction, stage in a user-owned
+directory and restore the previous version on failed smoke tests. Publish only
+tested artifacts from a version tag matching Cargo metadata.
+
+## 3. Improve extraction with fixtures first
+
+- Compare the existing C++ grammar against C fixtures covering macros, typedefs,
+  designated initializers and function pointers before choosing a dedicated C parser.
+  Test extension handling on case-sensitive systems, preserving the C++ meaning of
+  uppercase .C. Check discovery, direct inspect and reindex together.
+- Add import fixtures for grouped and aliased Rust use, C# global/static using,
+  Bash source and SCSS use/forward. Preserve unresolved dynamic paths. Test C# and
+  TypeScript interface overloads, properties and source spans. Update coverage and
+  extraction version so old indexes refresh. Verify macro changes only invalidate
+  affected C-family files and dependencies before narrowing invalidation.
+
+## 4. Measure agent improvements
+
+The [completed trial](agent-trial-hard-tasks.md) supports pooled non-literal gains.
+Literal controls lost 631 fresh tokens on average. Keep exact literal tools available.
+Add independent H7 examples, known-negative H5 repositories and H8 sessions with a
+shared budget. Before H3, time warm isolated forks and keep dependencies and build
+outputs outside searched roots (F14). Freeze binary hash, corpus, split and scoring
+before a new paid run. Use fresh held-out tasks for changes informed by previous misses.
+
+Prototype multi-file inspect and stdin with ordered per-file errors, bounded output
+and unchanged single-file JSON. Measure calls and tokens against chained commands.
+Try count and compact modes on literal controls, then locate globs using existing
+scope semantics. Test explain as a bounded refs plus inspect composition. For diff,
+compare two Git trees without switching the checkout and test renames, overloads and
+untracked files. Require parity across CLI, daemon and applicable MCP paths.
+
+## 5. Maintenance
+
+Work through [known debt](../docs/code-standards.md#known-debt) by touched crate.
+Snapshot JSON before typing outputs or splitting dispatch. Test numeric boundaries
+before enabling cast lints. Stress cancellation and shutdown before replacing polling
+with blocking waits. Defer incremental parsing until profiles show parsing dominates.
+Keep colors out of pipes and JSON, and generate shell completions from command metadata.
