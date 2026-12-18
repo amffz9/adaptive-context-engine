@@ -18,7 +18,7 @@ pub struct Encoded {
 /// Turns prepared texts into token ids (special tokens added, truncated to the model's maximum
 /// length, not padded).
 pub trait TextEncoder: Send {
-    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String>;
+    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError>;
     /// Id the padding positions of a batch carry (their mask is 0).
     fn pad_id(&self) -> i64 {
         0
@@ -37,7 +37,7 @@ pub trait Runtime: Send {
         ids: &[i64],
         mask: &[i64],
         types: Option<&[i64]>,
-    ) -> Result<(Vec<f32>, [usize; 3]), String>;
+    ) -> Result<(Vec<f32>, [usize; 3]), EmbedError>;
     /// Binds the runtime to one piece of work (see [`Embedder::bind`]). Default: not terminable.
     fn bind(&mut self, _token: Option<&WorkToken>) {}
 }
@@ -75,15 +75,18 @@ fn model_max_length(config: &Path) -> usize {
 impl HfEncoder {
     /// Loads `tokenizer.json` and sets truncation (right side, no padding: batches are padded by
     /// the pipeline).
-    pub fn from_files(tokenizer_json: &Path, tokenizer_config: &Path) -> Result<HfEncoder, String> {
+    pub fn from_files(
+        tokenizer_json: &Path,
+        tokenizer_config: &Path,
+    ) -> Result<HfEncoder, EmbedError> {
         let mut tokenizer = tokenizers::Tokenizer::from_file(tokenizer_json)
-            .map_err(|error| format!("tokenizer.json: {error}"))?;
+            .map_err(|error| EmbedError::Runtime(format!("tokenizer.json: {error}")))?;
         tokenizer
             .with_truncation(Some(tokenizers::TruncationParams {
                 max_length: model_max_length(tokenizer_config),
                 ..Default::default()
             }))
-            .map_err(|error| format!("tokenizer truncation: {error}"))?;
+            .map_err(|error| EmbedError::Runtime(format!("tokenizer truncation: {error}")))?;
         tokenizer.with_padding(None);
         let pad_id = tokenizer
             .get_padding()
@@ -96,12 +99,12 @@ impl HfEncoder {
 }
 
 impl TextEncoder for HfEncoder {
-    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String> {
+    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError> {
         let inputs: Vec<&str> = texts.iter().map(String::as_str).collect();
         let encodings = self
             .tokenizer
             .encode_batch(inputs, true)
-            .map_err(|error| format!("tokenizer: {error}"))?;
+            .map_err(|error| EmbedError::Runtime(format!("tokenizer: {error}")))?;
         Ok(encodings
             .iter()
             .map(|encoding| Encoded {
@@ -183,10 +186,7 @@ impl Pipeline {
             .iter()
             .map(|text| truncate_utf16(&format!("{prefix}{text}"), model.max_chars))
             .collect();
-        let encoded = self
-            .encoder
-            .encode(&prepared)
-            .map_err(EmbedError::Runtime)?;
+        let encoded = self.encoder.encode(&prepared)?;
         if encoded.len() != prepared.len() {
             return Err(EmbedError::Runtime(format!(
                 "tokenizer returned {} encodings for {} texts",
@@ -219,12 +219,12 @@ impl Pipeline {
         let (hidden, shape) = self
             .runtime
             .run([encoded.len(), longest], &ids, &mask, types.as_deref())
-            .map_err(|message| {
+            .map_err(|error| {
                 // A terminated run reports a runtime error; the token says why.
                 if cancelled(&self.token) {
                     EmbedError::Cancelled
                 } else {
-                    EmbedError::Runtime(message)
+                    error
                 }
             })?;
         self.metrics.inference_ms += started.elapsed().as_secs_f64() * 1000.0;
@@ -334,7 +334,7 @@ mod tests {
     }
 
     impl TextEncoder for WordEncoder {
-        fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String> {
+        fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError> {
             self.spy.lock().unwrap().texts.extend(texts.iter().cloned());
             Ok(texts
                 .iter()
@@ -372,7 +372,7 @@ mod tests {
             ids: &[i64],
             mask: &[i64],
             types: Option<&[i64]>,
-        ) -> Result<(Vec<f32>, [usize; 3]), String> {
+        ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
             assert_eq!(ids.len(), shape[0] * shape[1]);
             assert_eq!(mask.len(), ids.len());
             {
@@ -433,7 +433,7 @@ mod tests {
             _ids: &[i64],
             _mask: &[i64],
             _types: Option<&[i64]>,
-        ) -> Result<(Vec<f32>, [usize; 3]), String> {
+        ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
             *self.runs.lock().unwrap() += 1;
             let Some(token) = &self.token else {
                 return Ok((
@@ -445,7 +445,7 @@ mod tests {
             while !token.is_cancelled() && Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
-            Err("the run was terminated".into())
+            Err(EmbedError::Runtime("the run was terminated".into()))
         }
 
         fn bind(&mut self, token: Option<&WorkToken>) {
@@ -612,6 +612,89 @@ mod tests {
         assert_eq!(
             error,
             EmbedError::Runtime("Model returned 16-dim vectors, expected 384".into())
+        );
+    }
+
+    /// An encoder and runtime whose every call ends as scripted.
+    struct Scripted {
+        counts: usize,
+        empty: bool,
+        run: Result<(Vec<f32>, [usize; 3]), EmbedError>,
+    }
+
+    impl TextEncoder for Scripted {
+        fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError> {
+            if self.empty {
+                let row = Encoded {
+                    ids: Vec::new(),
+                    mask: Vec::new(),
+                };
+                return Ok(vec![row; texts.len()]);
+            }
+            let row = Encoded {
+                ids: vec![1],
+                mask: vec![1],
+            };
+            Ok(vec![row; self.counts])
+        }
+    }
+
+    impl Runtime for Scripted {
+        fn wants_token_type_ids(&self) -> bool {
+            false
+        }
+
+        fn run(
+            &mut self,
+            _shape: [usize; 2],
+            _ids: &[i64],
+            _mask: &[i64],
+            _types: Option<&[i64]>,
+        ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
+            self.run.clone()
+        }
+    }
+
+    fn scripted(
+        counts: usize,
+        empty: bool,
+        run: Result<(Vec<f32>, [usize; 3]), EmbedError>,
+    ) -> String {
+        let model = embed_model("Snowflake/snowflake-arctic-embed-xs").unwrap();
+        let mut pipeline = Pipeline::new(
+            model,
+            EmbedDtype::Q8,
+            Box::new(Scripted {
+                counts,
+                empty,
+                run: run.clone(),
+            }),
+            Box::new(Scripted { counts, empty, run }),
+        );
+        pipeline.embed_query("q").unwrap_err().message()
+    }
+
+    #[test]
+    fn encoder_and_runtime_failures_keep_their_text() {
+        assert_eq!(
+            scripted(2, false, Ok((Vec::new(), [0, 0, 0]))),
+            "tokenizer returned 2 encodings for 1 texts"
+        );
+        assert_eq!(
+            scripted(1, true, Ok((Vec::new(), [0, 0, 0]))),
+            "tokenizer produced no tokens"
+        );
+        assert_eq!(
+            scripted(
+                1,
+                false,
+                Err(EmbedError::Runtime("session exploded".into()))
+            ),
+            "session exploded"
+        );
+        assert_eq!(
+            scripted(1, false, Ok((vec![0.0; 5], [1, 1, 6]))),
+            "Model returned a [1, 1, 6] tensor for [1, 1] inputs"
         );
     }
 

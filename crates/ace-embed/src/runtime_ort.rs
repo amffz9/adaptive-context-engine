@@ -12,7 +12,7 @@
 
 use crate::dll_dirs::DllDirs;
 use crate::pipeline::{HfEncoder, Pipeline, Runtime};
-use crate::{Embedder, LoadRequest};
+use crate::{EmbedError, Embedder, LoadRequest};
 use ace_core::embedding::{EmbedDevice, EmbedModel};
 use ace_core::work::{Interrupt, WorkToken};
 use ort::environment::Environment;
@@ -81,11 +81,11 @@ fn gpu_providers(dirs: &DllDirs) -> Vec<ExecutionProviderDispatch> {
 fn providers_for(
     device: EmbedDevice,
     dirs: &DllDirs,
-) -> Result<(Vec<ExecutionProviderDispatch>, bool), String> {
+) -> Result<(Vec<ExecutionProviderDispatch>, bool), EmbedError> {
     let unavailable = |name: &str, how: &str| {
-        Err(format!(
+        Err(EmbedError::Runtime(format!(
             "the {name} device is not available in this build ({how})"
-        ))
+        )))
     };
     match device {
         EmbedDevice::Cpu => Ok((Vec::new(), false)),
@@ -109,10 +109,10 @@ fn providers_for(
         EmbedDevice::Dml => {
             #[cfg(windows)]
             if !dirs.contains(DIRECTML_DLL) {
-                return Err(format!(
+                return Err(EmbedError::Runtime(format!(
                     "the dml device is not available: {DIRECTML_DLL} was not found in {}",
                     dirs.describe()
-                ));
+                )));
             }
             #[cfg(windows)]
             return Ok((
@@ -145,16 +145,16 @@ fn providers_for(
 }
 
 /// ONNX Runtime allows one environment per process; every session shares it.
-fn environment() -> Result<Environment, String> {
-    static ENVIRONMENT: std::sync::OnceLock<Result<Environment, String>> =
+fn environment() -> Result<Environment, EmbedError> {
+    static ENVIRONMENT: std::sync::OnceLock<Result<Environment, EmbedError>> =
         std::sync::OnceLock::new();
     ENVIRONMENT
         .get_or_init(|| ort::init().build().map_err(message))
         .clone()
 }
 
-fn message(error: impl std::fmt::Display) -> String {
-    error.to_string()
+fn message(error: impl std::fmt::Display) -> EmbedError {
+    EmbedError::Runtime(error.to_string())
 }
 
 impl OrtRuntime {
@@ -164,7 +164,7 @@ impl OrtRuntime {
         model_path: &Path,
         device: EmbedDevice,
         threads: Option<usize>,
-    ) -> Result<OrtRuntime, String> {
+    ) -> Result<OrtRuntime, EmbedError> {
         match OrtRuntime::open_once(model_path, device, threads) {
             Err(_) if device == EmbedDevice::Auto => {
                 OrtRuntime::open_once(model_path, EmbedDevice::Cpu, threads)
@@ -177,7 +177,7 @@ impl OrtRuntime {
         model_path: &Path,
         device: EmbedDevice,
         threads: Option<usize>,
-    ) -> Result<OrtRuntime, String> {
+    ) -> Result<OrtRuntime, EmbedError> {
         let (providers, gpu) = providers_for(device, &DllDirs::current())?;
         let environment = environment()?;
         let mut builder = Session::builder(&environment)
@@ -218,7 +218,7 @@ impl OrtRuntime {
             .find(|wanted| outputs.iter().any(|name| name == *wanted))
             .map(|name| (*name).to_string())
             .or_else(|| outputs.first().cloned())
-            .ok_or_else(|| "the model declares no outputs".to_string())?;
+            .ok_or_else(|| EmbedError::Runtime("the model declares no outputs".to_string()))?;
         Ok(OrtRuntime {
             session,
             input_names,
@@ -243,7 +243,7 @@ impl Runtime for OrtRuntime {
         ids: &[i64],
         mask: &[i64],
         types: Option<&[i64]>,
-    ) -> Result<(Vec<f32>, [usize; 3]), String> {
+    ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
         let dims = [shape[0] as i64, shape[1] as i64];
         let tensor = |data: &[i64]| Tensor::from_array((dims, data.to_vec())).map_err(message);
         let mut inputs: Vec<(String, Tensor<i64>)> = Vec::new();
@@ -262,7 +262,11 @@ impl Runtime for OrtRuntime {
                     };
                     inputs.push((name.clone(), tensor(data)?));
                 }
-                other => return Err(format!("the model needs an unsupported input \"{other}\"")),
+                other => {
+                    return Err(EmbedError::Runtime(format!(
+                        "the model needs an unsupported input \"{other}\""
+                    )));
+                }
             }
         }
         // A bound run registers its own options for its length, so a late cancel cannot reach
@@ -300,9 +304,9 @@ impl Runtime for OrtRuntime {
             [rows, len, width] if *rows >= 0 && *len >= 0 && *width >= 0 => {
                 Ok((data, [*rows as usize, *len as usize, *width as usize]))
             }
-            other => Err(format!(
+            other => Err(EmbedError::Runtime(format!(
                 "the model's output has shape {other:?}; expected [batch, tokens, hidden]"
-            )),
+            ))),
         }
     }
 }
@@ -312,7 +316,7 @@ pub fn load(
     model: &'static EmbedModel,
     request: &LoadRequest<'_>,
     model_path: &Path,
-) -> Result<Box<dyn Embedder>, String> {
+) -> Result<Box<dyn Embedder>, EmbedError> {
     let repo_dir = crate::files::model_file_path(request.cache_dir, model, "tokenizer.json");
     let config = crate::files::model_file_path(request.cache_dir, model, "tokenizer_config.json");
     let encoder = HfEncoder::from_files(&repo_dir, &config)?;
@@ -357,11 +361,63 @@ mod tests {
         remove(&dirs);
     }
 
+    #[test]
+    fn unavailable_devices_name_why() {
+        let dirs = no_directml("unavailable");
+        let message = |device| {
+            providers_for(device, &dirs)
+                .err()
+                .map(|error| error.message())
+        };
+        assert_eq!(
+            message(EmbedDevice::Webgpu).as_deref(),
+            Some(
+                "the webgpu device is not available in this build (WebGPU is experimental and not built)"
+            )
+        );
+        #[cfg(not(feature = "ort-cuda"))]
+        {
+            assert_eq!(
+                message(EmbedDevice::Cuda).as_deref(),
+                Some(
+                    "the cuda device is not available in this build (build with the embed-ort-cuda feature)"
+                )
+            );
+            #[cfg(not(target_os = "macos"))]
+            assert_eq!(
+                message(EmbedDevice::Gpu).as_deref(),
+                Some(
+                    "the gpu device is not available in this build (no GPU execution provider was compiled in or its library found)"
+                )
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(
+            message(EmbedDevice::Coreml).as_deref(),
+            Some("the coreml device is not available in this build (CoreML needs macOS)")
+        );
+        remove(&dirs);
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_tokenizer_names_tokenizer_json() {
+        let dir = std::env::temp_dir().join(format!("ace-bad-tokenizer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tokenizer.json");
+        std::fs::write(&file, b"x").unwrap();
+        let error = HfEncoder::from_files(&file, &dir.join("none.json")).unwrap_err();
+        assert!(error.message().starts_with("tokenizer.json: "), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(windows)]
     #[test]
     fn dml_without_directml_is_an_error() {
         let dirs = no_directml("dml");
-        let error = providers_for(EmbedDevice::Dml, &dirs).err().unwrap();
+        let error = providers_for(EmbedDevice::Dml, &dirs)
+            .err()
+            .unwrap()
+            .message();
         assert!(
             error.starts_with("the dml device is not available: DirectML.dll was not found in \""),
             "{error}"

@@ -140,6 +140,21 @@ pub enum EmbedError {
 pub const EMBED_MODEL_UNAVAILABLE: &str = "embed_model_unavailable:";
 
 impl EmbedError {
+    /// Gives a failure met while loading the model files or opening the runtime its load
+    /// context: a [`Runtime`](EmbedError::Runtime) error becomes `Unavailable` with the same
+    /// text as `detail`; any other variant is kept.
+    #[must_use]
+    pub fn while_loading(self, model: &str, allow_download: bool) -> EmbedError {
+        match self {
+            EmbedError::Runtime(detail) => EmbedError::Unavailable {
+                model: model.to_string(),
+                allow_download,
+                detail,
+            },
+            other => other,
+        }
+    }
+
     /// The message text.
     pub fn message(&self) -> String {
         match self {
@@ -223,7 +238,7 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
                 request.network.unwrap_or(&Network::default()),
                 notify,
             )
-            .map_err(unavailable)?;
+            .map_err(|error| error.while_loading(model.name, request.allow_download))?;
         } else {
             return Err(unavailable(files::missing_file_detail(&missing)));
         }
@@ -233,7 +248,8 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
     #[cfg(feature = "runtime-ort")]
     {
         let path = files::model_file_path(request.cache_dir, model, model_file);
-        runtime_ort::load(model, request, &path).map_err(unavailable)
+        runtime_ort::load(model, request, &path)
+            .map_err(|error| error.while_loading(model.name, request.allow_download))
     }
     #[cfg(not(feature = "runtime-ort"))]
     Err(unavailable(NO_RUNTIME_DETAIL.to_string()))

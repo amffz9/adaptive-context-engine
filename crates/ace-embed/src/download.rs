@@ -5,8 +5,8 @@
 //! ([`Network`]: the client's `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), TLS trust
 //! from the platform's root store.
 
-use crate::Network;
 use crate::files::model_file_path;
+use crate::{EmbedError, Network};
 use ace_core::embedding::EmbedModel;
 use std::fs;
 use std::io::{Read, Write};
@@ -85,14 +85,15 @@ fn agent(network: &Network, base: &str) -> ureq::Agent {
 
 /// Fetches every file of `required` that is missing under `<cache_dir>/<repo>/`, in order,
 /// calling `notify` with one `[ace] downloading <repo>/<file> (<MB> MB)…` line before each.
-/// The error is the failure's text (the caller wraps it in `Unavailable`).
+/// A failure is a [`EmbedError::Runtime`] with the failure's text (the caller wraps it in
+/// `Unavailable` with [`EmbedError::while_loading`]).
 pub fn fetch_missing(
     cache_dir: &Path,
     model: &EmbedModel,
     required: &[&str],
     network: &Network,
     notify: &dyn Fn(&str),
-) -> Result<(), String> {
+) -> Result<(), EmbedError> {
     let base = endpoint(network);
     let agent = agent(network, &base);
     for file in required {
@@ -117,11 +118,11 @@ fn fetch_one(
     path: &Path,
     label: &str,
     notify: &dyn Fn(&str),
-) -> Result<(), String> {
+) -> Result<(), EmbedError> {
     let mut response = agent
         .get(url)
         .call()
-        .map_err(|error| format!("download of {url} failed: {error}"))?;
+        .map_err(|error| EmbedError::Runtime(format!("download of {url} failed: {error}")))?;
     let expected: Option<u64> = response
         .headers()
         .get("content-length")
@@ -135,45 +136,49 @@ fn fetch_one(
         None => notify(&format!("[ace] downloading {label}\u{2026}")),
     }
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|error| {
+            EmbedError::Runtime(format!("cannot create {}: {error}", parent.display()))
+        })?;
     }
     let part = part_path(path);
-    let copied = (|| -> Result<u64, String> {
-        let mut out = fs::File::create(&part)
-            .map_err(|error| format!("cannot write {}: {error}", part.display()))?;
+    let copied = (|| -> Result<u64, EmbedError> {
+        let mut out = fs::File::create(&part).map_err(|error| {
+            EmbedError::Runtime(format!("cannot write {}: {error}", part.display()))
+        })?;
         let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
         let mut buffer = vec![0u8; 256 * 1024];
         let mut total = 0u64;
         loop {
-            let read = reader
-                .read(&mut buffer)
-                .map_err(|error| format!("download of {url} interrupted: {error}"))?;
+            let read = reader.read(&mut buffer).map_err(|error| {
+                EmbedError::Runtime(format!("download of {url} interrupted: {error}"))
+            })?;
             if read == 0 {
                 break;
             }
-            out.write_all(&buffer[..read])
-                .map_err(|error| format!("cannot write {}: {error}", part.display()))?;
+            out.write_all(&buffer[..read]).map_err(|error| {
+                EmbedError::Runtime(format!("cannot write {}: {error}", part.display()))
+            })?;
             total += read as u64;
         }
-        out.flush()
-            .map_err(|error| format!("cannot write {}: {error}", part.display()))?;
+        out.flush().map_err(|error| {
+            EmbedError::Runtime(format!("cannot write {}: {error}", part.display()))
+        })?;
         Ok(total)
     })();
-    let finish = |copied: u64| -> Result<(), String> {
+    let finish = |copied: u64| -> Result<(), EmbedError> {
         if let Some(expected) = expected
             && expected != copied
         {
-            return Err(format!(
+            return Err(EmbedError::Runtime(format!(
                 "download of {url} was cut short ({copied} of {expected} bytes)"
-            ));
+            )));
         }
         fs::rename(&part, path).map_err(|error| {
-            format!(
+            EmbedError::Runtime(format!(
                 "cannot move {} to {}: {error}",
                 part.display(),
                 path.display()
-            )
+            ))
         })
     };
     match copied.and_then(finish) {
@@ -299,7 +304,12 @@ mod tests {
         let other = dir.join("repo/onnx/gone.onnx");
         let error =
             fetch_one(&agent, &format!("{base}/missing"), &other, "x", &notify).unwrap_err();
-        assert!(error.contains("failed"), "{error}");
+        assert!(
+            error
+                .message()
+                .starts_with(&format!("download of {base}/missing failed: ")),
+            "{error}"
+        );
         assert!(!other.exists() && !part_path(&other).exists());
         assert_eq!(HITS.load(Ordering::SeqCst), 2);
         fs::remove_dir_all(&dir).unwrap();
