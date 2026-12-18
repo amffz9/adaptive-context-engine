@@ -329,6 +329,10 @@ fn lookups_through_the_daemon_print_what_one_shot_prints() {
             &["grep", "matrix"],
             &["locate", "b.ts"],
             &["inspect", "a.ts", "--level", "L2", "--symbol", "alpha"],
+            &["inspect", "b.ts", "a.ts", "missing.ts", "--level", "L0"],
+            &["inspect", "b.ts", "a.ts", "--json"],
+            &["grep", "alpha", "--count"],
+            &["grep", "alpha", "--compact", "-C", "1"],
             &["query", "open the store", "--no-embed"],
             &["search", "alpha", "--json"],
             &["search", "nothing-like-this"],
@@ -347,7 +351,7 @@ fn lookups_through_the_daemon_print_what_one_shot_prints() {
     let status = ace(&scratch, &["daemon", "status"], &[]);
     assert_eq!(status.code, Some(0));
     assert!(
-        status.stdout.contains("served: lookup done 16"),
+        status.stdout.contains("served: lookup done 24"),
         "{}",
         status.stdout
     );

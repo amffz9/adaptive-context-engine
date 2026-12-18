@@ -606,7 +606,27 @@ fn every_tool_answers_what_the_cli_prints_one_shot() {
             json!({"text": "MATRIX", "ignore_case": true, "context": 1}),
             &["grep", "MATRIX", "--ignore-case", "--context", "1"],
         ),
+        (
+            "ace_grep",
+            json!({"text": "alpha", "count": true}),
+            &["grep", "alpha", "--count"],
+        ),
+        (
+            "ace_grep",
+            json!({"text": "alpha", "compact": true, "max": 2}),
+            &["grep", "alpha", "--compact", "--max", "2"],
+        ),
         ("ace_inspect", json!({"file": "a.ts"}), &["inspect", "a.ts"]),
+        (
+            "ace_inspect",
+            json!({"file": "b.ts", "files": ["a.ts", "missing.ts"], "level": "L0"}),
+            &["inspect", "b.ts", "a.ts", "missing.ts", "--level", "L0"],
+        ),
+        (
+            "ace_inspect",
+            json!({"file": "missing.ts", "files": ["gone.ts"]}),
+            &["inspect", "missing.ts", "gone.ts"],
+        ),
         (
             "ace_inspect",
             json!({"file": "a.ts", "symbols": ["alpha"], "level": "L2"}),

@@ -154,6 +154,16 @@ const TOOLS: &[Tool] = &[
                 "integer",
                 "Lines of context around each match (at most 10).",
             ),
+            Arg::flag(
+                "count",
+                "boolean",
+                "Only how many lines match, one line per file.",
+            ),
+            Arg::flag(
+                "compact",
+                "boolean",
+                "One file:line: text line per match, without the enclosing definition.",
+            ),
             IN,
         ],
         quiet: true,
@@ -164,6 +174,10 @@ const TOOLS: &[Tool] = &[
         description: "Read a file by structure: every signature with its line, or with symbols, exactly those bodies with their line ranges.",
         args: &[
             Arg::positional("file", "string", "Path relative to the repository root."),
+            Arg::rest(
+                "files",
+                "More files, printed after file in the order given with the same options (output stops near 8,000 tokens; a closing line names the files left out).",
+            ),
             Arg::flag("symbols", "array", "Names of the symbols to print in full.")
                 .with_flag("symbol"),
             Arg::flag(
@@ -1017,6 +1031,26 @@ mod tests {
         assert_eq!(
             reply.unwrap()["result"],
             json!({"content": [{"type": "text", "text": "out"}], "isError": false})
+        );
+        let (_, seen) = call(
+            json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "ace_inspect", "arguments": {"file": "a.ts", "files": ["b.ts", "c.ts"], "level": "L0"}}}),
+        );
+        assert_eq!(
+            seen[0],
+            [
+                "inspect", "a.ts", "b.ts", "c.ts", "--level", "L0", "--quiet", "--root", "/r"
+            ]
+        );
+        let (_, seen) = call(
+            json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "ace_grep", "arguments": {"text": "x", "count": true, "compact": false}}}),
+        );
+        assert_eq!(seen[0], ["grep", "x", "--count", "--quiet", "--root", "/r"]);
+        let (_, seen) = call(
+            json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "ace_grep", "arguments": {"text": "x", "compact": true}}}),
+        );
+        assert_eq!(
+            seen[0],
+            ["grep", "x", "--compact", "--quiet", "--root", "/r"]
         );
         let (_, seen) = call(
             json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "ace_grep", "arguments": {"text": "x y", "ignore_case": true, "regex": false, "max": 5}}}),
