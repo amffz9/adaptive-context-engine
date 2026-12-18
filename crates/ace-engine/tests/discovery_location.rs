@@ -6,12 +6,13 @@
 mod os;
 use ace_core::envelope::ErrorCode;
 use ace_engine::discovery::{
-    FileStat, discover, discover_respecting_ignore_files, discover_with, is_discoverable_path,
-    is_generated_name, looks_binary_bytes, looks_binary_text, looks_minified, stat_sweep,
+    FileStat, IgnoreFiles, discover, discover_for, discover_respecting_ignore_files, discover_with,
+    global_ignore_file, is_discoverable_path, is_generated_name, looks_binary_bytes,
+    looks_binary_text, looks_minified, stat_sweep,
 };
 use ace_engine::location::{
-    Env, GitProbe, cache_directory, canonical_root, find_git_work_tree, locate_index, resolve_root,
-    root_key, touch_root_metadata, worker_count,
+    Env, GIT_DISCOVERY_VARS, GitProbe, cache_directory, canonical_root, find_git_work_tree,
+    has_git_discovery_var, locate_index, resolve_root, root_key, touch_root_metadata, worker_count,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -616,10 +617,10 @@ fn git_walk_defers_to_git_when_it_cannot_decide() {
         find_git_work_tree(&temp.path().join("badfile"), &env_default()),
         GitProbe::Unknown
     );
-    // Any GIT_* variable defers to git.
+    // A discovery GIT_* variable defers to git.
     temp.write("repo/.git/HEAD", "ref: refs/heads/main\n");
     let env = Env {
-        any_git_var: true,
+        git_discovery: [("GIT_CEILING_DIRECTORIES".to_string(), String::new())].into(),
         ..Env::default()
     };
     assert_eq!(
@@ -639,6 +640,26 @@ fn git_walk_defers_to_git_when_it_cannot_decide() {
 }
 
 #[test]
+fn only_discovery_git_variables_defer_to_git() {
+    // Variables harnesses and shells set routinely leave the walk in charge.
+    let routine = [
+        "GIT_EDITOR",
+        "GIT_ASKPASS",
+        "GIT_TERMINAL_PROMPT",
+        "GIT_PAGER",
+        "PATH",
+    ];
+    assert!(!has_git_discovery_var(routine));
+    assert!(!has_git_discovery_var(["GIT_DIRECTORY", "MY_GIT_DIR"]));
+    for name in GIT_DISCOVERY_VARS {
+        assert!(
+            has_git_discovery_var(routine.iter().copied().chain([name])),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn git_rev_parse_fallback_finds_a_real_repository() {
     let temp = Temp::new("gitreal");
     temp.mkdir("repo/deep");
@@ -652,7 +673,7 @@ fn git_rev_parse_fallback_finds_a_real_repository() {
         return;
     }
     let env = Env {
-        any_git_var: true,
+        git_discovery: [("GIT_CEILING_DIRECTORIES".to_string(), String::new())].into(),
         ..Env::default()
     };
     assert_eq!(
@@ -963,7 +984,12 @@ fn repo_local_mode_needs_index_dir_dot_and_no_env_override() {
     };
     let location = locate_index(&root, temp.path(), &env).expect("locate");
     assert!(location.repo_local);
-    assert_eq!(location.db_path, root.join(".ace.db"));
+    assert_eq!(location.db_path, root.join(".ace").join("ace.db"));
+    assert_eq!(
+        std::fs::read_to_string(root.join(".ace").join(".gitignore")).expect("gitignore"),
+        "*
+"
+    );
     assert!(
         !temp.path().join("home").exists(),
         "repo-local mode creates nothing in the cache"
@@ -1025,4 +1051,72 @@ fn worker_count_reads_ace_threads() {
     for bad in ["0", "-1", "abc", "", "1.5"] {
         assert_eq!(worker_count(Some(bad)), all, "{bad}");
     }
+}
+
+/// The global ignore file comes from the variables given, never the process's own: the
+/// `core.excludesFile` of the config `GIT_CONFIG_GLOBAL` names (`~` is the home), else the
+/// default under `XDG_CONFIG_HOME`. A walk given it applies it only inside a Git work tree.
+#[test]
+fn the_global_ignore_file_is_found_from_the_given_variables() {
+    let temp = Temp::new("global-ignore");
+    let home = temp.path().join("home");
+    let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home_text = home.to_string_lossy().into_owned();
+    let config = temp.path().join("config").to_string_lossy().into_owned();
+    temp.write(
+        "config",
+        "[core]
+	excludesFile = \"~/my-ignore\"
+",
+    );
+    let vars = |pairs: Vec<(&'static str, String)>| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.clone())
+        }
+    };
+    assert_eq!(
+        global_ignore_file(vars(vec![
+            ("GIT_CONFIG_GLOBAL", config.clone()),
+            (home_var, home_text.clone()),
+        ])),
+        Some(home.join("my-ignore"))
+    );
+    let xdg = temp.path().join("xdg");
+    assert_eq!(
+        global_ignore_file(vars(vec![
+            ("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned()),
+            (home_var, home_text),
+            (
+                "GIT_CONFIG_SYSTEM",
+                temp.path().join("none").to_string_lossy().into_owned()
+            ),
+        ])),
+        Some(xdg.join("git/ignore"))
+    );
+
+    let root = temp.path().join("root");
+    temp.write("root/a.ts", "");
+    temp.write("root/b.gen.ts", "");
+    temp.write(
+        "global",
+        "*.gen.ts
+",
+    );
+    let ignore_files = IgnoreFiles {
+        global: Some(temp.path().join("global")),
+    };
+    let names = |found: Vec<PathBuf>| relative(&root, &found);
+    assert_eq!(
+        names(discover_for(&root, Some(&ignore_files), None).expect("walk")),
+        ["a.ts", "b.gen.ts"],
+        "outside a Git work tree"
+    );
+    temp.write("root/.git/HEAD", "");
+    assert_eq!(
+        names(discover_for(&root, Some(&ignore_files), None).expect("walk")),
+        ["a.ts"]
+    );
 }

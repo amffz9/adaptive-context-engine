@@ -11,7 +11,7 @@ use tree_sitter::{Language, Node};
 
 use crate::tables::{
     IMPORT_NODE_TYPES, NAMED_DECLARATION_TYPES, REFERENCE_IDENTIFIER_TYPES,
-    REFERENCE_SKIP_PARENT_TYPES,
+    REFERENCE_SKIP_PARENT_TYPES, is_grammar_import_node,
 };
 
 /// Kind-id keyed facts about one grammar: the kind names (`Node::kind` decodes a C string and
@@ -82,10 +82,10 @@ pub(crate) const IS_NAMED_DECLARATION: u8 = 8;
 /// The kind extends a C++ qualified name (the chain `is_part_of_definition_name` walks).
 pub(crate) const IS_NAME_CHAIN: u8 = 16;
 
-/// The `IS_*` flags of a kind name.
-fn flags_of_name(name: &str) -> u8 {
+/// The `IS_*` flags of a kind name in `grammar`.
+fn flags_of_name(name: &str, grammar: Grammar) -> u8 {
     let mut bits = 0;
-    if IMPORT_NODE_TYPES.contains(&name) {
+    if IMPORT_NODE_TYPES.contains(&name) || is_grammar_import_node(grammar, name) {
         bits |= IS_IMPORT_NODE;
     }
     if REFERENCE_IDENTIFIER_TYPES.contains(&name) {
@@ -109,17 +109,19 @@ fn flags_of_name(name: &str) -> u8 {
 impl KindTable {
     pub(crate) fn new(language: &Language) -> KindTable {
         let count = language.node_kind_count();
-        let mut names = Vec::with_capacity(count);
-        let mut flags = Vec::with_capacity(count);
-        for id in 0..count {
-            let name = u16::try_from(id)
-                .ok()
-                .and_then(|id| language.node_kind_for_id(id))
-                .unwrap_or("");
-            names.push(name);
-            flags.push(flags_of_name(name));
-        }
+        let names: Vec<&'static str> = (0..count)
+            .map(|id| {
+                u16::try_from(id)
+                    .ok()
+                    .and_then(|id| language.node_kind_for_id(id))
+                    .unwrap_or("")
+            })
+            .collect();
         let grammar = Grammar::detect(&names);
+        let flags = names
+            .iter()
+            .map(|name| flags_of_name(name, grammar))
+            .collect();
         KindTable {
             names,
             flags,
@@ -196,9 +198,9 @@ impl<'s> Ctx<'s> {
         match &self.kinds {
             Some(table) => match table.flags.get(usize::from(node.kind_id())) {
                 Some(bits) => *bits,
-                None => flags_of_name(node.kind()),
+                None => flags_of_name(node.kind(), table.grammar),
             },
-            None => flags_of_name(node.kind()),
+            None => flags_of_name(node.kind(), Grammar::Other),
         }
     }
 
@@ -242,9 +244,15 @@ pub(crate) fn start_line(node: Node) -> u32 {
     node.start_position().row as u32 + 1
 }
 
-/// `node.endPosition.row + 1`.
+/// The last line holding any of the node's text. A node that ends with its line break (a C
+/// `#define`) ends at column 0 of the next row, which holds none of it.
 pub(crate) fn end_line(node: Node) -> u32 {
-    node.end_position().row as u32 + 1
+    let end = node.end_position();
+    if end.column == 0 && end.row > node.start_position().row {
+        end.row as u32
+    } else {
+        end.row as u32 + 1
+    }
 }
 
 /// `node.children` (anonymous nodes and extras included).

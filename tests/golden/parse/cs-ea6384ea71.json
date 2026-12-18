@@ -4,19 +4,31 @@
  "macroRules": null,
  "expected": {
   "symbols": [],
-  "imports": [],
+  "imports": [
+   {
+    "source": "System.Text",
+    "names": [
+     "*"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 1,
+      "column": 7,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
   "references": [
    {
-    "kind": "usage",
-    "name": "System",
+    "kind": "import",
+    "name": "*",
     "line": 1,
-    "column": 7
-   },
-   {
-    "kind": "usage",
-    "name": "Text",
-    "line": 1,
-    "column": 14
+    "column": 7,
+    "source": "System.Text"
    }
   ]
  }

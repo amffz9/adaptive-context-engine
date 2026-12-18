@@ -1,6 +1,6 @@
 //! Domain: symbol, import, reference and file types, shared by every other crate.
 //!
-//! This crate does no I/O and depends on nothing but `serde`. Field names serialise as the
+//! This crate does no I/O beyond reading the clock ([`now_ms`]) and depends on nothing but `serde`. Field names serialise as the
 //! envelope and index-dump formats spell them.
 
 // Library code returns errors and leaves printing to the front end (docs/code-standards.md).
@@ -14,8 +14,17 @@ pub mod extensions;
 pub mod relevance;
 pub mod request;
 pub mod text;
+pub mod work;
 
 use serde::{Deserialize, Serialize};
+
+/// Milliseconds since the Unix epoch (0 before it, `i64::MAX` past the end of `i64`).
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
 
 /// What a symbol is. Serialised in lower case, as in `VALID_SYMBOL_KINDS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

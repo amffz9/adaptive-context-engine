@@ -1,0 +1,749 @@
+{
+ "path": "input.c",
+ "source": "#include <stdio.h>\n#include \"util/list.h\"\n#include CONFIG_HEADER\n\n/* Largest table size. */\n#define MAX_ITEMS 64\n#define SQUARE(x) ((x) * (x))\n#define SWAP(a, b) do { \\\n    int t = (a); (a) = (b); (b) = t; \\\n} while (0)\n\ntypedef unsigned long size_type;\ntypedef struct point { int x; int y; } point_t;\ntypedef struct { int w; int h; } size2d, *size2d_ptr;\ntypedef enum { RED, GREEN = 2, BLUE } color_t;\ntypedef int (*compare_fn)(const void *a, const void *b);\ntypedef void (*callbacks_t[4])(int);\ntypedef struct node node;\n\nstruct node {\n    struct node *next;\n    void (*on_free)(struct node *self);\n    unsigned ready : 1;\n    char data[];\n};\n\nunion number { int i; float f; };\n\nenum mode { MODE_A, MODE_B };\n\nstatic struct config { int verbose; } settings = { .verbose = 1 };\nstatic const struct point origin = { .x = 0, .y = 0 };\nstruct node table[] = { [0] = { .ready = 1 }, [2] = { .ready = 0 } };\nint (*handler)(int, char **) = NULL;\nstatic int counter = 0, limit = MAX_ITEMS;\nextern int shared_count;\n\nint compare_points(const void *a, const void *b);\n\nstatic inline int add(int a, int b) { return a + b; }\n\nvoid (*signal_handler(int sig, void (*func)(int)))(int) {\n    return func;\n}\n\nstruct point *make_point(int x, int y) {\n    static struct point p;\n    p = (struct point){ .x = x, .y = y };\n    return &p;\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "MAX_ITEMS",
+    "kind": "macro",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "docComment": "/* Largest table size. */",
+    "signature": "#define MAX_ITEMS 64",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "SQUARE",
+    "kind": "macro",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "#define SQUARE(x) ((x) * (x))",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "SWAP",
+    "kind": "macro",
+    "lineStart": 8,
+    "lineEnd": 10,
+    "signature": "#define SWAP(a, b) do { \\",
+    "tokens": 22,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "size_type",
+    "kind": "type",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "typedef unsigned long size_type",
+    "tokens": 10,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "point_t",
+    "kind": "type",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "typedef struct point { int x; int y; } point_t",
+    "tokens": 14,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "point",
+    "kind": "struct",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "struct point",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [
+     "x",
+     "y"
+    ],
+    "exported": false
+   },
+   {
+    "name": "x",
+    "kind": "property",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "int x",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "point"
+   },
+   {
+    "name": "y",
+    "kind": "property",
+    "lineStart": 13,
+    "lineEnd": 13,
+    "signature": "int y",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "point"
+   },
+   {
+    "name": "size2d",
+    "kind": "type",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "typedef struct { int w; int h; } size2d, *size2d_ptr",
+    "tokens": 16,
+    "signatureTokens": 15,
+    "children": [
+     "w",
+     "h"
+    ],
+    "exported": false
+   },
+   {
+    "name": "size2d_ptr",
+    "kind": "type",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "typedef struct { int w; int h; } size2d, *size2d_ptr",
+    "tokens": 16,
+    "signatureTokens": 15,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "w",
+    "kind": "property",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "int w",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "size2d"
+   },
+   {
+    "name": "h",
+    "kind": "property",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "int h",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "size2d"
+   },
+   {
+    "name": "color_t",
+    "kind": "type",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "typedef enum { RED, GREEN = 2, BLUE } color_t",
+    "tokens": 14,
+    "signatureTokens": 13,
+    "children": [
+     "RED",
+     "GREEN",
+     "BLUE"
+    ],
+    "exported": false
+   },
+   {
+    "name": "RED",
+    "kind": "constant",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "RED",
+    "tokens": 1,
+    "signatureTokens": 1,
+    "children": [],
+    "exported": false,
+    "parent": "color_t"
+   },
+   {
+    "name": "GREEN",
+    "kind": "constant",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "GREEN = 2",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "color_t"
+   },
+   {
+    "name": "BLUE",
+    "kind": "constant",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "BLUE",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "color_t"
+   },
+   {
+    "name": "compare_fn",
+    "kind": "type",
+    "lineStart": 16,
+    "lineEnd": 16,
+    "signature": "typedef int (*compare_fn)(const void *a, const void *b)",
+    "tokens": 16,
+    "signatureTokens": 16,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "callbacks_t",
+    "kind": "type",
+    "lineStart": 17,
+    "lineEnd": 17,
+    "signature": "typedef void (*callbacks_t[4])(int)",
+    "tokens": 11,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "node",
+    "kind": "type",
+    "lineStart": 18,
+    "lineEnd": 18,
+    "signature": "typedef struct node node",
+    "tokens": 8,
+    "signatureTokens": 7,
+    "children": [
+     "next",
+     "on_free",
+     "ready",
+     "data"
+    ],
+    "exported": false
+   },
+   {
+    "name": "node",
+    "kind": "struct",
+    "lineStart": 20,
+    "lineEnd": 25,
+    "signature": "struct node",
+    "tokens": 34,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "next",
+    "kind": "property",
+    "lineStart": 21,
+    "lineEnd": 21,
+    "signature": "struct node *next",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false,
+    "parent": "node"
+   },
+   {
+    "name": "on_free",
+    "kind": "property",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "void (*on_free)(struct node *self)",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false,
+    "parent": "node"
+   },
+   {
+    "name": "ready",
+    "kind": "property",
+    "lineStart": 23,
+    "lineEnd": 23,
+    "signature": "unsigned ready : 1",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "node"
+   },
+   {
+    "name": "data",
+    "kind": "property",
+    "lineStart": 24,
+    "lineEnd": 24,
+    "signature": "char data[]",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "node"
+   },
+   {
+    "name": "number",
+    "kind": "struct",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "union number",
+    "tokens": 10,
+    "signatureTokens": 4,
+    "children": [
+     "i",
+     "f"
+    ],
+    "exported": false
+   },
+   {
+    "name": "i",
+    "kind": "property",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "int i",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "number"
+   },
+   {
+    "name": "f",
+    "kind": "property",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "float f",
+    "tokens": 3,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "number"
+   },
+   {
+    "name": "mode",
+    "kind": "enum",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "enum mode",
+    "tokens": 8,
+    "signatureTokens": 3,
+    "children": [
+     "MODE_A",
+     "MODE_B"
+    ],
+    "exported": false
+   },
+   {
+    "name": "MODE_A",
+    "kind": "constant",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "MODE_A",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "mode"
+   },
+   {
+    "name": "MODE_B",
+    "kind": "constant",
+    "lineStart": 29,
+    "lineEnd": 29,
+    "signature": "MODE_B",
+    "tokens": 2,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false,
+    "parent": "mode"
+   },
+   {
+    "name": "settings",
+    "kind": "variable",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "static struct config { int verbose; } settings = { .verbose = 1 }",
+    "tokens": 19,
+    "signatureTokens": 19,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "config",
+    "kind": "struct",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "struct config",
+    "tokens": 9,
+    "signatureTokens": 4,
+    "children": [
+     "verbose"
+    ],
+    "exported": false
+   },
+   {
+    "name": "verbose",
+    "kind": "property",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "int verbose",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "config"
+   },
+   {
+    "name": "origin",
+    "kind": "variable",
+    "lineStart": 32,
+    "lineEnd": 32,
+    "signature": "static const struct point origin = { .x = 0, .y = 0 }",
+    "tokens": 16,
+    "signatureTokens": 16,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "table",
+    "kind": "variable",
+    "lineStart": 33,
+    "lineEnd": 33,
+    "signature": "struct node table[] = { [0] = { .ready = 1 }, [2] = { .ready = 0 } }",
+    "tokens": 20,
+    "signatureTokens": 20,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "handler",
+    "kind": "variable",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "int (*handler)(int, char **) = NULL",
+    "tokens": 11,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "counter",
+    "kind": "variable",
+    "lineStart": 35,
+    "lineEnd": 35,
+    "signature": "static int counter = 0",
+    "tokens": 12,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "limit",
+    "kind": "variable",
+    "lineStart": 35,
+    "lineEnd": 35,
+    "signature": "static int limit = MAX_ITEMS",
+    "tokens": 12,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "shared_count",
+    "kind": "variable",
+    "lineStart": 36,
+    "lineEnd": 36,
+    "signature": "extern int shared_count",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "compare_points",
+    "kind": "function",
+    "lineStart": 38,
+    "lineEnd": 38,
+    "signature": "int compare_points(const void *a, const void *b)",
+    "tokens": 14,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "add",
+    "kind": "function",
+    "lineStart": 40,
+    "lineEnd": 40,
+    "signature": "static inline int add(int a, int b)",
+    "tokens": 16,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "signal_handler",
+    "kind": "function",
+    "lineStart": 42,
+    "lineEnd": 44,
+    "signature": "void (*signal_handler(int sig, void (*func)(int)))(int)",
+    "tokens": 22,
+    "signatureTokens": 16,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "make_point",
+    "kind": "function",
+    "lineStart": 46,
+    "lineEnd": 50,
+    "signature": "struct point *make_point(int x, int y)",
+    "tokens": 36,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "stdio.h",
+    "names": [
+     "*"
+    ],
+    "line": 1
+   },
+   {
+    "source": "util/list.h",
+    "names": [
+     "*"
+    ],
+    "line": 2
+   },
+   {
+    "source": "CONFIG_HEADER",
+    "names": [
+     "*"
+    ],
+    "line": 3
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 1,
+    "column": 1,
+    "source": "stdio.h"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 1,
+    "source": "util/list.h"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 1,
+    "source": "CONFIG_HEADER"
+   },
+   {
+    "kind": "usage",
+    "name": "CONFIG_HEADER",
+    "line": 3,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 7,
+    "column": 16,
+    "contextSymbol": "SQUARE"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 8,
+    "column": 14,
+    "contextSymbol": "SWAP"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 8,
+    "column": 17,
+    "contextSymbol": "SWAP"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 13,
+    "column": 28,
+    "contextSymbol": "y"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 13,
+    "column": 35,
+    "contextSymbol": "y"
+   },
+   {
+    "kind": "usage",
+    "name": "w",
+    "line": 14,
+    "column": 22,
+    "contextSymbol": "h"
+   },
+   {
+    "kind": "usage",
+    "name": "h",
+    "line": 14,
+    "column": 29,
+    "contextSymbol": "h"
+   },
+   {
+    "kind": "usage",
+    "name": "ready",
+    "line": 23,
+    "column": 14,
+    "contextSymbol": "ready"
+   },
+   {
+    "kind": "usage",
+    "name": "i",
+    "line": 27,
+    "column": 20,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "f",
+    "line": 27,
+    "column": 29,
+    "contextSymbol": "f"
+   },
+   {
+    "kind": "usage",
+    "name": "verbose",
+    "line": 31,
+    "column": 28,
+    "contextSymbol": "verbose"
+   },
+   {
+    "kind": "usage",
+    "name": "verbose",
+    "line": 31,
+    "column": 53,
+    "contextSymbol": "verbose"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 32,
+    "column": 39,
+    "contextSymbol": "origin"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 32,
+    "column": 47,
+    "contextSymbol": "origin"
+   },
+   {
+    "kind": "usage",
+    "name": "ready",
+    "line": 33,
+    "column": 34,
+    "contextSymbol": "table"
+   },
+   {
+    "kind": "usage",
+    "name": "ready",
+    "line": 33,
+    "column": 56,
+    "contextSymbol": "table"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 40,
+    "column": 46,
+    "contextSymbol": "add"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 40,
+    "column": 50,
+    "contextSymbol": "add"
+   },
+   {
+    "kind": "usage",
+    "name": "func",
+    "line": 43,
+    "column": 12,
+    "contextSymbol": "signal_handler"
+   },
+   {
+    "kind": "usage",
+    "name": "p",
+    "line": 48,
+    "column": 5,
+    "contextSymbol": "make_point"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 48,
+    "column": 26,
+    "contextSymbol": "make_point"
+   },
+   {
+    "kind": "usage",
+    "name": "x",
+    "line": 48,
+    "column": 30,
+    "contextSymbol": "make_point"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 48,
+    "column": 34,
+    "contextSymbol": "make_point"
+   },
+   {
+    "kind": "usage",
+    "name": "y",
+    "line": 48,
+    "column": 38,
+    "contextSymbol": "make_point"
+   },
+   {
+    "kind": "usage",
+    "name": "p",
+    "line": 49,
+    "column": 13,
+    "contextSymbol": "make_point"
+   }
+  ]
+ }
+}

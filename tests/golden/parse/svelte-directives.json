@@ -1,0 +1,161 @@
+{
+ "path": "Directives.svelte",
+ "source": "<script>\n  import { tooltip } from \"./actions\";\n  let value = $state(\"\");\n</script>\n<input use:tooltip={{ text: value }} bind:value class:empty={!value} on:input={() => {}} />\n<Foo.Bar {value} {...$$restProps} />\n{#await load() then data}{data.x}{:catch err}{err.message}{/await}\n{#key value}<p>{@html value}</p>{/key}\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Directives",
+    "kind": "component",
+    "lineStart": 1,
+    "lineEnd": 8,
+    "signature": "<Directives>",
+    "tokens": 92,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "value",
+    "kind": "variable",
+    "lineStart": 3,
+    "lineEnd": 3,
+    "signature": "let value = $state(\"\")",
+    "tokens": 6,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "./actions",
+    "names": [
+     "tooltip"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "tooltip",
+      "localName": "tooltip",
+      "line": 2,
+      "column": 12,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "tooltip",
+    "line": 2,
+    "column": 12,
+    "source": "./actions"
+   },
+   {
+    "kind": "usage",
+    "name": "$state",
+    "line": 3,
+    "column": 15,
+    "contextSymbol": "value"
+   },
+   {
+    "kind": "usage",
+    "name": "tooltip",
+    "line": 5,
+    "column": 12
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 5,
+    "column": 43
+   },
+   {
+    "kind": "usage",
+    "name": "text",
+    "line": 5,
+    "column": 23
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 5,
+    "column": 29
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 5,
+    "column": 63
+   },
+   {
+    "kind": "usage",
+    "name": "Foo",
+    "line": 6,
+    "column": 2
+   },
+   {
+    "kind": "member",
+    "name": "Bar",
+    "line": 6,
+    "column": 6
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 6,
+    "column": 11
+   },
+   {
+    "kind": "usage",
+    "name": "$$restProps",
+    "line": 6,
+    "column": 22
+   },
+   {
+    "kind": "usage",
+    "name": "load",
+    "line": 7,
+    "column": 9
+   },
+   {
+    "kind": "usage",
+    "name": "data",
+    "line": 7,
+    "column": 27
+   },
+   {
+    "kind": "member",
+    "name": "x",
+    "line": 7,
+    "column": 32
+   },
+   {
+    "kind": "usage",
+    "name": "err",
+    "line": 7,
+    "column": 47
+   },
+   {
+    "kind": "member",
+    "name": "message",
+    "line": 7,
+    "column": 51
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 8,
+    "column": 7
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 8,
+    "column": 23
+   }
+  ]
+ }
+}

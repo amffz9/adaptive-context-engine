@@ -4,25 +4,31 @@
  "macroRules": null,
  "expected": {
   "symbols": [],
-  "imports": [],
+  "imports": [
+   {
+    "source": "std::collections::HashMap",
+    "names": [
+     "HashMap"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "HashMap",
+      "localName": "HashMap",
+      "line": 1,
+      "column": 23,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
   "references": [
    {
-    "kind": "usage",
-    "name": "std",
-    "line": 1,
-    "column": 5
-   },
-   {
-    "kind": "usage",
-    "name": "collections",
-    "line": 1,
-    "column": 10
-   },
-   {
-    "kind": "usage",
+    "kind": "import",
     "name": "HashMap",
     "line": 1,
-    "column": 23
+    "column": 23,
+    "source": "std::collections::HashMap"
    }
   ]
  }

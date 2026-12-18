@@ -6,10 +6,12 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod blocked;
 pub mod commands;
 pub mod discovery;
 pub mod embed;
 mod errors;
+pub mod host;
 pub mod indexer;
 pub mod inspect_render;
 pub mod location;

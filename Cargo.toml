@@ -6,6 +6,7 @@ members = [
   "crates/ace-store",
   "crates/ace-embed",
   "crates/ace-engine",
+  "crates/ace-daemon",
   "crates/ace-cli",
   "xtask",
 ]
@@ -24,12 +25,18 @@ ace-lang = { path = "crates/ace-lang" }
 ace-store = { path = "crates/ace-store" }
 ace-embed = { path = "crates/ace-embed", default-features = false }
 ace-engine = { path = "crates/ace-engine" }
+ace-daemon = { path = "crates/ace-daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 rayon = "1"
 ignore = "=0.4.34"
 rustix = { version = "1", features = ["process"] }
+socket2 = { version = "0.6.5", features = ["all"] }
+# File events for the daemon's watcher (stage 3).
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
+# Ctrl-C in a client that follows a daemon job (a safe flag; no handler code of ours).
+signal-hook = { version = "0.3", default-features = false }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 sha1_smol = "=1.0.1"
@@ -49,6 +56,7 @@ tree-sitter-php = "=0.24.2"
 tree-sitter-python = "=0.25.0"
 tree-sitter-rust = "=0.24.0"
 tree-sitter-scss = "=1.0.0"
+tree-sitter-svelte-ng = "=1.0.2"
 ort = { version = "=2.0.0-rc.14", default-features = false }
 tokenizers = { version = "=0.23.2", default-features = false }
 ureq = { version = "3", default-features = false }

@@ -9,7 +9,7 @@ use ace_embed::fake::FakeEmbedder;
 use ace_embed::{DefaultLoader, EmbedError, Embedder, EmbedderLoader, LoadRequest};
 use ace_engine::commands::{self, RunEnv};
 use ace_engine::embed::{EmbedOutcome, EmbedSettings, embed_project};
-use ace_engine::indexer::{IndexHooks, IndexOptions, StderrHooks, index_project_with};
+use ace_engine::indexer::{IndexHooks, IndexOptions, StderrHooks, Step, index_project_with};
 use ace_engine::location::Env;
 use ace_engine::query::{QueryOptions, run_query, seed_candidates};
 use ace_store::Store;
@@ -67,7 +67,7 @@ struct Recorder {
 
 impl IndexHooks for Recorder {
     fn progress(&mut self, _done: usize, _total: usize) {}
-    fn writer_wait(&mut self) {
+    fn writer_wait(&mut self, _report: &ace_engine::indexer::LockWaitReport) {
         self.waits += 1;
     }
     fn trace(&mut self, _line: &str) {}
@@ -87,6 +87,8 @@ fn options() -> IndexOptions {
     IndexOptions {
         threads: 2,
         trace: false,
+        no_gitignore: false,
+        global_ignore: None,
     }
 }
 
@@ -245,7 +247,9 @@ impl Embedder for LockingSpy {
             self.holder = Some(std::thread::spawn(move || {
                 let other = Store::open(&db).expect("second store");
                 let lock = other
-                    .lock_writer(&mut || panic!("the lock is held across the model call"))
+                    .lock_writer(&mut |_: &ace_store::LockWaitReport| {
+                        panic!("the lock is held across the model call")
+                    })
                     .expect("lock");
                 locked.send(()).unwrap();
                 std::thread::sleep(Duration::from_millis(300));
@@ -311,6 +315,71 @@ fn stderr_hooks_throttle_embed_progress() {
         String::from_utf8(hooks.into_inner()).unwrap(),
         "Embedding 0/0\u{2026}\n"
     );
+}
+
+#[test]
+fn stderr_hooks_tick_prints_only_after_a_silence() {
+    let lines = |quiet: bool, silence: Duration| {
+        let mut hooks =
+            StderrHooks::new(quiet, Duration::from_secs(5), Vec::new()).with_silence(silence);
+        hooks.tick(Step::TuningBatchSize);
+        hooks.tick(Step::Discovering);
+        String::from_utf8(hooks.into_inner()).unwrap()
+    };
+    // A fresh hook has just "printed": nothing within 5 s.
+    assert_eq!(lines(false, Duration::from_secs(5)), "");
+    // Silence 0: every tick prints (each line restarts the clock).
+    assert_eq!(
+        lines(false, Duration::ZERO),
+        "[ace] still working: choosing the embedding batch size\u{2026}\n[ace] still working: finding files\u{2026}\n"
+    );
+    assert_eq!(lines(true, Duration::ZERO), "");
+}
+
+/// Hands out the fake for any model, as a real loader would hand out the model.
+struct FakeLoader;
+
+impl EmbedderLoader for FakeLoader {
+    fn load(&self, _request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> {
+        Ok(Box::new(FakeEmbedder::new(DIM)))
+    }
+}
+
+#[test]
+fn embed_announces_the_model_load_and_reports_progress_per_model_call() {
+    let root = q1_root();
+    let idx = Temp::new("load-line-idx");
+    let cache = Temp::new("load-line-cache");
+    let env = run_env(idx.path(), false, cache.path());
+    let mut hooks = Recorder::default();
+    commands::run_with(
+        &embed_request(root.path()),
+        root.path(),
+        &env,
+        &FakeLoader,
+        &mut hooks,
+    )
+    .expect("embed");
+    assert_eq!(
+        hooks.notices,
+        ["[ace] loading model Snowflake/snowflake-arctic-embed-xs\u{2026}"]
+    );
+    // 16 texts per model call, one write of up to 4,096 groups: a report after each model call
+    // but the last, whose write follows at once.
+    assert_eq!(hooks.progress, [(0, 39), (16, 39), (32, 39), (39, 39)]);
+
+    // The fake loads nothing, so it announces nothing.
+    let fake_idx = Temp::new("load-line-fake");
+    let mut hooks = Recorder::default();
+    commands::run_with(
+        &embed_request(root.path()),
+        root.path(),
+        &run_env(fake_idx.path(), true, cache.path()),
+        &DefaultLoader,
+        &mut hooks,
+    )
+    .expect("embed");
+    assert!(hooks.notices.is_empty(), "{:?}", hooks.notices);
 }
 
 // ── dense query ─────────────────────────────────────────────────

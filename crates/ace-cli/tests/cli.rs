@@ -1,16 +1,18 @@
 //! Black-box tests of the `ace` binary for everything that is decided before a command runs:
 //! help, usage errors, exit codes and the shape of parse-failure envelopes.
 
+mod support;
+
 use std::process::{Command, Output};
 
 const HELP: &str = include_str!("fixtures/help.txt");
 
 fn ace(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ace"))
-        .args(args)
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs ace")
+    support::parity::run(
+        Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(args)
+            .env_remove("ACE_ROOT"),
+    )
 }
 
 fn stdout(output: &Output) -> String {
@@ -71,11 +73,14 @@ fn missing_value_is_a_usage_error() {
     }
 }
 
+/// The usage error for `ace search foo --bogus`: the flag, then the command's synopsis.
+const BOGUS: &str = "Unknown flag: --bogus\nUsage: ace search <query> [--max N] [--kinds class,method,property] [--exact] [--all] [--from path] [--in path]";
+
 #[test]
 fn unknown_flag_is_a_usage_error() {
     let output = ace(&["search", "foo", "--bogus"]);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "Unknown flag: --bogus\n");
+    assert_eq!(stdout(&output), format!("{BOGUS}\n"));
     assert_eq!(stderr(&output), "");
 }
 
@@ -88,11 +93,15 @@ fn unknown_flag_with_json_emits_an_error_envelope() {
     assert_eq!(envelope["command"], "help");
     assert_eq!(envelope["data"], serde_json::Value::Null);
     assert_eq!(envelope["error"]["code"], "usage");
-    assert_eq!(envelope["error"]["message"], "Unknown flag: --bogus");
+    assert_eq!(envelope["error"]["message"], BOGUS);
     assert_eq!(envelope["warnings"], serde_json::json!([]));
     assert_eq!(envelope["suggestions"], serde_json::json!([]));
     assert_eq!(envelope["stats"], serde_json::json!({}));
     assert_eq!(envelope["schemaVersion"], 1);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "compares with the test's own directory"
+    )]
     let cwd = std::env::current_dir().expect("cwd");
     assert_eq!(envelope["root"], cwd.to_string_lossy().as_ref());
     // Key order is the declared order, and the text ends with a newline.
@@ -123,7 +132,7 @@ fn unknown_flag_with_json_emits_an_error_envelope() {
 fn only_the_literal_json_flag_selects_json_for_parse_failures() {
     let output = ace(&["search", "foo", "--json=true", "--bogus"]);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "Unknown flag: --bogus\n");
+    assert_eq!(stdout(&output), format!("{BOGUS}\n"));
 }
 
 #[test]
@@ -181,7 +190,7 @@ impl Project {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("runs ace")
+        support::parity::run(&mut self.command(args))
     }
 }
 
@@ -467,7 +476,7 @@ fn indexed_paths(project: &Project, extra_env: &[(&str, &std::path::Path)]) -> V
     for (key, value) in extra_env {
         command.env(key, value);
     }
-    let output = command.output().expect("runs ace");
+    let output = support::parity::run(&mut command);
     let value = json(&output);
     value["data"]["files"]
         .as_array()
@@ -630,4 +639,10 @@ fn search_and_refs_print_one_line_per_symbol() {
         ),
         "{refs}"
     );
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

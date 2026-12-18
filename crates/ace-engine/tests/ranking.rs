@@ -8,6 +8,7 @@ use ace_engine::ranking::{
     rank_references, rank_symbols, rank_symbols_with, score_file, score_symbol,
     trim_to_exact_matches,
 };
+use ace_store::{ReferenceHit, SymbolHit};
 
 // ── Row builders ──────────────────────────────────────────────────
 
@@ -1206,26 +1207,37 @@ fn with_context(mut r: ReferenceInfo, context: &str) -> ReferenceInfo {
     r
 }
 
+fn hit(row_id: i64, path: &str, reference: ReferenceInfo) -> ReferenceHit {
+    ReferenceHit {
+        row_id,
+        relative_path: path.to_string(),
+        reference,
+    }
+}
+
+fn symbol_hit(path: &str, symbol: SymbolInfo) -> SymbolHit {
+    SymbolHit {
+        relative_path: path.to_string(),
+        symbol,
+    }
+}
+
 #[test]
 fn import_rows_at_the_same_position_order_by_name() {
     // `import zed from "./zed"` gives two import rows at 1:8: `zed` (by name) and `default`
     // (only through its source). `default` sorts before `zed`.
     let refs = vec![
-        (
+        hit(
             1,
-            "p/a.ts".to_string(),
+            "p/a.ts",
             with_source(reference(ReferenceKind::Import, "zed", 1, 8), "./zed"),
         ),
-        (
+        hit(
             2,
-            "p/a.ts".to_string(),
+            "p/a.ts",
             with_source(reference(ReferenceKind::Import, "default", 1, 8), "./zed"),
         ),
-        (
-            3,
-            "p/a.ts".to_string(),
-            reference(ReferenceKind::Usage, "zed", 2, 1),
-        ),
+        hit(3, "p/a.ts", reference(ReferenceKind::Usage, "zed", 2, 1)),
     ];
     let grouped = rank_references(&[], &refs, "zed", &opts());
     let imports: Vec<(&str, u32, u32, &str)> = grouped
@@ -1256,7 +1268,7 @@ fn import_rows_at_the_same_position_order_by_name() {
 
 #[test]
 fn reference_ties_break_by_kind_name_source_then_context() {
-    let at = |id: i64, r: ReferenceInfo| (id, "a.ts".to_string(), r);
+    let at = |id: i64, r: ReferenceInfo| hit(id, "a.ts", r);
     let refs = vec![
         at(
             1,
@@ -1310,31 +1322,11 @@ fn reference_ties_break_by_kind_name_source_then_context() {
 #[test]
 fn references_are_ordered_by_path_line_and_column_not_score() {
     let refs = vec![
-        (
-            1,
-            "b.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 1, 1),
-        ),
-        (
-            2,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "drawAll", 9, 1),
-        ),
-        (
-            3,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 9, 5),
-        ),
-        (
-            4,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 2, 7),
-        ),
-        (
-            5,
-            "B.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 1, 1),
-        ),
+        hit(1, "b.ts", reference(ReferenceKind::Usage, "draw", 1, 1)),
+        hit(2, "a.ts", reference(ReferenceKind::Usage, "drawAll", 9, 1)),
+        hit(3, "a.ts", reference(ReferenceKind::Usage, "draw", 9, 5)),
+        hit(4, "a.ts", reference(ReferenceKind::Usage, "draw", 2, 7)),
+        hit(5, "B.ts", reference(ReferenceKind::Usage, "draw", 1, 1)),
     ];
     let grouped = rank_references(&[], &refs, "draw", &opts());
     let order: Vec<i64> = grouped
@@ -1361,29 +1353,29 @@ fn references_are_ordered_by_path_line_and_column_not_score() {
 #[test]
 fn reference_scores() {
     let refs = vec![
-        (
+        hit(
             1,
-            "src/ui/a.ts".to_string(),
+            "src/ui/a.ts",
             reference(ReferenceKind::Usage, "draw", 1, 1),
         ),
-        (
+        hit(
             2,
-            "src/ui/a.ts".to_string(),
+            "src/ui/a.ts",
             reference(ReferenceKind::Usage, "drawAll", 2, 1),
         ),
-        (
+        hit(
             3,
-            "src/ui/a.ts".to_string(),
+            "src/ui/a.ts",
             reference(ReferenceKind::Usage, "redraw", 3, 1),
         ),
-        (
+        hit(
             4,
-            "src/ui/a.ts".to_string(),
+            "src/ui/a.ts",
             reference(ReferenceKind::Member, "Widget::draw", 4, 1),
         ),
-        (
+        hit(
             5,
-            "lib/a.ts".to_string(),
+            "lib/a.ts",
             reference(ReferenceKind::Export, "DRAW", 5, 1),
         ),
     ];
@@ -1407,35 +1399,19 @@ fn reference_scores() {
 #[test]
 fn reference_filtering_groups_and_exact_mode() {
     let refs = vec![
-        (
-            1,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 1, 1),
-        ),
-        (
-            2,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "drawAll", 2, 1),
-        ),
-        (
+        hit(1, "a.ts", reference(ReferenceKind::Usage, "draw", 1, 1)),
+        hit(2, "a.ts", reference(ReferenceKind::Usage, "drawAll", 2, 1)),
+        hit(
             3,
-            "a.ts".to_string(),
+            "a.ts",
             with_source(reference(ReferenceKind::Import, "thing", 3, 1), "./Draw"),
         ),
-        (
-            4,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "other", 4, 1),
-        ),
+        hit(4, "a.ts", reference(ReferenceKind::Usage, "other", 4, 1)),
         // Same row seen again through the source query: merged by row id.
-        (
-            1,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 1, 1),
-        ),
-        (
+        hit(1, "a.ts", reference(ReferenceKind::Usage, "draw", 1, 1)),
+        hit(
             6,
-            "a.ts".to_string(),
+            "a.ts",
             reference(ReferenceKind::Usage, "Widget.draw", 6, 1),
         ),
     ];
@@ -1459,11 +1435,11 @@ fn reference_filtering_groups_and_exact_mode() {
 fn definitions_filter_and_order() {
     let sym = |name: &'static str, line: u32| s(name, Function, line).build();
     let symbols = vec![
-        ("b.ts".to_string(), sym("draw", 3)),
-        ("a.ts".to_string(), sym("drawAll", 9)),
-        ("a.ts".to_string(), sym("draw", 2)),
-        ("a.ts".to_string(), sym("zzz", 1)),
-        ("a.ts".to_string(), sym("Widget::draw", 2)),
+        symbol_hit("b.ts", sym("draw", 3)),
+        symbol_hit("a.ts", sym("drawAll", 9)),
+        symbol_hit("a.ts", sym("draw", 2)),
+        symbol_hit("a.ts", sym("zzz", 1)),
+        symbol_hit("a.ts", sym("Widget::draw", 2)),
     ];
     let grouped = rank_references(&symbols, &[], "draw", &opts());
     let order: Vec<(&str, &str)> = grouped
@@ -1488,16 +1464,8 @@ fn definitions_filter_and_order() {
 #[test]
 fn reference_options_max_and_kinds_are_ignored() {
     let refs = vec![
-        (
-            1,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 1, 1),
-        ),
-        (
-            2,
-            "a.ts".to_string(),
-            reference(ReferenceKind::Usage, "draw", 2, 1),
-        ),
+        hit(1, "a.ts", reference(ReferenceKind::Usage, "draw", 1, 1)),
+        hit(2, "a.ts", reference(ReferenceKind::Usage, "draw", 2, 1)),
     ];
     let options = RankOptions {
         max: 1,

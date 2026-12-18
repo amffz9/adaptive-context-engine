@@ -181,3 +181,9 @@ fn ace_query_supports_symbols_only_files_only_kinds_and_explain() {
     );
     assert!(explain.stdout.contains("reasons: "), "{}", explain.stdout);
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

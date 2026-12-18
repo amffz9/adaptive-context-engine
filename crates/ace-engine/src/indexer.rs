@@ -5,33 +5,39 @@
 //! without taking the writer lock. Otherwise the per-root writer lock is taken, the plan is made
 //! again from the committed state (another process may have done the work meanwhile), and the
 //! files are processed on a pool of `ACE_THREADS` workers in chunks; one writer commits each
-//! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
-//! change) is one bulk transaction; an incremental update commits one transaction per chunk.
+//! chunk in path order. A cold build (no rows, or an extractor-version change) is one bulk
+//! transaction; an incremental update commits one transaction per chunk. A macro-rule key change
+//! re-extracts the C-family files, the only ones the rules apply to: incrementally, or as a bulk
+//! build when they are most of the tree.
 
 use ace_core::body::FileBody;
 use ace_core::envelope::CliError;
 use ace_core::extensions::{C_FAMILY_EXTENSIONS, extension_of};
+use ace_core::work::{Cancelled, WorkToken};
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo, estimate_tokens};
 use ace_lang::macros::{
     MacroRule, format_macro_spec, load_macro_config, macro_rules_key, merge_macro_rules,
     parse_macro_spec, seed_macro_rules,
 };
-use ace_store::{FileRecord, FileStamp, Store};
+use ace_store::{BulkWriter, FileRecord, FileStamp, LockWait, Store, StoreResult, WriterLock};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::discovery::{self, FileStat};
-use crate::errors::{internal, store_error};
+use crate::errors::{cancelled, internal, store_error};
+use crate::host::IndexHost;
 use crate::location::now_ms;
 
+pub use ace_store::{Holder, LockWaitReport};
+
 /// Meta value for `referenceExtractorVersion`.
-pub const REFERENCE_EXTRACTOR_VERSION: &str = "7";
+pub const REFERENCE_EXTRACTOR_VERSION: &str = "12";
 /// Meta value for `symbolExtractorVersion`.
-pub const SYMBOL_EXTRACTOR_VERSION: &str = "9";
+pub const SYMBOL_EXTRACTOR_VERSION: &str = "13";
 
 const META_REFERENCE_VERSION: &str = "referenceExtractorVersion";
 const META_SYMBOL_VERSION: &str = "symbolExtractorVersion";
@@ -107,12 +113,73 @@ pub struct IndexSummary {
     pub macro_rules: Vec<MacroRule>,
 }
 
-/// Progress and notices go through this, so the front end decides what reaches stderr.
+/// A stage with no per-file or per-batch line of its own, for [`IndexHooks::tick`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Walking the tree.
+    Discovering,
+    /// The stat sweep.
+    CheckingFiles,
+    /// A bulk build's index creation, full-text rebuild and commit.
+    BuildingIndex,
+    /// `--batch-size auto` trials.
+    TuningBatchSize,
+    /// Model calls between two committed batches.
+    Embedding,
+}
+
+impl Step {
+    /// The words of the liveness line.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Step::Discovering => "finding files",
+            Step::CheckingFiles => "checking files",
+            Step::BuildingIndex => "building the index",
+            Step::TuningBatchSize => "choosing the embedding batch size",
+            Step::Embedding => "embedding",
+        }
+    }
+}
+
+/// Progress and notices go through this, so the front end decides what reaches stderr. It also
+/// carries the work's cancellation token, so a host can stop a command and see that it moves.
 pub trait IndexHooks {
     /// Called before each file a full validation checks.
     fn progress(&mut self, done: usize, total: usize);
-    /// Another process holds the writer lock; this one waits.
-    fn writer_wait(&mut self);
+    /// Another process holds the writer lock and this one waits: called at once, then every 5 s
+    /// while the wait lasts.
+    fn writer_wait(&mut self, report: &LockWaitReport);
+    /// The work's token when a host can cancel it (`None`: one-shot, nothing cancels). The engine
+    /// checks it per file, per model call, at each step of a lock wait and between stages, and
+    /// ticks it as the work moves; worker threads tick it during discovery and the stat sweep.
+    fn token(&self) -> Option<&WorkToken> {
+        None
+    }
+    /// Whether the work should stop.
+    fn cancelled(&self) -> bool {
+        self.token().is_some_and(WorkToken::is_cancelled)
+    }
+    /// The work is alive in a stage that prints no progress of its own (called about every
+    /// 250 ms, or per model call). Default: ticks the token.
+    fn tick(&mut self, _step: Step) {
+        if let Some(token) = self.token() {
+            token.tick();
+        }
+    }
+    /// This work's turn among the writers to the index file `index` inside its host, taken
+    /// before the writer lock and held until the lock is released. A host orders and shows its
+    /// own writers with it; one-shot has none (`None`). `Err` when the work was cancelled while
+    /// it waited.
+    fn writer_turn(&mut self, _index: &Path) -> Result<Option<WriterTurn>, Cancelled> {
+        Ok(None)
+    }
+    /// This work's turn among the bulk builds (a full index or rebuild) inside its host, taken
+    /// once the writer lock is held and kept until the build ends; the build parses on its own
+    /// pool of the turn's thread count (capped by `ACE_THREADS`). One-shot has no limit (`None`).
+    /// `Err` when the work was cancelled while it waited.
+    fn bulk_turn(&mut self) -> Result<Option<BulkTurn>, Cancelled> {
+        Ok(None)
+    }
     /// The resolved project root, as soon as it is known (commands call this).
     fn root(&mut self, _root: &Path) {}
     /// A command's index run finished with `indexed > 0` (`[ace] indexed N files (C cached) in Tms`).
@@ -128,18 +195,28 @@ pub trait IndexHooks {
     /// A command's informational stderr line (e.g. `query`'s "run ace embed" notice); suppressed
     /// under `--quiet` by the implementation. Default: dropped.
     fn notice(&mut self, _line: &str) {}
+    /// An `[ace] blocked:` line ([`crate::blocked`]): shown on every run, `--quiet` included.
+    /// Default: dropped.
+    fn blocked(&mut self, _line: &str) {}
     /// Whether [`IndexHooks::notice`] lines reach the user (`false` under `--quiet`). Commands that
     /// show a notice only once record it as shown only when this is true.
     fn shows_notices(&self) -> bool {
         false
     }
-    /// `ace embed` progress after each committed batch (`Embedding <done>/<total>…`). Default:
-    /// dropped.
+    /// `ace embed` progress (`Embedding <done>/<total>…`): after each committed batch, and between
+    /// two after each model call with the symbols whose vectors are ready. Default: dropped.
     fn embed_progress(&mut self, _done: usize, _total: usize) {}
+    /// `query` answers in `mode` (`lexical`, `hybrid`, `dense`): a host counts the answers
+    /// that used vectors. Default: dropped.
+    fn answered(&mut self, _mode: &str) {}
 }
 
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for `embed` progress (indexing uses 5000).
 pub const EMBED_PROGRESS_FALLBACK_MS: f64 = 2000.0;
+
+/// After this long with no line, a [`IndexHooks::tick`] prints one, so a command never looks
+/// stalled.
+pub const SILENCE: Duration = Duration::from_secs(5);
 
 /// The stderr lines of a command: throttled progress, the `indexed` summary, the writer-wait notice
 /// and trace lines. `--quiet` suppresses all but the `ACE_TRACE_STAGES` line. One value per
@@ -149,37 +226,58 @@ pub struct StderrHooks<W: std::io::Write = std::io::Stderr> {
     quiet: bool,
     /// The resolved project root once the command has found it (progress label, error envelopes).
     pub label: Option<String>,
-    interval: std::time::Duration,
+    interval: Duration,
     last: Instant,
     /// `embed` progress throttle; the first line always prints.
-    embed_interval: std::time::Duration,
+    embed_interval: Duration,
     embed_last: Option<Instant>,
+    /// When the last line was written (the clock starts at creation).
+    last_line: Instant,
+    /// How long without a line before a tick prints one ([`SILENCE`]).
+    silence: Duration,
+    /// The work's token, when a host can cancel it.
+    token: Option<WorkToken>,
     out: W,
 }
 
 impl StderrHooks<std::io::Stderr> {
     /// Hooks writing to the process's stderr.
-    pub fn stderr(quiet: bool, interval: std::time::Duration) -> Self {
+    pub fn stderr(quiet: bool, interval: Duration) -> Self {
         StderrHooks::new(quiet, interval, std::io::stderr())
     }
 }
 
 impl<W: std::io::Write> StderrHooks<W> {
     /// The throttle clock starts now.
-    pub fn new(quiet: bool, interval: std::time::Duration, out: W) -> Self {
+    pub fn new(quiet: bool, interval: Duration, out: W) -> Self {
         StderrHooks {
             quiet,
             label: None,
             interval,
             last: Instant::now(),
-            embed_interval: std::time::Duration::from_millis(EMBED_PROGRESS_FALLBACK_MS as u64),
+            embed_interval: Duration::from_millis(EMBED_PROGRESS_FALLBACK_MS as u64),
             embed_last: None,
+            last_line: Instant::now(),
+            silence: SILENCE,
+            token: None,
             out,
         }
     }
 
+    /// Sets how long without a line before a tick prints one (default [`SILENCE`]).
+    pub fn with_silence(mut self, silence: Duration) -> Self {
+        self.silence = silence;
+        self
+    }
+
+    /// Carries `token`: the engine stops when it is cancelled and ticks it as the work moves.
+    pub fn with_token(mut self, token: WorkToken) -> Self {
+        self.token = Some(token);
+        self
+    }
+
     /// Sets the `embed` progress interval (default [`EMBED_PROGRESS_FALLBACK_MS`]).
-    pub fn with_embed_interval(mut self, interval: std::time::Duration) -> Self {
+    pub fn with_embed_interval(mut self, interval: Duration) -> Self {
         self.embed_interval = interval;
         self
     }
@@ -192,6 +290,7 @@ impl<W: std::io::Write> StderrHooks<W> {
     fn note(&mut self, text: &str) {
         // A closed stderr must not fail the command.
         let _ = writeln!(self.out, "{text}");
+        self.last_line = Instant::now();
     }
 }
 
@@ -212,9 +311,22 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
         self.note(&line);
     }
 
-    fn writer_wait(&mut self) {
+    fn writer_wait(&mut self, report: &LockWaitReport) {
         if !self.quiet {
-            self.note("[ace] another ace process is updating this index; waiting for it to finish");
+            self.note(&writer_wait_line(report));
+        }
+    }
+
+    fn token(&self) -> Option<&WorkToken> {
+        self.token.as_ref()
+    }
+
+    fn tick(&mut self, step: Step) {
+        if let Some(token) = &self.token {
+            token.tick();
+        }
+        if !self.quiet && self.last_line.elapsed() >= self.silence {
+            self.note(&format!("[ace] still working: {}\u{2026}", step.describe()));
         }
     }
 
@@ -233,6 +345,10 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
     }
 
     fn trace(&mut self, line: &str) {
+        self.note(line);
+    }
+
+    fn blocked(&mut self, line: &str) {
         self.note(line);
     }
 
@@ -259,18 +375,140 @@ impl<W: std::io::Write> IndexHooks for StderrHooks<W> {
             return;
         }
         self.embed_last = Some(now);
-        self.note(&format!("Embedding {done}/{total}\u{2026}"));
+        self.note(&embed_progress_line(done, total));
+    }
+}
+
+/// The `ace embed` progress line: `Embedding 1200/9000…`.
+pub fn embed_progress_line(done: usize, total: usize) -> String {
+    format!("Embedding {done}/{total}\u{2026}")
+}
+
+/// The wait line: at once `[ace] another ace process (pid P, ace reindex) is updating this
+/// index; waiting for it to finish`, then `[ace] still waiting for another ace process (pid P,
+/// ace reindex) (Ns)`. The parenthesis is left out when the holder wrote nothing.
+pub fn writer_wait_line(report: &LockWaitReport) -> String {
+    let holder = match &report.holder {
+        Some(Holder {
+            pid,
+            command: Some(command),
+        }) => format!(" (pid {pid}, {command})"),
+        Some(Holder { pid, command: None }) => format!(" (pid {pid})"),
+        None => String::new(),
+    };
+    if report.waited.is_zero() {
+        format!(
+            "[ace] another ace process{holder} is updating this index; waiting for it to finish"
+        )
+    } else {
+        format!(
+            "[ace] still waiting for another ace process{holder} ({}s)",
+            report.waited.as_secs()
+        )
+    }
+}
+
+/// A host's place among its own writers to one index ([`IndexHooks::writer_turn`]); dropping it
+/// lets the next one in.
+pub type WriterTurn = Box<dyn std::any::Any>;
+
+/// A bulk build's turn in its host ([`IndexHooks::bulk_turn`]).
+pub struct BulkTurn {
+    /// Threads the build parses on.
+    pub threads: usize,
+    /// Held until the build ends.
+    pub held: Box<dyn std::any::Any>,
+}
+
+impl std::fmt::Debug for BulkTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BulkTurn")
+            .field("threads", &self.threads)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The writer lock and, inside a host, the turn taken before it. The lock is released first.
+pub(crate) struct WriterHold {
+    _lock: WriterLock,
+    _turn: Option<WriterTurn>,
+}
+
+/// Takes the host's writer turn, then the writer lock, reporting the wait through `hooks` and
+/// stopping when it is cancelled.
+pub(crate) fn lock_writer(
+    store: &Store,
+    hooks: &mut dyn IndexHooks,
+) -> Result<WriterHold, CliError> {
+    let turn = hooks
+        .writer_turn(store.path())
+        .map_err(|Cancelled| cancelled())?;
+    struct HooksWait<'a>(&'a mut dyn IndexHooks);
+    impl LockWait for HooksWait<'_> {
+        fn report(&mut self, report: &LockWaitReport) {
+            self.0.writer_wait(report);
+        }
+        fn cancelled(&mut self) -> bool {
+            if let Some(token) = self.0.token() {
+                token.tick();
+            }
+            self.0.cancelled()
+        }
+    }
+    let lock = store
+        .lock_writer(&mut HooksWait(hooks))
+        .map_err(store_error)?;
+    Ok(WriterHold {
+        _lock: lock,
+        _turn: turn,
+    })
+}
+
+/// `Err(cancelled)` once the work's token is cancelled.
+pub(crate) fn check_cancelled(hooks: &dyn IndexHooks) -> Result<(), CliError> {
+    if hooks.cancelled() {
+        Err(cancelled())
+    } else {
+        Ok(())
+    }
+}
+
+/// How often [`on_pool`] lets the hooks know the work is alive.
+const BEAT: Duration = Duration::from_millis(250);
+
+/// Runs `work` on `pool` while this thread ticks `hooks` (with `step`) every [`BEAT`] until it
+/// returns. A panic in `work` resumes here.
+fn on_pool<T: Send + 'static>(
+    pool: &rayon::ThreadPool,
+    hooks: &mut dyn IndexHooks,
+    step: Step,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CliError> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    pool.spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        let _ = sender.send(result);
+    });
+    loop {
+        match receiver.recv_timeout(BEAT) {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => hooks.tick(step),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(internal("the worker pool dropped a task"));
+            }
+        }
     }
 }
 
 /// `ACE_PROGRESS_INTERVAL_MS` read with JavaScript `Number()` rules, used when set, finite and at
 /// least 0; otherwise `fallback_ms` (5000 for indexing, 2000 for `embed`).
-pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> std::time::Duration {
+pub fn progress_interval(value: Option<&str>, fallback_ms: f64) -> Duration {
     let ms = value
         .map(ace_core::text::js_number)
         .filter(|ms| ms.is_finite() && *ms >= 0.0)
         .unwrap_or(fallback_ms);
-    std::time::Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(std::time::Duration::MAX)
+    Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX)
 }
 
 /// Whether a run brings the index up to date or rebuilds it from nothing.
@@ -290,23 +528,33 @@ pub struct NoHooks;
 
 impl IndexHooks for NoHooks {
     fn progress(&mut self, _done: usize, _total: usize) {}
-    fn writer_wait(&mut self) {}
+    fn writer_wait(&mut self, _report: &LockWaitReport) {}
     fn trace(&mut self, _line: &str) {}
 }
 
-/// Settings read from the environment by the commands (`ACE_THREADS`, `ACE_TRACE_STAGES`).
+/// Settings the commands read from the request environment (`ACE_THREADS`, `ACE_TRACE_STAGES`,
+/// `ACE_NO_GITIGNORE`).
 #[derive(Debug, Clone)]
 pub struct IndexOptions {
     pub threads: usize,
     pub trace: bool,
+    /// `ACE_NO_GITIGNORE` opts out of ignore files.
+    pub no_gitignore: bool,
+    /// The user's global ignore file ([`discovery::global_ignore_file`]).
+    pub global_ignore: Option<PathBuf>,
 }
 
 impl IndexOptions {
-    /// `ACE_THREADS` (default all cores) and `ACE_TRACE_STAGES=1` from the process environment.
-    pub fn from_env() -> Self {
+    /// `ACE_THREADS` (default all cores), `ACE_TRACE_STAGES=1` and `ACE_NO_GITIGNORE`, read
+    /// through `var`.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
         IndexOptions {
-            threads: crate::location::worker_count(std::env::var("ACE_THREADS").ok().as_deref()),
-            trace: std::env::var("ACE_TRACE_STAGES").ok().as_deref() == Some("1"),
+            threads: crate::location::worker_count(var("ACE_THREADS").as_deref()),
+            trace: var("ACE_TRACE_STAGES").as_deref() == Some("1"),
+            no_gitignore: discovery::no_gitignore_opt_out(
+                var(discovery::NO_GITIGNORE_ENV).as_deref(),
+            ),
+            global_ignore: discovery::global_ignore_file(&var),
         }
     }
 }
@@ -316,6 +564,8 @@ impl Default for IndexOptions {
         IndexOptions {
             threads: crate::location::worker_count(None),
             trace: false,
+            no_gitignore: false,
+            global_ignore: None,
         }
     }
 }
@@ -546,6 +796,9 @@ struct Plan {
     versions_ok: bool,
     /// Rows exist and are all invalidated, or there are none: one bulk transaction.
     bulk: bool,
+    /// The macro-rule key changed and the run is incremental: every C-family file is re-extracted
+    /// whatever its stamp, the other files only when they changed.
+    reextract_c_family: bool,
     /// Some file may need reading (no row, or mtime or size changed).
     files_dirty: bool,
     /// The stored dropped-candidate map.
@@ -572,6 +825,7 @@ fn make_plan(
     live: &HashSet<String>,
     pool: &rayon::ThreadPool,
     known_rows: Option<Vec<FileStamp>>,
+    macros_unchanged: bool,
 ) -> Result<Plan, CliError> {
     let rows = match known_rows {
         Some(rows) => rows,
@@ -596,7 +850,16 @@ fn make_plan(
             .map_err(store_error)?
             .as_deref()
             == Some(SYMBOL_EXTRACTOR_VERSION);
-    let macros = macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?;
+    let macros = match (&stored_snapshot, &stored_key) {
+        // No C-family file and no `.ace.json` changed: the stored pass stands. Its rules are
+        // needed only to extract C-family files, and none is read.
+        (Some(snapshot), Some(key)) if macros_unchanged => MacroPass {
+            rules: Vec::new(),
+            key: key.clone(),
+            snapshot_text: snapshot.clone(),
+        },
+        _ => macro_pass(root, candidates, stored_snapshot.as_deref(), pool)?,
+    };
     let snapshot_changed = stored_snapshot.as_deref() != Some(macros.snapshot_text.as_str());
     let key_changed = stored_key.as_deref() != Some(macros.key.as_str());
     let stamps: HashMap<String, FileStamp> = rows
@@ -604,7 +867,14 @@ fn make_plan(
         .map(|row| (row.relative_path.clone(), row))
         .collect();
     let surviving = stamps.len() - removed.len();
-    let bulk = surviving == 0 || key_changed || !versions_ok;
+    // New macro rules change only C-family files. When those are most of the tree, re-extracting
+    // them is most of a build, and one bulk transaction is the faster way to do it.
+    let c_family = candidates
+        .iter()
+        .filter(|candidate| is_c_family(&candidate.extension))
+        .count();
+    let macro_bulk = key_changed && c_family * 2 > candidates.len();
+    let bulk = surviving == 0 || macro_bulk || !versions_ok;
     let files_dirty = candidates
         .iter()
         .any(|candidate| match stamps.get(&candidate.relative) {
@@ -619,6 +889,7 @@ fn make_plan(
         key_changed,
         versions_ok,
         bulk: bulk && (!candidates.is_empty() || surviving > 0 || key_changed || !versions_ok),
+        reextract_c_family: key_changed && !bulk,
         files_dirty,
         dropped,
         dropped_text,
@@ -723,7 +994,8 @@ fn process_file(
     } else {
         &[]
     };
-    let extraction = ace_lang::extract(&candidate.extension, &content, rules);
+    let extraction =
+        ace_lang::extract_file(&candidate.relative, &candidate.extension, &content, rules);
     let body = body_text(&content, extraction.as_ref().map(|e| e.symbols.as_slice()));
     times.parse_extract = millis(started);
     // A file no language extracts from is still indexed, for its token count only.
@@ -767,11 +1039,19 @@ struct Trace {
 }
 
 impl Trace {
-    fn line(&self, mode: &str, threads: usize, files: usize, indexed: usize) -> String {
+    fn line(
+        &self,
+        mode: &str,
+        walked: bool,
+        threads: usize,
+        files: usize,
+        indexed: usize,
+    ) -> String {
         let round = |value: f64| (value * 1000.0).round() / 1000.0;
         json!({
             "trace": "index-stages",
             "mode": mode,
+            "walked": walked,
             "threads": threads,
             "files": files,
             "indexed": indexed,
@@ -798,15 +1078,6 @@ fn build_pool(threads: usize) -> Result<rayon::ThreadPool, CliError> {
         .map_err(|error| internal(format!("could not start the worker pool: {error}")))
 }
 
-/// Brings the index for `root` up to date (options from the environment).
-pub fn index_project(
-    root: &Path,
-    store: &mut Store,
-    hooks: &mut dyn IndexHooks,
-) -> Result<IndexSummary, CliError> {
-    index_project_with(root, store, hooks, &IndexOptions::from_env())
-}
-
 /// Brings the index for `root` (canonical) up to date.
 pub fn index_project_with(
     root: &Path,
@@ -817,13 +1088,39 @@ pub fn index_project_with(
     index_project_mode(root, store, hooks, options, IndexMode::Normal)
 }
 
+/// What a refresh did, for a host that watches the root.
+#[derive(Debug, Clone, Default)]
+pub struct Refreshed {
+    pub summary: IndexSummary,
+    /// The tree was walked (discovery and the stat sweep), as opposed to listed from the rows.
+    pub walked: bool,
+    /// Candidate files: what a later refresh looks at.
+    pub files: usize,
+    /// Files that could not be stat'ed or read in this refresh.
+    pub unreadable: usize,
+}
+
+/// [`index_project_with`] for a host that may know which files changed. `changed`, when given,
+/// holds every path (relative, `/`-separated) that can differ on disk from what the index last
+/// saw; the listing a walk would give is then rebuilt from the index's rows and dropped-candidate
+/// map, with only those paths stat'ed. A changed path that only a walk can judge (a directory, a
+/// path with rows below it, a name that could be a new candidate) makes it walk after all. What
+/// changes how a walk lists or reads files (ignore files, `.ace.json`) cannot be told this way:
+/// the caller passes `None` for those. With no C-family path changed the stored macro-rule pass
+/// is kept as it is.
+pub fn refresh_index(
+    root: &Path,
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    changed: Option<&BTreeSet<String>>,
+) -> Result<Refreshed, CliError> {
+    refresh_mode(root, store, hooks, options, IndexMode::Normal, changed)
+}
+
 /// [`index_project_with`] in the given mode. `Rebuild` has the same discovery, stat sweep,
 /// macro-rule pass, per-file filters, progress calls and meta rows as `Normal`, but always takes
 /// the writer lock and writes every candidate again; per-file errors never fail it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the 100-line limit; split it when it is next changed"
-)]
 pub fn index_project_mode(
     root: &Path,
     store: &mut Store,
@@ -831,6 +1128,122 @@ pub fn index_project_mode(
     options: &IndexOptions,
     mode: IndexMode,
 ) -> Result<IndexSummary, CliError> {
+    refresh_mode(root, store, hooks, options, mode, None).map(|refreshed| refreshed.summary)
+}
+
+/// Every path a walk finds under the root, with its stat.
+struct Listing {
+    discovered: Vec<PathBuf>,
+    stats: Vec<FileStat>,
+}
+
+/// Discovery and the stat sweep.
+fn walk(
+    root: &Path,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    pool: &rayon::ThreadPool,
+    trace: &mut Trace,
+) -> Result<Listing, CliError> {
+    let t = Instant::now();
+    let ignore_files = discovery::respects_ignore_files(root, options.no_gitignore).then(|| {
+        discovery::IgnoreFiles {
+            global: options.global_ignore.clone(),
+        }
+    });
+    let token = hooks.token().cloned();
+    let discovered = on_pool(pool, hooks, Step::Discovering, {
+        let (root, token) = (root.to_path_buf(), token.clone());
+        move || discovery::discover_for(&root, ignore_files.as_ref(), token.as_ref())
+    })?;
+    check_cancelled(hooks)?;
+    let discovered = discovered.map_err(|error| internal(error.to_string()))?;
+    trace.discover = millis(t);
+
+    let t = Instant::now();
+    let (discovered, stats) = on_pool(pool, hooks, Step::CheckingFiles, move || {
+        let stats = discovery::stat_sweep_for(&discovered, token.as_ref());
+        (discovered, stats)
+    })?;
+    check_cancelled(hooks)?;
+    trace.stat_sweep = millis(t);
+    Ok(Listing { discovered, stats })
+}
+
+/// `root` joined with the `/`-separated `relative` one component at a time, as discovery joins
+/// entry names.
+fn join_relative(root: &Path, relative: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in relative.split('/') {
+        path.push(part);
+    }
+    path
+}
+
+/// The listing a walk would give, from the rows and the dropped-candidate map with only the
+/// `changed` paths stat'ed; `None` when a changed path needs the walk (see [`refresh_index`]).
+fn listing_from_rows(
+    root: &Path,
+    rows: &[FileStamp],
+    dropped: &Dropped,
+    changed: &BTreeSet<String>,
+) -> Option<Listing> {
+    let mut known: BTreeMap<&str, FileStat> = rows
+        .iter()
+        .map(|row| {
+            let stat = FileStat::File {
+                mtime_ms: row.mtime_ms,
+                size: row.size,
+            };
+            (row.relative_path.as_str(), stat)
+        })
+        .collect();
+    for (path, (bits, size)) in dropped {
+        known.entry(path.as_str()).or_insert(FileStat::File {
+            mtime_ms: f64::from_bits(*bits),
+            size: *size,
+        });
+    }
+    for relative in changed {
+        let absolute = join_relative(root, relative);
+        if let Some(stat) = known.get_mut(relative.as_str()) {
+            *stat = discovery::stat_sweep(std::slice::from_ref(&absolute)).pop()?;
+            if *stat == FileStat::NotFile {
+                return None;
+            }
+            continue;
+        }
+        let prefix = format!("{relative}/");
+        let holds_rows = known
+            .range(prefix.as_str()..)
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(&prefix));
+        let segments: Vec<&str> = relative.split('/').collect();
+        if holds_rows || absolute.is_dir() || discovery::could_list(&segments) {
+            return None;
+        }
+    }
+    let mut listing: Vec<(PathBuf, FileStat)> = known
+        .into_iter()
+        .map(|(relative, stat)| (join_relative(root, relative), stat))
+        .collect();
+    listing.sort_by_cached_key(|(path, _)| path.to_string_lossy().into_owned());
+    let (discovered, stats) = listing.into_iter().unzip();
+    Some(Listing { discovered, stats })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the 100-line limit; split it when it is next changed"
+)]
+fn refresh_mode(
+    root: &Path,
+    store: &mut Store,
+    hooks: &mut dyn IndexHooks,
+    options: &IndexOptions,
+    mode: IndexMode,
+    changed: Option<&BTreeSet<String>>,
+) -> Result<Refreshed, CliError> {
     let rebuild = mode == IndexMode::Rebuild;
     let started = Instant::now();
     let mut trace = Trace::default();
@@ -839,25 +1252,30 @@ pub fn index_project_mode(
     let mut first_rows = Some(store.all_files().map_err(store_error)?);
     let cached = first_rows.as_ref().map_or(0, Vec::len);
 
-    let t = Instant::now();
-    let respect_ignore_files = discovery::respects_ignore_files(root);
-    if respect_ignore_files && discovery::inside_git_work_tree(root) {
-        // Ignore files may hide files that would otherwise be indexed.
-    }
-    let discovered = pool
-        .install(|| {
-            if respect_ignore_files {
-                discovery::discover_respecting_ignore_files(root)
-            } else {
-                discovery::discover(root)
-            }
-        })
-        .map_err(|error| internal(error.to_string()))?;
-    trace.discover = millis(t);
-
-    let t = Instant::now();
-    let stats = pool.install(|| discovery::stat_sweep(&discovered));
-    trace.stat_sweep = millis(t);
+    let from_rows = match (changed, &first_rows) {
+        (Some(changed), Some(rows)) if !rebuild => {
+            let t = Instant::now();
+            let dropped_text = store.get_meta(META_DROPPED).map_err(store_error)?;
+            let dropped = parse_dropped(dropped_text.as_deref());
+            let listing = listing_from_rows(root, rows, &dropped, changed);
+            trace.stat_sweep = millis(t);
+            listing
+        }
+        _ => None,
+    };
+    let walked = from_rows.is_none();
+    // Listed from the rows, the tree differs only at `changed`, whose watcher sends a walk for
+    // any `.ace.json` change.
+    let macros_unchanged = !walked
+        && changed.is_some_and(|paths| {
+            !paths
+                .iter()
+                .any(|relative| is_c_family(&extension_of(relative)))
+        });
+    let Listing { discovered, stats } = match from_rows {
+        Some(listing) => listing,
+        None => walk(root, hooks, options, &pool, &mut trace)?,
+    };
 
     let mut root_prefix = root.as_os_str().as_encoded_bytes().to_vec();
     if root_prefix.last() != Some(&b'/') {
@@ -898,29 +1316,38 @@ pub fn index_project_mode(
 
     let mut lock = None;
     if rebuild {
-        lock = Some(
-            store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?,
-        );
+        lock = Some(lock_writer(store, hooks)?);
         // Rows committed by a writer this one waited for count as the rows before the run.
         summary.cached = store.all_files().map_err(store_error)?.len();
         first_rows = None;
     }
     let t = Instant::now();
-    let mut plan = make_plan(root, store, &candidates, &live, &pool, first_rows)?;
+    let mut plan = make_plan(
+        root,
+        store,
+        &candidates,
+        &live,
+        &pool,
+        first_rows,
+        macros_unchanged,
+    )?;
     trace.macro_rules = millis(t);
 
     let mut trace_mode = "none";
+    check_cancelled(hooks)?;
     if !rebuild && plan.needs_write() {
-        lock = Some(
-            store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?,
-        );
+        lock = Some(lock_writer(store, hooks)?);
         // Validate again from the committed state: another writer may have finished the work.
         let t = Instant::now();
-        plan = make_plan(root, store, &candidates, &live, &pool, None)?;
+        plan = make_plan(
+            root,
+            store,
+            &candidates,
+            &live,
+            &pool,
+            None,
+            macros_unchanged,
+        )?;
         trace.macro_rules += millis(t);
     }
     summary.removed = plan.removed.len();
@@ -929,6 +1356,7 @@ pub fn index_project_mode(
     summary.cached = 0;
 
     let mut new_dropped = Dropped::new();
+    let mut meta_written = false;
     let writes = rebuild || plan.needs_write();
     if !writes {
         for done in 0..total {
@@ -942,12 +1370,24 @@ pub fn index_project_mode(
     } else if rebuild || plan.bulk {
         trace_mode = if rebuild { "rebuild" } else { "bulk" };
         let refresh = !rebuild && !plan.versions_ok && !plan.stamps.is_empty();
+        // The closing meta rows commit with the rows, inside the bulk transaction.
+        meta_written = true;
+        let turn = hooks.bulk_turn().map_err(|Cancelled| cancelled())?;
+        let bulk_pool;
+        let (bulk_pool, bulk_threads) = match &turn {
+            Some(turn) => {
+                let threads = turn.threads.clamp(1, options.threads.max(1));
+                bulk_pool = build_pool(threads)?;
+                (&bulk_pool, threads)
+            }
+            None => (&pool, options.threads),
+        };
         run_bulk(
             store,
             &candidates,
             &plan,
-            &pool,
-            options.threads,
+            bulk_pool,
+            bulk_threads,
             hooks,
             &mut summary,
             &mut failures,
@@ -971,39 +1411,32 @@ pub fn index_project_mode(
         )?;
     }
 
-    if writes {
+    if writes && !meta_written {
         let t = Instant::now();
-        if plan.snapshot_changed {
-            store
-                .set_meta(META_MACRO_SNAPSHOT, &plan.macros.snapshot_text)
-                .map_err(store_error)?;
-        }
-        if plan.key_changed {
-            store
-                .set_meta(META_MACRO_RULES, &plan.macros.key)
-                .map_err(store_error)?;
-        }
-        let text = format_dropped(&new_dropped);
-        if plan.dropped_text.as_deref() != Some(text.as_str()) {
-            store.set_meta(META_DROPPED, &text).map_err(store_error)?;
-        }
-        if !plan.versions_ok {
-            store
-                .set_meta(META_REFERENCE_VERSION, REFERENCE_EXTRACTOR_VERSION)
-                .map_err(store_error)?;
-            store
-                .set_meta(META_SYMBOL_VERSION, SYMBOL_EXTRACTOR_VERSION)
-                .map_err(store_error)?;
-        }
+        let rows = closing_meta(&plan, &new_dropped);
+        store
+            .transaction(|store| {
+                for row in &rows {
+                    store.set_meta(row.key, &row.value)?;
+                }
+                Ok(())
+            })
+            .map_err(store_error)?;
         trace.commit += millis(t);
     }
     drop(lock);
 
     summary.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if options.trace {
-        hooks.trace(&trace.line(trace_mode, options.threads, total, summary.indexed));
+        let line = trace.line(trace_mode, walked, options.threads, total, summary.indexed);
+        hooks.trace(&line);
     }
-    Ok(summary)
+    Ok(Refreshed {
+        summary,
+        walked,
+        files: total,
+        unreadable: failures.len(),
+    })
 }
 
 /// Chunk size for the worker pool: big enough to keep every worker busy, small enough to bound
@@ -1022,6 +1455,7 @@ fn process_chunk(
         chunk
             .par_iter()
             .map(|candidate| {
+                let force = force || (plan.reextract_c_family && is_c_family(&candidate.extension));
                 let existing = if force {
                     None
                 } else {
@@ -1052,6 +1486,7 @@ fn run_bulk(
     new_dropped: &mut Dropped,
 ) -> Result<(), CliError> {
     let total = candidates.len();
+    let token = hooks.token().cloned();
     let mut writer = store.begin_bulk().map_err(store_error)?;
     crate::pipeline::run(
         pool,
@@ -1059,6 +1494,11 @@ fn run_bulk(
         candidates,
         &|candidate| process_file(candidate, None, true, &plan.macros.rules, false),
         &mut |index, (outcome, times): (Outcome, WorkTimes)| {
+            if let Some(token) = &token {
+                // Dropping the writer on this error rolls the build back.
+                token.tick();
+                token.check().map_err(|_| cancelled())?;
+            }
             hooks.progress(index, total);
             trace.read_hash += times.read_hash;
             trace.parse_extract += times.parse_extract;
@@ -1104,8 +1544,62 @@ fn run_bulk(
         return Err(refresh_failure(failures));
     }
     let t = Instant::now();
-    writer.finish().map_err(store_error)?;
+    write_meta(&mut writer, &closing_meta(plan, new_dropped)).map_err(store_error)?;
+    check_cancelled(hooks)?;
+    writer
+        .finish_with(&mut || hooks.tick(Step::BuildingIndex))
+        .map_err(store_error)?;
     trace.build_indexes = millis(t);
+    Ok(())
+}
+
+/// One meta row a run writes when it ends.
+struct MetaRow {
+    key: &'static str,
+    value: String,
+}
+
+/// The meta rows that record what a writing run used: the macro snapshot and key when they
+/// changed, the dropped-candidate map when it changed, the extractor versions when they were
+/// stale.
+fn closing_meta(plan: &Plan, new_dropped: &Dropped) -> Vec<MetaRow> {
+    let mut rows = Vec::new();
+    if plan.snapshot_changed {
+        rows.push(MetaRow {
+            key: META_MACRO_SNAPSHOT,
+            value: plan.macros.snapshot_text.clone(),
+        });
+    }
+    if plan.key_changed {
+        rows.push(MetaRow {
+            key: META_MACRO_RULES,
+            value: plan.macros.key.clone(),
+        });
+    }
+    let text = format_dropped(new_dropped);
+    if plan.dropped_text.as_deref() != Some(text.as_str()) {
+        rows.push(MetaRow {
+            key: META_DROPPED,
+            value: text,
+        });
+    }
+    if !plan.versions_ok {
+        rows.push(MetaRow {
+            key: META_REFERENCE_VERSION,
+            value: REFERENCE_EXTRACTOR_VERSION.to_string(),
+        });
+        rows.push(MetaRow {
+            key: META_SYMBOL_VERSION,
+            value: SYMBOL_EXTRACTOR_VERSION.to_string(),
+        });
+    }
+    rows
+}
+
+fn write_meta(writer: &mut BulkWriter<'_>, rows: &[MetaRow]) -> StoreResult<()> {
+    for row in rows {
+        writer.set_meta(row.key, &row.value)?;
+    }
     Ok(())
 }
 
@@ -1118,10 +1612,11 @@ fn note_dropped(dropped: &mut Dropped, candidate: &Candidate) {
 }
 
 /// Whether a normal run would have written this freshly extracted file: always for a bulk build
-/// (no surviving rows, a macro-rule key change or an extractor-version change), else when it has
-/// no row, or its mtime or size changed and so did its content.
+/// (no surviving rows, an extractor-version change, or a macro-rule key change in a mostly
+/// C-family tree) and for a C-family file after a key change, else when it has no row, or its
+/// mtime or size changed and so did its content.
 fn would_normally_write(plan: &Plan, record: &FileRecord) -> bool {
-    if plan.bulk {
+    if plan.bulk || (plan.reextract_c_family && is_c_family(&extension_of(&record.relative_path))) {
         return true;
     }
     plan.stamps.get(&record.relative_path).is_none_or(|stamp| {
@@ -1174,6 +1669,11 @@ fn run_incremental(
     let total = candidates.len();
     let mut done = 0;
     for chunk in candidates.chunks(chunk_size(threads)) {
+        // Every committed chunk is consistent on its own: stopping between two is safe.
+        check_cancelled(hooks)?;
+        if let Some(token) = hooks.token() {
+            token.tick();
+        }
         let t = Instant::now();
         let outcomes = process_chunk(pool, chunk, plan, false);
         trace.process_wall += millis(t);
@@ -1278,21 +1778,23 @@ fn snapshot_of(path: &Path) -> Result<Snapshot, CliError> {
     })
 }
 
-/// Indexes exactly one file (the `inspect` path): a C-family file runs a full `index_project`
-/// first (macro revalidation); then stat, read, stat again, retrying up to 3 times when mtime,
-/// size or inode changed; the file is indexed even under dot or ignored directories.
+/// Indexes exactly one file (the `inspect` path): a C-family file brings the whole index up to
+/// date through `host` first (macro revalidation; a daemon's watch can spare the walk); then
+/// stat, read, stat again, retrying up to 3 times when mtime, size or inode changed; the file is
+/// indexed even under dot or ignored directories.
 pub fn validate_file(
     root: &Path,
     store: &mut Store,
     file: &Path,
     hooks: &mut dyn IndexHooks,
+    host: &dyn IndexHost,
     options: &IndexOptions,
 ) -> Result<ValidatedFile, CliError> {
     let absolute = canonical_file_path(root, file);
     let absolute_text = absolute.to_string_lossy().into_owned();
     let extension = extension_of(&absolute_text);
     let macro_rules = if is_c_family(&extension) {
-        index_project_with(root, store, hooks, options)?.macro_rules
+        host.refresh(root, store, hooks, options)?.macro_rules
     } else {
         Vec::new()
     };
@@ -1362,9 +1864,7 @@ fn index_supplied(
         || discovery::looks_minified(extension, source)
     {
         if existing.is_some() {
-            let _lock = store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?;
+            let _lock = lock_writer(store, hooks)?;
             store.delete_file(relative).map_err(store_error)?;
         }
         return Ok(false);
@@ -1377,9 +1877,7 @@ fn index_supplied(
         // `lastIndexed` is the only other effect of the touch; skip the write when
         // nothing it stores would change.
         if stamp.mtime_ms != stat.mtime_ms || stamp.size != stat.size {
-            let _lock = store
-                .lock_writer(&mut || hooks.writer_wait())
-                .map_err(store_error)?;
+            let _lock = lock_writer(store, hooks)?;
             store
                 .touch_file(stamp.id, stat.mtime_ms, stat.size)
                 .map_err(store_error)?;
@@ -1391,7 +1889,7 @@ fn index_supplied(
     } else {
         &[]
     };
-    let extraction = ace_lang::extract(extension, source, rules);
+    let extraction = ace_lang::extract_file(relative, extension, source, rules);
     let body = body_text(source, extraction.as_ref().map(|e| e.symbols.as_slice()));
     // A file no language extracts from is still indexed, for its token count only.
     let parsed = extraction.is_some();
@@ -1407,9 +1905,7 @@ fn index_supplied(
         parsed,
         body,
     };
-    let _lock = store
-        .lock_writer(&mut || hooks.writer_wait())
-        .map_err(store_error)?;
+    let _lock = lock_writer(store, hooks)?;
     store
         .transaction(|store| {
             store.replace_file(

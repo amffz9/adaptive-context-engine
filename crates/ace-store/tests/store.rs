@@ -283,7 +283,12 @@ fn bulk_build_creates_indexes_triggers_and_fts() {
             "idx_sym_name",
             "sym_ad",
             "sym_ai",
-            "sym_au"
+            "sym_au",
+            "vgen_content_ad",
+            "vgen_content_au",
+            "vgen_links_ad",
+            "vgen_links_ai",
+            "vgen_links_au"
         ]
     );
     // The WAL was truncated after the build.
@@ -388,7 +393,7 @@ fn second_writer_waits_then_proceeds_from_committed_state() {
     let first = std::thread::spawn(move || {
         let mut store = Store::open(&first_path).unwrap();
         let lock = store
-            .lock_writer(&mut || panic!("first writer must not wait"))
+            .lock_writer(&mut |_: &ace_store::LockWaitReport| panic!("first writer must not wait"))
             .unwrap();
         held_tx.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -399,9 +404,20 @@ fn second_writer_waits_then_proceeds_from_committed_state() {
     });
     held_rx.recv().unwrap();
     let mut store = Store::open(&path).unwrap();
-    let mut waited = 0;
-    let lock = store.lock_writer(&mut || waited += 1).unwrap();
-    assert_eq!(waited, 1, "the waiting notice runs once");
+    let mut reports = Vec::new();
+    let lock = store
+        .lock_writer(&mut |report: &ace_store::LockWaitReport| reports.push(report.clone()))
+        .unwrap();
+    assert_eq!(
+        reports.len(),
+        1,
+        "one report within the first 5 s: {reports:?}"
+    );
+    assert_eq!(
+        reports[0].waited,
+        Duration::ZERO,
+        "the first report comes at once"
+    );
     assert!(
         store.file_by_path("first.ts").unwrap().is_some(),
         "validates from committed state"
@@ -415,7 +431,7 @@ fn second_writer_waits_then_proceeds_from_committed_state() {
 
     // Released on drop: a third writer does not wait.
     let _lock = store
-        .lock_writer(&mut || panic!("lock was not released"))
+        .lock_writer(&mut |_: &ace_store::LockWaitReport| panic!("lock was not released"))
         .unwrap();
 }
 
@@ -734,6 +750,32 @@ fn schema_mismatch_recreates_and_garbage_is_replaced() {
     let mut store = Store::open(&garbage.db()).unwrap();
     store.replace_file(&record("a.ts"), &[], &[], &[]).unwrap();
     assert_eq!(store.stats().unwrap().files, 1);
+}
+
+/// A schema version that cannot be read is an error, never a reason to drop every table.
+#[test]
+fn an_unreadable_schema_version_fails_the_open_and_keeps_the_rows() {
+    let scratch = Scratch::new("unreadable-version");
+    {
+        let mut store = Store::open(&scratch.db()).unwrap();
+        store
+            .replace_file(&record("a.ts"), &sample_symbols(), &[], &[])
+            .unwrap();
+    }
+    let raw = rusqlite::Connection::open(scratch.db()).unwrap();
+    // `meta` still exists, but reading it fails (malformed JSON at run time).
+    raw.execute_batch(
+        "ALTER TABLE meta RENAME TO meta_kept;
+         CREATE VIEW meta AS SELECT key, CASE WHEN key = 'version'
+           THEN json('not json') ELSE value END AS value FROM meta_kept;",
+    )
+    .unwrap();
+    let error = Store::open(&scratch.db()).expect_err("the read error propagates");
+    assert!(error.to_string().contains("malformed JSON"), "{error}");
+    let files: i64 = raw
+        .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(files, 1, "nothing was dropped");
 }
 
 #[test]

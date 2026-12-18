@@ -1,0 +1,246 @@
+{
+ "path": "input.cs",
+ "source": "global using System.Text;\nglobal using static System.Console;\nusing static System.Math;\nusing Alias = App.Data.Repo<int>;\nusing System;\nusing IO = System.IO;\n\nnamespace App\n{\n    using Inner.Tools;\n\n    public class Runner\n    {\n        public double Run() => Sqrt(Max(1, 2));\n    }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "App",
+    "kind": "namespace",
+    "lineStart": 8,
+    "lineEnd": 16,
+    "signature": "namespace App",
+    "tokens": 36,
+    "signatureTokens": 4,
+    "children": [
+     "Runner"
+    ],
+    "exported": false
+   },
+   {
+    "name": "Runner",
+    "kind": "class",
+    "lineStart": 12,
+    "lineEnd": 15,
+    "signature": "public class Runner",
+    "tokens": 23,
+    "signatureTokens": 6,
+    "children": [
+     "Run"
+    ],
+    "exported": false,
+    "parent": "App"
+   },
+   {
+    "name": "Run",
+    "kind": "method",
+    "lineStart": 14,
+    "lineEnd": 14,
+    "signature": "public double Run()",
+    "tokens": 12,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "Runner"
+   }
+  ],
+  "imports": [
+   {
+    "source": "System.Text",
+    "names": [
+     "*"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 1,
+      "column": 14,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "System.Console",
+    "names": [
+     "*"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 2,
+      "column": 21,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "System.Math",
+    "names": [
+     "*"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 3,
+      "column": 14,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "App.Data.Repo<int>",
+    "names": [
+     "Repo",
+     "Alias"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "Repo",
+      "localName": "Alias",
+      "line": 4,
+      "column": 24,
+      "localLine": 4,
+      "localColumn": 7,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "System",
+    "names": [
+     "*"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 5,
+      "column": 7,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "System.IO",
+    "names": [
+     "IO"
+    ],
+    "line": 6,
+    "bindings": [
+     {
+      "importedName": "IO",
+      "localName": "IO",
+      "line": 6,
+      "column": 19,
+      "localLine": 6,
+      "localColumn": 7,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "Inner.Tools",
+    "names": [
+     "*"
+    ],
+    "line": 10,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 10,
+      "column": 11,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 1,
+    "column": 14,
+    "source": "System.Text"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 21,
+    "source": "System.Console"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 14,
+    "source": "System.Math"
+   },
+   {
+    "kind": "import",
+    "name": "Repo",
+    "line": 4,
+    "column": 24,
+    "source": "App.Data.Repo<int>"
+   },
+   {
+    "kind": "import",
+    "name": "Alias",
+    "line": 4,
+    "column": 7,
+    "source": "App.Data.Repo<int>"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 5,
+    "column": 7,
+    "source": "System"
+   },
+   {
+    "kind": "import",
+    "name": "IO",
+    "line": 6,
+    "column": 19,
+    "source": "System.IO"
+   },
+   {
+    "kind": "import",
+    "name": "IO",
+    "line": 6,
+    "column": 7,
+    "source": "System.IO"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 10,
+    "column": 11,
+    "source": "Inner.Tools"
+   },
+   {
+    "kind": "usage",
+    "name": "Sqrt",
+    "line": 14,
+    "column": 32,
+    "contextSymbol": "Run"
+   },
+   {
+    "kind": "usage",
+    "name": "Max",
+    "line": 14,
+    "column": 37,
+    "contextSymbol": "Run"
+   }
+  ]
+ }
+}

@@ -11,7 +11,7 @@ ACE keeps everything per user, outside the repository:
 | `~/.cache/ace/indexes/<hash>/` | one SQLite index per repository root | read and write, every command |
 | `~/.cache/ace/models/` | the embedding model | read; write for `ace embed`'s first download |
 
-With `XDG_CACHE_HOME` set, the base is `$XDG_CACHE_HOME/ace`. On Windows it is `%LOCALAPPDATA%\ace`.
+An absolute `XDG_CACHE_HOME` sets the base to `$XDG_CACHE_HOME/ace`. `ACE_INDEX_DIR` overrides the index directory. Run `ace setup --agent codex` or `ace setup --agent claude` to preview the actual path.
 
 Every command, including `search`, `refs`, and `inspect`, opens the index read-write and refreshes any files that changed, so a sandbox that only allows writes inside the workspace blocks all of them.
 
@@ -35,14 +35,12 @@ None of these mean ACE or the index is broken.
 
 ## Propose the permanent fix
 
-After the task result is delivered, make the proposal once. It has four parts, in this order:
-
-1. One sentence on the cause: `ace` keeps its index in `~/.cache/ace`, which the sandbox does not allow writes to.
-2. What you did this time: ran it unsandboxed.
-3. The snippet for the user's harness, with the file it goes in.
-4. An offer to apply it. Edit a settings file only after the user says yes.
-
-Settings files belong to the user. Do not add `allowWrite`, `writable_roots`, or `.ace.json` entries on your own initiative.
+Show the user the cache path and agent settings file from the read-only preview.
+Explain that writable access covers the shared cache across repositories. Only with
+explicit approval, use `ace setup --agent codex --apply` or `ace setup --agent claude --apply`
+to install this skill and add the writable path. Use `--check` to verify the files.
+For a settings-only change, merge the relevant snippet below with existing entries.
+Do not replace unrelated settings or change sandbox mode.
 
 ### Claude Code
 
@@ -66,8 +64,6 @@ File: `~/.claude/settings.json` for every project, or `.claude/settings.json` in
 File: `~/.codex/config.toml` for every project, or `.codex/config.toml` in a trusted repository.
 
 ```toml
-sandbox_mode = "workspace-write"
-
 [sandbox_workspace_write]
 writable_roots = ["/Users/<user>/.cache/ace"]
 ```
@@ -76,11 +72,15 @@ Use the absolute path; tilde expansion is not documented for `writable_roots`. `
 
 ### Windows
 
-The cache is `%LOCALAPPDATA%\ace`. Claude Code runs commands unsandboxed on native Windows, so this only arises under WSL2, where the Linux paths above apply to the WSL home directory.
+On Windows the default index cache is also `~/.cache/ace`. Verify it with `ace cache list --json` or a setup preview. Run setup inside WSL for a WSL agent.
+
+### Alternative: a daemon outside the sandbox
+
+The optional daemon (`ACE_DAEMON=1`, off by default) keeps its index and models open and serves sandboxed `ace` commands over a local socket. Configuring the MCP server (`claude mcp add ace -- ace mcp`) is the config-free route to a full-access one: the host starts `ace mcp` outside the Bash sandbox, so the daemon it starts can write the cache and read the models, and a sandboxed `ace` in a Bash call only has to connect. A daemon serves with the reach it was born with; `ace daemon status` shows what it could not reach, and `ace daemon stop` followed by a command outside the sandbox replaces it. Where the sandbox also blocks sockets (Codex on Linux with network off) the command runs one-shot and prints an `[ace] blocked:` line, so the settings above still apply.
 
 ### Alternative: keep the index in the repository
 
-Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (dot files are not indexed, but add `.ace.db*` to `.gitignore`) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
+Adding `{ "indexDir": "." }` to `.ace.json` in the repository root stores the index at `<root>/.ace/ace.db`. That works in any sandbox without settings changes, but puts a multi-megabyte SQLite file in the checkout (the `.ace/` directory ignores itself in git, so no `.gitignore` edit is needed) and removes the repository from `ace cache list`/`prune`. Offer it as the alternative; it is the user's choice.
 
 ## Do not
 

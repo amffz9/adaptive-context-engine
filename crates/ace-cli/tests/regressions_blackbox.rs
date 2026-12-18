@@ -251,3 +251,9 @@ fn ace_inspect_on_an_unsupported_file_extension_exits_3_with_error_code_unsuppor
     assert_eq!(parsed["ok"], false);
     assert_eq!(parsed["error"]["code"], "unsupported");
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

@@ -168,6 +168,7 @@ fn ace_auto_detects_the_git_root_from_a_subdirectory() {
     );
     assert!(!scratch.path("src/.ace-index.db").exists());
     assert!(!scratch.path("src/.ace.db").exists());
+    assert!(!scratch.path("src/.ace").exists());
 }
 
 #[test]
@@ -648,4 +649,39 @@ fn ace_search_and_inspect_support_property_and_kind_filtering() {
         "{}",
         inspect.stdout
     );
+}
+
+/// `GIT_DIR` and `GIT_WORK_TREE` from the command's environment decide the root, from any
+/// working directory (through a daemon too, whose own environment has neither).
+#[test]
+fn git_discovery_variables_name_the_root() {
+    let scratch = Scratch::with_files("cli-gitdir", &[("a.ts", "export const alpha = 1;\n")]);
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&scratch.root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output();
+    let Ok(init) = init else { return }; // git is not installed
+    assert!(init.status.success());
+    let elsewhere = scratch.base.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("elsewhere");
+    std::fs::write(elsewhere.join("b.ts"), "export const beta = 1;\n").expect("b.ts");
+    let git_dir = scratch.root.join(".git");
+    let result = scratch.ace_in(
+        &elsewhere,
+        &["locate", "a.ts", "--quiet"],
+        &[
+            ("GIT_DIR", git_dir.as_path()),
+            ("GIT_WORK_TREE", scratch.root.as_path()),
+        ],
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(result.stdout, "a.ts\n");
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

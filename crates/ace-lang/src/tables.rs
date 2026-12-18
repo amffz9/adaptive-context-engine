@@ -55,6 +55,11 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
         "companion_object" => Class,
         "secondary_constructor" => Method,
         "enum_entry" => Constant,
+        // TypeScript members and overloads without a body (interfaces, abstract classes, `.d.ts`).
+        "method_signature" => Method,
+        "abstract_method_signature" => Method,
+        "function_signature" => Function,
+        "property_signature" => Property,
         _ => return None,
     })
 }
@@ -259,6 +264,11 @@ pub(crate) const NAMED_DECLARATION_TYPES: &[&str] = &[
     "file_scoped_namespace_declaration",
     "mixin_statement",
     "function_statement",
+    "abstract_class_declaration",
+    "method_signature",
+    "abstract_method_signature",
+    "function_signature",
+    "property_signature",
 ];
 
 /// Node types that are imports.
@@ -268,6 +278,17 @@ pub(crate) const IMPORT_NODE_TYPES: &[&str] = &[
     "import_declaration",
     "namespace_use_declaration",
 ];
+
+/// Node types that are imports in one grammar only (PHP's `use_declaration` is a trait use, not an
+/// import).
+pub(crate) fn is_grammar_import_node(grammar: Grammar, node_type: &str) -> bool {
+    match grammar {
+        Grammar::Rust => matches!(node_type, "use_declaration" | "extern_crate_declaration"),
+        Grammar::CSharp => node_type == "using_directive",
+        Grammar::Scss => matches!(node_type, "use_statement" | "forward_statement"),
+        _ => false,
+    }
+}
 
 /// The signature cap in UTF-16 units: 1000 for callables, classes and interfaces, else 200.
 pub(crate) fn signature_cap(kind: SymbolKind) -> usize {

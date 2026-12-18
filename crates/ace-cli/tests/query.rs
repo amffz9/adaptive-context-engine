@@ -6,6 +6,8 @@
 //! After an intended change to query output, `ACE_BLESS=1 cargo test -p ace-cli --test query`
 //! re-records both files. Review the resulting diff before committing it.
 
+mod support;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,7 +52,8 @@ fn fixture() -> &'static Fixture {
         // `RUNNER~1` names), which the recorded `/tmp/q1` replaces.
         let root = ace_engine::platform::canonicalize(&root).expect("canonical root");
         let fixture = Fixture { root, index };
-        let output = run(&fixture, &["stats", "--quiet"]);
+        // Whichever test gets here first builds it: its command is not that test's own.
+        let output = support::parity::shared("fixture", || run(&fixture, &["stats", "--quiet"]));
         assert_eq!(output.0, Some(0), "indexing the fixture: {}", output.1);
         fixture
     })
@@ -58,14 +61,14 @@ fn fixture() -> &'static Fixture {
 
 fn run(fixture: &Fixture, args: &[&str]) -> (Option<i32>, String, String) {
     let root = fixture.root.to_string_lossy().into_owned();
-    let output = Command::new(env!("CARGO_BIN_EXE_ace"))
-        .args(["--root", root.as_str()])
-        .args(args)
-        .current_dir(&fixture.root)
-        .env("ACE_INDEX_DIR", &fixture.index)
-        .env_remove("ACE_ROOT")
-        .output()
-        .expect("runs ace");
+    let output = support::parity::run(
+        Command::new(env!("CARGO_BIN_EXE_ace"))
+            .args(["--root", root.as_str()])
+            .args(args)
+            .current_dir(&fixture.root)
+            .env("ACE_INDEX_DIR", &fixture.index)
+            .env_remove("ACE_ROOT"),
+    );
     (
         output.status.code(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -85,6 +88,10 @@ fn normalise(text: &str, root: &Path) -> Option<Value> {
 
 /// Runs every recorded example; returns how many ran and the differences. With `ACE_BLESS` set
 /// the recording is rewritten with what the binary printed and nothing differs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 fn compare(name: &str) -> (usize, Vec<String>) {
     let fixture = fixture();
     let mut spec = read_recording(name);
@@ -162,7 +169,10 @@ fn extra_runs_equal_the_recording() {
 fn an_extra_positional_is_a_usage_error() {
     let (code, stdout, _) = run(fixture(), &["query", "refresh token flow", "and"]);
     assert_eq!(code, Some(2));
-    assert_eq!(stdout, "Unexpected argument for \"ace query\": and\n");
+    assert_eq!(
+        stdout.lines().next(),
+        Some("Unexpected argument for \"ace query\": and")
+    );
 }
 
 #[test]
@@ -322,4 +332,10 @@ fn q7_the_cutoff_keeps_ties() {
     );
     assert!(brief(&explicit).starts_with(&brief(&stdout)));
     assert!(brief(&explicit).len() > brief(&stdout).len());
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

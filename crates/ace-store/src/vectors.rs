@@ -3,7 +3,7 @@
 //!
 //! `EmbeddingStatus` and `Store::embedding_status` stay in `lib.rs`.
 
-use crate::{Store, StoreError, StoreResult, sql};
+use crate::{Generation, Store, StoreError, StoreResult, sql};
 use ace_core::SymbolInfo;
 use ace_core::embedding::{build_embed_text, embed_model, parse_embed_dtype, vector_cache_model};
 use ace_core::text::js_number;
@@ -55,6 +55,25 @@ pub struct VectorMatrix {
     pub data: Vec<f32>,
 }
 
+/// A matrix with the generation of the snapshot it was decoded from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenerationMatrix {
+    pub matrix: VectorMatrix,
+    /// `None` when the index has no generation: such a matrix must not be kept.
+    pub generation: Option<Generation>,
+}
+
+/// What [`Store::load_vector_matrix_unless`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MatrixRead {
+    /// The generation is still the one the caller keeps a matrix for.
+    Unchanged,
+    /// Decoded afresh, with the generation of its snapshot.
+    Decoded(GenerationMatrix),
+    /// The index has no vectors of a current model.
+    NoVectors,
+}
+
 /// One result of [`nearest`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DenseHit {
@@ -84,8 +103,10 @@ pub fn blob_to_vector(blob: &[u8]) -> Option<Vec<f32>> {
         return None;
     }
     Some(
-        blob.chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        blob.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect(),
     )
 }
@@ -488,9 +509,41 @@ impl Store {
         result
     }
 
-    /// Every linked vector of the current model, in symbol id order; `None` when `embedModel` or
-    /// `embedDim` is absent. A blob of the wrong length is an error naming `ace embed --force`.
+    /// Every linked vector of the current model, in symbol id order, read in one snapshot; `None`
+    /// when `embedModel` or `embedDim` is absent. A blob of the wrong length is an error naming
+    /// `ace embed --force`.
     pub fn load_vector_matrix(&self) -> StoreResult<Option<VectorMatrix>> {
+        self.read(Store::decode_vector_matrix)
+    }
+
+    /// [`Store::load_vector_matrix`] with the [`Generation`] read in the same transaction (the
+    /// caller's, when one is open).
+    pub fn load_vector_matrix_at(&self) -> StoreResult<Option<GenerationMatrix>> {
+        self.read(|store| {
+            let generation = store.vector_generation()?;
+            Ok(store
+                .decode_vector_matrix()?
+                .map(|matrix| GenerationMatrix { matrix, generation }))
+        })
+    }
+
+    /// The matrix unless the index's generation is still `kept` (a host keeps a decoded matrix
+    /// with the generation it was read at). The generation and the matrix come from one read
+    /// transaction (the caller's, when one is open).
+    pub fn load_vector_matrix_unless(&self, kept: Option<&Generation>) -> StoreResult<MatrixRead> {
+        self.read(|store| {
+            let generation = store.vector_generation()?;
+            if generation.is_some() && generation.as_ref() == kept {
+                return Ok(MatrixRead::Unchanged);
+            }
+            Ok(match store.decode_vector_matrix()? {
+                Some(matrix) => MatrixRead::Decoded(GenerationMatrix { matrix, generation }),
+                None => MatrixRead::NoVectors,
+            })
+        })
+    }
+
+    fn decode_vector_matrix(&self) -> StoreResult<Option<VectorMatrix>> {
         let (Some(_), Some(dim)) = self.current_embed_model()? else {
             return Ok(None);
         };
@@ -516,8 +569,10 @@ impl Store {
             matrix.symbol_ids.push(symbol_id);
             matrix.file_ids.push(row.get(1)?);
             matrix.data.extend(
-                blob.chunks_exact(4)
-                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+                blob.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b)),
             );
         }
         Ok(Some(matrix))

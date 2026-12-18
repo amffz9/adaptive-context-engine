@@ -14,8 +14,13 @@
 
 use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 
+use crate::placeholders::{self, Placeholder, char_end, is_ident, is_ident_start, line_end};
+
 const NAME: &str = "open";
-const PLACEHOLDER: &str = "opeN";
+const OPEN: Placeholder = Placeholder {
+    placeholder: "opeN",
+    word: NAME,
+};
 
 /// Words after which `open` is the modifier.
 const DECLARATION_WORDS: &[&str] = &[
@@ -108,7 +113,7 @@ pub fn rewrite(text: &str) -> Option<String> {
                     && (start == 0 || bytes[start - 1] != b'@')
                     && !followed_by_declaration(bytes, i)
                 {
-                    out[start..i].copy_from_slice(PLACEHOLDER.as_bytes());
+                    out[start..i].copy_from_slice(OPEN.placeholder.as_bytes());
                     changed = true;
                 }
             }
@@ -125,59 +130,7 @@ pub fn restore(
     imports: &mut [ImportInfo],
     references: &mut [ReferenceInfo],
 ) {
-    for s in symbols {
-        fix(&mut s.name);
-        fix(&mut s.signature);
-        if let Some(parent) = &mut s.parent {
-            fix(parent);
-        }
-        s.children.iter_mut().for_each(fix);
-    }
-    for i in imports {
-        i.names.iter_mut().for_each(fix);
-        for b in i.bindings.iter_mut().flatten() {
-            fix(&mut b.imported_name);
-            fix(&mut b.local_name);
-        }
-    }
-    for r in references {
-        fix(&mut r.name);
-        if let Some(context) = &mut r.context_symbol {
-            fix(context);
-        }
-    }
-}
-
-/// Replaces whole-word placeholders with the original name.
-fn fix(text: &mut String) {
-    if !text.contains(PLACEHOLDER) {
-        return;
-    }
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    let mut from = 0;
-    while let Some(pos) = text[from..].find(PLACEHOLDER).map(|p| p + from) {
-        let end = pos + PLACEHOLDER.len();
-        let word = (pos == 0 || !is_ident(bytes[pos - 1]))
-            && (end == bytes.len() || !is_ident(bytes[end]));
-        if word {
-            out.push_str(&text[last..pos]);
-            out.push_str(NAME);
-            last = end;
-        }
-        from = end;
-    }
-    out.push_str(&text[last..]);
-    *text = out;
-}
-
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_'
-}
-
-fn is_ident(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+    placeholders::restore(symbols, imports, references, &[OPEN]);
 }
 
 /// Whether the next word after `from` (skipping blanks, line breaks and comments-free space) is a
@@ -214,20 +167,6 @@ fn accessor_after_semicolon(bytes: &[u8], semi: usize) -> Option<usize> {
         _ => false,
     };
     ok.then_some(end)
-}
-
-/// Index of the line break ending the line at `i` (or the text length); a `\r` before it is kept
-/// out of the span.
-fn line_end(bytes: &[u8], i: usize) -> usize {
-    let end = bytes[i..]
-        .iter()
-        .position(|c| *c == b'\n')
-        .map_or(bytes.len(), |p| i + p);
-    if end > i && bytes[end - 1] == b'\r' {
-        end - 1
-    } else {
-        end
-    }
 }
 
 /// Index after the string literal opening at `i` (`"..."` or `"""..."""`; templates are skipped
@@ -269,23 +208,9 @@ fn string_end(bytes: &[u8], i: usize) -> usize {
     bytes.len()
 }
 
-/// Index after the character literal opening at `i`.
-fn char_end(bytes: &[u8], i: usize) -> usize {
-    let mut j = i + 1;
-    while j < bytes.len() {
-        match bytes[j] {
-            b'\\' => j += 2,
-            b'\'' => return j + 1,
-            b'\n' => return j,
-            _ => j += 1,
-        }
-    }
-    bytes.len()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{fix, rewrite};
+    use super::rewrite;
 
     #[test]
     fn open_as_a_name_becomes_the_placeholder() {
@@ -324,12 +249,5 @@ mod tests {
             .replace("; private set", &" ".repeat("; private set".len()))
             .replace("; set", "     ");
         assert_eq!(out, expected);
-    }
-
-    #[test]
-    fn restore_replaces_whole_words_only() {
-        let mut s = "fun f(opeN: Boolean) = opeN && reopeN && opeNed".to_owned();
-        fix(&mut s);
-        assert_eq!(s, "fun f(open: Boolean) = open && reopeN && opeNed");
     }
 }

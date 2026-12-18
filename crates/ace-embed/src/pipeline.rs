@@ -4,6 +4,7 @@
 
 use crate::{EmbedError, Embedder, EmbedderMetrics};
 use ace_core::embedding::{EmbedDtype, EmbedModel, Pooling, truncate_utf16};
+use ace_core::work::WorkToken;
 use std::path::Path;
 use std::time::Instant;
 
@@ -16,8 +17,8 @@ pub struct Encoded {
 
 /// Turns prepared texts into token ids (special tokens added, truncated to the model's maximum
 /// length, not padded).
-pub trait TextEncoder {
-    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String>;
+pub trait TextEncoder: Send {
+    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError>;
     /// Id the padding positions of a batch carry (their mask is 0).
     fn pad_id(&self) -> i64 {
         0
@@ -25,7 +26,7 @@ pub trait TextEncoder {
 }
 
 /// A model backend: runs one padded batch.
-pub trait Runtime {
+pub trait Runtime: Send {
     /// Whether the graph declares a `token_type_ids` input (fed zeros).
     fn wants_token_type_ids(&self) -> bool;
     /// `ids`, `mask` (and `types`) are row-major `[rows, len]`; the result is the first output
@@ -36,7 +37,9 @@ pub trait Runtime {
         ids: &[i64],
         mask: &[i64],
         types: Option<&[i64]>,
-    ) -> Result<(Vec<f32>, [usize; 3]), String>;
+    ) -> Result<(Vec<f32>, [usize; 3]), EmbedError>;
+    /// Binds the runtime to one piece of work (see [`Embedder::bind`]). Default: not terminable.
+    fn bind(&mut self, _token: Option<&WorkToken>) {}
 }
 
 /// `tokenizers` over `tokenizer.json`, truncation from `tokenizer_config.json`'s
@@ -72,15 +75,18 @@ fn model_max_length(config: &Path) -> usize {
 impl HfEncoder {
     /// Loads `tokenizer.json` and sets truncation (right side, no padding: batches are padded by
     /// the pipeline).
-    pub fn from_files(tokenizer_json: &Path, tokenizer_config: &Path) -> Result<HfEncoder, String> {
+    pub fn from_files(
+        tokenizer_json: &Path,
+        tokenizer_config: &Path,
+    ) -> Result<HfEncoder, EmbedError> {
         let mut tokenizer = tokenizers::Tokenizer::from_file(tokenizer_json)
-            .map_err(|error| format!("tokenizer.json: {error}"))?;
+            .map_err(|error| EmbedError::Runtime(format!("tokenizer.json: {error}")))?;
         tokenizer
             .with_truncation(Some(tokenizers::TruncationParams {
                 max_length: model_max_length(tokenizer_config),
                 ..Default::default()
             }))
-            .map_err(|error| format!("tokenizer truncation: {error}"))?;
+            .map_err(|error| EmbedError::Runtime(format!("tokenizer truncation: {error}")))?;
         tokenizer.with_padding(None);
         let pad_id = tokenizer
             .get_padding()
@@ -93,12 +99,12 @@ impl HfEncoder {
 }
 
 impl TextEncoder for HfEncoder {
-    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String> {
+    fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError> {
         let inputs: Vec<&str> = texts.iter().map(String::as_str).collect();
         let encodings = self
             .tokenizer
             .encode_batch(inputs, true)
-            .map_err(|error| format!("tokenizer: {error}"))?;
+            .map_err(|error| EmbedError::Runtime(format!("tokenizer: {error}")))?;
         Ok(encodings
             .iter()
             .map(|encoding| Encoded {
@@ -135,6 +141,8 @@ pub struct Pipeline {
     encoder: Box<dyn TextEncoder>,
     runtime: Box<dyn Runtime>,
     metrics: EmbedderMetrics,
+    /// The work the pipeline is bound to.
+    token: Option<WorkToken>,
 }
 
 impl std::fmt::Debug for Pipeline {
@@ -159,6 +167,7 @@ impl Pipeline {
             encoder,
             runtime,
             metrics: EmbedderMetrics::default(),
+            token: None,
         }
     }
 
@@ -177,10 +186,7 @@ impl Pipeline {
             .iter()
             .map(|text| truncate_utf16(&format!("{prefix}{text}"), model.max_chars))
             .collect();
-        let encoded = self
-            .encoder
-            .encode(&prepared)
-            .map_err(EmbedError::Runtime)?;
+        let encoded = self.encoder.encode(&prepared)?;
         if encoded.len() != prepared.len() {
             return Err(EmbedError::Runtime(format!(
                 "tokenizer returned {} encodings for {} texts",
@@ -205,10 +211,22 @@ impl Pipeline {
             .runtime
             .wants_token_type_ids()
             .then(|| vec![0i64; ids.len()]);
+        let cancelled =
+            |token: &Option<WorkToken>| token.as_ref().is_some_and(WorkToken::is_cancelled);
+        if cancelled(&self.token) {
+            return Err(EmbedError::Cancelled);
+        }
         let (hidden, shape) = self
             .runtime
             .run([encoded.len(), longest], &ids, &mask, types.as_deref())
-            .map_err(EmbedError::Runtime)?;
+            .map_err(|error| {
+                // A terminated run reports a runtime error; the token says why.
+                if cancelled(&self.token) {
+                    EmbedError::Cancelled
+                } else {
+                    error
+                }
+            })?;
         self.metrics.inference_ms += started.elapsed().as_secs_f64() * 1000.0;
 
         let post = Instant::now();
@@ -288,14 +306,18 @@ impl Embedder for Pipeline {
             .pop()
             .ok_or_else(|| EmbedError::Runtime("empty query embedding".into()))
     }
+
+    fn bind(&mut self, token: Option<&WorkToken>) {
+        self.token = token.cloned();
+        self.runtime.bind(token);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ace_core::embedding::embed_model;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     /// Records what the pipeline hands the encoder and the runtime.
     #[derive(Default)]
@@ -308,12 +330,12 @@ mod tests {
 
     /// One token id per whitespace-separated word (word length), `[CLS]`-like 101 first.
     struct WordEncoder {
-        spy: Rc<RefCell<Spy>>,
+        spy: Arc<Mutex<Spy>>,
     }
 
     impl TextEncoder for WordEncoder {
-        fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, String> {
-            self.spy.borrow_mut().texts.extend(texts.iter().cloned());
+        fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError> {
+            self.spy.lock().unwrap().texts.extend(texts.iter().cloned());
             Ok(texts
                 .iter()
                 .map(|text| {
@@ -333,7 +355,7 @@ mod tests {
 
     /// A runtime that returns hidden states `value(row, position, h)` of its own invention.
     struct MockRuntime {
-        spy: Rc<RefCell<Spy>>,
+        spy: Arc<Mutex<Spy>>,
         width: usize,
         wants_types: bool,
         hidden: fn(usize, usize, usize) -> f32,
@@ -350,11 +372,11 @@ mod tests {
             ids: &[i64],
             mask: &[i64],
             types: Option<&[i64]>,
-        ) -> Result<(Vec<f32>, [usize; 3]), String> {
+        ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
             assert_eq!(ids.len(), shape[0] * shape[1]);
             assert_eq!(mask.len(), ids.len());
             {
-                let mut spy = self.spy.borrow_mut();
+                let mut spy = self.spy.lock().unwrap();
                 spy.shapes.push(shape);
                 spy.types_seen.push(types.is_some());
                 spy.masks.push(mask.to_vec());
@@ -376,8 +398,8 @@ mod tests {
         width: usize,
         wants_types: bool,
         hidden: fn(usize, usize, usize) -> f32,
-    ) -> (Pipeline, Rc<RefCell<Spy>>) {
-        let spy = Rc::new(RefCell::new(Spy::default()));
+    ) -> (Pipeline, Arc<Mutex<Spy>>) {
+        let spy = Arc::new(Mutex::new(Spy::default()));
         let model = embed_model(name).unwrap();
         let pipeline = Pipeline::new(
             model,
@@ -391,6 +413,86 @@ mod tests {
             }),
         );
         (pipeline, spy)
+    }
+
+    /// A run that lasts until the token it is bound to is cancelled, as ONNX Runtime's run does
+    /// until its options are terminated; `runs` counts the runs.
+    struct TerminableRuntime {
+        token: Option<WorkToken>,
+        runs: Arc<Mutex<usize>>,
+    }
+
+    impl Runtime for TerminableRuntime {
+        fn wants_token_type_ids(&self) -> bool {
+            false
+        }
+
+        fn run(
+            &mut self,
+            shape: [usize; 2],
+            _ids: &[i64],
+            _mask: &[i64],
+            _types: Option<&[i64]>,
+        ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
+            *self.runs.lock().unwrap() += 1;
+            let Some(token) = &self.token else {
+                return Ok((
+                    vec![1.0; shape[0] * shape[1] * 384],
+                    [shape[0], shape[1], 384],
+                ));
+            };
+            let deadline = Instant::now() + std::time::Duration::from_secs(60);
+            while !token.is_cancelled() && Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Err(EmbedError::Runtime("the run was terminated".into()))
+        }
+
+        fn bind(&mut self, token: Option<&WorkToken>) {
+            self.token = token.cloned();
+        }
+    }
+
+    #[test]
+    fn a_bound_call_ends_as_cancelled_when_its_token_is_cancelled() {
+        let spy = Arc::new(Mutex::new(Spy::default()));
+        let runs = Arc::new(Mutex::new(0));
+        let mut pipeline = Pipeline::new(
+            embed_model("Snowflake/snowflake-arctic-embed-xs").unwrap(),
+            EmbedDtype::Q8,
+            Box::new(WordEncoder { spy }),
+            Box::new(TerminableRuntime {
+                token: None,
+                runs: runs.clone(),
+            }),
+        );
+        let token = WorkToken::new();
+        pipeline.bind(Some(&token));
+        let canceller = {
+            let token = token.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                token.cancel();
+            })
+        };
+        let started = Instant::now();
+        let result = pipeline.embed_documents(&["a b".to_string()]);
+        canceller.join().unwrap();
+        assert_eq!(result, Err(EmbedError::Cancelled));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // A cancelled token stops the next call before it runs.
+        assert_eq!(
+            pipeline.embed_documents(&["c".to_string()]),
+            Err(EmbedError::Cancelled)
+        );
+        assert_eq!(*runs.lock().unwrap(), 1);
+        // Unbound, calls run to their end again.
+        pipeline.bind(None);
+        assert_eq!(
+            pipeline.embed_documents(&["d".to_string()]).unwrap().len(),
+            1
+        );
+        assert_eq!(EmbedError::Cancelled.message(), "cancelled");
     }
 
     #[test]
@@ -417,7 +519,7 @@ mod tests {
         assert!((docs[0][0] - 0.6).abs() < 1e-6 && (docs[0][1] - 0.8).abs() < 1e-6);
         let query = pipeline.embed_query("find things").unwrap();
         assert_eq!(query.len(), 384);
-        let spy = spy.borrow();
+        let spy = spy.lock().unwrap();
         // Documents carry no prefix; the query carries the BGE-style one.
         assert_eq!(spy.texts[..2], ["alpha beta", "gamma"]);
         assert_eq!(
@@ -456,7 +558,7 @@ mod tests {
         assert!(docs[0][1..].iter().all(|&v| v == 0.0));
         let query = pipeline.embed_query("q").unwrap();
         assert_eq!(query.len(), 256);
-        let spy = spy.borrow();
+        let spy = spy.lock().unwrap();
         assert_eq!(spy.texts[0], "search_document: one two three");
         assert_eq!(spy.texts[2], "search_query: q");
         assert_eq!(spy.types_seen, [false, false]);
@@ -493,7 +595,7 @@ mod tests {
             });
         let long = "z".repeat(900);
         pipeline.embed_documents(&[long]).unwrap();
-        let seen = &spy.borrow().texts[0];
+        let seen = &spy.lock().unwrap().texts[0];
         assert_eq!(seen.chars().count(), 800);
         assert!(seen.starts_with("search_document: zzz"));
     }
@@ -513,6 +615,89 @@ mod tests {
         );
     }
 
+    /// An encoder and runtime whose every call ends as scripted.
+    struct Scripted {
+        counts: usize,
+        empty: bool,
+        run: Result<(Vec<f32>, [usize; 3]), EmbedError>,
+    }
+
+    impl TextEncoder for Scripted {
+        fn encode(&self, texts: &[String]) -> Result<Vec<Encoded>, EmbedError> {
+            if self.empty {
+                let row = Encoded {
+                    ids: Vec::new(),
+                    mask: Vec::new(),
+                };
+                return Ok(vec![row; texts.len()]);
+            }
+            let row = Encoded {
+                ids: vec![1],
+                mask: vec![1],
+            };
+            Ok(vec![row; self.counts])
+        }
+    }
+
+    impl Runtime for Scripted {
+        fn wants_token_type_ids(&self) -> bool {
+            false
+        }
+
+        fn run(
+            &mut self,
+            _shape: [usize; 2],
+            _ids: &[i64],
+            _mask: &[i64],
+            _types: Option<&[i64]>,
+        ) -> Result<(Vec<f32>, [usize; 3]), EmbedError> {
+            self.run.clone()
+        }
+    }
+
+    fn scripted(
+        counts: usize,
+        empty: bool,
+        run: Result<(Vec<f32>, [usize; 3]), EmbedError>,
+    ) -> String {
+        let model = embed_model("Snowflake/snowflake-arctic-embed-xs").unwrap();
+        let mut pipeline = Pipeline::new(
+            model,
+            EmbedDtype::Q8,
+            Box::new(Scripted {
+                counts,
+                empty,
+                run: run.clone(),
+            }),
+            Box::new(Scripted { counts, empty, run }),
+        );
+        pipeline.embed_query("q").unwrap_err().message()
+    }
+
+    #[test]
+    fn encoder_and_runtime_failures_keep_their_text() {
+        assert_eq!(
+            scripted(2, false, Ok((Vec::new(), [0, 0, 0]))),
+            "tokenizer returned 2 encodings for 1 texts"
+        );
+        assert_eq!(
+            scripted(1, true, Ok((Vec::new(), [0, 0, 0]))),
+            "tokenizer produced no tokens"
+        );
+        assert_eq!(
+            scripted(
+                1,
+                false,
+                Err(EmbedError::Runtime("session exploded".into()))
+            ),
+            "session exploded"
+        );
+        assert_eq!(
+            scripted(1, false, Ok((vec![0.0; 5], [1, 1, 6]))),
+            "Model returned a [1, 1, 6] tensor for [1, 1] inputs"
+        );
+    }
+
     #[test]
     fn metrics_accumulate_and_empty_input_is_free() {
         let (mut pipeline, spy) = pipeline(
@@ -524,7 +709,7 @@ mod tests {
             },
         );
         assert!(pipeline.embed_documents(&[]).unwrap().is_empty());
-        assert!(spy.borrow().shapes.is_empty());
+        assert!(spy.lock().unwrap().shapes.is_empty());
         pipeline.embed_documents(&["a".to_string()]).unwrap();
         let metrics = pipeline.metrics();
         assert!(metrics.inference_ms >= 0.0 && metrics.post_process_ms >= 0.0);

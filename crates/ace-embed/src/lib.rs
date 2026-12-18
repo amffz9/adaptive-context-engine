@@ -9,16 +9,19 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod dll_dirs;
 #[cfg(feature = "download")]
 pub mod download;
 pub mod fake;
 pub mod files;
 #[cfg(feature = "onnx-common")]
 pub mod pipeline;
+pub mod resolve;
 #[cfg(feature = "runtime-ort")]
 pub mod runtime_ort;
 
 use ace_core::embedding::{EmbedDevice, EmbedDtype, FAKE_DIM, embed_model, unknown_model_message};
+use ace_core::work::WorkToken;
 use std::path::Path;
 
 /// Cumulative timing of the work one embedder instance performed.
@@ -32,7 +35,7 @@ pub struct EmbedderMetrics {
 
 /// Turns text into vectors. One implementation per runtime, plus the fake. Native resources are
 /// released by `Drop`.
-pub trait Embedder {
+pub trait Embedder: Send {
     /// Registry name, or `"fake"`.
     fn model(&self) -> &str;
     /// Stored vector width (`store_dim` for registry models, 16 for the CLI fake).
@@ -52,6 +55,23 @@ pub trait Embedder {
     fn embed_documents(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError>;
     /// Applies the query prefix and truncation (real models; the fake does neither).
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError>;
+    /// Binds the embedder to one piece of work, or unbinds it (`None`). While bound, each model
+    /// call registers its own termination handle with the token for the call's length, so
+    /// cancelling ends the call in progress, which then fails with [`EmbedError::Cancelled`]; a
+    /// call that has ended is never reached. Default: calls run to their end (the engine still
+    /// checks the token between calls).
+    fn bind(&mut self, _token: Option<&WorkToken>) {}
+}
+
+/// Download settings, carried by the request rather than read from the process environment.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Network {
+    /// `ACE_HF_ENDPOINT`: the Hub base URL (default `https://huggingface.co`).
+    pub endpoint: Option<String>,
+    /// The first of `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` (either case) that is set.
+    pub proxy: Option<String>,
+    /// `NO_PROXY`: comma-separated hosts or suffixes that bypass the proxy (`*` for all).
+    pub no_proxy: Option<String>,
 }
 
 /// What to load.
@@ -63,8 +83,16 @@ pub struct LoadRequest<'a> {
     pub fake: bool,
     /// True only for `ace embed`.
     pub allow_download: bool,
-    /// The model cache directory (`ace_core::embedding::model_cache_dir`).
+    /// The user model cache directory (`ace_core::embedding::model_cache_dir`).
     pub cache_dir: &'a Path,
+    /// `ACE_MODEL_CACHE` was set, so only `cache_dir` is used.
+    pub explicit_cache: bool,
+    /// `<root>/.ace/models` in repo-local mode ([`resolve`]).
+    pub repo_models: Option<&'a Path>,
+    /// Called once per operation the environment refused while finding the model.
+    pub on_blocked: Option<&'a dyn Fn(&resolve::Blocked)>,
+    /// Download endpoint and proxy (`None`: the Hub, no proxy).
+    pub network: Option<&'a Network>,
     /// `ACE_THREADS` when set; runtimes may ignore it.
     pub threads: Option<usize>,
     /// Inference device (`--device`, `.ace.json` `embedDevice`, `ACE_EMBED_DEVICE`).
@@ -104,12 +132,29 @@ pub enum EmbedError {
     UnknownModel(String),
     /// Anything else at run time (shape mismatch, runtime error): internal.
     Runtime(String),
+    /// The call was terminated because its work token was cancelled.
+    Cancelled,
 }
 
 /// Prefix of every `Unavailable` message (`EMBED_MODEL_UNAVAILABLE`).
 pub const EMBED_MODEL_UNAVAILABLE: &str = "embed_model_unavailable:";
 
 impl EmbedError {
+    /// Gives a failure met while loading the model files or opening the runtime its load
+    /// context: a [`Runtime`](EmbedError::Runtime) error becomes `Unavailable` with the same
+    /// text as `detail`; any other variant is kept.
+    #[must_use]
+    pub fn while_loading(self, model: &str, allow_download: bool) -> EmbedError {
+        match self {
+            EmbedError::Runtime(detail) => EmbedError::Unavailable {
+                model: model.to_string(),
+                allow_download,
+                detail,
+            },
+            other => other,
+        }
+    }
+
     /// The message text.
     pub fn message(&self) -> String {
         match self {
@@ -127,6 +172,7 @@ impl EmbedError {
             }
             EmbedError::UnknownModel(name) => unknown_model_message(name),
             EmbedError::Runtime(message) => message.clone(),
+            EmbedError::Cancelled => "cancelled".to_string(),
         }
     }
 }
@@ -161,12 +207,38 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
     };
     let model_file = request.dtype.model_file(model);
     let required = files::required_files(model, model_file);
+    let resolved = resolve::resolve(
+        model,
+        &required,
+        &resolve::ModelSources {
+            user_cache: request.cache_dir,
+            explicit: request.explicit_cache,
+            repo_models: request.repo_models,
+        },
+        request.allow_download,
+        &|source, target| std::fs::hard_link(source, target),
+    );
+    if let Some(report) = request.on_blocked {
+        for blocked in &resolved.blocked {
+            report(blocked);
+        }
+    }
+    let request = &LoadRequest {
+        cache_dir: &resolved.dir,
+        ..*request
+    };
     if let Some(missing) = files::first_missing(request.cache_dir, model, &required) {
         #[cfg(feature = "download")]
         if request.allow_download {
             let notify: &dyn Fn(&str) = request.on_download.unwrap_or(&|_| {});
-            download::fetch_missing(request.cache_dir, model, &required, notify)
-                .map_err(&unavailable)?;
+            download::fetch_missing(
+                request.cache_dir,
+                model,
+                &required,
+                request.network.unwrap_or(&Network::default()),
+                notify,
+            )
+            .map_err(|error| error.while_loading(model.name, request.allow_download))?;
         } else {
             return Err(unavailable(files::missing_file_detail(&missing)));
         }
@@ -176,7 +248,8 @@ pub fn load(request: &LoadRequest<'_>) -> Result<Box<dyn Embedder>, EmbedError> 
     #[cfg(feature = "runtime-ort")]
     {
         let path = files::model_file_path(request.cache_dir, model, model_file);
-        runtime_ort::load(model, request, &path).map_err(unavailable)
+        runtime_ort::load(model, request, &path)
+            .map_err(|error| error.while_loading(model.name, request.allow_download))
     }
     #[cfg(not(feature = "runtime-ort"))]
     Err(unavailable(NO_RUNTIME_DETAIL.to_string()))
@@ -211,6 +284,10 @@ mod tests {
             fake,
             allow_download: allow,
             cache_dir: dir,
+            explicit_cache: false,
+            repo_models: None,
+            on_blocked: None,
+            network: None,
             threads: None,
             device: EmbedDevice::Cpu,
             dtype: EmbedDtype::Q8,

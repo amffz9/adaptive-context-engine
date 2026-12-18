@@ -6,8 +6,8 @@ mod os;
 use ace_core::envelope::{Envelope, ErrorCode};
 use ace_engine::commands::{self, RunEnv};
 use ace_engine::indexer::{
-    self, IndexHooks, IndexMode, IndexOptions, IndexSummary, NoHooks, StderrHooks,
-    progress_interval,
+    self, Holder, IndexHooks, IndexMode, IndexOptions, IndexSummary, LockWaitReport, NoHooks,
+    StderrHooks, progress_interval,
 };
 use ace_engine::location::{
     self, Env, cache_directory, clear_all_cached_indexes, index_directory, index_location,
@@ -25,6 +25,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// The one-shot host: a new connection per command, nothing kept.
+fn one_shot() -> std::sync::Arc<dyn ace_engine::host::IndexHost> {
+    std::sync::Arc::new(ace_engine::host::OneShotIndex)
+}
 
 /// A fresh directory under the cargo test scratch area, removed on drop (canonical path).
 struct Temp(PathBuf);
@@ -85,6 +90,8 @@ fn run_env(env: Env) -> RunEnv {
         index: IndexOptions {
             threads: 2,
             trace: false,
+            no_gitignore: false,
+            global_ignore: None,
         },
         embed: Default::default(),
     }
@@ -128,6 +135,7 @@ fn reindex(root: &Path, env: &Env, hooks: &mut dyn IndexHooks) -> Envelope {
         root,
         &run_env(env.clone()),
         hooks,
+        &one_shot(),
     )
     .expect("reindex")
 }
@@ -147,7 +155,7 @@ fn run(
     now: i64,
 ) -> (Result<Envelope, ace_core::envelope::CliError>, String) {
     let mut hooks = hooks(true, 0);
-    let result = run_cache(request, cwd, env, now, &mut hooks);
+    let result = run_cache(request, cwd, env, now, &mut hooks, &one_shot());
     let root = hooks.label.clone().unwrap_or_else(|| text(cwd));
     (result, root)
 }
@@ -189,6 +197,7 @@ fn iso(ms: i64) -> String {
         root: temp.path().to_path_buf(),
         db_path: temp.join("ace.db"),
         repo_local: false,
+        notice: None,
     };
     touch_root_metadata(&location, ms).expect("touch");
     read_json(&temp.join("root.json"))["lastUsedAt"]
@@ -225,7 +234,7 @@ fn platform_defaults_and_override_precedence() {
     std::fs::write(root.join(".ace.json"), r#"{"indexDir":"."}"#).expect("config");
     let local = index_location(&root, &root, &home).expect("repo-local");
     assert!(local.repo_local);
-    assert_eq!(local.db_path, root.join(".ace.db"));
+    assert_eq!(local.db_path, root.join(".ace").join("ace.db"));
     let override_env = env_with_dir(&temp.join("override"));
     let overridden = index_location(&root, &root, &override_env).expect("override");
     assert!(!overridden.repo_local);
@@ -892,7 +901,8 @@ fn cache_clear_in_a_repo_local_root_warns() {
     let temp = Temp::new("m23");
     let root = temp.mkdir("source");
     std::fs::write(root.join(".ace.json"), r#"{"indexDir":"."}"#).expect("config");
-    std::fs::write(root.join(".ace.db"), "local").expect("local");
+    std::fs::create_dir_all(root.join(".ace")).expect("dir");
+    std::fs::write(root.join(".ace").join("ace.db"), "local").expect("local");
     let env = Env {
         xdg_cache_home: Some(text(&temp.join("xdg"))),
         ..Env::default()
@@ -909,7 +919,7 @@ fn cache_clear_in_a_repo_local_root_warns() {
         envelope.warnings,
         [format!(
             "Repo-local index {} is not managed by ace cache; delete it to rebuild.",
-            text(&root.join(".ace.db"))
+            text(&root.join(".ace").join("ace.db"))
         )]
     );
     assert_eq!(
@@ -917,7 +927,7 @@ fn cache_clear_in_a_repo_local_root_warns() {
         "Removed 0 cached index(es)."
     );
     assert_eq!(
-        std::fs::read_to_string(root.join(".ace.db")).expect("read"),
+        std::fs::read_to_string(root.join(".ace").join("ace.db")).expect("read"),
         "local"
     );
     // A per-user root is not affected.
@@ -1294,6 +1304,7 @@ fn reindex_builds_once_and_reports_the_first_pass_line() {
         temp.path(),
         &run_env(env.clone()),
         &mut NoHooks,
+        &one_shot(),
     )
     .expect_err("missing root");
     assert_eq!(error.code, ErrorCode::Usage);
@@ -1381,7 +1392,7 @@ fn rebuild_mode_reports_changed_files_and_keeps_old_rows_visible_until_commit() 
         fn progress(&mut self, _done: usize, _total: usize) {
             self.seen.push(self.reader.all_files().expect("read").len());
         }
-        fn writer_wait(&mut self) {}
+        fn writer_wait(&mut self, _report: &LockWaitReport) {}
     }
     let mut writer = Store::open(&location.db_path).expect("writer");
     let mut watch = Watch {
@@ -1422,12 +1433,14 @@ fn concurrent_rebuilds_wait_for_the_writer_lock_and_both_report_every_file() {
     build(&root, &env);
     let location = locate_index(&root, &root, &env).expect("location");
     let holder = Store::open(&location.db_path).expect("holder");
-    let lock = holder.lock_writer(&mut || {}).expect("lock");
+    let lock = holder
+        .lock_writer(&mut |_: &LockWaitReport| {})
+        .expect("lock");
 
     struct Signal(mpsc::Sender<()>);
     impl IndexHooks for Signal {
         fn progress(&mut self, _done: usize, _total: usize) {}
-        fn writer_wait(&mut self) {
+        fn writer_wait(&mut self, _report: &LockWaitReport) {
             let _ = self.0.send(());
         }
     }
@@ -1468,6 +1481,7 @@ fn trace_mode_names_the_rebuild() {
         &root,
         &run,
         &mut stderr,
+        &one_shot(),
     )
     .expect("reindex");
     let printed = lines(stderr);
@@ -1559,7 +1573,25 @@ fn stderr_hooks_throttle_and_respect_quiet() {
     every.progress(1, 3);
     every.indexed(&summary);
     every.indexed(&IndexSummary::default());
-    every.writer_wait();
+    let unnamed = LockWaitReport {
+        holder: None,
+        waited: Duration::ZERO,
+    };
+    every.writer_wait(&unnamed);
+    every.writer_wait(&LockWaitReport {
+        holder: Some(Holder {
+            pid: 4242,
+            command: Some("ace reindex".into()),
+        }),
+        waited: Duration::ZERO,
+    });
+    every.writer_wait(&LockWaitReport {
+        holder: Some(Holder {
+            pid: 4242,
+            command: None,
+        }),
+        waited: Duration::from_secs(10),
+    });
     assert_eq!(
         lines(every),
         vec![
@@ -1567,6 +1599,8 @@ fn stderr_hooks_throttle_and_respect_quiet() {
             "[ace] indexing /tmp/m1/maint/a: 1/3 files\u{2026}",
             "[ace] indexed 3 files (1 cached) in 68ms",
             "[ace] another ace process is updating this index; waiting for it to finish",
+            "[ace] another ace process (pid 4242, ace reindex) is updating this index; waiting for it to finish",
+            "[ace] still waiting for another ace process (pid 4242) (10s)",
         ]
     );
     let mut throttled = hooks(false, 60_000);
@@ -1585,7 +1619,7 @@ fn stderr_hooks_throttle_and_respect_quiet() {
     let mut quiet = hooks(true, 0);
     quiet.progress(0, 1);
     quiet.indexed(&summary);
-    quiet.writer_wait();
+    quiet.writer_wait(&unnamed);
     quiet.trace("{\"trace\":1}");
     assert_eq!(lines(quiet), vec!["{\"trace\":1}"]);
 }

@@ -17,17 +17,24 @@ pub enum ErrorCode {
     Unsupported,
     NoMatch,
     EmbedUnavailable,
+    /// The work was stopped by its host (a cancelled job); never produced by a one-shot command.
+    Cancelled,
+    /// A deleting command found the index held open by a host (`ace mcp`, the daemon) or by a
+    /// running job, and deleted nothing.
+    InUse,
 }
 
 impl ErrorCode {
-    /// `internal` 1, `usage` 2, `not_found` and `unsupported` 3, `no_match` 4, `embed_unavailable` 5.
+    /// `internal` 1, `usage` 2, `not_found` and `unsupported` 3, `no_match` 4, `embed_unavailable` 5,
+    /// `cancelled` 130 (the shell's code for a command stopped by an interrupt), `in_use` 1.
     pub fn exit_code(self) -> i32 {
         match self {
-            ErrorCode::Internal => 1,
+            ErrorCode::Internal | ErrorCode::InUse => 1,
             ErrorCode::Usage => 2,
             ErrorCode::NotFound | ErrorCode::Unsupported => 3,
             ErrorCode::NoMatch => 4,
             ErrorCode::EmbedUnavailable => 5,
+            ErrorCode::Cancelled => 130,
         }
     }
 
@@ -40,6 +47,8 @@ impl ErrorCode {
             ErrorCode::Unsupported => "unsupported",
             ErrorCode::NoMatch => "no_match",
             ErrorCode::EmbedUnavailable => "embed_unavailable",
+            ErrorCode::Cancelled => "cancelled",
+            ErrorCode::InUse => "in_use",
         }
     }
 }

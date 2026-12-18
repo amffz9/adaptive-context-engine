@@ -234,3 +234,9 @@ fn changing_an_auto_seeded_macro_invalidates_dependent_cached_files() {
     assert_eq!(after.code, Some(4), "{}", after.stderr);
     assert_eq!(after.json()["error"]["code"], "no_match");
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

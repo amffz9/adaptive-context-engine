@@ -108,3 +108,9 @@ fn ace_stats_counts_the_java_fixture_file() {
         result.stdout
     );
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

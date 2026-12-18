@@ -1,9 +1,12 @@
 # Adaptive Context Engine (ACE)
 
-A CLI tool that gives AI coding agents efficient, multi-level codebase
-retrieval using tree-sitter AST parsing. Instead of reading entire files,
-agents run `ace inspect` and get only what they need — typically saving
-85–95% of context tokens.
+ACE uses tree-sitter to index code for AI coding agents. Use `ace inspect`
+to read a symbol list, signatures, selected definitions or a full file.
+
+**Project status** — The daemon is opt-in and release archives are unpublished.
+See the [release roadmap](plans/roadmap.md) for verification and blockers,
+the [changelog](CHANGELOG.md) for changes and the [backlog](TODO.md) for ideas.
+The first command after upgrading rebuilds older indexes because extraction changed.
 
 ## CLI first, MCP optional
 
@@ -14,14 +17,42 @@ Claude Code, Cursor, Codex — anything with a terminal.
 
 For agents that take MCP servers, `ace mcp` serves the same lookups as MCP
 tools (`ace_search`, `ace_refs`, `ace_grep`, `ace_inspect`, `ace_query`,
-`ace_locate`) over stdio; see [Setup with Claude Code](#setup-with-claude-code).
-Each tool returns exactly what the matching command prints.
+`ace_locate`), plus `ace_embed` and `ace_reindex`, over stdio; see
+[Setup with Claude Code](#setup-with-claude-code). Each tool returns exactly
+what the matching command prints.
 
 The index is cached per user, so subsequent runs only
 re-parse changed files. Cold start on a 5K-file project is ~2-3 seconds.
 Warm cache hit is near-instant.
 
 ## Install
+
+### Release archive (Windows x64)
+
+A release archive holds `ace.exe`, `DirectML.dll` (optional GPU support; ace falls back to the CPU
+without it), `LICENSE` and `THIRD-PARTY-NOTICES.md`. It needs the Microsoft Visual C++
+2015-2022 Redistributable (x64), which most Windows 11 machines already have. Archives are built
+with `scripts/package.ps1` and come with a `.sha256` file; no release has been published yet, so
+build one yourself:
+
+```powershell
+scripts/package.ps1                                   # writes dist/ace-<version>-<target>.zip + .sha256
+scripts/install.ps1 -Archive dist\ace-3.0.0-x86_64-pc-windows-msvc.zip
+```
+
+**Use a dedicated ACE directory.** The installer accepts an empty directory or
+an existing ACE package with matching executable metadata and no unrelated files.
+Keep shared directories such as `.cargo\bin` separate. Use a trusted local archive
+and checksum or a direct HTTPS source with `-From` and `-Version`. Redirects are disabled.
+
+`install.ps1` verifies the checksum before extracting anything, installs into
+`%LOCALAPPDATA%\Programs\ace\bin` (`-InstallDir` changes it; the directory is added to your user
+`PATH` unless you pass `-NoPath`), runs `ace --help`, and restores the previous version if that
+fails. A running daemon keeps the old build until you run `ace daemon stop`.
+
+Linux and macOS packaging remains **unverified**. Build from source on those systems.
+
+### Build from source
 
 ACE is a single native binary, `ace`. Build it from source with the Rust toolchain from
 [rustup](https://rustup.rs); the version pinned in `rust-toolchain.toml` is installed
@@ -101,6 +132,16 @@ ace inspect src/auth/oauth.ts --kinds class,method,property
 # Full file (use sparingly)
 ace inspect src/auth/oauth.ts --level L3
 
+# Several files in one call: each prints in the order given with the same flags,
+# a file that fails prints its own error line, and the output stops at about
+# 8,000 tokens with a closing line naming the files left out
+ace inspect src/auth/oauth.ts src/auth/session.ts --level L0
+
+# Paths from stdin with "-", one per line (search's "path:line" lines, grep's
+# indented match lines and closing notes in parentheses are handled)
+ace locate auth --quiet | ace inspect - --level L0
+git diff --name-only | ace inspect -
+
 # Find a file when you know the path or basename
 ace locate oauth.ts
 
@@ -145,6 +186,12 @@ ace refs OAuthClient --all
 # under the definition that encloses them, shown as its line range and signature
 ace grep "token expired"
 ace grep "retry (after|in)" --regex --ignore-case
+# -C N (or -A / -B) adds up to 10 lines around each match, as "N- text"
+ace grep "CREATE TABLE messages" -C 5
+# Many hits: --count (-c) prints "<file>:<count>" per file, --compact the
+# matching lines under their file without the enclosing definitions
+ace grep "token expired" --count
+ace grep "token expired" --compact
 
 # Get a machine-readable envelope
 ace search authenticate --json
@@ -176,9 +223,10 @@ of a large repository) prints `[ace] indexing <root>: <done>/<total> files…` t
 them; `ACE_PROGRESS_INTERVAL_MS` changes both intervals. The root in that line is the
 auto-detected Git root, which may be a whole monorepo; pass `--root` to index only part of it.
 
-Every command runs in its own process; there is no background service. Two commands that need to
-write the same index take turns, and the one that waits says so on stderr. `--no-daemon` and
-`ACE_NO_DAEMON` from 2.x are accepted and ignored.
+By default every CLI command runs in its own process. Two commands that need to write the same
+index take turns, and the one that waits says so on stderr. `ace mcp` keeps state between calls
+(see [Setup with Claude Code](#setup-with-claude-code)), and so does the optional
+[daemon](#daemon).
 
 ### Flag syntax
 
@@ -249,6 +297,8 @@ then `ACE_EMBED_DEVICE`, then `cpu`. Supported values are `auto`, `cpu`, `gpu`,
 `webgpu` is accepted but always reports the runtime as unavailable, because this build of
 ONNX Runtime has no WebGPU provider. `gpu` means DirectML on Windows, CoreML on macOS and
 CUDA where it is compiled in; `auto` tries those and falls back to CPU.
+DirectML needs `DirectML.dll` next to `ace.exe` or in `System32` (Windows 10 1903 and later);
+without it `auto` uses the CPU and `dml` fails.
 The same selection is used when `ace query` embeds query text, and can be
 overridden there with `--device` as well.
 
@@ -267,6 +317,10 @@ For example, a project-level Windows configuration can contain:
 GPU execution is most useful for a large initial or forced embedding run.
 Incremental runs reuse cached vectors, and embedding one query is small enough
 that GPU startup and transfer overhead may erase the inference speedup.
+
+On DirectML, a model session that has already run gives slightly different vectors for a few
+inputs than a fresh one. `ace mcp` keeps its sessions between calls, so after its first model call
+its vectors can differ that slightly from a one-shot `ace embed` or `ace query`.
 
 Precision precedence is `--dtype`, then `"embedDtype"` in `.ace.json`, then
 `ACE_EMBED_DTYPE`, then `q8`. Supported values are `q8`, `fp16`, and `fp32`.
@@ -301,6 +355,16 @@ Model files are downloaded from the Hugging Face Hub on the first
 `ace embed` (about 25 MB for arctic-xs; one stderr line per file) and cached in `~/.cache/ace/models`
 (override with `ACE_MODEL_CACHE`). `ace query` never downloads: if the model
 is not cached it falls back to lexical search with a stderr hint.
+
+In repo-local mode (`"indexDir": "."`) models also live in the repository, so an
+agent sandbox that blocks the home directory needs no setting: ace looks in
+`<root>/.ace/models/` first, then the user cache. When it reads the user cache it
+hard-links the files into `.ace/models/` (no extra disk; skipped when the volumes
+differ), and when the user cache cannot be written a download goes into
+`.ace/models/` instead. An explicit `ACE_MODEL_CACHE` is used alone. Anything a
+sandbox refuses is printed on every run, `--quiet` included, as
+`[ace] blocked: <operation> <path> (<error>). <what ace did>. <what to do>.` and
+kept in `<root>/.ace/daemon/blocked`.
 
 Approximate measured costs for arctic-xs on a laptop CPU (hardware and storage
 speed will vary):
@@ -357,7 +421,9 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
   case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
   Every reference shows its source line and enclosing symbol, so callers usually need no further reads.
-- Use `ace grep <text>` for exact strings, messages and comments; hits are listed under their enclosing definition (its line range and signature).
+- Use `ace grep <text>` for exact strings, messages and comments; hits are listed under their enclosing definition (its line range and signature). `-C N` (`-A`/`-B`) adds context lines around each hit, the cheaper read when the enclosing body is large or there is none. `--count` prints only the matches per file and `--compact` drops the definitions, for texts with many hits.
+- Inspect several files in one call (`ace inspect a.ts b.ts`), or pipe paths in with `-`
+  (`ace locate auth --quiet | ace inspect - --level L0`).
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
   or `ace inspect <file> --level L2 --symbol name1 --symbol name2`
   when you need to see implementation details of specific functions.
@@ -376,11 +442,131 @@ claude mcp add ace -- ace mcp
 
 `ace mcp [--root path]` speaks newline-delimited JSON-RPC on stdio and resolves
 the project root like any other command (nearest Git root, `--root`, or
-`ACE_ROOT`). Any MCP client can launch it the same way.
+`ACE_ROOT`). Any MCP client can launch it the same way. `ace_inspect` takes `files` (more
+paths after `file`, as `ace inspect a b c` does) and `ace_grep` takes `count` and `compact`.
+
+The server serves each call as a job on its own thread and the answers equal what the CLI
+prints. Edits are picked up at once, and other `ace` processes keep working on the same index.
+With [the daemon](#daemon) switched on it is a client of that daemon, so it and `ace` in a shell
+share one set of open indexes and one model; otherwise it keeps them itself for its own life, and
+`ACE_NO_DAEMON=1` makes it run each call afresh.
+
+`ace_embed` and `ace_reindex` run in the server too. With a progress token their progress lines
+arrive as progress notifications, and cancelling the call cancels the embed, which keeps every
+batch it wrote, so the next embed resumes.
+
+## Daemon
+
+The daemon is a background service that keeps what is expensive to start: each repository's open
+index (memory-mapped), the decoded embedding matrix, and the embedding models, which live in a
+child process of its own (`ace daemon worker`, hidden). It is **off by default** while it is
+checked on Linux and macOS; turn it on with `ACE_DAEMON=1` (or `"daemon": true` in `.ace.json`).
+Commands then go to it and print exactly what they print on their own. Measured on Windows 11
+(medians): a hybrid `ace query` takes 43 ms instead of 169 ms on this repository and 226 ms
+instead of 1.0 s on CppCorpus; a lookup 2-30 ms less; a search during another repository's
+bulk build 52 ms instead of 482 ms. No command was slower through it.
+
+**Switch.** The first setting that applies decides: `--no-daemon` (this call), `ACE_NO_DAEMON=1`,
+`ACE_DAEMON=0|1`, then `"daemon": false|true` in `.ace.json`. "Off" means a command neither
+connects to a daemon nor starts one; it does not stop a running one.
+
+**One daemon.** With it on, `ace mcp` is a client too: each tool call goes to the same daemon as
+the shell's commands, so the MCP server and `ace` in a shell share one daemon, its indexes and
+its model. An MCP cancellation acts as Ctrl-C does, and a running `ace_embed` or `ace_reindex`
+carries on in the daemon after `ace mcp` exits. Configuring the MCP server also helps agents that
+run `ace` in a sandbox: the host starts `ace mcp` outside the sandbox, so the daemon it starts
+has full access (the home directory, the models, the network), and a sandboxed `ace` in a Bash
+call only has to connect to it.
+
+**Start.** On Linux and macOS a command that finds no daemon starts one and waits up to 500 ms
+for it (`ACE_DAEMON_START_WAIT_MS`). On Windows this works when `ace` is built with Rust 1.101 or
+newer; built with an older Rust nothing starts a daemon by itself, so run `ace daemon run` in a
+terminal (it runs in the foreground behind a local socket, `AF_UNIX` or loopback TCP with a
+token). The daemon runs from a copy of `ace` in `~/.cache/ace/daemon-bin/` (`.ace/daemon/bin/` in
+repo-local mode), so rebuilding or replacing `ace` never touches it, and it ends within seconds
+of that. Its socket, lock, status and `daemon.log` live in `~/.cache/ace/daemon/`
+(`ACE_DAEMON_DIR`), or `<root>/.ace/daemon/` in repo-local mode. When starts keep failing, or
+daemons keep dying with the command that started them (a sandbox), commands stop starting them
+for 30 s, then 2, 8 and 32 minutes, then hourly.
+
+**Commands.** `ace daemon status [--json]` shows each daemon's build, settings, jobs, what it
+served, why the last one exited, the commands that ran without one (misses), failed starts and
+the next attempt, and what was blocked. `ace daemon stop [--now]` stops it (a bulk embed or
+reindex is finished first unless `--now`), `ace daemon jobs [--all]` lists its jobs, and
+`ace daemon cancel <id>|--all` cancels them.
+
+**Fall-back.** When no daemon answers, or it fails or goes silent for 5 seconds
+(`ACE_DAEMON_SILENCE_MS`), the command runs on its own with the same output, and `status`
+counts the miss. When the daemon goes silent during `embed` or `reindex`, the client reconnects
+once to join the job. Ctrl-C in the only client of a job cancels it; in a client that joined, it
+leaves the job running.
+
+**Jobs.** An `ace embed` while the same embed runs follows that run to its result; a different
+long command on the same repository (`reindex`, or `embed --force`) is refused with the running
+job's id. At most two full index builds run at once; a third waits and says for which job. A
+build that starts alone parses on three quarters of the cores (the rest keeps lookups quick), one
+that starts beside another on half.
+
+**Watcher.** For a repository with at least 1,000 files the daemon watches the tree, so a command
+looks only at the files that changed instead of checking every file. It never answers from a
+stale view: each command waits (up to 50 ms) for a marker file's own event, and when it cannot
+vouch for the change list (no marker, a directory or ignore file changed, events dropped, 5
+minutes since the last full check) it checks every file as before. The marker lives in
+`<root>/.git/ace-watch/` on Windows and in the index directory on Linux; macOS has none yet, so
+there every command checks every file. On CppCorpus (4,500 files) a `search` through the
+daemon takes 70 ms instead of 137 ms without the watcher on Windows, 40 instead of 56 on Linux.
+`ACE_DAEMON_WATCH=0` turns the watcher off.
+
+**In use.** While a daemon (or `ace mcp`) has an index open it marks it in use. `ace cache clear`,
+`ace cache prune` and `ace uninit` run one-shot meanwhile delete nothing and say so: `index in
+use by the ace daemon (ace mcp, pid N): <path>; nothing was deleted. End that process first.`
+`ace uninit` run through the daemon closes the index first (`--force` cancels a running embed or
+reindex instead of refusing).
+
+**Settings.** Daemons take start-time settings from the client that started them and show them in
+`status`; a later client with other values does not change a running one.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ACE_DAEMON_IDLE_MS` | 600000 | Idle time before the daemon exits, and before the model worker is closed. |
+| `ACE_DAEMON_GPU_IDLE_MS` | 180000 | The same, while a GPU session is loaded (hands the GPU memory back while the indexes stay open). |
+| `ACE_DAEMON_CACHE_MB` | 1024 | Total memory kept for matrices, caches and mappings. |
+| `ACE_DAEMON_REPO_IDLE_MS` | 300000 | Idle time before the daemon closes a repository (its index, matrix and watch). |
+| `ACE_DAEMON_WATCH` | on | `0` turns the watcher off (every command checks every file). |
+| `"daemonCacheMb"` in `.ace.json` | none | Cap for that repository. |
+| `ACE_DAEMON_START_WAIT_MS` | 500 | Wait for a daemon a command just started. |
+| `ACE_DAEMON_SILENCE_MS` | 5000 | Longest gap between frames before the daemon counts as silent. |
+| `ACE_DAEMON_DIR` | `~/.cache/ace/daemon` | Daemon directory. |
+| `ACE_DAEMON_TRACE=1` | off | One stderr line per command or tool call: who answered and how long it took. |
+
+The memory goes first to the embedding matrix, then to page caches, then to mapping the index
+file; a repository that does not fit gets less (it is still served), and idle repositories are
+closed, least recently used first, to make room for another. A repository no command has used for
+5 minutes is closed as well (`ACE_DAEMON_REPO_IDLE_MS`); the next command opens it again and
+checks every file once; a standalone `ace mcp` does the same. Connections keep the write-ahead log to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
+
+**Windows.** Leave the default power policy in place. The latest
+[measurements](plans/roadmap.md#1-stabilize-the-daemon) showed little change in rebuild
+times with throttling disabled. The embedding comparison had only two samples under load.
+On DirectML a
+session that has already run gives slightly different vectors for a few inputs than a fresh one,
+so after its first model call the daemon can differ that slightly from a one-shot `ace embed` or
+`ace query`. A daemon started by hand from `target\release\ace.exe` keeps Windows from replacing
+that file; the daemons commands start run from a copy. While a daemon watches a repository, a
+**parent** folder of it cannot be renamed ("Access is denied"; renaming or deleting the repository
+itself works); the daemon releases it 5 minutes after the last command on that repository
+(`ACE_DAEMON_REPO_IDLE_MS`), and `ace daemon stop` at once.
+
+**Rollout.** Windows builds compiled with Rust 1.100 require manual daemon startup.
+Auto-start tests passed on 1.101.0-beta.7. Stable Windows auto-start, native Linux
+and macOS checks remain open.
 
 ## Supported languages
 
-TypeScript, TSX, JavaScript, JSX, HTML, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C++, SQL, JSON, YAML.
+TypeScript, TSX, JavaScript, JSX, HTML, Svelte, CSS, SCSS, PHP, Python, Bash, Rust, Go, Java, Kotlin, C#, C, C++, SQL, JSON, YAML.
+
+ACE treats `.c` as C and `.C` and `.h` as C++ on all platforms.
+See [language coverage](docs/language-test-coverage.md) for parser limitations.
 
 SQL and YAML are currently supported for indexing and file inspection, but do not yet expose symbol extraction.
 
@@ -483,11 +669,46 @@ the refresh flow.
   recommended agent workflow.
 - Short aliases work: `ace i`, `ace f`, `ace s`, `ace r`, `ace l`, `ace q`.
 
+## Set up Codex or Claude Code
+
+Run `ace setup` to preview changes for detected agents. No index, daemon or model is
+needed. Choose an agent explicitly to install the bundled navigation skill and
+allow its sandbox to write to the shared ACE cache across repositories.
+
+```sh
+ace setup
+ace setup --agent codex --apply
+ace setup --agent claude --project --apply
+ace setup --check
+ace setup --agent claude --project --rollback
+```
+
+| Agent | User settings | Skill directory | Optional project file |
+| --- | --- | --- | --- |
+| Codex | `~/.codex/config.toml` | `~/.agents/skills/ace-code-navigation` | `AGENTS.md` |
+| Claude Code | `~/.claude/settings.json` | `~/.claude/skills/ace-code-navigation` | `CLAUDE.md` |
+
+ACE respects `CODEX_HOME` and `CLAUDE_CONFIG_DIR` for settings. An existing Codex
+skill under `$CODEX_HOME/skills` is updated in place. Review the listed files
+before applying. Setup replaces bundled skill files, merges the cache path into
+the existing write list and leaves the sandbox mode unchanged. It may reformat
+Claude JSON. With `--project`, it also appends a marked note in the current directory.
+
+`--check` reads the files and exits 1 if changes are pending or no agent is
+detected. It cannot verify permissions in a running session. Restart the agent
+after changing settings. For a custom `ACE_INDEX_DIR`, verify that the preview
+points to a dedicated directory before granting write access.
+
+Each agent keeps **one backup** in `ace-setup-backup.json` beside its settings.
+Keep it private because it contains the full contents of changed files.
+An unchanged apply preserves the backup. Roll back with the same agent and,
+for project changes, the same directory and `--project`. Rollback stops if a
+file has since been edited. Created directories and the lock file can remain.
+
 ## Index location and cache management
 
-Indexes live at `$XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db` on macOS
-and Linux (default `~/.cache/ace/indexes`), and at
-`%LOCALAPPDATA%\ace\indexes\<root-hash>\ace.db` on Windows.
+Indexes default to `~/.cache/ace/indexes/<root-hash>/ace.db` on all platforms,
+including Windows. An absolute `XDG_CACHE_HOME` replaces `~/.cache`.
 The key is the first 16 hexadecimal characters of SHA-256 of the canonical
 project root, so symlink aliases share an index. Moving a repository creates a
 new key. `root.json` records its root, creation time, and last use; last use is
@@ -495,7 +716,10 @@ updated at most once per hour.
 
 Set `ACE_INDEX_DIR` to override the base directory (`<ACE_INDEX_DIR>/<root-hash>/ace.db`).
 Otherwise, `"indexDir": "."` in the root's `.ace.json` keeps the index at
-`<root>/.ace.db`. Other `indexDir` values are rejected. A relative
+`<root>/.ace/ace.db`. The `.ace/` directory holds a `.gitignore` of `*`, so git
+ignores it with no edit to your own `.gitignore`, in linked worktrees too. An
+index an earlier version kept at `<root>/.ace.db` is moved into `.ace/` on first
+use, embeddings included. Other `indexDir` values are rejected. A relative
 `XDG_CACHE_HOME` is ignored, as the XDG specification requires.
 
 Agent sandboxes that only allow writes inside the workspace (Codex
@@ -519,8 +743,21 @@ ace cache clear --all
 the root exists. `prune` defaults to 30 days and also removes indexes whose
 roots no longer exist. `clear` defaults to the current root. These commands
 manage only indexes in the selected user cache; they never remove a repo-local
-index, and `clear` says so when the current root has one. `clear --all` and `prune` remove
+index, and `clear` says so when the current root has one (it does remove a
+`<root>/.ace.db` an earlier version left beside `.ace/ace.db`). `clear --all` and `prune` remove
 only directories that hold an ace index. `ace reindex` resets the active index in place.
+
+```sh
+ace uninit [--root /path/to/project] [--force]
+```
+
+`uninit` removes the current root's index: its cache directory, or
+`<root>/.ace/` in repo-local mode, after which the repository can be deleted.
+While `ace mcp` has an index open, `cache clear`, `cache prune` and `uninit`
+run from a shell delete nothing and name the server and its pid (exit 1); end
+that process (or the MCP session that started it) first; `ace mcp` offers no
+tool for them. After the server exits the index files are free again, on
+Windows too.
 
 ## License
 

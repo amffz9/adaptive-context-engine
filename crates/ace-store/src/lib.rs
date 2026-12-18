@@ -8,27 +8,33 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+mod generation;
+pub mod in_use;
 mod lean;
-mod lock;
+pub mod lock;
 mod refs_blob;
 mod rows;
 mod schema;
 mod sql;
 pub mod vectors;
 
+pub use generation::Generation;
+pub use in_use::{InUse, InUseMark};
+pub use lock::{Holder, LockWait, LockWaitReport};
 pub use schema::SCHEMA_VERSION;
 
 use ace_core::relevance::{
     escape_like_pattern, last_qualified_segment, normalize_path, normalize_text,
 };
-use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind};
+use ace_core::work::{Interrupt, Registration, WorkToken};
+use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind, now_ms};
 use rows::{FileRow, SYMBOL_WIDTH};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, params};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Anything that can go wrong in the store. Messages are for stderr, never parsed.
 #[derive(Debug)]
@@ -36,6 +42,10 @@ pub enum StoreError {
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
     Other(String),
+    /// The work's token was cancelled: a statement was interrupted or a lock wait stopped.
+    Cancelled,
+    /// A damaged index would have been deleted and recreated, but a host holds it open.
+    InUse(InUse),
 }
 
 impl std::fmt::Display for StoreError {
@@ -44,6 +54,8 @@ impl std::fmt::Display for StoreError {
             StoreError::Sqlite(e) => write!(f, "sqlite: {e}"),
             StoreError::Io(e) => write!(f, "io: {e}"),
             StoreError::Other(m) => f.write_str(m),
+            StoreError::Cancelled => f.write_str("cancelled"),
+            StoreError::InUse(in_use) => in_use.fmt(f),
         }
     }
 }
@@ -52,7 +64,11 @@ impl std::error::Error for StoreError {}
 
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
-        StoreError::Sqlite(e)
+        if e.sqlite_error_code() == Some(ErrorCode::OperationInterrupted) {
+            StoreError::Cancelled
+        } else {
+            StoreError::Sqlite(e)
+        }
     }
 }
 
@@ -177,23 +193,56 @@ pub struct EmbeddingStatus {
     pub total: u64,
 }
 
+/// What a host that keeps a connection open gives it ([`Store::set_limits`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionLimits {
+    /// Page cache in KiB.
+    pub cache_kib: u64,
+    /// Bytes of the file mapped into memory (`0`: none).
+    pub mmap_bytes: u64,
+    /// Bytes the WAL file is truncated to after a checkpoint resets it.
+    pub wal_limit: u64,
+}
+
+/// SQLite's interrupt for one connection, fired by a cancelled [`WorkToken`].
+struct SqliteInterrupt(rusqlite::InterruptHandle);
+
+impl Interrupt for SqliteInterrupt {
+    fn interrupt(&self) {
+        self.0.interrupt();
+    }
+}
+
+/// How long a statement waits for another connection's lock.
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// VM instructions between two calls of the progress callback (some microseconds of work; the
+/// callback is an atomic add and a load). Only a bound store has one.
+const PROGRESS_OPS: i32 = 1_000;
+
+/// The token a store is bound to and the registration of its interrupt.
+#[derive(Debug)]
+struct Bound {
+    token: WorkToken,
+    _interrupt: Registration,
+}
+
 /// The index for one root.
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
     path: PathBuf,
+    /// Written into the holder file while this store holds the writer lock (`ace reindex`).
+    command: String,
+    /// The work this connection serves, when a host can cancel it.
+    bound: Option<Bound>,
     /// Distinct statements this connection has prepared (the warm-command check).
     prepared: RefCell<BTreeSet<&'static str>>,
     /// The relink configuration of the current write session: `None`
     /// until read; reset when a transaction starts and after every vector write.
     relink: RefCell<Option<Option<vectors::RelinkConfig>>>,
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+    /// A bulk build has run on this connection ([`Store::begin_bulk`]).
+    bulk_built: bool,
 }
 
 fn is_not_a_database(error: &StoreError) -> bool {
@@ -275,7 +324,8 @@ fn candidate_import_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, 
 impl Store {
     /// Opens (creating if needed) the index file at `path`; WAL, foreign keys, busy timeout 5000 ms,
     /// schema check (a mismatch drops and recreates every table). A file that is not a database
-    /// is deleted and recreated. Opening an index with the current schema writes nothing.
+    /// is deleted and recreated, unless a host holds the index open (its in-use mark):
+    /// [`StoreError::InUse`]. Opening an index with the current schema writes nothing.
     pub fn open(path: &Path) -> StoreResult<Store> {
         // Two processes opening a fresh index together can see an immediate `SQLITE_BUSY` (lock
         // upgrade deadlock avoidance skips the busy handler); the other one finishes quickly.
@@ -294,6 +344,7 @@ impl Store {
     fn open_once(path: &Path) -> StoreResult<Store> {
         match Store::open_inner(path) {
             Err(error) if is_not_a_database(&error) => {
+                let _deleting = in_use::lock_for_delete(path).map_err(StoreError::InUse)?;
                 for suffix in ["", "-wal", "-shm"] {
                     let mut name = path.as_os_str().to_os_string();
                     name.push(suffix);
@@ -310,7 +361,7 @@ impl Store {
 
     fn open_inner(path: &Path) -> StoreResult<Store> {
         let conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_millis(5000))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.set_prepared_statement_cache_capacity(64);
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -323,11 +374,128 @@ impl Store {
         let store = Store {
             conn,
             path: path.to_path_buf(),
+            command: String::new(),
+            bound: None,
             prepared: RefCell::new(BTreeSet::new()),
             relink: RefCell::new(None),
+            bulk_built: false,
         };
         store.ensure_schema()?;
+        store.ensure_generation();
         Ok(store)
+    }
+
+    /// Names the command written into the holder file while this store holds the writer lock.
+    pub fn set_command(&mut self, command: impl Into<String>) {
+        self.command = command.into();
+    }
+
+    /// Binds the connection to one piece of work, or unbinds it (`None`). While bound, cancelling
+    /// the token interrupts the statement in progress, and a long statement ticks the token and
+    /// stops once it is cancelled; either fails with [`StoreError::Cancelled`].
+    pub fn bind(&mut self, token: Option<&WorkToken>) -> StoreResult<()> {
+        self.bound = None;
+        self.conn.progress_handler(0, None::<fn() -> bool>)?;
+        let Some(token) = token else {
+            return Ok(());
+        };
+        let ticking = token.clone();
+        self.conn.progress_handler(
+            PROGRESS_OPS,
+            Some(move || {
+                ticking.tick();
+                ticking.is_cancelled()
+            }),
+        )?;
+        let interrupt = token.register(Arc::new(SqliteInterrupt(self.conn.get_interrupt_handle())));
+        self.bound = Some(Bound {
+            token: token.clone(),
+            _interrupt: interrupt,
+        });
+        Ok(())
+    }
+
+    /// The token the store is bound to.
+    pub fn token(&self) -> Option<&WorkToken> {
+        self.bound.as_ref().map(|bound| &bound.token)
+    }
+
+    /// The index file this store has open.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Sets the connection's page cache, memory mapping and WAL size limit for a host that keeps
+    /// it open. One-shot never calls this and keeps SQLite's defaults.
+    pub fn set_limits(&self, limits: &ConnectionLimits) -> StoreResult<()> {
+        let signed = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+        self.conn
+            .pragma_update(None, "cache_size", -signed(limits.cache_kib))?;
+        self.conn
+            .pragma_update(None, "mmap_size", signed(limits.mmap_bytes))?;
+        self.conn
+            .pragma_update(None, "journal_size_limit", signed(limits.wal_limit))?;
+        Ok(())
+    }
+
+    /// The connection's limits as SQLite reports them (`mmap_size` is capped by the build's
+    /// maximum; a page-count `cache_size` reads as 0 KiB).
+    pub fn limits(&self) -> StoreResult<ConnectionLimits> {
+        let read = |pragma: &str| -> StoreResult<i64> {
+            Ok(self
+                .conn
+                .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?)
+        };
+        let unsigned = |value: i64| u64::try_from(value).unwrap_or(0);
+        Ok(ConnectionLimits {
+            cache_kib: unsigned(-read("cache_size")?),
+            mmap_bytes: unsigned(read("mmap_size")?),
+            wal_limit: unsigned(read("journal_size_limit")?),
+        })
+    }
+
+    /// The size of the index's WAL file in bytes (0 when there is none).
+    pub fn wal_size(&self) -> u64 {
+        let mut name = self.path.as_os_str().to_os_string();
+        name.push("-wal");
+        std::fs::metadata(PathBuf::from(name)).map_or(0, |metadata| metadata.len())
+    }
+
+    /// A truncating checkpoint that does not wait: with another process writing or reading an
+    /// old snapshot it copies what it can and leaves the rest. `true` when the WAL was emptied.
+    pub fn checkpoint_now(&self) -> StoreResult<bool> {
+        self.conn.busy_timeout(Duration::ZERO)?;
+        let result = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(StoreError::from);
+        self.conn.busy_timeout(BUSY_TIMEOUT)?;
+        match result {
+            Ok(busy) => Ok(busy == 0),
+            Err(error) if is_busy(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whether the index's stored schema version is this build's (a host checks it before
+    /// handing a kept connection to another command).
+    pub fn schema_current(&self) -> StoreResult<bool> {
+        Ok(self.stored_version()?.as_deref() == Some(SCHEMA_VERSION))
+    }
+
+    /// No transaction is open (a kept connection may be reused).
+    pub fn is_idle(&self) -> bool {
+        self.conn.is_autocommit()
+    }
+
+    /// A bulk build has run on this connection, finished or not. A host does not keep such a
+    /// connection: the next bulk build on it loads its rows about 25% slower than on a new one
+    /// (measured on Windows in step 1.9 of the query-daemon plan), and its page cache holds the
+    /// pages of the build.
+    pub fn ran_bulk_build(&self) -> bool {
+        self.bulk_built
     }
 
     fn stmt(&self, sql: &'static str) -> StoreResult<CachedStatement<'_>> {
@@ -335,18 +503,34 @@ impl Store {
         Ok(self.conn.prepare_cached(sql)?)
     }
 
-    /// The stored schema version, or `None` when the meta table is missing or unreadable.
-    fn stored_version(&self) -> Option<String> {
-        let mut statement = self.stmt(sql::GET_META).ok()?;
-        statement
-            .query_row(["version"], |row| row.get::<_, String>(0))
-            .optional()
-            .ok()
-            .flatten()
+    /// The stored schema version: `None` when the meta table or the row is missing. Any other
+    /// failure (a busy or interrupted read, a damaged file) is an error, never a reason to drop
+    /// the tables.
+    fn stored_version(&self) -> StoreResult<Option<String>> {
+        let read = self.stmt(sql::GET_META).and_then(|mut statement| {
+            Ok(statement
+                .query_row(["version"], |row| row.get::<_, String>(0))
+                .optional()?)
+        });
+        match read {
+            Ok(version) => Ok(version),
+            Err(error) => {
+                let meta_tables: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = 'meta'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if meta_tables == 0 {
+                    Ok(None)
+                } else {
+                    Err(error)
+                }
+            }
+        }
     }
 
     fn ensure_schema(&self) -> StoreResult<()> {
-        if self.stored_version().as_deref() == Some(SCHEMA_VERSION) {
+        if self.stored_version()?.as_deref() == Some(SCHEMA_VERSION) {
             self.ensure_parsed_column()?;
             return self.ensure_body_table();
         }
@@ -355,7 +539,7 @@ impl Store {
         let result = (|| -> StoreResult<()> {
             // The statement cache may hold statements against tables about to be dropped.
             self.conn.flush_prepared_statement_cache();
-            if self.stored_version().as_deref() == Some(SCHEMA_VERSION) {
+            if self.stored_version()?.as_deref() == Some(SCHEMA_VERSION) {
                 return Ok(());
             }
             self.conn.flush_prepared_statement_cache();
@@ -364,6 +548,7 @@ impl Store {
             self.conn.execute_batch(schema::BODY_TABLE)?;
             self.conn.execute_batch(schema::INDEXES)?;
             self.conn.execute_batch(schema::TRIGGERS)?;
+            self.create_generation()?;
             self.stmt(sql::SET_META)?
                 .execute(params!["version", SCHEMA_VERSION])?;
             Ok(())
@@ -454,6 +639,17 @@ impl Store {
         self.finish_transaction(result)
     }
 
+    /// Runs `f` inside one read transaction (one snapshot) when none is open, or inside the
+    /// caller's.
+    fn read<T>(&self, f: impl FnOnce(&Store) -> StoreResult<T>) -> StoreResult<T> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN")?;
+        let result = f(self);
+        self.finish_transaction(result)
+    }
+
     /// Runs `f` in one write transaction, so many incremental writes commit together. Commits when
     /// `f` succeeds and rolls back when it fails. Nested calls join the outer transaction.
     pub fn transaction<T>(
@@ -469,17 +665,30 @@ impl Store {
         self.finish_transaction(result)
     }
 
-    /// Takes the per-root writer lock, waiting without a timeout. `on_wait` runs once if the lock is
-    /// busy. Reads after this returns see the committed state (the store keeps no read transaction
-    /// open between calls).
-    pub fn lock_writer(&self, on_wait: &mut dyn FnMut()) -> StoreResult<WriterLock> {
+    /// Copies the WAL into the database file and truncates it. A reader holding an old snapshot
+    /// leaves part of it in place, which is not an error.
+    pub fn checkpoint(&self) -> StoreResult<()> {
+        let _: (i64, i64, i64) =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        Ok(())
+    }
+
+    /// Takes the per-root writer lock. A busy lock is waited for in short steps with no timeout:
+    /// `wait` is told at once and every 5 s (with the holder's pid and command when it wrote
+    /// them) and asked at every step whether to stop ([`StoreError::Cancelled`]). Reads after
+    /// this returns see the committed state (the store keeps no read transaction open between
+    /// calls).
+    pub fn lock_writer(&self, wait: &mut dyn LockWait) -> StoreResult<WriterLock> {
         if !self.conn.is_autocommit() {
             return Err(StoreError::Other(
                 "the writer lock must be taken outside a transaction".into(),
             ));
         }
         Ok(WriterLock {
-            _file: lock::acquire(&self.path, on_wait)?,
+            _held: lock::acquire(&self.path, &self.command, wait)?,
         })
     }
 
@@ -493,6 +702,7 @@ impl Store {
             ));
         }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.bulk_built = true;
         self.invalidate_relink();
         let relinker = match self.bulk_relinker() {
             Ok(relinker) => relinker,
@@ -501,14 +711,16 @@ impl Store {
                 return Err(error);
             }
         };
-        let writer = BulkWriter {
+        let mut writer = BulkWriter {
             store: self,
             finished: false,
             interner: refs_blob::Interner::fresh(),
             relinker,
+            links_paused: false,
         };
         writer.store.conn.flush_prepared_statement_cache();
         writer.store.conn.execute_batch(schema::DROP_TRIGGERS)?;
+        writer.links_paused = writer.store.pause_link_triggers()?;
         writer.store.conn.execute_batch(refs_blob::DELETE_ALL)?;
         // `symbol_vectors` goes with the symbol rows; `vector_cache` and the embed meta keys stay,
         // so unchanged texts relink as the rows are inserted again.
@@ -1322,7 +1534,7 @@ impl Store {
 /// Held while this process is the writer for a root; released on drop.
 #[derive(Debug)]
 pub struct WriterLock {
-    _file: File,
+    _held: lock::Held,
 }
 
 /// One write transaction for a cold build. Dropped without [`BulkWriter::finish`], it rolls back.
@@ -1334,6 +1546,9 @@ pub struct BulkWriter<'a> {
     interner: refs_blob::Interner,
     /// Relinks inserted symbols to cached vectors; `None` when the root has no embed model.
     relinker: Option<vectors::Relinker>,
+    /// The vector-link triggers are dropped until `finish`, which moves the counter once
+    /// ([`Store::pause_link_triggers`]).
+    links_paused: bool,
 }
 
 impl BulkWriter<'_> {
@@ -1356,12 +1571,31 @@ impl BulkWriter<'_> {
         )
     }
 
+    /// Writes one meta row inside the build's transaction, so it commits with the rows.
+    pub fn set_meta(&mut self, key: &str, value: &str) -> StoreResult<()> {
+        self.store.stmt(sql::SET_META)?.execute([key, value])?;
+        Ok(())
+    }
+
     /// Creates the secondary and full-text indexes, commits, truncates the WAL.
-    pub fn finish(mut self) -> StoreResult<()> {
+    pub fn finish(self) -> StoreResult<()> {
+        self.finish_with(&mut || {})
+    }
+
+    /// [`BulkWriter::finish`], calling `step` before each of its stages (index creation, the
+    /// full-text rebuild, the triggers, the commit), so a caller can show it is alive.
+    pub fn finish_with(mut self, step: &mut dyn FnMut()) -> StoreResult<()> {
         let conn = &self.store.conn;
+        step();
         conn.execute_batch(schema::INDEXES)?;
+        step();
         conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild')")?;
+        step();
         conn.execute_batch(schema::TRIGGERS)?;
+        if self.links_paused {
+            self.store.resume_link_triggers()?;
+        }
+        step();
         conn.execute_batch("COMMIT")?;
         self.finished = true;
         // Readers may still hold the old snapshot; a partial checkpoint is not an error.

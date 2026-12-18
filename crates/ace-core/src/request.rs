@@ -12,10 +12,12 @@ pub struct GlobalOptions {
     pub root: Option<String>,
 }
 
-/// `inspect <file> [--level L] [--symbol s]... [--symbols a,b] [--kinds k]...`
+/// `inspect <file> [more files...] [--level L] [--symbol s]... [--symbols a,b] [--kinds k]...`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InspectRequest {
     pub file: Option<String>,
+    /// Files after the first, in order: each gets its own section, with the same flags.
+    pub more: Vec<String>,
     pub level: Option<String>,
     /// Every `--symbol` value and every comma-separated `--symbols` entry, in order.
     pub symbols: Vec<String>,
@@ -75,7 +77,7 @@ pub struct RefsRequest {
     pub more: Vec<String>,
 }
 
-/// `grep <text> [--regex] [--ignore-case] [--max N] [--from path]`: lines of the
+/// `grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--count | --compact] [--max N] [--from path]`: lines of the
 /// indexed files holding the text, each with its enclosing symbol.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrepRequest {
@@ -86,6 +88,15 @@ pub struct GrepRequest {
     pub from: Option<String>,
     /// `--in` values.
     pub within: Vec<String>,
+    /// `-C`/`--context`, `-B`/`--before-context`, `-A`/`--after-context` values, raw: the
+    /// command validates them.
+    pub context: Option<String>,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    /// `--count` (`-c`): only how many lines match, per file.
+    pub count: bool,
+    /// `--compact`: one line per match, without its enclosing definition.
+    pub compact: bool,
 }
 
 /// `ls [dir] [--tree]`
@@ -131,6 +142,16 @@ pub struct EmbedRequest {
     pub profile: bool,
 }
 
+/// `uninit [--root <path>] [--force]`: remove the root's index (in repo-local mode all of
+/// `<root>/.ace/`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UninitRequest {
+    /// The last `--root` value; `""` counts as absent.
+    pub root: Option<String>,
+    /// `--force`: a host cancels a long command running on the index instead of refusing.
+    pub force: bool,
+}
+
 /// `benchmark [--model <name>] [--device <list>]... [--dtype <list>]... [--batch-size <list>]...
 /// [--sample-size N]`: flags may repeat and hold comma- or space-separated lists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -163,12 +184,37 @@ pub enum Command {
     /// `reindex` (no positionals, no command flags; `--root` is global).
     Reindex,
     Cache(CacheRequest),
+    /// `uninit`: remove the root's index.
+    Uninit(UninitRequest),
     /// `embed`: index, then embed every pending symbol.
     Embed(EmbedRequest),
     /// `benchmark`: time embedding devices, dtypes and batch sizes on an indexed sample.
     Benchmark(BenchmarkRequest),
     /// Hidden: `ace debug dump-index`, prints the `ace-index-dump/1` shape.
     DumpIndex,
+}
+
+impl Command {
+    /// The command's name on the command line (`debug` for `debug dump-index`).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Help { .. } => "help",
+            Command::Inspect(_) => "inspect",
+            Command::Locate(_) => "locate",
+            Command::Search(_) => "search",
+            Command::Refs(_) => "refs",
+            Command::Grep(_) => "grep",
+            Command::Query(_) => "query",
+            Command::Ls(_) => "ls",
+            Command::Stats => "stats",
+            Command::Reindex => "reindex",
+            Command::Cache(_) => "cache",
+            Command::Uninit(_) => "uninit",
+            Command::Embed(_) => "embed",
+            Command::Benchmark(_) => "benchmark",
+            Command::DumpIndex => "debug",
+        }
+    }
 }
 
 /// A command with its global options.

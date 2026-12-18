@@ -1,5 +1,7 @@
 //! `ace` end to end on the Kotlin fixture.
 
+mod support;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -28,16 +30,16 @@ impl Root {
 
     /// Runs `ace --quiet <args>`; returns (exit code, stdout).
     fn ace(&self, args: &[&str]) -> (Option<i32>, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_ace"))
-            .args(["--root", self.root.to_string_lossy().as_ref()])
-            .args(args)
-            .arg("--quiet")
-            .current_dir(&self.root)
-            .env("ACE_INDEX_DIR", &self.index)
-            .env("ACE_NO_DAEMON", "1")
-            .env_remove("ACE_ROOT")
-            .output()
-            .expect("runs ace");
+        let output = support::parity::run(
+            Command::new(env!("CARGO_BIN_EXE_ace"))
+                .args(["--root", self.root.to_string_lossy().as_ref()])
+                .args(args)
+                .arg("--quiet")
+                .current_dir(&self.root)
+                .env("ACE_INDEX_DIR", &self.index)
+                .env("ACE_NO_DAEMON", "1")
+                .env_remove("ACE_ROOT"),
+        );
         (
             output.status.code(),
             String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -125,4 +127,10 @@ fn stats_counts_the_kotlin_fixture_file() {
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("Files indexed: 1"), "{out}");
     assert!(out.contains(".kt: 1 files"), "{out}");
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

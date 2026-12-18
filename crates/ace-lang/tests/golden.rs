@@ -10,8 +10,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ace_lang::extract;
 use ace_lang::macros::{MacroMode, MacroRule};
+use ace_lang::{extract, extract_file};
 use serde_json::{Value, json};
 
 fn golden_dir() -> PathBuf {
@@ -22,6 +22,10 @@ fn inline_goldens_file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/inline_goldens.jsonl")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests take their switches from the environment"
+)]
 fn blessing() -> bool {
     std::env::var_os("ACE_BLESS").is_some_and(|value| !value.is_empty())
 }
@@ -56,7 +60,8 @@ fn extract_golden(golden: &Value) -> Result<Value, String> {
     let source = golden["source"].as_str().unwrap();
     let rules = macro_rules(&golden["macroRules"]);
     let ext = extension_of(path);
-    let Ok(extraction) = std::panic::catch_unwind(|| extract(&ext, source, &rules)) else {
+    let Ok(extraction) = std::panic::catch_unwind(|| extract_file(path, &ext, source, &rules))
+    else {
         return Err("panicked".into());
     };
     Ok(match extraction {
@@ -243,6 +248,12 @@ fn golden_cpp() {
     run_extensions(&["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h"]);
 }
 
+/// `.c` (C) and `.C` (C++) share the lower-cased extension; `extract_file` reads the case.
+#[test]
+fn golden_c() {
+    run_extensions(&["c"]);
+}
+
 #[test]
 fn golden_bash() {
     run_extensions(&["sh", "bash", "zsh"]);
@@ -298,6 +309,11 @@ fn golden_scss() {
     run_extensions(&["scss"]);
 }
 
+#[test]
+fn golden_svelte() {
+    run_extensions(&["svelte"]);
+}
+
 /// 300 parses give one result, and no usage reference for the definition's own qualified name.
 #[test]
 fn qualified_definition_is_deterministic() {
@@ -312,6 +328,7 @@ fn qualified_definition_is_deterministic() {
 
 #[test]
 fn unknown_extensions() {
-    assert!(extract("c", "int x;", &[]).is_none());
+    assert!(extract("c", "int x;", &[]).is_some());
+    assert!(extract("txt", "int x;", &[]).is_none());
     assert!(extract("", "", &[]).is_none());
 }

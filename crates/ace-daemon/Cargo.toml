@@ -1,0 +1,24 @@
+[package]
+name = "ace-daemon"
+description = "The server core: jobs, kept index connections and matrices, the writer gate, loaded embedders."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ace-core.workspace = true
+ace-store.workspace = true
+ace-embed.workspace = true
+ace-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+notify.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["system"] }
+
+[lints]
+workspace = true

@@ -44,3 +44,9 @@ fn references_on_the_same_position_are_ordered_by_kind_name_source_and_context()
         ]
     );
 }
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
+}

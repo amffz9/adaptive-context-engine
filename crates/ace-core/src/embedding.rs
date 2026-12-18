@@ -1,8 +1,9 @@
 //! Embedding domain data (pure): the model registry, model resolution, the model cache directory,
 //! embed-text composition and UTF-16 truncation.
 
+use crate::relevance::fold_path;
 use crate::text::{js_trim, utf16_len};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// How a model's token rows become one vector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,23 +173,7 @@ pub fn model_cache_dir(
 
 /// `path.resolve(cwd, path)`: joined, then `.` and `..` removed lexically.
 fn resolve(cwd: &Path, path: &Path) -> PathBuf {
-    let joined = cwd.join(path);
-    let mut resolved = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if resolved.parent().is_some() {
-                    resolved.pop();
-                }
-            }
-            other => resolved.push(other.as_os_str()),
-        }
-    }
-    if resolved.as_os_str().is_empty() {
-        resolved.push("/");
-    }
-    resolved
+    fold_path(&cwd.join(path))
 }
 
 /// The text embedded for a symbol: `"<kind> <name> <signature>\n<doc or empty>\n<path>"`, then

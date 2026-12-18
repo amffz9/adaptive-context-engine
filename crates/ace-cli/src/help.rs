@@ -7,8 +7,14 @@ Efficient codebase retrieval for AI coding agents.
 Uses tree-sitter AST parsing to serve code at multiple detail levels.
 
 Commands:
-  ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
-      Read a file at the specified detail level (default: L1 signatures).
+  ace inspect <file> [more files...] [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
+      Read a file at the specified detail level (default: L1 signatures). Several files print
+      in the order given, each with the same flags, separated by "---" lines; a file that
+      fails prints "<path>: <error>" and the others still print (exit 0 unless none could be
+      shown). Output stops at about 8,000 tokens; a closing line names the files left out.
+      "-" reads the paths from stdin, one per line; a ":<line>" suffix is cut, and indented
+      lines and "(...)" notes are skipped, so locate, search and grep output pipe in:
+      ace locate auth --quiet | ace inspect - --level L0
 
   ace locate <path-fragment> [--max N] [--exact] [--from path]
       Find indexed files by relative path, basename, or path segment.
@@ -30,13 +36,36 @@ Commands:
       segment. When some name equals the symbol, names that only contain it are hidden
       (stats.trimmed counts them); --all keeps them.
 
-  ace grep <text> [--regex] [--ignore-case] [--max N] [--from path] [--in path]
+  ace grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--count | --compact] [--max N] [--from path] [--in path]
       Find lines of the indexed files that contain the text (or match --regex), each with its
-      enclosing symbol and that symbol's line range. --max (default 50) caps the lines shown.
+      enclosing symbol and that symbol's line range. --max (default 50) caps the matching lines
+      shown. -C/--context N adds N lines around each match (-A/--after-context after,
+      -B/--before-context before; at most 10), printed as "N- text". -i is --ignore-case.
+      --compact leaves out the enclosing definitions (the matches stay under their file);
+      --count (-c) prints only "<file>:<count>" per file (--max caps the files listed).
 
   ace mcp [--root path]
-      Serve search, refs, grep, inspect, query and locate as Model Context Protocol tools on
-      stdio (newline-delimited JSON-RPC), for agents that take MCP servers.
+      Serve search, refs, grep, inspect, query, locate, embed and reindex as Model Context
+      Protocol tools on stdio (newline-delimited JSON-RPC), for agents that take MCP servers.
+      It keeps each index open while it runs; commands that delete an index refuse meanwhile.
+
+  ace daemon status [--json]
+      Show the daemons of this user: build, pid, carriers, settings, jobs, served counts, why
+      the last one exited, the commands that ran without one (misses), failed starts and the
+      next attempt, and what was blocked. The daemon is opt-in: with it on (ACE_DAEMON=1, or
+      "daemon": true in .ace.json) every command and "ace mcp" go to it, and run without it,
+      with the same output, when it cannot answer. On Linux and macOS, and on Windows when ace
+      is built with Rust 1.101 or newer, a command that finds none starts one (its output goes
+      to daemon.log in the daemon directory); otherwise "ace daemon run" runs one in the
+      foreground.
+  ace daemon stop [--now]
+      Stop the daemons and wait for them to exit; a bulk embed or reindex is finished first
+      unless --now discards it.
+  ace daemon jobs [--all] [--json]
+      List the jobs a daemon runs: id, state, progress, clients, command (--all: of every
+      repository).
+  ace daemon cancel <id> | --all
+      Cancel a running job, or every job.
 
   ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]
       Find likely files and symbols from a natural-language query.
@@ -66,6 +95,16 @@ Commands:
       Remove indexes unused for 30 days (default) and missing roots.
   ace cache clear [--root <path> | --all]
       Remove the current root's cached index, or every cached index.
+      prune and clear delete nothing while "ace mcp" or a daemon has one of the indexes open.
+
+  ace setup [--agent codex|claude] [--project] [--check | --apply | --rollback]
+      Preview agent skill and cache permissions. Use --apply to write, --project for instructions.
+
+  ace uninit [--root <path>] [--force]
+      Remove the current root's index: its cache directory, or <root>/.ace/ in repo-local mode.
+      Deletes nothing while "ace mcp" or a daemon has the index open. Run inside one, it
+      closes the index first; --force cancels an embed or reindex running there instead of
+      refusing.
 
   ace reindex
       Force a full reindex and save cache.
@@ -74,13 +113,14 @@ Options:
   --json         Render a machine-readable envelope on stdout
   --quiet        Suppress indexing logs on stderr
   --root <path>  Project root directory (overrides ACE_ROOT and git auto-detection)
+  --no-daemon    Run this command without the daemon
 
 Flag syntax:
   Value flags (e.g. --max, --level, --root, --from, --kinds, --kind, --symbols, --symbol,
   --model, --device, --dtype, --batch-size, --write-batch-size, --sample-size, --older-than)
   require a value: either "--flag value" or "--flag=value".
   Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
-  --files-only, --no-embed, --embed-only, --force, --profile, --all) never consume the next argument as a
+  --files-only, --no-embed, --embed-only, --force, --profile, --all, --count, --compact) never consume the next argument as a
   value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
 
 Environment:
@@ -92,13 +132,21 @@ Environment:
   ACE_EMBED_BATCH_SIZE        Inference batch size or "auto" (default 16)
   ACE_EMBED_WRITE_BATCH_SIZE  SQLite write batch size (default 4096)
   ACE_MODEL_CACHE  Where downloaded models are stored (default ~/.cache/ace/models)
+  ACE_DAEMON_DIR   Where daemons keep their socket, lock and status (default ~/.cache/ace/daemon)
+  ACE_DAEMON       1 sends commands to the daemon, 0 does not (default off; before .ace.json)
+  ACE_NO_DAEMON    1 runs every command without the daemon (before ACE_DAEMON)
+  ACE_DAEMON_TRACE 1 ends stderr with how the daemon answered the command and how long it took
+  ACE_DAEMON_IDLE_MS, ACE_DAEMON_GPU_IDLE_MS, ACE_DAEMON_REPO_IDLE_MS, ACE_DAEMON_CACHE_MB,
+  ACE_DAEMON_START_WAIT_MS, ACE_DAEMON_SILENCE_MS  Daemon idle time (ms; with a GPU model
+                   loaded; before a repository is closed), memory cap (MB), start wait and
+                   silence limit; see the README ("Daemon")
 
-Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
+Exit codes: 0 ok, 1 internal or index in use, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 
 Indexes live in $XDG_CACHE_HOME/ace/indexes/<root-hash>/ace.db (default
 ~/.cache/ace/indexes).
 ACE_INDEX_DIR overrides the base directory. Otherwise "indexDir": "." in
-.ace.json keeps .ace.db at the root.
+.ace.json keeps the index in <root>/.ace/ace.db.
 Relative paths are resolved from the project root. Only changed files are re-parsed."#;
 
 /// The help text, optionally for one command.
@@ -155,6 +203,17 @@ fn command_blocks(command: &str) -> Vec<&'static str> {
         }
     }
     collected
+}
+
+/// The synopsis lines of `command`'s entries (`ace grep <text> [--regex] ...`), for usage errors.
+pub fn usage_lines(command: &str) -> Vec<&'static str> {
+    command_blocks(command)
+        .into_iter()
+        .filter_map(|line| {
+            line.strip_prefix("  ")
+                .filter(|rest| rest.starts_with("ace "))
+        })
+        .collect()
 }
 
 /// The "Options:" section of the full text, up to the blank line that ends it.

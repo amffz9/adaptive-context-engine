@@ -1,5 +1,6 @@
 //! Import and re-export records: JavaScript/TypeScript imports and re-exports, Python
-//! `import`/`from ... import`, Go and Java `import_declaration`, PHP `use`, and C/C++ `#include`.
+//! `import`/`from ... import`, Go and Java `import_declaration`, PHP `use`, and C/C++ `#include`;
+//! the Rust, C#, Bash and SCSS forms are in `module_imports`.
 
 use std::sync::LazyLock;
 
@@ -9,9 +10,13 @@ use regex::Regex;
 use tree_sitter::Node;
 
 use crate::doc_comments::js_regex;
+use crate::module_imports::{
+    is_scss_module_rule, visit_bash_source, visit_csharp_using, visit_rust_use,
+    visit_scss_module_rule,
+};
 
 use crate::tree::{
-    Ctx, children, field, fields, find_child, find_descendants, named_children, start_line,
+    Ctx, Grammar, children, field, fields, find_child, find_descendants, named_children, start_line,
 };
 
 /// Strips one leading and one trailing quote, backquote included.
@@ -28,7 +33,7 @@ fn strip_include_delimiters(text: &str) -> &str {
 
 /// An import binding positioned at `node`, with the local name positioned at `local_node` when
 /// that is a different node.
-fn binding_at(
+pub(crate) fn binding_at(
     ctx: &Ctx,
     node: Node,
     imported_name: String,
@@ -220,7 +225,7 @@ fn add_import_references(references: &mut Vec<ReferenceInfo>, import: &ImportInf
 }
 
 /// Pushes an import record and its references.
-fn record_import(
+pub(crate) fn record_import(
     imports: &mut Vec<ImportInfo>,
     references: &mut Vec<ReferenceInfo>,
     import: ImportInfo,
@@ -603,6 +608,16 @@ pub(crate) fn visit_imports(
                     bindings: Some(bindings),
                 },
             );
+        }
+        "use_declaration" | "extern_crate_declaration" if ctx.grammar() == Grammar::Rust => {
+            visit_rust_use(ctx, current, imports, references)
+        }
+        "using_directive" if ctx.grammar() == Grammar::CSharp => {
+            visit_csharp_using(ctx, current, imports, references)
+        }
+        "command" => visit_bash_source(ctx, current, imports, references),
+        _ if ctx.grammar() == Grammar::Scss && is_scss_module_rule(current) => {
+            visit_scss_module_rule(ctx, current, imports, references)
         }
         "preproc_include" => {
             if let Some(path) = field(current, "path") {

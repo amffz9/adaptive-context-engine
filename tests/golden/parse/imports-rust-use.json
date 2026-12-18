@@ -1,0 +1,405 @@
+{
+ "path": "input.rs",
+ "source": "use std::collections::{HashMap, hash_map::Entry as MapEntry, self};\nuse std::io::{self as stdio, prelude::*};\nuse crate::a::b as c;\npub use super::*;\nuse ::root::Item;\nuse std::{\n    fmt::{Debug, Display},\n    sync::Arc,\n};\nextern crate serde as sd;\n\nfn run() {\n    use self::inner::helper;\n    let map: HashMap<u32, Arc<str>> = HashMap::new();\n    helper(map);\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "run",
+    "kind": "function",
+    "lineStart": 12,
+    "lineEnd": 16,
+    "signature": "fn run()",
+    "tokens": 32,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "std::collections::HashMap",
+    "names": [
+     "HashMap"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "HashMap",
+      "localName": "HashMap",
+      "line": 1,
+      "column": 24,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::collections::hash_map::Entry",
+    "names": [
+     "Entry",
+     "MapEntry"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "Entry",
+      "localName": "MapEntry",
+      "line": 1,
+      "column": 43,
+      "localLine": 1,
+      "localColumn": 52,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::collections",
+    "names": [
+     "collections"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "collections",
+      "localName": "collections",
+      "line": 1,
+      "column": 62,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::io",
+    "names": [
+     "io",
+     "stdio"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "io",
+      "localName": "stdio",
+      "line": 2,
+      "column": 15,
+      "localLine": 2,
+      "localColumn": 23,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::io::prelude",
+    "names": [
+     "*"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 2,
+      "column": 39,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "crate::a::b",
+    "names": [
+     "b",
+     "c"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "b",
+      "localName": "c",
+      "line": 3,
+      "column": 15,
+      "localLine": 3,
+      "localColumn": 20,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "super",
+    "names": [
+     "*"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 4,
+      "column": 16,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "::root::Item",
+    "names": [
+     "Item"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "Item",
+      "localName": "Item",
+      "line": 5,
+      "column": 13,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::fmt::Debug",
+    "names": [
+     "Debug"
+    ],
+    "line": 7,
+    "bindings": [
+     {
+      "importedName": "Debug",
+      "localName": "Debug",
+      "line": 7,
+      "column": 11,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::fmt::Display",
+    "names": [
+     "Display"
+    ],
+    "line": 7,
+    "bindings": [
+     {
+      "importedName": "Display",
+      "localName": "Display",
+      "line": 7,
+      "column": 18,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "std::sync::Arc",
+    "names": [
+     "Arc"
+    ],
+    "line": 8,
+    "bindings": [
+     {
+      "importedName": "Arc",
+      "localName": "Arc",
+      "line": 8,
+      "column": 11,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "serde",
+    "names": [
+     "serde",
+     "sd"
+    ],
+    "line": 10,
+    "bindings": [
+     {
+      "importedName": "serde",
+      "localName": "sd",
+      "line": 10,
+      "column": 14,
+      "localLine": 10,
+      "localColumn": 23,
+      "kind": "named"
+     }
+    ]
+   },
+   {
+    "source": "self::inner::helper",
+    "names": [
+     "helper"
+    ],
+    "line": 13,
+    "bindings": [
+     {
+      "importedName": "helper",
+      "localName": "helper",
+      "line": 13,
+      "column": 22,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "HashMap",
+    "line": 1,
+    "column": 24,
+    "source": "std::collections::HashMap"
+   },
+   {
+    "kind": "import",
+    "name": "Entry",
+    "line": 1,
+    "column": 43,
+    "source": "std::collections::hash_map::Entry"
+   },
+   {
+    "kind": "import",
+    "name": "MapEntry",
+    "line": 1,
+    "column": 52,
+    "source": "std::collections::hash_map::Entry"
+   },
+   {
+    "kind": "import",
+    "name": "collections",
+    "line": 1,
+    "column": 62,
+    "source": "std::collections"
+   },
+   {
+    "kind": "import",
+    "name": "io",
+    "line": 2,
+    "column": 15,
+    "source": "std::io"
+   },
+   {
+    "kind": "import",
+    "name": "stdio",
+    "line": 2,
+    "column": 23,
+    "source": "std::io"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 39,
+    "source": "std::io::prelude"
+   },
+   {
+    "kind": "import",
+    "name": "b",
+    "line": 3,
+    "column": 15,
+    "source": "crate::a::b"
+   },
+   {
+    "kind": "import",
+    "name": "c",
+    "line": 3,
+    "column": 20,
+    "source": "crate::a::b"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 16,
+    "source": "super"
+   },
+   {
+    "kind": "import",
+    "name": "Item",
+    "line": 5,
+    "column": 13,
+    "source": "::root::Item"
+   },
+   {
+    "kind": "import",
+    "name": "Debug",
+    "line": 7,
+    "column": 11,
+    "source": "std::fmt::Debug"
+   },
+   {
+    "kind": "import",
+    "name": "Display",
+    "line": 7,
+    "column": 18,
+    "source": "std::fmt::Display"
+   },
+   {
+    "kind": "import",
+    "name": "Arc",
+    "line": 8,
+    "column": 11,
+    "source": "std::sync::Arc"
+   },
+   {
+    "kind": "import",
+    "name": "serde",
+    "line": 10,
+    "column": 14,
+    "source": "serde"
+   },
+   {
+    "kind": "import",
+    "name": "sd",
+    "line": 10,
+    "column": 23,
+    "source": "serde"
+   },
+   {
+    "kind": "import",
+    "name": "helper",
+    "line": 13,
+    "column": 22,
+    "source": "self::inner::helper"
+   },
+   {
+    "kind": "usage",
+    "name": "HashMap",
+    "line": 14,
+    "column": 14,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "usage",
+    "name": "Arc",
+    "line": 14,
+    "column": 27,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "usage",
+    "name": "HashMap",
+    "line": 14,
+    "column": 39,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "usage",
+    "name": "new",
+    "line": 14,
+    "column": 48,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "usage",
+    "name": "helper",
+    "line": 15,
+    "column": 5,
+    "contextSymbol": "run"
+   },
+   {
+    "kind": "usage",
+    "name": "map",
+    "line": 15,
+    "column": 12,
+    "contextSymbol": "run"
+   }
+  ]
+ }
+}

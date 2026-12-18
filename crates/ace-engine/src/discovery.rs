@@ -1,9 +1,10 @@
 //! File discovery and change detection.
 
-use ace_core::text::{compare_code_points, js_lower};
+use ace_core::text::{compare_code_points, js_lower, looks_minified_text};
+use ace_core::work::WorkToken;
 use rayon::prelude::*;
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Result of `stat` on one candidate.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,16 +33,95 @@ const IGNORED_DIRECTORY_NAMES: [&str; 9] = [
 ];
 
 const BINARY_SAMPLE: usize = 8000;
+/// Paths seen between two ticks (and cancellation checks) of a walk or a stat sweep.
+const TICK_EVERY: usize = 1000;
 const MINIFIED_CHECK_EXTENSIONS: [&str; 4] = ["js", "mjs", "cjs", "css"];
-const MINIFIED_SAMPLE_CHARS: usize = 64 * 1024;
-const MINIFIED_LONG_LINE_CHARS: usize = 2000;
-const MINIFIED_AVERAGE_LINE_CHARS: f64 = 500.0;
 
 /// Every file under `root` that is not hidden, generated or inside an ignored directory, sorted by
 /// code point of the whole path. Unsupported types are candidates too: they are indexed for their
 /// token count only.
 pub fn discover(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    discover_filtered(root, None)
+    discover_filtered(root, None, None)
+}
+
+/// The ignore files a walk honours beyond the project's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IgnoreFiles {
+    /// The user's global ignore file ([`global_ignore_file`]), applied inside a Git work tree.
+    pub global: Option<PathBuf>,
+}
+
+/// [`discover_respecting_ignore_files`] (plus `ignore_files.global`) when `ignore_files` is
+/// given, else [`discover`]. With a token the walk ticks it (per directory, or per 1,000
+/// entries) and stops once it is cancelled, with an [`ErrorKind::Interrupted`] error.
+pub fn discover_for(
+    root: &Path,
+    ignore_files: Option<&IgnoreFiles>,
+    token: Option<&WorkToken>,
+) -> std::io::Result<Vec<PathBuf>> {
+    match ignore_files {
+        Some(ignore_files) => walk_respecting_ignore_files(root, ignore_files, token),
+        None => discover_filtered(root, None, token),
+    }
+}
+
+/// The variables [`global_ignore_file`] reads: a request carries them to a daemon.
+pub const GLOBAL_IGNORE_VARS: [&str; 5] = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "XDG_CONFIG_HOME",
+    "HOME",
+    "USERPROFILE",
+];
+
+/// The user's global ignore file, found as git and ripgrep find it but through `var` (the
+/// request's variables, never the process's own): `core.excludesFile` from `GIT_CONFIG_GLOBAL`,
+/// else `~/.gitconfig`, else `$XDG_CONFIG_HOME/git/config` (`~/.config/git/config`), else the
+/// system config (`GIT_CONFIG_SYSTEM`, else `/etc/gitconfig`); without one,
+/// `$XDG_CONFIG_HOME/git/ignore` (`~/.config/git/ignore`). `~` is the home directory: `HOME` on
+/// Unix and `USERPROFILE` on Windows, else the account's.
+pub fn global_ignore_file(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |name: &str| var(name).filter(|value| !value.is_empty());
+    let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = set(home_var)
+        .or_else(crate::platform::password_database_home)
+        .map(PathBuf::from);
+    let config_home = set("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".config")));
+    let excludes = |path: Option<PathBuf>| {
+        let text = std::fs::read(path?).ok()?;
+        excludes_file(&String::from_utf8_lossy(&text), home.as_deref())
+    };
+    let system =
+        set("GIT_CONFIG_SYSTEM").map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from);
+    excludes(set("GIT_CONFIG_GLOBAL").map(PathBuf::from))
+        .or_else(|| excludes(home.as_ref().map(|home| home.join(".gitconfig"))))
+        .or_else(|| excludes(config_home.as_ref().map(|dir| dir.join("git/config"))))
+        .or_else(|| excludes(Some(system)))
+        .or_else(|| config_home.map(|dir| dir.join("git/ignore")))
+}
+
+/// `core.excludesFile` in a git config file's text, read as the `ignore` crate reads it (any
+/// `excludesfile = <path>` line, quotes allowed, `~` replaced by `home`).
+fn excludes_file(config: &str, home: Option<&Path>) -> Option<PathBuf> {
+    static LINE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?im)^\s*excludesfile\s*=\s*"?\s*(\S+?)\s*"?\s*$"#).ok()
+    });
+    let path = LINE.as_ref()?.captures(config)?.get(1)?.as_str();
+    Some(PathBuf::from(match home {
+        Some(home) => path.replace('~', &home.to_string_lossy()),
+        None => path.to_string(),
+    }))
+}
+
+/// The error of a walk stopped by its token.
+fn interrupted() -> std::io::Error {
+    std::io::Error::new(ErrorKind::Interrupted, "cancelled")
+}
+
+fn is_cancelled(token: Option<&WorkToken>) -> bool {
+    token.is_some_and(WorkToken::is_cancelled)
 }
 
 /// `discover` with an explicit candidate-extension set (lower-case, no dot; matched case-sensitively).
@@ -50,15 +130,27 @@ pub fn discover_with(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Pa
     if extensions.is_empty() {
         return Ok(Vec::new());
     }
-    discover_filtered(root, Some(extensions))
+    discover_filtered(root, Some(extensions), None)
 }
 
 /// `discover`, honouring the project's ignore files the way ripgrep does: nested
-/// `.gitignore` files with negations, `.git/info/exclude` and the user's global ignore file
-/// (`core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`), all only inside a Git work tree.
+/// `.gitignore` files with negations and `.git/info/exclude`, all only inside a Git work tree.
 /// The built-in skips (dot entries, `IGNORED_DIRECTORY_NAMES`, generated names) apply on top.
-/// Order is still by code point of the whole path.
+/// Order is still by code point of the whole path. The user's global ignore file is added by
+/// [`discover_for`], which is given it.
 pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    walk_respecting_ignore_files(root, &IgnoreFiles::default(), None)
+}
+
+/// The walk behind [`discover_for`]. The global ignore file is the one the request names, not
+/// the one the `ignore` crate would find from the process's own variables, and its patterns are
+/// anchored at the root (git anchors them at the work tree's top), not at the process's cwd.
+/// It keeps the global file's place in the precedence: below every project ignore file.
+fn walk_respecting_ignore_files(
+    root: &Path,
+    ignore_files: &IgnoreFiles,
+    token: Option<&WorkToken>,
+) -> std::io::Result<Vec<PathBuf>> {
     use ignore::{WalkBuilder, WalkState};
     use std::sync::Mutex;
 
@@ -69,12 +161,21 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
     }
     let found: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let failure: Mutex<Option<std::io::Error>> = Mutex::new(None);
-    let walker = WalkBuilder::new(&root)
+    let mut builder = WalkBuilder::new(&root);
+    builder.current_dir(&root);
+    if let Some(global) = &ignore_files.global
+        && global.is_file()
+        && inside_git_work_tree(&root)
+    {
+        // An unreadable file or a bad pattern is skipped, as ripgrep skips it.
+        let _ = builder.add_ignore(global);
+    }
+    let walker = builder
         .standard_filters(false)
         .hidden(false)
         .parents(true)
         .git_ignore(true)
-        .git_global(true)
+        .git_global(false)
         .git_exclude(true)
         .require_git(true)
         .follow_links(false)
@@ -94,7 +195,17 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
     walker.run(|| {
         let found = &found;
         let failure = &failure;
+        let mut seen = 0usize;
         Box::new(move |entry| {
+            seen += 1;
+            if let Some(token) = token
+                && seen.is_multiple_of(TICK_EVERY)
+            {
+                token.tick();
+                if token.is_cancelled() {
+                    return WalkState::Quit;
+                }
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 // An unreadable ignore file or a bad pattern never stops indexing.
@@ -130,6 +241,9 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
     if let Some(error) = failure.into_inner().unwrap_or_else(|e| e.into_inner()) {
         return Err(error);
     }
+    if is_cancelled(token) {
+        return Err(interrupted());
+    }
     let mut found = found.into_inner().unwrap_or_else(|e| e.into_inner());
     found.sort_by_cached_key(|path| path.to_string_lossy().into_owned());
     Ok(found)
@@ -138,11 +252,15 @@ pub fn discover_respecting_ignore_files(root: &Path) -> std::io::Result<Vec<Path
 /// Environment switch that turns ignore-file handling off (any value but empty, `0`, `false`).
 pub const NO_GITIGNORE_ENV: &str = "ACE_NO_GITIGNORE";
 
-/// Whether discovery should honour ignore files for `root`: neither `ACE_NO_GITIGNORE` nor
-/// `"respectGitignore": false` in `<root>/.ace.json` opts out.
-pub fn respects_ignore_files(root: &Path) -> bool {
-    let opted_out_by_env = std::env::var(NO_GITIGNORE_ENV)
-        .is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false"));
+/// Whether an `ACE_NO_GITIGNORE` value opts out (any value but empty, `0`, `false`).
+pub fn no_gitignore_opt_out(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !matches!(value.trim(), "" | "0" | "false"))
+}
+
+/// Whether discovery should honour ignore files for `root`: neither `ACE_NO_GITIGNORE`
+/// (`opted_out_by_env`, see [`no_gitignore_opt_out`]) nor `"respectGitignore": false` in
+/// `<root>/.ace.json` opts out.
+pub fn respects_ignore_files(root: &Path, opted_out_by_env: bool) -> bool {
     if opted_out_by_env {
         return false;
     }
@@ -164,15 +282,27 @@ pub fn inside_git_work_tree(root: &Path) -> bool {
         .any(|directory| directory.join(".git").exists())
 }
 
-fn discover_filtered(root: &Path, extensions: Option<&[&str]>) -> std::io::Result<Vec<PathBuf>> {
+fn discover_filtered(
+    root: &Path,
+    extensions: Option<&[&str]>,
+    token: Option<&WorkToken>,
+) -> std::io::Result<Vec<PathBuf>> {
     let mut pending = vec![resolve_path(root)];
     let mut found: Vec<PathBuf> = Vec::new();
 
     // Breadth-first: each level is listed in parallel and merged in order, then sorted at the end.
     while !pending.is_empty() {
+        if is_cancelled(token) {
+            return Err(interrupted());
+        }
         let listings: Vec<std::io::Result<Listing>> = pending
             .par_iter()
-            .map(|directory| list_directory(directory, extensions))
+            .map(|directory| {
+                if let Some(token) = token {
+                    token.tick();
+                }
+                list_directory(directory, extensions)
+            })
             .collect();
         let mut next = Vec::new();
         for listing in listings {
@@ -274,52 +404,59 @@ pub fn is_discoverable_path(root: &Path, file_path: &Path, extensions: &[&str]) 
         .components()
         .map(|component| component.as_os_str().to_string_lossy().into_owned())
         .collect();
-    let Some((name, directories)) = names.split_last() else {
-        return false;
-    };
-    if names.iter().any(|segment| segment.starts_with('.')) {
-        return false;
-    }
-    if directories
-        .iter()
-        .any(|segment| is_ignored_directory(segment))
-    {
-        return false;
-    }
-    has_supported_extension(name, extensions) && !is_generated_name(name)
+    could_list(&names)
+        && names
+            .last()
+            .is_some_and(|name| has_supported_extension(name, extensions))
 }
 
-/// Resolves one path: absolute, `.` and `..` folded, no trailing separator. A
-/// relative path is taken against the process working directory.
-pub(crate) fn resolve_path(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
+/// Whether a walk could list the path with these segments (relative to the root), judged by
+/// name alone: no hidden or empty segment, no ignored directory, not a generated name.
+pub fn could_list<S: AsRef<str>>(segments: &[S]) -> bool {
+    let Some((name, directories)) = segments.split_last() else {
+        return false;
     };
-    let mut resolved = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if resolved.parent().is_some() {
-                    resolved.pop();
-                }
-            }
-            other => resolved.push(other.as_os_str()),
-        }
-    }
-    if resolved.as_os_str().is_empty() {
-        resolved.push("/");
-    }
-    resolved
+    !segments
+        .iter()
+        .any(|segment| segment.as_ref().is_empty() || segment.as_ref().starts_with('.'))
+        && !directories
+            .iter()
+            .any(|segment| is_ignored_directory(segment.as_ref()))
+        && !is_generated_name(name.as_ref())
+}
+
+/// Folds `.` and `..` and drops a trailing separator. Callers pass absolute paths (the
+/// request's working directory joined first); the process working directory is never read,
+/// since a long-lived host serves requests from many directories.
+pub(crate) fn resolve_path(path: &Path) -> PathBuf {
+    ace_core::relevance::fold_path(path)
 }
 
 /// Parallel `stat` of every path, in order.
 pub fn stat_sweep(paths: &[PathBuf]) -> Vec<FileStat> {
     paths.par_iter().map(|path| stat_one(path)).collect()
+}
+
+/// [`stat_sweep`] that ticks `token` per 1,000 paths and, once it is cancelled, stats nothing
+/// more: the rest read as [`FileStat::Absent`], so the caller must check the token after it.
+pub fn stat_sweep_for(paths: &[PathBuf], token: Option<&WorkToken>) -> Vec<FileStat> {
+    let Some(token) = token else {
+        return stat_sweep(paths);
+    };
+    paths
+        .par_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            if index.is_multiple_of(TICK_EVERY) {
+                token.tick();
+            }
+            if token.is_cancelled() {
+                FileStat::Absent
+            } else {
+                stat_one(path)
+            }
+        })
+        .collect()
 }
 
 fn stat_one(path: &Path) -> FileStat {
@@ -369,38 +506,7 @@ pub fn looks_minified(extension: &str, text: &str) -> bool {
     if !MINIFIED_CHECK_EXTENSIONS.contains(&js_lower(extension).as_str()) {
         return false;
     }
-    // Sample the first 65,536 UTF-16 units, as JavaScript's `slice`: an astral character that
-    // straddles the limit contributes its first unit only.
-    let mut sample_len = 0usize;
-    let mut lines = 1usize;
-    let mut line_len = 0usize;
-    let mut long_line = false;
-    'chars: for character in text.chars() {
-        let width = character.len_utf16();
-        let mut take = width;
-        if sample_len + width > MINIFIED_SAMPLE_CHARS {
-            take = MINIFIED_SAMPLE_CHARS - sample_len;
-            if take == 0 {
-                break 'chars;
-            }
-        }
-        if character == '\n' {
-            long_line |= line_len > MINIFIED_LONG_LINE_CHARS;
-            lines += 1;
-            line_len = 0;
-        } else {
-            line_len += take;
-        }
-        sample_len += take;
-        if take < width {
-            break 'chars;
-        }
-    }
-    long_line |= line_len > MINIFIED_LONG_LINE_CHARS;
-    if !long_line {
-        return false;
-    }
-    sample_len as f64 / lines as f64 > MINIFIED_AVERAGE_LINE_CHARS
+    looks_minified_text(text)
 }
 
 /// True for names matching `\.(?:min|bundle)\.[^.]+$` (case-insensitive).

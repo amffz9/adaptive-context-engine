@@ -1,26 +1,40 @@
 //! Front end: the `ace` binary.
 //!
-//! Flow: parse the arguments, run the command (`ace_engine::commands::run`), render the envelope,
-//! map it to an exit code. Command errors go to stdout in both modes; only unexpected failures use
-//! stderr.
+//! Flow: parse the arguments, offer the command to the daemon when it is on ([`client`]), else
+//! run the command (`ace_engine::commands::run`), render the envelope, map it to an exit code.
+//! Command errors go to stdout in both modes; only unexpected failures use stderr.
 
 // The front end returns errors too; it alone may print (docs/code-standards.md).
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod args;
+mod client;
+#[cfg(test)]
+mod core_tests;
+mod daemon;
 mod help;
 mod mcp;
 mod render;
+mod setup;
 
 use ace_core::envelope::{CliError, Envelope, ErrorCode, SCHEMA_VERSION};
-use ace_core::request::Command;
-use ace_embed::DefaultLoader;
-use ace_engine::embed::EmbedSettings;
-use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, StderrHooks, progress_interval};
+use ace_core::request::{Command, GlobalOptions, Request};
+use ace_daemon::embed_link::process::{ProcessWorker, WORKER_ARGS};
+use ace_daemon::embed_link::worker::{self, WorkerExit, WorkerSettings};
+use ace_daemon::session_pool::SessionPool;
+use ace_daemon::{
+    Core, CoreSettings, FrontEnd, JobHooks, JobParts, LinkEvent, LongCommand, OnLinkEvent,
+};
+use ace_embed::{DefaultLoader, EmbedderLoader};
+use ace_engine::commands::EnvVars;
+use ace_engine::host::{IndexHost, OneShotIndex, OneShotWithRoot, ResolvedRoot};
+use ace_engine::indexer::{EMBED_PROGRESS_FALLBACK_MS, IndexHooks, StderrHooks, progress_interval};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// `ACE_PROGRESS_INTERVAL_MS` fallback for indexing progress.
 const PROGRESS_FALLBACK_MS: f64 = 5000.0;
@@ -102,34 +116,87 @@ fn command_outcome(
     }
 }
 
-fn command_name(command: &Command) -> &'static str {
-    match command {
-        Command::Help { .. } => "help",
-        Command::Inspect(_) => "inspect",
-        Command::Locate(_) => "locate",
-        Command::Search(_) => "search",
-        Command::Refs(_) => "refs",
-        Command::Grep(_) => "grep",
-        Command::Query(_) => "query",
-        Command::Ls(_) => "ls",
-        Command::Stats => "stats",
-        Command::Reindex => "reindex",
-        Command::Cache(_) => "cache",
-        Command::Embed(_) => "embed",
-        Command::Benchmark(_) => "benchmark",
-        Command::DumpIndex => "debug",
+/// What a command runs with: one-shot's own hooks, index host and loader, or those of a job in the
+/// server core. The command body is the same either way.
+trait Services {
+    type Hooks: IndexHooks;
+    /// The command's hooks: `--quiet` and the two progress intervals.
+    fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> Self::Hooks;
+    /// The resolved root, once the command found it.
+    fn label(hooks: &Self::Hooks) -> Option<String>;
+    fn host(&self) -> Arc<dyn IndexHost>;
+    fn loader(&self) -> &dyn EmbedderLoader;
+}
+
+/// One-shot: stderr hooks, a new connection, the default loader, and the root when the client
+/// already resolved it.
+#[derive(Debug, Default)]
+struct OneShot {
+    root: Option<ResolvedRoot>,
+}
+
+impl Services for OneShot {
+    type Hooks = StderrHooks;
+
+    fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> StderrHooks {
+        StderrHooks::stderr(quiet, interval).with_embed_interval(embed_interval)
+    }
+
+    fn label(hooks: &StderrHooks) -> Option<String> {
+        hooks.label.clone()
+    }
+
+    fn host(&self) -> Arc<dyn IndexHost> {
+        match &self.root {
+            Some(root) => Arc::new(OneShotWithRoot(root.clone())),
+            None => Arc::new(OneShotIndex),
+        }
+    }
+
+    fn loader(&self) -> &dyn EmbedderLoader {
+        &DefaultLoader
     }
 }
 
-/// The embedder settings, read through `var` (the process environment in production):
-/// `ACE_EMBEDDER` exactly `fake`, `ACE_EMBED_MODEL` raw, the model cache directory
-/// (`ACE_MODEL_CACHE`, else `<HOME>/.cache/ace/models`, both resolved against `cwd`, else the
-/// password-database home) and `ACE_THREADS` when it is a positive integer.
-fn embed_settings(cwd: &Path, var: impl Fn(&str) -> Option<String>) -> EmbedSettings {
-    EmbedSettings::from_vars(cwd, var)
+/// A job in the server core: kept connections, kept matrices, loaded models, the writer gate.
+impl Services for JobParts {
+    type Hooks = JobHooks;
+
+    fn hooks(&self, quiet: bool, interval: Duration, embed_interval: Duration) -> JobHooks {
+        JobParts::hooks(self, quiet, interval, embed_interval)
+    }
+
+    fn label(hooks: &JobHooks) -> Option<String> {
+        hooks.label()
+    }
+
+    fn host(&self) -> Arc<dyn IndexHost> {
+        Arc::clone(JobParts::host(self))
+    }
+
+    fn loader(&self) -> &dyn EmbedderLoader {
+        JobParts::loader(self)
+    }
 }
 
-fn execute(argv: &[String], cwd: &Path) -> Outcome {
+/// Runs one command line for a request whose working directory is `cwd` and whose environment
+/// is `vars`. Reads no process state, so `ace mcp` can serve many requests in one process.
+fn execute(argv: &[String], cwd: &Path, vars: &EnvVars) -> Outcome {
+    execute_resolved(argv, cwd, vars, None)
+}
+
+/// [`execute`] one-shot with the root its caller resolved for the same request, if any.
+fn execute_resolved(
+    argv: &[String],
+    cwd: &Path,
+    vars: &EnvVars,
+    root: Option<ResolvedRoot>,
+) -> Outcome {
+    execute_with(argv, cwd, vars, &OneShot { root })
+}
+
+/// [`execute`] with the hooks, index host and loader of `services`.
+fn execute_with<S: Services>(argv: &[String], cwd: &Path, vars: &EnvVars, services: &S) -> Outcome {
     let cwd_text = cwd.to_string_lossy().into_owned();
     let request = match args::parse_args(argv) {
         Ok(request) => request,
@@ -139,32 +206,165 @@ fn execute(argv: &[String], cwd: &Path) -> Outcome {
         return Outcome::stdout(format!("{}\n", help::help_text(command.as_deref())), 0);
     }
     // Read once per process; both passes of a command share the throttle.
-    let interval_var = std::env::var("ACE_PROGRESS_INTERVAL_MS").ok();
+    let interval_var = vars.get("ACE_PROGRESS_INTERVAL_MS").cloned();
     let interval = progress_interval(interval_var.as_deref(), PROGRESS_FALLBACK_MS);
     let embed_interval = progress_interval(interval_var.as_deref(), EMBED_PROGRESS_FALLBACK_MS);
-    let mut hooks =
-        StderrHooks::stderr(request.global.quiet, interval).with_embed_interval(embed_interval);
-    let mut env = ace_engine::commands::RunEnv::from_process(cwd);
-    env.embed = embed_settings(cwd, |name| std::env::var(name).ok());
+    let mut hooks = services.hooks(request.global.quiet, interval, embed_interval);
+    let env = ace_engine::commands::RunEnv::from_vars(cwd, vars);
     if let Command::DumpIndex = request.command {
         // Hidden: newline-delimited JSON on stdout, errors as for any command.
         return match ace_engine::commands::dump_index(&request, cwd, &env, &mut hooks) {
             Ok(text) => Outcome::stdout(text, 0),
             Err(error) => {
-                let root = hooks.label.clone().unwrap_or_else(|| cwd_text.clone());
+                let root = S::label(&hooks).unwrap_or_else(|| cwd_text.clone());
                 command_outcome(Err(error), "debug", &root, request.global.json)
             }
         };
     }
-    let result = ace_engine::commands::run_with(&request, cwd, &env, &DefaultLoader, &mut hooks);
+    let result = ace_engine::commands::run_in(
+        &request,
+        cwd,
+        &env,
+        services.loader(),
+        &mut hooks,
+        &services.host(),
+    );
     // The envelope reports the resolved root, or the working directory when resolution failed.
-    let root = hooks.label.clone().unwrap_or(cwd_text);
-    command_outcome(
-        result,
-        command_name(&request.command),
-        &root,
-        request.global.json,
-    )
+    let root = S::label(&hooks).unwrap_or(cwd_text);
+    command_outcome(result, request.command.name(), &root, request.global.json)
+}
+
+impl From<Outcome> for ace_daemon::Outcome {
+    fn from(outcome: Outcome) -> Self {
+        ace_daemon::Outcome {
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+            code: outcome.code,
+        }
+    }
+}
+
+/// The front end as the server core sees it: [`execute_with`], and the parse of `embed` and
+/// `reindex` that decides whether two of them are the same command.
+#[derive(Debug, Clone, Copy)]
+struct Cli;
+
+impl FrontEnd for Cli {
+    fn execute(
+        &self,
+        argv: &[String],
+        cwd: &Path,
+        vars: &EnvVars,
+        parts: &JobParts,
+    ) -> ace_daemon::Outcome {
+        execute_with(argv, cwd, vars, parts).into()
+    }
+
+    fn long_command(&self, argv: &[String]) -> Option<LongCommand> {
+        let request = args::parse_args(argv).ok()?;
+        let force = match &request.command {
+            Command::Embed(embed) => embed.force,
+            Command::Reindex => false,
+            _ => return None,
+        };
+        let root_arg = request.global.root.clone();
+        // Equal parses without the root are the same command (the core compares roots).
+        let unrooted = Request {
+            global: GlobalOptions {
+                root: None,
+                ..request.global
+            },
+            command: request.command,
+        };
+        Some(LongCommand {
+            args: format!("{unrooted:?}"),
+            root_arg,
+            force,
+        })
+    }
+}
+
+/// A server core that runs commands through [`execute_with`], its sessions in-process (tests; the
+/// host adds its worker with [`with_worker`]).
+fn new_core(settings: CoreSettings) -> Core {
+    Core::new(settings, Arc::new(Cli))
+}
+
+/// `core` with its sessions in an embedding worker: `<exe> daemon worker`, whose stderr lines go
+/// to this process's stderr. With `trace`, the worker's start and end are written there too.
+fn with_worker(core: Core, exe: PathBuf, trace: bool) -> Core {
+    let spawner = ProcessWorker {
+        exe,
+        on_stderr: Arc::new(|line: &str| {
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }),
+    };
+    let on_event: Option<Arc<OnLinkEvent>> = trace.then(|| {
+        Arc::new(|event: LinkEvent| {
+            let line = match event {
+                LinkEvent::Started { pid } => format!("[ace] worker: started (pid {pid})"),
+                LinkEvent::Ended { pid: Some(pid) } => format!("[ace] worker: ended (pid {pid})"),
+                LinkEvent::Ended { pid: None } => "[ace] worker: ended".to_string(),
+            };
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }) as Arc<OnLinkEvent>
+    });
+    core.with_worker(Arc::new(spawner), on_event)
+}
+
+/// `ace daemon worker` (hidden): the embedding worker of the host (`ace mcp` or the daemon) that
+/// started it, serving its sessions on stdin and stdout until stdin ends. It ends itself when a
+/// model call does not stop after it was terminated, or a load runs too long.
+fn serve_worker() -> i32 {
+    let settings = WorkerSettings::default();
+    let mut input = std::io::stdin().lock();
+    worker::serve(
+        &mut input,
+        Box::new(std::io::stdout()),
+        Arc::new(SessionPool::default()),
+        settings,
+        std::process::id(),
+        Arc::new(move |cause: WorkerExit| {
+            let _ = writeln!(std::io::stderr(), "{}", cause.describe(&settings));
+            std::process::exit(3);
+        }),
+    );
+    0
+}
+
+/// `ace mcp`: with `ACE_NO_DAEMON=1` every tool call runs afresh as one-shot; otherwise each tool
+/// call goes to the daemon when it is on for it (started from `exe` when none runs), and else, or
+/// when no daemon answers, to the process's own server core, with its models in an embedding
+/// worker (`ACE_DAEMON_TRACE=1` writes the lines of each tool call, the worker's start and end,
+/// and the core's report on exit, to stderr).
+fn serve_mcp(root: Option<&str>, cwd: &Path, vars: &EnvVars, exe: Option<PathBuf>) -> i32 {
+    let one_shot: Arc<mcp::OneShot> = {
+        let (cwd, vars) = (cwd.to_path_buf(), vars.clone());
+        Arc::new(move |line: &[String]| execute(line, &cwd, &vars).into())
+    };
+    if vars.get("ACE_NO_DAEMON").map(String::as_str) == Some("1") {
+        return mcp::serve(root, &mut |line: &[String]| {
+            let outcome = one_shot(line);
+            (mcp::call_text(&outcome), outcome.code)
+        });
+    }
+    let trace = vars.get("ACE_DAEMON_TRACE").map(String::as_str) == Some("1");
+    let core = new_core(CoreSettings::from_vars(vars));
+    let core = Arc::new(match exe.clone() {
+        Some(exe) => with_worker(core, exe, trace),
+        // Without its own path the host cannot start a worker: models load in-process.
+        None => core,
+    });
+    let context = Arc::new(mcp::Context {
+        cwd: cwd.to_path_buf(),
+        vars: vars.clone(),
+        exe,
+    });
+    let code = mcp::serve_core(root, &core, &context, &one_shot, trace);
+    if trace {
+        let _ = writeln!(std::io::stderr(), "{}", core.report());
+    }
+    code
 }
 
 /// Writes the outcome; a closed stdout pipe ends the process quietly.
@@ -189,19 +389,50 @@ fn emit(outcome: &Outcome) -> i32 {
     outcome.code
 }
 
+/// Tells `ace-embed` this process's Windows directory, where the loader finds the DLLs the `ace`
+/// binary delay-loads (`build.rs`); every mode, the embedding worker included, starts here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the DLL search directory is the loading process's, not a request's"
+)]
+fn record_windows_dir() {
+    ace_embed::dll_dirs::set_windows_dir(
+        std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")),
+    );
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the front end reads the process working directory once"
+)]
 fn main() {
+    record_windows_dir();
     let argv: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg: OsString| arg.to_string_lossy().into_owned())
         .collect();
+    // The embedding worker of an `ace mcp` (hidden).
+    if argv.iter().map(String::as_str).eq(WORKER_ARGS) {
+        std::process::exit(serve_worker());
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let vars = ace_engine::commands::process_vars();
+    if argv.first().is_some_and(|arg| arg == "setup") {
+        std::process::exit(setup::main(&argv[1..], &cwd, &vars));
+    }
+    // `ace daemon status|stop|jobs|cancel`, and `run` (hidden): a daemon in the foreground.
+    if argv.first().map(String::as_str) == Some("daemon") {
+        std::process::exit(daemon::main(
+            &argv,
+            &cwd,
+            &vars,
+            std::env::current_exe().ok(),
+        ));
+    }
     // `ace mcp` serves the lookups as MCP tools on stdio until stdin closes.
     if argv.first().map(String::as_str) == Some("mcp") {
         let code = match mcp::parse(&argv, &cwd) {
-            Ok(root) => mcp::serve(root.as_deref(), &mut |line: &[String]| {
-                let outcome = execute(line, &cwd);
-                (outcome.stdout, outcome.code)
-            }),
+            Ok(root) => serve_mcp(root.as_deref(), &cwd, &vars, std::env::current_exe().ok()),
             Err(message) => {
                 eprintln!("{message}");
                 2
@@ -209,13 +440,14 @@ fn main() {
         };
         std::process::exit(code);
     }
-    let outcome = execute(&argv, &cwd);
-    std::process::exit(emit(&outcome));
+    let exe = std::env::current_exe().ok();
+    std::process::exit(client::run(&argv, &cwd, &vars, exe.as_deref()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ace_engine::embed::EmbedSettings;
 
     fn strings(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| part.to_string()).collect()
@@ -322,10 +554,53 @@ mod tests {
         assert!(json.stdout.ends_with("}\n"));
     }
 
+    /// One process serves two requests that carry different environments (index directory,
+    /// root, model cache) and each gets what a separate process would have printed.
+    #[test]
+    fn each_request_runs_with_its_own_environment() {
+        let base = std::env::temp_dir().join(format!("ace-two-envs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(base.join(name)).expect("mkdir");
+            std::fs::write(
+                base.join(name).join(format!("{name}.ts")),
+                format!(
+                    "export const {name} = 1;
+"
+                ),
+            )
+            .expect("write");
+        }
+        let run = |name: &str| {
+            let vars: EnvVars = [
+                ("ACE_INDEX_DIR", base.join(format!("idx-{name}"))),
+                ("ACE_ROOT", base.join(name)),
+                ("ACE_MODEL_CACHE", base.join(format!("models-{name}"))),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string_lossy().into_owned()))
+            .collect();
+            execute(
+                &strings(&["locate", name, "--json", "--quiet"]),
+                &base,
+                &vars,
+            )
+        };
+        let one = run("one");
+        let two = run("two");
+        assert_eq!(one.code, 0, "{}", one.stdout);
+        assert_eq!(two.code, 0, "{}", two.stdout);
+        assert!(one.stdout.contains("one.ts") && !one.stdout.contains("two.ts"));
+        assert!(two.stdout.contains("two.ts") && !two.stdout.contains("one.ts"));
+        assert!(base.join("idx-one").is_dir() && base.join("idx-two").is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn help_and_unknown_commands_do_not_reach_the_engine() {
         let cwd = Path::new("/work");
-        let help = execute(&strings(&["--help"]), cwd);
+        let vars = EnvVars::new();
+        let help = execute(&strings(&["--help"]), cwd, &vars);
         assert_eq!(help.code, 0);
         assert!(
             help.stdout
@@ -333,10 +608,10 @@ mod tests {
         );
         assert!(help.stdout.ends_with("Only changed files are re-parsed.\n"));
 
-        let json_help = execute(&strings(&["--json"]), cwd);
+        let json_help = execute(&strings(&["--json"]), cwd, &vars);
         assert_eq!(json_help.stdout, help.stdout);
 
-        let unknown = execute(&strings(&["bogus"]), cwd);
+        let unknown = execute(&strings(&["bogus"]), cwd, &vars);
         assert_eq!(unknown.code, 2);
         assert!(
             unknown
@@ -348,7 +623,7 @@ mod tests {
     #[test]
     fn embed_settings_come_from_the_environment() {
         let read = |pairs: &'static [(&'static str, &'static str)]| {
-            embed_settings(Path::new("/work"), move |name: &str| {
+            EmbedSettings::from_vars(Path::new("/work"), move |name: &str| {
                 pairs
                     .iter()
                     .find(|(key, _)| *key == name)
@@ -368,6 +643,7 @@ mod tests {
                 fake: true,
                 env_model: Some(" BAAI/bge-small-en-v1.5 ".into()),
                 cache_dir: PathBuf::from("/work/models"),
+                cache_explicit: true,
                 threads: Some(3),
                 ..EmbedSettings::default()
             }
@@ -381,6 +657,7 @@ mod tests {
         assert!(!settings.fake);
         assert_eq!(settings.env_model, None);
         assert_eq!(settings.threads, None);
+        assert!(!settings.cache_explicit);
         assert_eq!(
             settings.cache_dir,
             PathBuf::from("/home/u/.cache/ace/models")
@@ -391,6 +668,7 @@ mod tests {
             settings.cache_dir,
             PathBuf::from("/work/h/.cache/ace/models")
         );
+        assert!(!settings.cache_explicit);
         assert_eq!(settings.threads, None);
     }
 

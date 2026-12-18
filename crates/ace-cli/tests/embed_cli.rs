@@ -2,6 +2,8 @@
 //! exist but the model cache is missing, and a smoke test of `embed` then hybrid and embed-only
 //! `query` with the fake.
 
+mod support;
+
 use ace_core::embedding::DEFAULT_EMBED_MODEL;
 use ace_core::request::{Command, GlobalOptions, Request};
 use ace_embed::fake::FakeEmbedder;
@@ -66,7 +68,7 @@ impl Scratch {
         for (key, value) in vars {
             command.env(key, value);
         }
-        let output = command.output().expect("runs ace");
+        let output = support::parity::run(&mut command);
         (
             output.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -289,4 +291,10 @@ fn embed_then_hybrid_and_embed_only_query_with_the_fake() {
         extra["error"]["message"],
         "Usage: ace embed [--model name] [--device name] [--dtype name] [--batch-size N|auto] [--write-batch-size N] [--force] [--profile] [--json] [--quiet]"
     );
+}
+
+/// This binary's tests once more, through a daemon, compared with their one-shot run.
+#[test]
+fn parity_through_the_daemon() {
+    support::parity::drive(env!("CARGO_CRATE_NAME"));
 }

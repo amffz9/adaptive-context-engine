@@ -12,8 +12,22 @@
     "signature": "namespace NS",
     "tokens": 11,
     "signatureTokens": 4,
-    "children": [],
+    "children": [
+     "g"
+    ],
     "exported": false
+   },
+   {
+    "name": "g",
+    "kind": "function",
+    "lineStart": 1,
+    "lineEnd": 1,
+    "signature": "function g(): void",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "NS"
    }
   ],
   "imports": [],
@@ -23,14 +37,7 @@
     "name": "NS",
     "line": 1,
     "column": 19,
-    "contextSymbol": "NS"
-   },
-   {
-    "kind": "usage",
-    "name": "g",
-    "line": 1,
-    "column": 33,
-    "contextSymbol": "NS"
+    "contextSymbol": "g"
    }
   ]
  }

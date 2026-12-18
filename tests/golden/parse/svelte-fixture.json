@@ -1,0 +1,233 @@
+{
+ "path": "Fixture.svelte",
+ "source": "<script module lang=\"ts\">\n  export const shared = 1;\n</script>\n\n<script lang=\"ts\">\n  import Button from './Button.svelte';\n  let { name }: { name: string } = $props();\n  let count = $state(0);\n  function save(): void { count += 1; }\n</script>\n\n<h1 class=\"title\">Hello {name.toUpperCase()}</h1>\n<Button on:click={save} label=\"Go\" />\n{#each items as item, i (item.id)}\n  <p>{item.label}</p>\n{/each}\n{#if count > 1}<span>{count}</span>{:else}none{/if}\n{#snippet row(entry)}<td>{entry}</td>{/snippet}\n{@render row(count)}\n\n<style lang=\"scss\">\n  .title { color: red; }\n</style>\n",
+ "macroRules": null,
+ "expected": {
+  "symbols": [
+   {
+    "name": "Fixture",
+    "kind": "component",
+    "lineStart": 1,
+    "lineEnd": 23,
+    "signature": "<Fixture>",
+    "tokens": 164,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "shared",
+    "kind": "constant",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "const shared = 1",
+    "tokens": 3,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "{ name }",
+    "kind": "variable",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "let { name }: { name: string } = $props()",
+    "tokens": 11,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "count",
+    "kind": "variable",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "let count = $state(0)",
+    "tokens": 5,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "save",
+    "kind": "function",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "function save(): void",
+    "tokens": 11,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "row",
+    "kind": "function",
+    "lineStart": 18,
+    "lineEnd": 18,
+    "signature": "{#snippet row(entry)}",
+    "tokens": 14,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": ".title",
+    "kind": "selector",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": ".title",
+    "tokens": 7,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "./Button.svelte",
+    "names": [
+     "default",
+     "Button"
+    ],
+    "line": 6,
+    "bindings": [
+     {
+      "importedName": "default",
+      "localName": "Button",
+      "line": 6,
+      "column": 10,
+      "kind": "default"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "export",
+    "name": "shared",
+    "line": 2,
+    "column": 3
+   },
+   {
+    "kind": "import",
+    "name": "default",
+    "line": 6,
+    "column": 10,
+    "source": "./Button.svelte"
+   },
+   {
+    "kind": "import",
+    "name": "Button",
+    "line": 6,
+    "column": 10,
+    "source": "./Button.svelte"
+   },
+   {
+    "kind": "usage",
+    "name": "$props",
+    "line": 7,
+    "column": 36,
+    "contextSymbol": "{ name }"
+   },
+   {
+    "kind": "usage",
+    "name": "$state",
+    "line": 8,
+    "column": 15,
+    "contextSymbol": "count"
+   },
+   {
+    "kind": "usage",
+    "name": "count",
+    "line": 9,
+    "column": 27,
+    "contextSymbol": "save"
+   },
+   {
+    "kind": "usage",
+    "name": "name",
+    "line": 12,
+    "column": 26
+   },
+   {
+    "kind": "member",
+    "name": "toUpperCase",
+    "line": 12,
+    "column": 31
+   },
+   {
+    "kind": "usage",
+    "name": "Button",
+    "line": 13,
+    "column": 2
+   },
+   {
+    "kind": "usage",
+    "name": "save",
+    "line": 13,
+    "column": 19
+   },
+   {
+    "kind": "usage",
+    "name": "items",
+    "line": 14,
+    "column": 8
+   },
+   {
+    "kind": "usage",
+    "name": "item",
+    "line": 14,
+    "column": 26
+   },
+   {
+    "kind": "member",
+    "name": "id",
+    "line": 14,
+    "column": 31
+   },
+   {
+    "kind": "usage",
+    "name": "item",
+    "line": 15,
+    "column": 7
+   },
+   {
+    "kind": "member",
+    "name": "label",
+    "line": 15,
+    "column": 12
+   },
+   {
+    "kind": "usage",
+    "name": "count",
+    "line": 17,
+    "column": 6
+   },
+   {
+    "kind": "usage",
+    "name": "count",
+    "line": 17,
+    "column": 23
+   },
+   {
+    "kind": "usage",
+    "name": "entry",
+    "line": 18,
+    "column": 27,
+    "contextSymbol": "row"
+   },
+   {
+    "kind": "usage",
+    "name": "row",
+    "line": 19,
+    "column": 10
+   },
+   {
+    "kind": "usage",
+    "name": "count",
+    "line": 19,
+    "column": 14
+   }
+  ]
+ }
+}

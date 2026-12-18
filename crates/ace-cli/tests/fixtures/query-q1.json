@@ -140,7 +140,7 @@
     "data": null,
     "error": {
      "code": "usage",
-     "message": "Unexpected argument for \"ace query\": and"
+     "message": "Unexpected argument for \"ace query\": and\nUsage: ace query <text> [--max N] [--kinds class,method,property] [--exact] [--from path] [--symbols-only | --files-only] [--no-embed | --embed-only] [--device name] [--explain]"
     },
     "warnings": [],
     "suggestions": [],

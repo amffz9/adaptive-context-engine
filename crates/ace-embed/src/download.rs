@@ -1,10 +1,12 @@
 //! Model download (feature `download`). Only `ace embed` downloads. Files come from
 //! `https://huggingface.co/<repo>/resolve/main/<file>` into `<cache>/<repo>/<file>`, written as
-//! `<file>.part-<pid>` and renamed into place so an interrupted download never looks complete. A
-//! file that is already present is not fetched again. Proxy settings come from the environment
-//! (`ALL_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), TLS trust from the platform's root store.
+//! a temporary file per process and thread, then renamed into place after completion. A
+//! file that is already present is not fetched again. Proxy settings come with the request
+//! ([`Network`]: the client's `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), TLS trust
+//! from the platform's root store.
 
 use crate::files::model_file_path;
+use crate::{EmbedError, Network};
 use ace_core::embedding::EmbedModel;
 use std::fs;
 use std::io::{Read, Write};
@@ -13,11 +15,32 @@ use ureq::config::Config;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Hub base URL; `ACE_HF_ENDPOINT` overrides it (tests, mirrors).
-fn endpoint() -> String {
-    match std::env::var("ACE_HF_ENDPOINT") {
-        Ok(value) if !value.trim().is_empty() => value.trim().trim_end_matches('/').to_string(),
+fn endpoint(network: &Network) -> String {
+    match network.endpoint.as_deref() {
+        Some(value) if !value.trim().is_empty() => value.trim().trim_end_matches('/').to_string(),
         _ => "https://huggingface.co".to_string(),
     }
+}
+
+/// Whether `host` matches a `NO_PROXY` list (exact host, `.suffix` or `suffix`, or `*`).
+pub fn bypasses_proxy(no_proxy: &str, host: &str) -> bool {
+    no_proxy
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let suffix = entry.trim_start_matches('.');
+            entry == "*" || host == suffix || host.ends_with(&format!(".{suffix}"))
+        })
+}
+
+/// The host of an `http(s)://host[:port]/...` URL.
+fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _)| host)
 }
 
 /// The URL of one repository file at revision `main`.
@@ -28,12 +51,28 @@ pub fn file_url(base: &str, repo: &str, file: &str) -> String {
 /// The partial-file name used while `path` downloads.
 pub fn part_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".part-{}", std::process::id()));
+    // Concurrent model loads can share a process and cache on a cold start.
+    name.push(format!(
+        ".part-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     path.with_file_name(name)
 }
 
-fn agent() -> ureq::Agent {
+fn agent(network: &Network, base: &str) -> ureq::Agent {
+    let proxy = network
+        .proxy
+        .as_deref()
+        .filter(|_| {
+            !network
+                .no_proxy
+                .as_deref()
+                .is_some_and(|list| bypasses_proxy(list, url_host(base)))
+        })
+        .and_then(|url| ureq::Proxy::new(url).ok());
     let config = Config::builder()
+        .proxy(proxy)
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::Rustls)
@@ -46,15 +85,17 @@ fn agent() -> ureq::Agent {
 
 /// Fetches every file of `required` that is missing under `<cache_dir>/<repo>/`, in order,
 /// calling `notify` with one `[ace] downloading <repo>/<file> (<MB> MB)…` line before each.
-/// The error is the failure's text (the caller wraps it in `Unavailable`).
+/// A failure is a [`EmbedError::Runtime`] with the failure's text (the caller wraps it in
+/// `Unavailable` with [`EmbedError::while_loading`]).
 pub fn fetch_missing(
     cache_dir: &Path,
     model: &EmbedModel,
     required: &[&str],
+    network: &Network,
     notify: &dyn Fn(&str),
-) -> Result<(), String> {
-    let base = endpoint();
-    let agent = agent();
+) -> Result<(), EmbedError> {
+    let base = endpoint(network);
+    let agent = agent(network, &base);
     for file in required {
         let path = model_file_path(cache_dir, model, file);
         if path.is_file() {
@@ -77,11 +118,11 @@ fn fetch_one(
     path: &Path,
     label: &str,
     notify: &dyn Fn(&str),
-) -> Result<(), String> {
+) -> Result<(), EmbedError> {
     let mut response = agent
         .get(url)
         .call()
-        .map_err(|error| format!("download of {url} failed: {error}"))?;
+        .map_err(|error| EmbedError::Runtime(format!("download of {url} failed: {error}")))?;
     let expected: Option<u64> = response
         .headers()
         .get("content-length")
@@ -95,45 +136,49 @@ fn fetch_one(
         None => notify(&format!("[ace] downloading {label}\u{2026}")),
     }
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|error| {
+            EmbedError::Runtime(format!("cannot create {}: {error}", parent.display()))
+        })?;
     }
     let part = part_path(path);
-    let copied = (|| -> Result<u64, String> {
-        let mut out = fs::File::create(&part)
-            .map_err(|error| format!("cannot write {}: {error}", part.display()))?;
+    let copied = (|| -> Result<u64, EmbedError> {
+        let mut out = fs::File::create(&part).map_err(|error| {
+            EmbedError::Runtime(format!("cannot write {}: {error}", part.display()))
+        })?;
         let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
         let mut buffer = vec![0u8; 256 * 1024];
         let mut total = 0u64;
         loop {
-            let read = reader
-                .read(&mut buffer)
-                .map_err(|error| format!("download of {url} interrupted: {error}"))?;
+            let read = reader.read(&mut buffer).map_err(|error| {
+                EmbedError::Runtime(format!("download of {url} interrupted: {error}"))
+            })?;
             if read == 0 {
                 break;
             }
-            out.write_all(&buffer[..read])
-                .map_err(|error| format!("cannot write {}: {error}", part.display()))?;
+            out.write_all(&buffer[..read]).map_err(|error| {
+                EmbedError::Runtime(format!("cannot write {}: {error}", part.display()))
+            })?;
             total += read as u64;
         }
-        out.flush()
-            .map_err(|error| format!("cannot write {}: {error}", part.display()))?;
+        out.flush().map_err(|error| {
+            EmbedError::Runtime(format!("cannot write {}: {error}", part.display()))
+        })?;
         Ok(total)
     })();
-    let finish = |copied: u64| -> Result<(), String> {
+    let finish = |copied: u64| -> Result<(), EmbedError> {
         if let Some(expected) = expected
             && expected != copied
         {
-            return Err(format!(
+            return Err(EmbedError::Runtime(format!(
                 "download of {url} was cut short ({copied} of {expected} bytes)"
-            ));
+            )));
         }
         fs::rename(&part, path).map_err(|error| {
-            format!(
+            EmbedError::Runtime(format!(
                 "cannot move {} to {}: {error}",
                 part.display(),
                 path.display()
-            )
+            ))
         })
     };
     match copied.and_then(finish) {
@@ -164,7 +209,11 @@ mod tests {
         );
         let part = part_path(Path::new("/c/m/onnx/model.onnx"));
         let name = part.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(name, format!("model.onnx.part-{}", std::process::id()));
+        assert!(name.starts_with(&format!("model.onnx.part-{}-", std::process::id())));
+        let other = std::thread::spawn(|| part_path(Path::new("/c/m/onnx/model.onnx")))
+            .join()
+            .unwrap();
+        assert_ne!(part, other);
         assert_eq!(part.parent(), Path::new("/c/m/onnx").into());
     }
 
@@ -219,7 +268,10 @@ mod tests {
         let called = std::cell::Cell::new(false);
         // Every file exists, so no request is made (this test has no network) and nothing is
         // announced.
-        fetch_missing(&dir, model, &required, &|_| called.set(true)).unwrap();
+        fetch_missing(&dir, model, &required, &Network::default(), &|_| {
+            called.set(true)
+        })
+        .unwrap();
         assert!(!called.get());
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -233,7 +285,7 @@ mod tests {
         let target = dir.join("repo/onnx/m.onnx");
         let lines = std::cell::RefCell::new(Vec::new());
         let notify = |line: &str| lines.borrow_mut().push(line.to_string());
-        let agent = agent();
+        let agent = agent(&Network::default(), &base);
         fetch_one(
             &agent,
             &format!("{base}/repo/m.onnx"),
@@ -252,7 +304,12 @@ mod tests {
         let other = dir.join("repo/onnx/gone.onnx");
         let error =
             fetch_one(&agent, &format!("{base}/missing"), &other, "x", &notify).unwrap_err();
-        assert!(error.contains("failed"), "{error}");
+        assert!(
+            error
+                .message()
+                .starts_with(&format!("download of {base}/missing failed: ")),
+            "{error}"
+        );
         assert!(!other.exists() && !part_path(&other).exists());
         assert_eq!(HITS.load(Ordering::SeqCst), 2);
         fs::remove_dir_all(&dir).unwrap();

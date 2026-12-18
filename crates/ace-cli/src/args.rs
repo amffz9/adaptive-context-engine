@@ -6,11 +6,11 @@
 
 use ace_core::request::{
     BenchmarkRequest, CacheRequest, Command, EmbedRequest, GlobalOptions, GrepRequest,
-    InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request,
+    InspectRequest, LsRequest, QueryRequest, QueryTextRequest, RefsRequest, Request, UninitRequest,
 };
 use ace_core::text::{js_lower, js_trim};
 
-use crate::help::help_text;
+use crate::help::{help_text, usage_lines};
 
 /// A usage error from parsing; becomes an envelope with command `help`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ impl ParseError {
     }
 }
 
-const BOOLEAN_FLAGS: [&str; 16] = [
+const BOOLEAN_FLAGS: [&str; 18] = [
     "json",
     "quiet",
     "exact",
@@ -43,9 +43,11 @@ const BOOLEAN_FLAGS: [&str; 16] = [
     "profile",
     "regex",
     "ignore-case",
+    "count",
+    "compact",
 ];
 
-const VALUE_FLAGS: [&str; 16] = [
+const VALUE_FLAGS: [&str; 19] = [
     "max",
     "in",
     "level",
@@ -62,15 +64,21 @@ const VALUE_FLAGS: [&str; 16] = [
     "batch-size",
     "write-batch-size",
     "sample-size",
+    "context",
+    "before-context",
+    "after-context",
 ];
 
-/// Flags every command accepts (`no-daemon` and `foreground` are accepted and ignored).
+/// Flags every command accepts (`no-daemon` is read by [`no_daemon`]; `foreground` is accepted
+/// and ignored).
 const GLOBAL_FLAGS: [&str; 5] = ["json", "quiet", "root", "no-daemon", "foreground"];
 
 /// The result of the left-to-right scan, before any command is interpreted.
 struct Scanned {
     command: Option<String>,
     positional: Vec<String>,
+    /// Where in `argv` each positional came from.
+    positional_at: Vec<usize>,
     /// Every flag in order of appearance (boolean flags carry `"true"` or their inline value).
     flags: Vec<(String, String)>,
     /// `--help` seen after the command (before it, it sets the command to `help`).
@@ -106,6 +114,7 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
     let mut scanned = Scanned {
         command: None,
         positional: Vec::new(),
+        positional_at: Vec::new(),
         flags: Vec::new(),
         help_after_command: false,
     };
@@ -114,10 +123,30 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
         let arg = &argv[index];
         index += 1;
         let Some(body) = arg.strip_prefix("--") else {
+            let is_grep = scanned.command.as_deref().and_then(canonical_command) == Some("grep");
+            if let Some((key, inline)) = is_grep.then(|| grep_short_flag(arg)).flatten() {
+                if matches!(key, "ignore-case" | "count") {
+                    scanned.flags.push((key.to_string(), "true".to_string()));
+                    continue;
+                }
+                let value = match inline {
+                    Some(value) => value.to_string(),
+                    None => match argv.get(index) {
+                        Some(next) if !next.starts_with("--") => {
+                            index += 1;
+                            next.clone()
+                        }
+                        _ => return Err(ParseError::new(format!("Missing value for {arg}"))),
+                    },
+                };
+                scanned.flags.push((key.to_string(), value));
+                continue;
+            }
             if scanned.command.is_none() {
                 scanned.command = Some(arg.clone());
             } else {
                 scanned.positional.push(arg.clone());
+                scanned.positional_at.push(index - 1);
             }
             continue;
         };
@@ -153,9 +182,83 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
             }
             continue;
         }
-        return Err(ParseError::new(format!("Unknown flag: --{key}")));
+        let message = format!("Unknown flag: --{key}");
+        return Err(
+            match scanned.command.as_deref().and_then(canonical_command) {
+                Some(canonical) => command_error(canonical, &format!("--{key}"), message),
+                None => ParseError::new(message),
+            },
+        );
     }
     Ok(scanned)
+}
+
+/// The short ripgrep flags `ace grep` also takes: `-i`, `-c`, and `-C`, `-A`, `-B` with a count
+/// given as the next argument or attached (`-C3`). Returns the long flag and an attached value.
+fn grep_short_flag(arg: &str) -> Option<(&'static str, Option<&str>)> {
+    match arg {
+        "-i" => return Some(("ignore-case", None)),
+        "-c" => return Some(("count", None)),
+        _ => {}
+    }
+    let key = match arg.get(..2)? {
+        "-C" => "context",
+        "-A" => "after-context",
+        "-B" => "before-context",
+        _ => return None,
+    };
+    let rest = &arg[2..];
+    if rest.is_empty() {
+        Some((key, None))
+    } else if rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        Some((key, Some(rest)))
+    } else {
+        None
+    }
+}
+
+/// What to use instead of a flag `ace <command>` does not take, for flags agents carry over from
+/// grep, ripgrep and other tools.
+fn flag_hint(command: &str, flag: &str) -> Option<&'static str> {
+    let grep = command == "grep";
+    Some(match flag {
+        "-n" | "--line-number" if grep => "line numbers are always shown",
+        "-w" | "--word-regexp" if grep => r"use --regex with \bword\b",
+        "-E" | "-P" | "-e" | "--regexp" | "--extended-regexp" | "--perl-regexp" if grep => {
+            "use --regex"
+        }
+        "-F" | "--fixed-strings" if grep => "text is matched literally unless --regex is given",
+        "-r" | "-R" | "--recursive" if grep => "grep always searches every indexed file",
+        "-g" | "--glob" | "--include" | "-t" | "--type" if grep => {
+            "use --in <path|glob>, e.g. --in '*.rs' or --in src/net"
+        }
+        "-m" | "--max-count" if grep => "use --max N (it counts matching lines)",
+        "-l" | "--files-with-matches" if grep => "use --count for one line per file",
+        "--context" | "--before-context" | "--after-context" | "-C" | "-A" | "-B" => {
+            "context lines are an ace grep option; ace inspect <file> --level L2 --symbol <name> reads a whole body"
+        }
+        "--limit" | "-n" => "use --max N where the command takes it",
+        _ => return None,
+    })
+}
+
+/// A usage error for `ace <command>`: `message`, a hint for `flag` when there is one, and the
+/// command's synopsis from the help text.
+fn command_error(command: &str, flag: &str, message: String) -> ParseError {
+    let mut text = message;
+    if let Some(hint) = flag_hint(command, flag) {
+        text.push_str(&format!(" ({hint})"));
+    }
+    for line in usage_lines(command) {
+        text.push_str(&format!("\nUsage: {line}"));
+    }
+    ParseError::new(text)
+}
+
+/// Whether a positional looks like a short flag (`-w`, `-n`), not a value such as `-5`.
+fn looks_like_short_flag(arg: &str) -> bool {
+    let mut chars = arg.chars();
+    chars.next() == Some('-') && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 /// The flags a command accepts besides the global ones.
@@ -164,7 +267,17 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         "inspect" => &["level", "symbol", "symbols", "kinds", "kind"],
         "locate" => &["max", "exact", "from"],
         "search" => &["max", "kinds", "kind", "exact", "all", "from"],
-        "grep" => &["regex", "ignore-case", "max", "from"],
+        "grep" => &[
+            "regex",
+            "ignore-case",
+            "count",
+            "compact",
+            "max",
+            "from",
+            "context",
+            "before-context",
+            "after-context",
+        ],
         "refs" => &["exact", "all", "from"],
         "query" => &[
             "max",
@@ -181,6 +294,7 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         ],
         "ls" => &["tree"],
         "cache" => &["all", "older-than"],
+        "uninit" => &["force"],
         "embed" => &[
             "model",
             "force",
@@ -199,10 +313,10 @@ fn command_flags(command: &str) -> &'static [&'static str] {
 /// reports a wrong count with the usage text (envelope command `cache` or `embed`).
 fn max_positionals(command: &str) -> usize {
     match command {
-        "stats" | "reindex" => 0,
+        "stats" | "reindex" | "uninit" => 0,
         "cache" | "embed" | "benchmark" => usize::MAX,
-        // Several names in one call.
-        "refs" => usize::MAX,
+        // Several names (or files) in one call.
+        "refs" | "inspect" => usize::MAX,
         _ => 1,
     }
 }
@@ -220,6 +334,7 @@ fn canonical_command(name: &str) -> Option<&'static str> {
         "stats" => Some("stats"),
         "reindex" => Some("reindex"),
         "cache" => Some("cache"),
+        "uninit" => Some("uninit"),
         "embed" => Some("embed"),
         "benchmark" => Some("benchmark"),
         _ => None,
@@ -237,6 +352,91 @@ fn first_positional(scanned: &Scanned) -> Option<String> {
         .first()
         .filter(|value| !value.is_empty())
         .cloned()
+}
+
+/// The file path a line of `ace inspect -`'s stdin names: the line trimmed, cut before a
+/// `:<line>` suffix (`a.rs:12  fn f()` as `search` prints it), or `None` for an empty line, an
+/// indented one (a match or definition under `grep`'s file lines) or one in parentheses (a
+/// closing note such as `(3 more; ...)`). A path that starts with `-` gets `./` so it is not read
+/// as a flag.
+fn stdin_path(line: &str) -> Option<String> {
+    if line.starts_with([' ', '\t']) {
+        return None;
+    }
+    let line = js_trim(line);
+    if line.is_empty() || (line.starts_with('(') && line.ends_with(')')) {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    let cut = bytes.iter().enumerate().find_map(|(at, byte)| {
+        if *byte != b':' {
+            return None;
+        }
+        let digits = bytes[at + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let after = bytes.get(at + 1 + digits);
+        (digits > 0 && after.is_none_or(|b| b.is_ascii_whitespace() || *b == b':')).then_some(at)
+    });
+    let path = js_trim(&line[..cut.unwrap_or(line.len())]);
+    if path.is_empty() {
+        return None;
+    }
+    Some(if path.starts_with('-') {
+        format!("./{path}")
+    } else {
+        path.to_string()
+    })
+}
+
+/// `ace inspect -`: `argv` with its first `-` file replaced by the paths `read` returns (stdin,
+/// one per line, see [`stdin_path`]) and any later `-` dropped. Any other command line comes
+/// back unchanged and `read` is not called. An error when stdin names no path and no other file
+/// is given, or when it cannot be read.
+pub fn expand_stdin(
+    argv: &[String],
+    read: impl FnOnce() -> std::io::Result<String>,
+) -> Result<Vec<String>, ParseError> {
+    let Ok(scanned) = scan(argv) else {
+        return Ok(argv.to_vec());
+    };
+    let is_inspect = scanned.command.as_deref().and_then(canonical_command) == Some("inspect");
+    let dashes: Vec<usize> = scanned
+        .positional
+        .iter()
+        .zip(&scanned.positional_at)
+        .filter(|(value, _)| value.as_str() == "-")
+        .map(|(_, at)| *at)
+        .collect();
+    let Some(&first) = dashes
+        .first()
+        .filter(|_| is_inspect && !scanned.help_after_command)
+    else {
+        return Ok(argv.to_vec());
+    };
+    let text = read()
+        .map_err(|error| ParseError::new(format!("Cannot read file paths from stdin: {error}")))?;
+    let paths: Vec<String> = text.lines().filter_map(stdin_path).collect();
+    if paths.is_empty() && scanned.positional.len() == dashes.len() {
+        return Err(ParseError::new(
+            "No file paths on stdin for \"ace inspect -\" (one path per line).",
+        ));
+    }
+    let mut expanded = Vec::with_capacity(argv.len() + paths.len());
+    for (at, arg) in argv.iter().enumerate() {
+        if at == first {
+            expanded.extend(paths.iter().cloned());
+        } else if !dashes.contains(&at) {
+            expanded.push(arg.clone());
+        }
+    }
+    Ok(expanded)
+}
+
+/// Whether `argv` carries `--no-daemon` (any command takes it): the command runs one-shot.
+pub fn no_daemon(argv: &[String]) -> bool {
+    scan(argv).is_ok_and(|scanned| scanned.has("no-daemon"))
 }
 
 /// Parses `argv` without the program name.
@@ -280,20 +480,41 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     for (key, _) in &scanned.flags {
         let key = key.as_str();
         if !GLOBAL_FLAGS.contains(&key) && !accepted.contains(&key) && !(takes_in && key == "in") {
-            return Err(ParseError::new(format!(
-                "Flag --{key} is not valid for \"ace {canonical}\""
-            )));
+            return Err(command_error(
+                canonical,
+                &format!("--{key}"),
+                format!("Flag --{key} is not valid for \"ace {canonical}\""),
+            ));
         }
     }
-    if let Some(extra) = scanned.positional.get(max_positionals(canonical)) {
-        return Err(ParseError::new(format!(
-            "Unexpected argument for \"ace {canonical}\": {extra}"
-        )));
+    let extra = scanned.positional.get(max_positionals(canonical));
+    // `ace grep -w foo` reads `-w` as the text: report the flag, not `foo`. `refs` and `inspect`
+    // take any number of names or files, and none starts with `-` and a letter, so
+    // `ace refs x -C 3` is reported too.
+    if (extra.is_some() || matches!(canonical, "refs" | "inspect"))
+        && let Some(flag) = scanned
+            .positional
+            .iter()
+            .find(|arg| looks_like_short_flag(arg))
+    {
+        return Err(command_error(
+            canonical,
+            flag,
+            format!("Unknown flag for \"ace {canonical}\": {flag}"),
+        ));
+    }
+    if let Some(extra) = extra {
+        return Err(command_error(
+            canonical,
+            extra,
+            format!("Unexpected argument for \"ace {canonical}\": {extra}"),
+        ));
     }
 
     let command = match canonical {
         "inspect" => Command::Inspect(InspectRequest {
             file: first_positional(&scanned),
+            more: scanned.positional.iter().skip(1).cloned().collect(),
             level: scanned.last_non_empty("level"),
             symbols: collect_symbols(&scanned),
             kinds: collect_kinds(&scanned),
@@ -315,6 +536,11 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             max: scanned.last_non_empty("max"),
             from: scanned.last_non_empty("from"),
             within: within(&scanned),
+            context: scanned.last("context").map(str::to_string),
+            before: scanned.last("before-context").map(str::to_string),
+            after: scanned.last("after-context").map(str::to_string),
+            count: scanned.has("count"),
+            compact: scanned.has("compact"),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),
@@ -342,6 +568,10 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             // `--older-than=` stays `Some("")`: the command rejects it.
             older_than: scanned.last("older-than").map(str::to_string),
             root: global.root.clone(),
+        }),
+        "uninit" => Command::Uninit(UninitRequest {
+            root: global.root.clone(),
+            force: scanned.has("force"),
         }),
         "embed" => Command::Embed(EmbedRequest {
             positionals: scanned.positional.clone(),
@@ -442,6 +672,11 @@ mod tests {
         parse(parts).expect_err("fails").message
     }
 
+    /// The first line of a usage error (later lines carry the command's synopsis).
+    fn error_line(parts: &[&str]) -> String {
+        error(parts).lines().next().unwrap_or_default().to_string()
+    }
+
     #[test]
     fn no_command_means_help() {
         assert_eq!(command(&[]), Command::Help { command: None });
@@ -508,14 +743,94 @@ mod tests {
             error(&["search", "foo", "--kinds", "--json"]),
             "Missing value for --kinds"
         );
+        assert_eq!(error(&["grep", "foo", "-C"]), "Missing value for -C");
+    }
+
+    fn grep(parts: &[&str]) -> GrepRequest {
+        match command(parts) {
+            Command::Grep(request) => request,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn grep_takes_ripgrep_short_flags() {
+        let request = grep(&["grep", "foo", "-C", "3", "-i"]);
+        assert_eq!(request.context.as_deref(), Some("3"));
+        assert!(request.ignore_case);
+        let request = grep(&["g", "foo", "-A2", "-B", "1"]);
+        assert_eq!(request.after.as_deref(), Some("2"));
+        assert_eq!(request.before.as_deref(), Some("1"));
+        assert_eq!(
+            grep(&["grep", "foo", "--context=4"]).context.as_deref(),
+            Some("4")
+        );
+        // Only after the command, and only for grep: elsewhere a dash token stays plain.
+        assert_eq!(
+            command(&["search", "-C"]),
+            Command::Search(QueryRequest {
+                query: Some("-C".into()),
+                ..QueryRequest::default()
+            })
+        );
+        // `-Cx` is not a count, so it is the text.
+        assert_eq!(grep(&["grep", "-Cx"]).pattern.as_deref(), Some("-Cx"));
+        let request = grep(&["grep", "foo", "-c"]);
+        assert!(request.count && !request.compact);
+        let request = grep(&["grep", "foo", "--compact"]);
+        assert!(request.compact && !request.count);
+        assert!(
+            error(&["grep", "foo", "-l"]).starts_with(
+                "Unknown flag for \"ace grep\": -l (use --count for one line per file)"
+            )
+        );
+        assert!(
+            error(&["search", "foo", "--count"])
+                .starts_with("Flag --count is not valid for \"ace search\"")
+        );
+    }
+
+    #[test]
+    fn unknown_flags_name_a_replacement_and_the_usage() {
+        let message = error(&["grep", "-w", "foo"]);
+        assert_eq!(
+            message.lines().next(),
+            Some(r#"Unknown flag for "ace grep": -w (use --regex with \bword\b)"#)
+        );
+        assert!(
+            message.contains("\nUsage: ace grep <text> [--regex]"),
+            "{message}"
+        );
+        assert!(
+            error(&["grep", "foo", "--glob", "*.rs"])
+                .starts_with("Unknown flag: --glob (use --in <path|glob>")
+        );
+        assert!(error(&["refs", "x", "-C", "3"]).starts_with(
+            "Unknown flag for \"ace refs\": -C (context lines are an ace grep option"
+        ));
+        assert!(
+            error(&["search", "x", "--context", "2"])
+                .starts_with("Flag --context is not valid for \"ace search\" (context lines")
+        );
+        // Every synopsis of a grouped entry is listed.
+        assert_eq!(
+            error(&["cache", "--exact"])
+                .lines()
+                .filter(|l| l.starts_with("Usage: "))
+                .count(),
+            3
+        );
     }
 
     #[test]
     fn unknown_flags_are_usage_errors() {
-        assert_eq!(error(&["search", "x", "--bogus"]), "Unknown flag: --bogus");
-        assert_eq!(error(&["search", "x", "--"]), "Unknown flag: --");
         assert_eq!(
-            error(&["stats", "--help=1", "--nope=2"]),
+            error_line(&["search", "x", "--bogus"]),
+            "Unknown flag: --bogus"
+        );
+        assert_eq!(error_line(&["search", "x", "--"]), "Unknown flag: --");
+        assert_eq!(
+            error_line(&["stats", "--help=1", "--nope=2"]),
             "Unknown flag: --nope"
         );
     }
@@ -710,25 +1025,25 @@ mod tests {
 
     #[test]
     fn flag_scan_errors_come_before_unknown_command() {
-        assert_eq!(error(&["bogus", "--nope"]), "Unknown flag: --nope");
+        assert_eq!(error_line(&["bogus", "--nope"]), "Unknown flag: --nope");
     }
 
     #[test]
     fn flags_a_command_does_not_use_are_rejected() {
         assert_eq!(
-            error(&["stats", "--exact"]),
+            error_line(&["stats", "--exact"]),
             "Flag --exact is not valid for \"ace stats\""
         );
         assert_eq!(
-            error(&["refs", "x", "--max", "3"]),
+            error_line(&["refs", "x", "--max", "3"]),
             "Flag --max is not valid for \"ace refs\""
         );
         assert_eq!(
-            error(&["locate", "x", "--kinds", "class"]),
+            error_line(&["locate", "x", "--kinds", "class"]),
             "Flag --kinds is not valid for \"ace locate\""
         );
         assert_eq!(
-            error(&["ls", "--level", "L1"]),
+            error_line(&["ls", "--level", "L1"]),
             "Flag --level is not valid for \"ace ls\""
         );
     }
@@ -760,15 +1075,15 @@ mod tests {
     #[test]
     fn extra_positionals_are_rejected() {
         assert_eq!(
-            error(&["search", "a", "b"]),
+            error_line(&["search", "a", "b"]),
             "Unexpected argument for \"ace search\": b"
         );
         assert_eq!(
-            error(&["stats", "x"]),
+            error_line(&["stats", "x"]),
             "Unexpected argument for \"ace stats\": x"
         );
         assert_eq!(
-            error(&["ls", "a", "b"]),
+            error_line(&["ls", "a", "b"]),
             "Unexpected argument for \"ace ls\": b"
         );
     }
@@ -833,11 +1148,11 @@ mod tests {
             })
         );
         assert_eq!(
-            error(&["query", "a", "b"]),
+            error_line(&["query", "a", "b"]),
             "Unexpected argument for \"ace query\": b"
         );
         assert_eq!(
-            error(&["query", "a", "--tree"]),
+            error_line(&["query", "a", "--tree"]),
             "Flag --tree is not valid for \"ace query\""
         );
         assert_eq!(
@@ -856,11 +1171,11 @@ mod tests {
         assert_eq!(parsed.command, Command::Reindex);
         assert_eq!(parsed.global.root.as_deref(), Some("/r"));
         assert_eq!(
-            error(&["reindex", "extra"]),
+            error_line(&["reindex", "extra"]),
             "Unexpected argument for \"ace reindex\": extra"
         );
         assert_eq!(
-            error(&["reindex", "--all"]),
+            error_line(&["reindex", "--all"]),
             "Flag --all is not valid for \"ace reindex\""
         );
         assert_eq!(
@@ -909,7 +1224,7 @@ mod tests {
             })
         );
         assert_eq!(
-            error(&["cache", "list", "--exact"]),
+            error_line(&["cache", "list", "--exact"]),
             "Flag --exact is not valid for \"ace cache\""
         );
         assert_eq!(
@@ -971,7 +1286,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            error(&["embed", "--sample-size", "3"]),
+            error_line(&["embed", "--sample-size", "3"]),
             "Flag --sample-size is not valid for \"ace embed\""
         );
         assert_eq!(
@@ -1014,11 +1329,11 @@ mod tests {
         );
         assert_eq!(error(&["embed", "--model"]), "Missing value for --model");
         assert_eq!(
-            error(&["embed", "--exact"]),
+            error_line(&["embed", "--exact"]),
             "Flag --exact is not valid for \"ace embed\""
         );
         assert_eq!(
-            error(&["query", "x", "--model", "m"]),
+            error_line(&["query", "x", "--model", "m"]),
             "Flag --model is not valid for \"ace query\""
         );
         assert_eq!(
@@ -1057,7 +1372,78 @@ mod tests {
                 level: Some("L2".into()),
                 symbols: vec!["x".into()],
                 kinds: vec!["class".into()],
+                ..InspectRequest::default()
             })
+        );
+    }
+
+    #[test]
+    fn inspect_takes_several_files_and_rejects_short_flags_among_them() {
+        assert_eq!(
+            command(&["inspect", "a.ts", "b.ts", "--level", "L0", "c.ts"]),
+            Command::Inspect(InspectRequest {
+                file: Some("a.ts".into()),
+                more: vec!["b.ts".into(), "c.ts".into()],
+                level: Some("L0".into()),
+                ..InspectRequest::default()
+            })
+        );
+        assert!(
+            error(&["inspect", "a.ts", "-x"]).starts_with("Unknown flag for \"ace inspect\": -x")
+        );
+        assert_eq!(
+            command(&["inspect", "-"]),
+            Command::Inspect(InspectRequest {
+                file: Some("-".into()),
+                ..InspectRequest::default()
+            })
+        );
+    }
+
+    fn strings(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_string()).collect()
+    }
+
+    #[test]
+    fn stdin_paths_replace_the_dash() {
+        let read = |text: &'static str| move || Ok(text.to_string());
+        let expanded = expand_stdin(
+            &strings(&["inspect", "a.rs", "-", "--level", "L0"]),
+            read(
+                "b.rs\r\n\nc.rs:12  fn c()\n  12: c()\n(3 more; --max N shows more)\nC:\\x\\d.rs\n-e.rs\n",
+            ),
+        );
+        assert_eq!(
+            expanded,
+            Ok(strings(&[
+                "inspect",
+                "a.rs",
+                "b.rs",
+                "c.rs",
+                "C:\\x\\d.rs",
+                "./-e.rs",
+                "--level",
+                "L0"
+            ]))
+        );
+        // Nothing to expand: argv comes back unchanged and stdin is not read.
+        let untouched = strings(&["inspect", "a.rs", "--symbol", "-"]);
+        assert_eq!(
+            expand_stdin(&untouched, || panic!("stdin read")),
+            Ok(untouched.clone())
+        );
+        let grep = strings(&["grep", "-", "--json"]);
+        assert_eq!(
+            expand_stdin(&grep, || panic!("stdin read")),
+            Ok(grep.clone())
+        );
+        // Empty stdin with no other file is a usage error.
+        let empty = expand_stdin(&strings(&["inspect", "-"]), read("\n \n"));
+        assert!(empty.is_err_and(|error| error.message.contains("No file paths on stdin")));
+        // A second `-` adds nothing.
+        assert_eq!(
+            expand_stdin(&strings(&["i", "-", "a.rs", "-"]), read("b.rs")),
+            Ok(strings(&["i", "b.rs", "a.rs"]))
         );
     }
 }
