@@ -16,10 +16,14 @@ and cold/warm state with each result. Keep WSL2 results separate from native Lin
    prevent reopening during teardown. Test with a controllable clock, concurrent
    checkout at expiry, another busy repository, Windows parent rename, and an edit
    while closed that must appear on first reopen. Measure reopen cost before tuning.
+   Built (1b8e11b, `ACE_DAEMON_REPO_IDLE_MS`). Open: reopen cost is not measured, a
+   standalone `ace mcp` never releases, and the knob is not in `ace --help`.
 2. **Bound stale results.** Add fixtures for an ancestor ignore edit, creation of
    Linux Git info/exclude after startup and recovery of unreadable files. Compare
    each with a full walk. Invalidate on observable changes, retry incomplete walks
    and retain the five-minute fallback for unobservable changes. Document the bound.
+   Built (ab3905c). Open: a file that stays unreadable forces a walk on every command,
+   and a same-size ignore-file rewrite within one timestamp step waits for the fallback.
 3. **Windows startup.** The installed 1.100 compiler exercises the fallback.
    Test both sides of the compiler gate. On the enabled build verify pipe EOF,
    terminal close, simultaneous first clients, launch failure and back-off. Measure
