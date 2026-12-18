@@ -166,8 +166,38 @@ fn thread_count_one_equals_four() {
     assert_eq!(a, b);
 }
 
+/// Records the `ACE_TRACE_STAGES` lines.
+#[derive(Default)]
+struct TraceHooks {
+    lines: Vec<String>,
+}
+
+impl IndexHooks for TraceHooks {
+    fn progress(&mut self, _done: usize, _total: usize) {}
+    fn writer_wait(&mut self, _report: &indexer::LockWaitReport) {}
+    fn trace(&mut self, line: &str) {
+        self.lines.push(line.to_owned());
+    }
+}
+
+/// An index run with stage tracing on: its summary and the trace line's `mode`.
+fn index_traced(root: &Path, env: &RunEnv) -> (IndexSummary, String) {
+    let mut store = open_store(root, env);
+    let mut hooks = TraceHooks::default();
+    let options = IndexOptions {
+        trace: true,
+        ..env.index.clone()
+    };
+    let summary =
+        indexer::index_project_with(root, &mut store, &mut hooks, &options).expect("index");
+    let line = hooks.lines.last().expect("a trace line");
+    let value: serde_json::Value = serde_json::from_str(line).expect("trace json");
+    let mode = value["mode"].as_str().expect("mode").to_owned();
+    (summary, mode)
+}
+
 #[test]
-fn header_edit_changes_the_rule_key_and_reextracts_every_file() {
+fn header_edit_changes_the_rule_key_and_reextracts_the_c_family_files() {
     let root = Temp::new("macro");
     sample_tree(&root);
     let idx = Temp::new("macro-idx");
@@ -187,8 +217,15 @@ fn header_edit_changes_the_rule_key_and_reextracts_every_file() {
         "#define ACE_API\n#define ACE_EXPORT\nnamespace ui {\nclass Panel {\n public:\n  ACE_API void show();\n};\n}\n",
     );
     bump_mtime(&root.join("native/api.h"), 5);
-    let second = index(root.path(), &env);
-    assert_eq!(second.indexed, 46, "every file is re-extracted");
+    // The rules apply to C-family files only: the header and `panel.cpp` are re-extracted, the
+    // 44 other files keep their rows.
+    let (second, mode) = index_traced(root.path(), &env);
+    assert_eq!(
+        second.indexed, 2,
+        "only the C-family files are re-extracted"
+    );
+    assert_eq!(second.cached, 44);
+    assert_eq!(mode, "incremental");
     let key_after = open_store(root.path(), &env)
         .get_meta("macroRules")
         .expect("meta");
@@ -203,6 +240,41 @@ fn header_edit_changes_the_rule_key_and_reextracts_every_file() {
     assert_eq!(index(root.path(), &env).indexed, 1);
 
     let fresh = Temp::new("macro-fresh");
+    assert_eq!(
+        dump(root.path(), &env),
+        dump(root.path(), &run_env(fresh.path(), 2))
+    );
+}
+
+/// When most files are C-family, a rule change re-extracts the tree as one bulk build, as a cold
+/// build would: the forced files are most of it anyway.
+#[test]
+fn a_rule_change_in_a_mostly_c_family_tree_is_one_bulk_build() {
+    let root = Temp::new("macro-bulk");
+    root.write(
+        "api.h",
+        "#define API\nclass Panel { public: API void show(); };\n",
+    );
+    root.write(
+        "panel.cpp",
+        "#include \"api.h\"\nAPI void Panel::show() {}\n",
+    );
+    root.write("util.c", "int helper(int x) { return x; }\n");
+    root.write("tool.ts", "export function tool() {}\n");
+    let idx = Temp::new("macro-bulk-idx");
+    let env = run_env(idx.path(), 2);
+    assert_eq!(index(root.path(), &env).indexed, 4);
+
+    root.write(
+        "api.h",
+        "#define API\n#define EXTRA\nclass Panel { public: API void show(); };\n",
+    );
+    bump_mtime(&root.join("api.h"), 5);
+    let (summary, mode) = index_traced(root.path(), &env);
+    assert_eq!(mode, "bulk");
+    assert_eq!(summary.indexed, 4);
+
+    let fresh = Temp::new("macro-bulk-fresh");
     assert_eq!(
         dump(root.path(), &env),
         dump(root.path(), &run_env(fresh.path(), 2))
@@ -475,7 +547,11 @@ fn killed_build_leaves_the_previous_state() {
     let env = run_env(idx.path(), 2);
     let previous = dump(root.path(), &env);
 
-    // A new macro rule invalidates every row, so the next build is one bulk transaction.
+    // A stale extractor version invalidates every row, so the next build is one bulk
+    // transaction; the new header also changes the macro rules.
+    open_store(root.path(), &env)
+        .set_meta("symbolExtractorVersion", "stale")
+        .expect("set meta");
     root.write("native/extra.h", "#define ACE_EXTRA\n");
     let marker = root.path().parent().expect("parent").join(format!(
         "p9-marker-{}-{}",

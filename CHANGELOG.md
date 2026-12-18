@@ -227,6 +227,9 @@
   walk reads every file.
 - A cold build or rebuild records its macro rules, dropped-file list and extractor versions in
   the same transaction as its rows, so a build that stops part way leaves nothing half-recorded.
+- A change to the C-family macro rules (a `#define` added or removed, or `.ace.json`'s
+  `ignoreMacros`) re-extracts only the C-family files, which are the only files the rules apply
+  to, instead of every file; when C-family files are most of the tree it is still one bulk build.
 - An index whose schema version cannot be read (a damaged or busy file) now fails to open with
   the read error instead of being treated as another schema and emptied.
 - Indexes gain a vector generation (`vectorEpoch`, `vectorLinks`, `vectorContent` in `meta`,

@@ -43,7 +43,7 @@ See the [release roadmap](plans/roadmap.md) for sequencing, decisions and verifi
 - [x] JavaScript and CSS inside HTML `<script>` and `<style>` blocks
 - [x] Import records for Rust `use`, C# `using`, Bash `source` and SCSS `@use` / `@forward`
 - [x] C# and TypeScript interface members
-- [ ] Re-extract only C-family files when the macro rules change
+- [x] Re-extract only C-family files when the macro rules change
 
 ## Code debt
 

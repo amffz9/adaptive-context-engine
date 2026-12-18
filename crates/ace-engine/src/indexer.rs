@@ -5,8 +5,10 @@
 //! without taking the writer lock. Otherwise the per-root writer lock is taken, the plan is made
 //! again from the committed state (another process may have done the work meanwhile), and the
 //! files are processed on a pool of `ACE_THREADS` workers in chunks; one writer commits each
-//! chunk in path order. A cold build (no rows, a macro-rule key change, or an extractor-version
-//! change) is one bulk transaction; an incremental update commits one transaction per chunk.
+//! chunk in path order. A cold build (no rows, or an extractor-version change) is one bulk
+//! transaction; an incremental update commits one transaction per chunk. A macro-rule key change
+//! re-extracts the C-family files, the only ones the rules apply to: incrementally, or as a bulk
+//! build when they are most of the tree.
 
 use ace_core::body::FileBody;
 use ace_core::envelope::CliError;
@@ -794,6 +796,9 @@ struct Plan {
     versions_ok: bool,
     /// Rows exist and are all invalidated, or there are none: one bulk transaction.
     bulk: bool,
+    /// The macro-rule key changed and the run is incremental: every C-family file is re-extracted
+    /// whatever its stamp, the other files only when they changed.
+    reextract_c_family: bool,
     /// Some file may need reading (no row, or mtime or size changed).
     files_dirty: bool,
     /// The stored dropped-candidate map.
@@ -862,7 +867,14 @@ fn make_plan(
         .map(|row| (row.relative_path.clone(), row))
         .collect();
     let surviving = stamps.len() - removed.len();
-    let bulk = surviving == 0 || key_changed || !versions_ok;
+    // New macro rules change only C-family files. When those are most of the tree, re-extracting
+    // them is most of a build, and one bulk transaction is the faster way to do it.
+    let c_family = candidates
+        .iter()
+        .filter(|candidate| is_c_family(&candidate.extension))
+        .count();
+    let macro_bulk = key_changed && c_family * 2 > candidates.len();
+    let bulk = surviving == 0 || macro_bulk || !versions_ok;
     let files_dirty = candidates
         .iter()
         .any(|candidate| match stamps.get(&candidate.relative) {
@@ -877,6 +889,7 @@ fn make_plan(
         key_changed,
         versions_ok,
         bulk: bulk && (!candidates.is_empty() || surviving > 0 || key_changed || !versions_ok),
+        reextract_c_family: key_changed && !bulk,
         files_dirty,
         dropped,
         dropped_text,
@@ -1442,6 +1455,7 @@ fn process_chunk(
         chunk
             .par_iter()
             .map(|candidate| {
+                let force = force || (plan.reextract_c_family && is_c_family(&candidate.extension));
                 let existing = if force {
                     None
                 } else {
@@ -1598,10 +1612,11 @@ fn note_dropped(dropped: &mut Dropped, candidate: &Candidate) {
 }
 
 /// Whether a normal run would have written this freshly extracted file: always for a bulk build
-/// (no surviving rows, a macro-rule key change or an extractor-version change), else when it has
-/// no row, or its mtime or size changed and so did its content.
+/// (no surviving rows, an extractor-version change, or a macro-rule key change in a mostly
+/// C-family tree) and for a C-family file after a key change, else when it has no row, or its
+/// mtime or size changed and so did its content.
 fn would_normally_write(plan: &Plan, record: &FileRecord) -> bool {
-    if plan.bulk {
+    if plan.bulk || (plan.reextract_c_family && is_c_family(&extension_of(&record.relative_path))) {
         return true;
     }
     plan.stamps.get(&record.relative_path).is_none_or(|stamp| {
