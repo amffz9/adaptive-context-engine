@@ -240,6 +240,17 @@
   first branch, so later definitions are no longer lost.
 - Kotlin: `open` used as a name and one-line `; private set` no longer stop extraction; a
   function's signature runs to its body.
+- C: `.c` files are indexed, with the C++ grammar. In a lower-case `.c` file the C++ keywords
+  that are names in C (`new`, `class`, `template`, `this`, `operator`, ...) no longer break the
+  declaration they appear in; an upper-case `.C` file is C++, and `.h` headers stay C++. The case
+  is read from the file name, so discovery, `inspect` and `reindex` agree on every file system.
+- C and C++: a K&R function definition (`int f(a, b) int a; int b; { ... }`) is one function
+  symbol instead of a variable and stray parameter variables. The struct, union or enum defined
+  inside a `typedef` or a variable declaration (`typedef struct point {..} point_t;`,
+  `struct config {..} cfg;`) is extracted with its members; the members of an anonymous one
+  belong to the typedef's name. A `#define` now ends on its own last line instead of the line
+  after it.
+- Existing indexes re-extract once (extractor versions bumped).
 
 ## 3.0.0
 

@@ -32,7 +32,7 @@
     "name": "FOO",
     "kind": "macro",
     "lineStart": 8,
-    "lineEnd": 9,
+    "lineEnd": 8,
     "signature": "#define FOO 1",
     "tokens": 4,
     "signatureTokens": 4,

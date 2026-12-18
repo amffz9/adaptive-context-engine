@@ -242,9 +242,15 @@ pub(crate) fn start_line(node: Node) -> u32 {
     node.start_position().row as u32 + 1
 }
 
-/// `node.endPosition.row + 1`.
+/// The last line holding any of the node's text. A node that ends with its line break (a C
+/// `#define`) ends at column 0 of the next row, which holds none of it.
 pub(crate) fn end_line(node: Node) -> u32 {
-    node.end_position().row as u32 + 1
+    let end = node.end_position();
+    if end.column == 0 && end.row > node.start_position().row {
+        end.row as u32
+    } else {
+        end.row as u32 + 1
+    }
 }
 
 /// `node.children` (anonymous nodes and extras included).

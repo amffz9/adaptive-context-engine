@@ -1,0 +1,95 @@
+{
+ "path": "input.C",
+ "source": "// Upper-case .C is C++: `class` and `new` are keywords here.\nclass Widget {\npublic:\n    void draw();\n};\n\nWidget *make() { return new Widget(); }\n\ntemplate <typename T> T identity(T value) { return value; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Widget",
+    "kind": "class",
+    "lineStart": 2,
+    "lineEnd": 5,
+    "docComment": "// Upper-case .C is C++: `class` and `new` are keywords here.",
+    "signature": "class Widget",
+    "tokens": 12,
+    "signatureTokens": 4,
+    "children": [
+     "draw"
+    ],
+    "exported": false
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "void draw()",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "Widget"
+   },
+   {
+    "name": "make",
+    "kind": "function",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "Widget *make()",
+    "tokens": 12,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "identity",
+    "kind": "function",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "T identity(T value)",
+    "tokens": 11,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 7,
+    "column": 1,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "Widget",
+    "line": 7,
+    "column": 29,
+    "contextSymbol": "make"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 9,
+    "column": 23,
+    "contextSymbol": "identity"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 9,
+    "column": 34,
+    "contextSymbol": "identity"
+   },
+   {
+    "kind": "usage",
+    "name": "value",
+    "line": 9,
+    "column": 52,
+    "contextSymbol": "identity"
+   }
+  ]
+ }
+}

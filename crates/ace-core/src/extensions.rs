@@ -3,16 +3,16 @@
 use crate::text::js_lower;
 
 /// Every extension with a language parser.
-pub const SUPPORTED_EXTENSIONS: [&str; 31] = [
+pub const SUPPORTED_EXTENSIONS: [&str; 32] = [
     "cs", "html", "htm", "css", "scss", "json", "php", "phtml", "ts", "tsx", "js", "jsx", "mjs",
-    "cjs", "py", "sh", "bash", "zsh", "rs", "go", "java", "kt", "kts", "cpp", "cc", "cxx", "hpp",
-    "hh", "hxx", "h", "svelte",
+    "cjs", "py", "sh", "bash", "zsh", "rs", "go", "java", "kt", "kts", "c", "cpp", "cc", "cxx",
+    "hpp", "hh", "hxx", "h", "svelte",
 ];
 
 /// Indexed as files with no symbols.
 pub const RAW_TEXT_EXTENSIONS: [&str; 3] = ["sql", "yaml", "yml"];
 
-/// Extensions scanned for `#define` macro seeds; `c` has no language.
+/// Extensions scanned for `#define` macro seeds and extracted with the C++ grammar.
 pub const C_FAMILY_EXTENSIONS: [&str; 8] = ["c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"];
 
 /// True for a lower-case extension in [`SUPPORTED_EXTENSIONS`] or [`RAW_TEXT_EXTENSIONS`].
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn list_sizes_and_membership() {
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 31);
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 32);
         assert_eq!(RAW_TEXT_EXTENSIONS, ["sql", "yaml", "yml"]);
         assert_eq!(C_FAMILY_EXTENSIONS.len(), 8);
         for ext in SUPPORTED_EXTENSIONS
@@ -43,7 +43,9 @@ mod tests {
         {
             assert!(is_supported_extension(ext), "{ext}");
         }
-        assert!(!is_supported_extension("c"));
+        for ext in C_FAMILY_EXTENSIONS {
+            assert!(is_supported_extension(ext), "{ext}");
+        }
         assert!(!is_supported_extension("md"));
         assert!(!is_supported_extension(""));
         // Lower-case input only: the caller lower-cases with `extension_of`.
@@ -54,6 +56,9 @@ mod tests {
     fn extension_of_uses_the_last_dot_of_the_whole_path() {
         assert_eq!(extension_of("a.d/file"), "d/file");
         assert_eq!(extension_of("src/Foo.TS"), "ts");
+        // Upper-case `.C` (C++ by convention) folds to `c` here; `ace_lang::extract_file` reads the
+        // case from the path.
+        assert_eq!(extension_of("src/legacy.C"), "c");
         assert_eq!(extension_of("archive.tar.GZ"), "gz");
         assert_eq!(extension_of("Makefile"), "");
         assert_eq!(extension_of("trailing."), "");

@@ -567,6 +567,36 @@ fn extract_go_type_symbols(
     Some(symbols)
 }
 
+/// A C/C++ `declaration` or `typedef`: its declarators, then the struct, union or enum it defines
+/// inline with that type's members.
+fn extract_c_declaration_symbols(
+    ctx: &Ctx,
+    node: Node,
+    exported: bool,
+    parent: Option<&str>,
+    container_kind: Option<SymbolKind>,
+) -> Vec<SymbolInfo> {
+    let typedef = node.kind() == "type_definition";
+    let mut symbols = if typedef {
+        extract_cpp_typedef_symbols(ctx, node, exported, parent)
+    } else {
+        extract_cpp_declaration_symbols(ctx, node, exported, parent, container_kind)
+    };
+    // The members of an anonymous type belong to the typedef's (first) name.
+    let owner = symbols
+        .first()
+        .filter(|_| typedef)
+        .map(|symbol| symbol.name.clone());
+    symbols.extend(extract_inline_specifier_symbols(
+        ctx,
+        node,
+        exported,
+        parent,
+        owner.as_deref(),
+    ));
+    symbols
+}
+
 /// Dispatches a declaration node to the extractor for its kind; other kinds give no symbols.
 fn extract_declaration_symbols(
     ctx: &Ctx,
@@ -623,13 +653,21 @@ fn extract_declaration_symbols(
             exported,
             parent,
         ),
-        "declaration" => {
-            extract_cpp_declaration_symbols(ctx, node, exported, parent, container_kind)
+        "declaration" | "type_definition" => {
+            extract_c_declaration_symbols(ctx, node, exported, parent, container_kind)
         }
-        "type_definition" => extract_cpp_typedef_symbols(ctx, node, exported, parent),
         "property_declaration" => extract_property_declaration_symbols(ctx, node, exported, parent),
-        "field_definition" | "public_field_definition" | "field_declaration" => {
+        "field_definition" | "public_field_definition" => {
             extract_field_symbols(ctx, node, exported, parent)
+        }
+        "field_declaration" => {
+            let mut symbols = extract_field_symbols(ctx, node, exported, parent);
+            if !symbols.is_empty() {
+                symbols.extend(extract_inline_specifier_symbols(
+                    ctx, node, exported, parent, None,
+                ));
+            }
+            symbols
         }
         // Java interface constants are implicitly `public static final`: force the kind.
         "constant_declaration" => extract_field_symbols(ctx, node, exported, parent)
@@ -917,6 +955,106 @@ fn collect_guarded_blocks<'t>(node: Node<'t>, elif: bool, blocks: &mut Vec<Node<
     }
 }
 
+/// The struct, union or enum defined inside a C/C++ declaration that also declares names
+/// (`typedef struct point {..} point_t;`, `struct config {..} cfg;`), and its members. A named
+/// specifier is a symbol of its own and owns the members; the members of an anonymous one belong to
+/// `anonymous_owner` (the typedef's name) and are skipped without one.
+fn extract_inline_specifier_symbols(
+    ctx: &Ctx,
+    node: Node,
+    exported: bool,
+    parent: Option<&str>,
+    anonymous_owner: Option<&str>,
+) -> Vec<SymbolInfo> {
+    let Some(specifier) = field(node, "type") else {
+        return Vec::new();
+    };
+    let Some(kind) = symbol_kind_for(specifier.kind()) else {
+        return Vec::new();
+    };
+    if !C_TYPE_SPECIFIER_TYPES.contains(&specifier.kind()) || fields(node, "declarator").is_empty()
+    {
+        return Vec::new();
+    }
+    let Some(body) = field(specifier, "body") else {
+        return Vec::new();
+    };
+    let mut symbols = Vec::new();
+    let owner = match field(specifier, "name") {
+        Some(_) => {
+            let name = get_node_name(ctx, specifier);
+            let signature = extract_signature(ctx, specifier);
+            symbols.push(create_symbol_info(
+                ctx,
+                name.clone(),
+                kind,
+                specifier,
+                signature,
+                exported,
+                parent,
+            ));
+            name
+        }
+        None => match anonymous_owner {
+            Some(owner) => owner.to_owned(),
+            None => return symbols,
+        },
+    };
+    symbols.extend(extract_symbols(
+        ctx,
+        body,
+        Some(&owner),
+        exported,
+        Some(kind),
+    ));
+    symbols
+}
+
+/// A K&R-style C function definition, which the C++ grammar cannot parse: `int f(a, b) int a;
+/// int b; { ... }` reads as a declaration missing its `;`, the parameter declarations, then a
+/// block outside any function. The function spans the header to the end of the block; its
+/// signature is the header and the parameter declarations. Returns the symbol and the index of the
+/// block in `kids`.
+fn knr_function_definition(
+    ctx: &Ctx,
+    kids: &[Node],
+    index: usize,
+    exported: bool,
+    parent: Option<&str>,
+) -> Option<(SymbolInfo, usize)> {
+    let header = *kids.get(index)?;
+    if header.kind() != "declaration"
+        || !header
+            .child(header.child_count().checked_sub(1)?)
+            .is_some_and(|last| last.is_missing())
+    {
+        return None;
+    }
+    let mut end = index + 1;
+    while kids.get(end)?.kind() == "declaration" {
+        end += 1;
+    }
+    let body = kids[end];
+    if body.kind() != "compound_statement" {
+        return None;
+    }
+    let declarator = field(header, "declarator")?;
+    let name = unwrap_declarator_name(ctx, declarator)?;
+    let signature = normalize_whitespace(ctx.slice(header.start_byte(), body.start_byte()));
+    let mut symbol = create_symbol_info(
+        ctx,
+        name,
+        SymbolKind::Function,
+        header,
+        signature,
+        exported,
+        parent,
+    );
+    symbol.line_end = end_line(body);
+    symbol.tokens = estimate_tokens(ctx.slice(header.start_byte(), body.end_byte()));
+    Some((symbol, end))
+}
+
 /// The symbols of `node` and its subtree (the recursive descent).
 #[expect(
     clippy::too_many_lines,
@@ -932,11 +1070,24 @@ pub(crate) fn extract_symbols(
     let mut symbols = Vec::new();
     let mut effective_parent: Option<String> = parent_name.map(str::to_owned);
 
-    for child in children(node) {
+    let kids = children(node);
+    let mut next_index = 0;
+    for (index, child) in kids.iter().copied().enumerate() {
+        if index < next_index {
+            continue;
+        }
         let mut exported = is_exported;
         let mut target = child;
         let parent_owned = effective_parent.clone();
         let parent_name = parent_owned.as_deref();
+
+        if let Some((function, body_index)) =
+            knr_function_definition(ctx, &kids, index, exported, parent_name)
+        {
+            symbols.push(function);
+            next_index = body_index + 1;
+            continue;
+        }
 
         if matches!(child.kind(), "export_statement" | "export_declaration") {
             exported = true;

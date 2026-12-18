@@ -18,7 +18,8 @@ This document describes what each language's parser extracts. The contract is ex
 | Java | `java` | Classes, interfaces, enums, records, annotation types, methods, fields, constants | Import declarations | Syntactic call candidates | Class members | Malformed recovery |
 | Kotlin | `kt`, `kts` | Classes, interfaces, enums, objects, companion objects, functions, methods, properties, constants | Plain, wildcard, and aliased imports | Syntactic usages and member candidates | Class, interface, enum and object members | Malformed recovery |
 | C# | `cs` | Namespaces, classes, structs, methods, properties, fields, events, indexers, operators | `using` not modeled | Syntactic call/member candidates | Namespace and class ownership | Malformed recovery |
-| C++ | `h`, `cpp`, `cc`, `cxx`, `hpp`, `hh`, `hxx` | Namespaces, classes, structs, enums, functions, methods, variables, macros | `#include` | Calls, members, scoped names | Namespace/class ownership | Templates, macro recovery, malformed recovery |
+| C | `c` (lower case) | Functions (K&R definitions included), structs, unions, enums and their members, typedefs (with the members of the type they define), variables, macros | `#include` (a computed `#include NAME` keeps `NAME`) | Calls, members | Struct/union/enum members | Parsed with the C++ grammar; C++ keywords used as names are read as names |
+| C++ | `h`, `C` (upper case), `cpp`, `cc`, `cxx`, `hpp`, `hh`, `hxx` | Namespaces, classes, structs, enums, functions, methods, variables, macros, types defined inside typedefs and declarations | `#include` | Calls, members, scoped names | Namespace/class ownership | Templates, macro recovery, malformed recovery |
 | JSON | `json` | Intentionally no structural symbols | — | — | — | Parsed for inspection |
 | SQL | `sql` | Intentionally raw text | — | — | — | Available for inspection |
 | YAML | `yaml`, `yml` | Intentionally raw text | — | — | — | Available for inspection |
@@ -32,5 +33,6 @@ This document describes what each language's parser extracts. The contract is ex
 - Structured imports preserve the remote name, local name, module source, and token locations. They do not resolve a module, follow a local alias call back to its exported definition, or account for local shadowing. A lookup can therefore find both sides of an import binding, while later usages remain candidates under the local spelling.
 - Member, scoped, type, and qualified-name records describe syntax roles. They do not prove that two same-named records refer to the same declaration.
 - Tree-sitter recovery can expose incomplete declarations. In particular, an incomplete Go `func Broken(` currently appears as a symbol, so recovery tests assert preservation of valid earlier declarations rather than absence of all recovered nodes.
-- The parser lowercases extensions, but filesystem discovery uses platform-sensitive matching. Uppercase extensions can be discovered on macOS/Windows and missed on Linux.
-- `.c` is not a supported extension. Header extensions use the C++ grammar, including `.h`.
+- Extensions are matched case-insensitively from the file name on every platform (`Foo.TS` is TypeScript on Linux too). The one case that matters is `.c`: lower-case `.c` is C and upper-case `.C` is C++, read from the name, so a case-insensitive file system gives the same result.
+- C has no grammar of its own: `.c` files use the C++ grammar with C++-only keywords read as names, and K&R definitions recovered from the parse errors. `.h` headers are read as C++, so a header that uses a C++ keyword as a name (`int new;`) can still lose that declaration. Code in `#if 0` blocks is extracted like any other.
+- In C and C++, a struct field's own name is also listed as a usage reference at its declaration.

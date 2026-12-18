@@ -8,11 +8,13 @@ pub mod macros;
 mod registry;
 
 // Extraction internals.
+mod c_soft;
 mod cpp;
 mod doc_comments;
 mod host;
 mod imports;
 mod kotlin_soft;
+mod placeholders;
 mod preproc;
 mod references;
 mod signatures;

@@ -1,0 +1,193 @@
+{
+ "path": "input.c",
+ "source": "/* C++ keywords are ordinary names in C. */\nstruct object { int class; void *new; };\n\nstatic int template(int operator) { return operator; }\n\nint main(int argc, char **argv) {\n    int new = 3, class = 4;\n    struct object *this = 0;\n    return template(new) + class + (this != 0);\n}\n\n/* A K&R definition. */\nint knr_add(a, b)\n    int a;\n    int b;\n{\n    return a + b;\n}\n\nstatic char *\nknr_dup(s, n)\n    const char *s;\n    int n;\n{\n    return 0;\n}\n\nint after_knr(void) { return 1; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "object",
+    "kind": "struct",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/* C++ keywords are ordinary names in C. */",
+    "signature": "struct object",
+    "tokens": 12,
+    "signatureTokens": 4,
+    "children": [
+     "class",
+     "new"
+    ],
+    "exported": false
+   },
+   {
+    "name": "class",
+    "kind": "property",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/* C++ keywords are ordinary names in C. */",
+    "signature": "int class",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "object"
+   },
+   {
+    "name": "new",
+    "kind": "property",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "docComment": "/* C++ keywords are ordinary names in C. */",
+    "signature": "void *new",
+    "tokens": 3,
+    "signatureTokens": 3,
+    "children": [],
+    "exported": false,
+    "parent": "object"
+   },
+   {
+    "name": "template",
+    "kind": "function",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "signature": "static int template(int operator)",
+    "tokens": 16,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "main",
+    "kind": "function",
+    "lineStart": 6,
+    "lineEnd": 10,
+    "signature": "int main(int argc, char **argv)",
+    "tokens": 40,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "knr_add",
+    "kind": "function",
+    "lineStart": 13,
+    "lineEnd": 18,
+    "docComment": "/* A K&R definition. */",
+    "signature": "int knr_add(a, b) int a; int b;",
+    "tokens": 18,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "knr_dup",
+    "kind": "function",
+    "lineStart": 20,
+    "lineEnd": 26,
+    "signature": "static char * knr_dup(s, n) const char *s; int n;",
+    "tokens": 22,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "after_knr",
+    "kind": "function",
+    "lineStart": 28,
+    "lineEnd": 28,
+    "signature": "int after_knr(void)",
+    "tokens": 10,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "class",
+    "line": 2,
+    "column": 21,
+    "contextSymbol": "new"
+   },
+   {
+    "kind": "usage",
+    "name": "operator",
+    "line": 4,
+    "column": 44,
+    "contextSymbol": "template"
+   },
+   {
+    "kind": "usage",
+    "name": "template",
+    "line": 9,
+    "column": 12,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "new",
+    "line": 9,
+    "column": 21,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "class",
+    "line": 9,
+    "column": 28,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "this",
+    "line": 9,
+    "column": 37,
+    "contextSymbol": "main"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 13,
+    "column": 13,
+    "contextSymbol": "knr_add"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 13,
+    "column": 16,
+    "contextSymbol": "knr_add"
+   },
+   {
+    "kind": "usage",
+    "name": "a",
+    "line": 17,
+    "column": 12,
+    "contextSymbol": "knr_add"
+   },
+   {
+    "kind": "usage",
+    "name": "b",
+    "line": 17,
+    "column": 16,
+    "contextSymbol": "knr_add"
+   },
+   {
+    "kind": "usage",
+    "name": "s",
+    "line": 21,
+    "column": 9,
+    "contextSymbol": "knr_dup"
+   },
+   {
+    "kind": "usage",
+    "name": "n",
+    "line": 21,
+    "column": 12,
+    "contextSymbol": "knr_dup"
+   }
+  ]
+ }
+}

@@ -248,6 +248,12 @@ fn golden_cpp() {
     run_extensions(&["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h"]);
 }
 
+/// `.c` (C) and `.C` (C++) share the lower-cased extension; `extract_file` reads the case.
+#[test]
+fn golden_c() {
+    run_extensions(&["c"]);
+}
+
 #[test]
 fn golden_bash() {
     run_extensions(&["sh", "bash", "zsh"]);
@@ -322,6 +328,7 @@ fn qualified_definition_is_deterministic() {
 
 #[test]
 fn unknown_extensions() {
-    assert!(extract("c", "int x;", &[]).is_none());
+    assert!(extract("c", "int x;", &[]).is_some());
+    assert!(extract("txt", "int x;", &[]).is_none());
     assert!(extract("", "", &[]).is_none());
 }

@@ -8,13 +8,13 @@ use ace_core::{ImportInfo, ReferenceInfo, SymbolInfo};
 use tree_sitter::{Language, Parser};
 
 use crate::host::{self, HostFormat};
-use crate::kotlin_soft;
 use crate::macros::{MacroRule, strip_macros};
 use crate::preproc::blank_alternate_branches;
 use crate::references::extract_imports_and_references;
 use crate::signatures::cap_signature;
 use crate::symbols::{attach_child_symbols, extract_symbols};
 use crate::tree::{Ctx, KindTable};
+use crate::{c_soft, kotlin_soft};
 
 /// The languages this build can extract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,7 +103,8 @@ pub fn language_for_extension(extension: &str) -> Option<LanguageId> {
         "js" | "jsx" | "mjs" | "cjs" => LanguageId::JavaScript,
         "ts" => LanguageId::TypeScript,
         "tsx" => LanguageId::Tsx,
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "h" => LanguageId::Cpp,
+        // `c` covers C (`.c`) and C++ (`.C`); see `extract_file`.
+        "c" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "h" => LanguageId::Cpp,
         "json" => LanguageId::Json,
         "sh" | "bash" | "zsh" => LanguageId::Bash,
         "cs" => LanguageId::CSharp,
@@ -165,23 +166,58 @@ fn parse(language: LanguageId, units: &[u16]) -> Option<tree_sitter::Tree> {
 /// extensions and only when non-empty. Host formats (Svelte, HTML) go through [`host::extract`],
 /// which extracts the code embedded in them with the other languages.
 pub fn extract(extension: &str, text: &str, macro_rules: &[MacroRule]) -> Option<Extraction> {
+    extract_dialect(extension, text, macro_rules, Dialect::Default)
+}
+
+/// How a language's text is read before parsing, beyond what the extension says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dialect {
+    Default,
+    /// C source on the C++ grammar: C++-only keywords are names (`c_soft`).
+    C,
+}
+
+impl Dialect {
+    /// [`Dialect::C`] for a path whose extension is exactly `c`. Upper-case `.C` is C++ (the GCC
+    /// and Clang convention, on every file system since the name is read, not the disk), and a
+    /// `.h` header may be either, so both stay C++.
+    fn of_path(relative_path: &str) -> Dialect {
+        match relative_path.rsplit_once('.') {
+            Some((_, "c")) => Dialect::C,
+            _ => Dialect::Default,
+        }
+    }
+}
+
+fn extract_dialect(
+    extension: &str,
+    text: &str,
+    macro_rules: &[MacroRule],
+    dialect: Dialect,
+) -> Option<Extraction> {
     let language = language_for_extension(extension)?;
     Some(match language {
         LanguageId::Svelte => host::extract(HostFormat::Svelte, text),
         LanguageId::Html => host::extract(HostFormat::Html, text),
-        _ => extract_plain(language, extension, text, macro_rules),
+        _ => extract_plain(language, extension, text, macro_rules, dialect),
     })
 }
 
 /// [`extract`] for a file at `relative_path`, plus what only the file's name says: a Svelte
-/// component defines a component named after its file (`Button.svelte` is `Button`).
+/// component defines a component named after its file (`Button.svelte` is `Button`), and a
+/// lower-case `.c` file is C ([`Dialect::C`]) where `extension`, lower-cased, cannot tell it from
+/// a C++ `.C` file.
 pub fn extract_file(
     relative_path: &str,
     extension: &str,
     text: &str,
     macro_rules: &[MacroRule],
 ) -> Option<Extraction> {
-    let mut extraction = extract(extension, text, macro_rules)?;
+    let dialect = match extension {
+        "c" => Dialect::of_path(relative_path),
+        _ => Dialect::Default,
+    };
+    let mut extraction = extract_dialect(extension, text, macro_rules, dialect)?;
     if language_for_extension(extension) == Some(LanguageId::Svelte) {
         host::add_component_symbol(&mut extraction, relative_path, text);
     }
@@ -209,6 +245,7 @@ pub(crate) fn extract_plain(
     extension: &str,
     text: &str,
     macro_rules: &[MacroRule],
+    dialect: Dialect,
 ) -> Extraction {
     if matches!(
         language,
@@ -248,6 +285,19 @@ pub(crate) fn extract_plain(
         },
         false => content,
     };
+    let c_rewritten;
+    let mut c_restore = false;
+    let content = match dialect == Dialect::C && language == LanguageId::Cpp {
+        true => match c_soft::rewrite(content) {
+            Some(rewritten) => {
+                c_restore = true;
+                c_rewritten = rewritten;
+                c_rewritten.as_str()
+            }
+            None => content,
+        },
+        false => content,
+    };
     let mut ctx = Ctx::new(content);
     let Some(tree) = parse(language, &ctx.units) else {
         return Extraction::default();
@@ -258,6 +308,13 @@ pub(crate) fn extract_plain(
     let mut extraction = extract_tree(&ctx, tree.root_node());
     if kotlin_restore {
         kotlin_soft::restore(
+            &mut extraction.symbols,
+            &mut extraction.imports,
+            &mut extraction.references,
+        );
+    }
+    if c_restore {
+        c_soft::restore(
             &mut extraction.symbols,
             &mut extraction.imports,
             &mut extraction.references,

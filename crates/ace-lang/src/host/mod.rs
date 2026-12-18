@@ -15,7 +15,7 @@ use ace_core::text::looks_minified_text;
 use ace_core::{SymbolInfo, SymbolKind, estimate_tokens};
 use tree_sitter::Node;
 
-use crate::registry::{Extraction, LanguageId, extract_plain};
+use crate::registry::{Dialect, Extraction, LanguageId, extract_plain};
 use crate::tree::{Ctx, children, find_child};
 
 /// The host formats.
@@ -88,7 +88,13 @@ pub(crate) fn extract(format: HostFormat, text: &str) -> Extraction {
             continue;
         }
         let projected = project::project(&units, &regions, &layout.erased, statement_end(language));
-        parts.push(extract_plain(language, "", &projected, &[]));
+        parts.push(extract_plain(
+            language,
+            "",
+            &projected,
+            &[],
+            Dialect::Default,
+        ));
     }
     let mut merged = merge::merge(layout.records, parts, &layout.scopes);
     if format == HostFormat::Svelte {
