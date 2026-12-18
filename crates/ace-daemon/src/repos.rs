@@ -244,8 +244,14 @@ impl Drop for Closed {
 /// closed, no job takes a connection of it: one that found this entry before it left the table
 /// sees `closed` and opens anew.
 fn detach(repo: &Repo) -> bool {
+    detach_when(repo, |_| true)
+}
+
+/// [`detach`], but only when `eligible` still holds for the state as it is now: a plan made
+/// from an earlier look can be out of date.
+fn detach_when(repo: &Repo, eligible: impl FnOnce(&RepoState) -> bool) -> bool {
     let mut state = repo.state();
-    if state.out > 0 {
+    if state.out > 0 || !eligible(&state) {
         return false;
     }
     state.closed = true;
@@ -367,8 +373,14 @@ impl Repos {
         let (repo, store, allowance) = loop {
             let (repo, fresh) = self.repo(db_path, cap, token)?;
             let mut state = repo.state();
+            // A first connection is counted where it is published (`insert`), so no teardown
+            // runs between there and here while it is open.
+            let counted = fresh.is_some();
             if state.closed {
                 // Closed between finding it and here: wait for the deletion, then open anew.
+                if counted {
+                    state.out = state.out.saturating_sub(1);
+                }
                 continue;
             }
             state.last_used = Instant::now();
@@ -385,7 +397,9 @@ impl Repos {
                     self.counters.reopened.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            state.out += 1;
+            if !counted {
+                state.out += 1;
+            }
             let allowance = state.allowance;
             drop(state);
             break (repo, store, allowance);
@@ -403,11 +417,15 @@ impl Repos {
                 }
             },
         };
-        store.set_limits(&ConnectionLimits {
+        let limited = store.set_limits(&ConnectionLimits {
             cache_kib: allowance.cache_kib,
             mmap_bytes: allowance.mmap,
             wal_limit: self.wal_limit,
-        })?;
+        });
+        if let Err(error) = limited {
+            repo.state().out -= 1;
+            return Err(error);
+        }
         Ok(store)
     }
 
@@ -525,6 +543,7 @@ impl Repos {
     ) -> (Arc<Repo>, Option<Store>) {
         let Opened { store, mark } = opened;
         if let Some(repo) = table.repos.get(db_path).cloned() {
+            repo.state().out += 1;
             return (repo, Some(store));
         }
         let need = matrix_need(&store);
@@ -537,7 +556,8 @@ impl Repos {
             db_path: db_path.to_path_buf(),
             state: Mutex::new(RepoState {
                 idle: Vec::new(),
-                out: 0,
+                // The first connection, counted before any teardown can see the entry.
+                out: 1,
                 matrix: None,
                 allowance,
                 cap,
@@ -678,7 +698,11 @@ impl Repos {
             let Some(repo) = table.repos.get(path).cloned() else {
                 continue;
             };
-            if !detach(&repo) {
+            // A job may have used it since the plan was made.
+            let idle_time = self.idle_release;
+            if !detach_when(&repo, |state| {
+                now.saturating_duration_since(state.last_used) >= idle_time
+            }) {
                 continue;
             }
             table.repos.remove(path);

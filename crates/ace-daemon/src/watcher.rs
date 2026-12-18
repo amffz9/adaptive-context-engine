@@ -176,16 +176,19 @@ struct IgnoreFile {
 }
 
 /// The ignore files a walk reads that the watch cannot be sure to hear of: a `.gitignore` in
-/// each directory above `root`, and `.git/info/exclude` (on Linux its folder may not have existed
-/// when the watch began). Each is stamped with its modification time and size, or its absence.
+/// each directory above `root`, and `.git/info/exclude` of `root` (on Linux its folder may not
+/// have existed when the watch began) and of each directory above it (`root` may be a folder
+/// inside a work tree). Each is stamped with its modification time and size, or its absence.
 fn outside_ignore_files(root: &Path) -> Vec<IgnoreFile> {
     let above = root
         .ancestors()
         .skip(1)
         .map(|directory| directory.join(".gitignore"));
-    let exclude = root.join(".git").join("info").join("exclude");
+    let excludes = root
+        .ancestors()
+        .map(|directory| directory.join(".git").join("info").join("exclude"));
     above
-        .chain(std::iter::once(exclude))
+        .chain(excludes)
         .map(|path| IgnoreFile::of(&path))
         .collect()
 }
@@ -239,8 +242,9 @@ struct Pending {
     /// The latest event only a walk can follow.
     unknown: Option<Unknown>,
     links: bool,
-    /// A file could not be read: a change of its permissions need not be an event.
-    unreadable: bool,
+    /// A file could not be read (a change of its permissions need not be an event): the mark
+    /// time of the latest refresh that found one.
+    unreadable: Option<Instant>,
     /// A directory was created: on Linux it needs a watch of its own.
     new_directories: bool,
     /// Marker files whose event has arrived.
@@ -550,12 +554,13 @@ impl Watch {
     }
 
     fn judge(&self, key: &WalkKey, passed: Result<(), Cause>) -> Seen {
+        // Stamped before the lock: the stats must not hold up the events' intake.
+        let ignore_files = outside_ignore_files(&self.root);
         let pending = self.shared().pending();
         let mark = Mark {
             seq: pending.seq,
             at: Instant::now(),
         };
-        let ignore_files = outside_ignore_files(&self.root);
         let unknown = |cause| Seen {
             changed: Changed::Unknown(cause),
             mark,
@@ -579,7 +584,7 @@ impl Watch {
         if walk.ignore_files != ignore_files {
             return unknown(Cause::IgnoreFile);
         }
-        if pending.unreadable {
+        if pending.unreadable.is_some() {
             return unknown(Cause::Unreadable);
         }
         if walk.at.elapsed() > self.settings.max_age {
@@ -676,22 +681,29 @@ impl Watch {
         let mark = seen.mark;
         let mut pending = self.shared().pending();
         pending.paths.retain(|_, seq| *seq > mark.seq);
-        // Only a walk that read every file clears it.
-        pending.unreadable = if refreshed.walked {
-            refreshed.unreadable > 0
-        } else {
-            pending.unreadable || refreshed.unreadable > 0
-        };
+        // Refreshes can commit out of order: only a walk that read every file and began after
+        // the refresh that could not read one clears it, and an older walk replaces no newer one.
+        if refreshed.unreadable > 0 {
+            pending.unreadable = pending.unreadable.max(Some(mark.at));
+        } else if refreshed.walked && pending.unreadable.is_some_and(|at| at <= mark.at) {
+            pending.unreadable = None;
+        }
         if refreshed.walked {
             if pending.unknown.is_some_and(|found| found.seq <= mark.seq) {
                 pending.unknown = None;
             }
-            pending.last_walk = Some(LastWalk {
-                at: mark.at,
-                key,
-                files: refreshed.files,
-                ignore_files: seen.ignore_files.clone(),
-            });
+            if pending
+                .last_walk
+                .as_ref()
+                .is_none_or(|last| last.at <= mark.at)
+            {
+                pending.last_walk = Some(LastWalk {
+                    at: mark.at,
+                    key,
+                    files: refreshed.files,
+                    ignore_files: seen.ignore_files.clone(),
+                });
+            }
         }
     }
 

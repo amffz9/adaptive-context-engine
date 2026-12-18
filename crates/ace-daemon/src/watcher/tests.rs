@@ -472,6 +472,26 @@ fn a_file_unreadable_at_the_last_refresh_is_unknown_until_a_walk_reads_all() {
     assert_eq!(fixture.changed(), exactly(&[]));
 }
 
+/// Two refreshes can commit out of order: a walk that began before the refresh that could not
+/// read a file does not clear what that refresh found.
+#[test]
+fn a_walk_that_began_before_an_unreadable_refresh_does_not_clear_it() {
+    let fixture = fixture("watch-unreadable-order", settings());
+    fixture.walk();
+    if !has_barrier() {
+        return;
+    }
+    let walk = fixture.watch.changed(&fixture.key);
+    fixture.write("src/a.rs", "fn edited() {}\n");
+    let later = fixture.watch.changed(&fixture.key);
+    fixture.commit_unreadable(&later, false, 1);
+    fixture.commit_unreadable(&walk, true, 0);
+    assert_eq!(fixture.changed(), Changed::Unknown(Cause::Unreadable));
+    let seen = fixture.watch.changed(&fixture.key);
+    fixture.commit_unreadable(&seen, true, 0);
+    assert_eq!(fixture.changed(), exactly(&[]));
+}
+
 /// The same with a real refresh and a real unreadable file (Linux; not as root, which reads it).
 #[cfg(target_os = "linux")]
 #[test]
