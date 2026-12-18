@@ -26,7 +26,7 @@ impl ParseError {
     }
 }
 
-const BOOLEAN_FLAGS: [&str; 16] = [
+const BOOLEAN_FLAGS: [&str; 18] = [
     "json",
     "quiet",
     "exact",
@@ -43,6 +43,8 @@ const BOOLEAN_FLAGS: [&str; 16] = [
     "profile",
     "regex",
     "ignore-case",
+    "count",
+    "compact",
 ];
 
 const VALUE_FLAGS: [&str; 19] = [
@@ -123,7 +125,7 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
         let Some(body) = arg.strip_prefix("--") else {
             let is_grep = scanned.command.as_deref().and_then(canonical_command) == Some("grep");
             if let Some((key, inline)) = is_grep.then(|| grep_short_flag(arg)).flatten() {
-                if key == "ignore-case" {
+                if matches!(key, "ignore-case" | "count") {
                     scanned.flags.push((key.to_string(), "true".to_string()));
                     continue;
                 }
@@ -191,11 +193,13 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
     Ok(scanned)
 }
 
-/// The short ripgrep flags `ace grep` also takes: `-i`, and `-C`, `-A`, `-B` with a count given
-/// as the next argument or attached (`-C3`). Returns the long flag and an attached value.
+/// The short ripgrep flags `ace grep` also takes: `-i`, `-c`, and `-C`, `-A`, `-B` with a count
+/// given as the next argument or attached (`-C3`). Returns the long flag and an attached value.
 fn grep_short_flag(arg: &str) -> Option<(&'static str, Option<&str>)> {
-    if arg == "-i" {
-        return Some(("ignore-case", None));
+    match arg {
+        "-i" => return Some(("ignore-case", None)),
+        "-c" => return Some(("count", None)),
+        _ => {}
     }
     let key = match arg.get(..2)? {
         "-C" => "context",
@@ -229,6 +233,7 @@ fn flag_hint(command: &str, flag: &str) -> Option<&'static str> {
             "use --in <path|glob>, e.g. --in '*.rs' or --in src/net"
         }
         "-m" | "--max-count" if grep => "use --max N (it counts matching lines)",
+        "-l" | "--files-with-matches" if grep => "use --count for one line per file",
         "--context" | "--before-context" | "--after-context" | "-C" | "-A" | "-B" => {
             "context lines are an ace grep option; ace inspect <file> --level L2 --symbol <name> reads a whole body"
         }
@@ -265,6 +270,8 @@ fn command_flags(command: &str) -> &'static [&'static str] {
         "grep" => &[
             "regex",
             "ignore-case",
+            "count",
+            "compact",
             "max",
             "from",
             "context",
@@ -528,6 +535,8 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
             context: scanned.last("context").map(str::to_string),
             before: scanned.last("before-context").map(str::to_string),
             after: scanned.last("after-context").map(str::to_string),
+            count: scanned.has("count"),
+            compact: scanned.has("compact"),
         }),
         "query" => Command::Query(QueryTextRequest {
             query: first_positional(&scanned),
@@ -762,6 +771,19 @@ mod tests {
         );
         // `-Cx` is not a count, so it is the text.
         assert_eq!(grep(&["grep", "-Cx"]).pattern.as_deref(), Some("-Cx"));
+        let request = grep(&["grep", "foo", "-c"]);
+        assert!(request.count && !request.compact);
+        let request = grep(&["grep", "foo", "--compact"]);
+        assert!(request.compact && !request.count);
+        assert!(
+            error(&["grep", "foo", "-l"]).starts_with(
+                "Unknown flag for \"ace grep\": -l (use --count for one line per file)"
+            )
+        );
+        assert!(
+            error(&["search", "foo", "--count"])
+                .starts_with("Flag --count is not valid for \"ace search\"")
+        );
     }
 
     #[test]

@@ -10,6 +10,11 @@ const GREP_SIGNATURE_CHARS: usize = 200;
 /// With `-C`/`-A`/`-B`, context lines print as `N- text` around each `N: text` match, and `--`
 /// marks a gap between windows under the same definition, as ripgrep does.
 pub(super) fn render_grep(data: &Value, stats: &Value) -> String {
+    match data.get("mode").and_then(Value::as_str) {
+        Some("count") => return render_counts(data, stats),
+        Some("compact") => return render_compact(data, stats),
+        _ => {}
+    }
     let with_context = data.get("context").is_some();
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -78,6 +83,12 @@ pub(super) fn render_grep(data: &Value, stats: &Value) -> String {
             .get("line")
             .and_then(Value::as_u64);
     }
+    push_closing_lines(&mut lines, data, stats);
+    lines.join("\n")
+}
+
+/// The line `--max` cut the matches at, and the matches `--in` hid.
+fn push_closing_lines(lines: &mut Vec<String>, data: &Value, stats: &Value) {
     let shown = array(data, "results").len() as u64;
     let total = stats.get("total").and_then(Value::as_u64).unwrap_or(shown);
     if total > shown {
@@ -87,6 +98,124 @@ pub(super) fn render_grep(data: &Value, stats: &Value) -> String {
             total - shown
         ));
     }
+    push_outside_in(lines, stats);
+}
+
+/// `--compact`: one `<file>:<line>: <text>` line per match, as `grep -n` prints it; context
+/// lines are `<file>-<line>- <text>`, and `--` marks a gap between windows.
+fn render_compact(data: &Value, stats: &Value) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    // The file and line printed last, for the `--` between windows.
+    let mut printed: Option<(String, u64)> = None;
+    for result in array(data, "results") {
+        let file = field(result, "file");
+        let before = array(result, "before");
+        let after = array(result, "after");
+        let first = before
+            .first()
+            .unwrap_or(result)
+            .get("line")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if let Some((last_file, last_line)) = &printed
+            && data.get("context").is_some()
+            && (*last_file != file || first > last_line + 1)
+        {
+            lines.push("--".to_string());
+        }
+        let context_line =
+            |entry: &Value| format!("{file}-{}- {}", field(entry, "line"), field(entry, "text"));
+        lines.extend(before.iter().map(context_line));
+        lines.push(format!(
+            "{file}:{}: {}",
+            field(result, "line"),
+            field(result, "text")
+        ));
+        lines.extend(after.iter().map(context_line));
+        let last = after
+            .last()
+            .unwrap_or(result)
+            .get("line")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        printed = Some((file, last));
+    }
+    push_closing_lines(&mut lines, data, stats);
+    lines.join("\n")
+}
+
+/// `--count`: one `<file>:<count>` line per file, as `grep -c` prints it, then the totals.
+fn render_counts(data: &Value, stats: &Value) -> String {
+    let results = array(data, "results");
+    let mut lines: Vec<String> = results
+        .iter()
+        .map(|result| format!("{}:{}", field(result, "file"), field(result, "count")))
+        .collect();
+    let total = stats.get("total").and_then(Value::as_u64).unwrap_or(0);
+    let files = stats.get("files").and_then(Value::as_u64).unwrap_or(0);
+    let listed = results.len() as u64;
+    if files > listed {
+        lines.push(format!(
+            "({} more files; {total} matches in {files} files in all; --max N shows more)",
+            files - listed
+        ));
+    } else {
+        lines.push(format!("({total} matches in {files} files)"));
+    }
     push_outside_in(&mut lines, stats);
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::render::render_text;
+    use crate::render::tests::envelope;
+    use serde_json::{Value, json};
+
+    fn grep(data: Value, stats: Value) -> String {
+        let mut envelope = envelope("grep", "/r", data);
+        envelope.stats = stats;
+        render_text(&envelope)
+    }
+
+    #[test]
+    fn counts_print_one_line_per_file_and_the_totals() {
+        let data = json!({"pattern": "x", "mode": "count", "results": [
+            {"file": "a.rs", "count": 3}, {"file": "b.rs", "count": 1}]});
+        assert_eq!(
+            grep(
+                data.clone(),
+                json!({"resultCount": 2, "total": 4, "files": 2})
+            ),
+            "a.rs:3\nb.rs:1\n(4 matches in 2 files)\n"
+        );
+        assert_eq!(
+            grep(
+                data,
+                json!({"resultCount": 2, "total": 9, "files": 5, "outsideIn": 2})
+            ),
+            "a.rs:3\nb.rs:1\n(3 more files; 9 matches in 5 files in all; --max N shows more)\n(2 more matches outside --in)\n"
+        );
+    }
+
+    #[test]
+    fn compact_prints_one_line_per_match_without_definitions() {
+        let data = json!({"pattern": "x", "mode": "compact", "results": [
+            {"file": "a.rs", "line": 3, "text": "let x = 1;"},
+            {"file": "a.rs", "line": 9, "text": "x += 1;"},
+            {"file": "b.rs", "line": 1, "text": "x"}]});
+        assert_eq!(
+            grep(data, json!({"resultCount": 3, "total": 5, "files": 2})),
+            "a.rs:3: let x = 1;\na.rs:9: x += 1;\nb.rs:1: x\n(2 more matches; 5 in 2 files in all; --max N shows more)\n"
+        );
+        let data = json!({"pattern": "x", "mode": "compact", "context": {"before": 1, "after": 1}, "results": [
+            {"file": "a.rs", "line": 3, "text": "x", "before": [{"line": 2, "text": "{"}], "after": [{"line": 4, "text": "}"}]},
+            {"file": "a.rs", "line": 5, "text": "x", "before": [], "after": []},
+            {"file": "a.rs", "line": 9, "text": "x", "before": [{"line": 8, "text": "y"}], "after": []},
+            {"file": "b.rs", "line": 1, "text": "x", "before": [], "after": []}]});
+        assert_eq!(
+            grep(data, json!({"resultCount": 4, "total": 4, "files": 2})),
+            "a.rs-2- {\na.rs:3: x\na.rs-4- }\na.rs:5: x\n--\na.rs-8- y\na.rs:9: x\n--\nb.rs:1: x\n"
+        );
+    }
 }

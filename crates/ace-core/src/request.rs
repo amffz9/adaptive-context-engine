@@ -77,7 +77,7 @@ pub struct RefsRequest {
     pub more: Vec<String>,
 }
 
-/// `grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--max N] [--from path]`: lines of the
+/// `grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--count | --compact] [--max N] [--from path]`: lines of the
 /// indexed files holding the text, each with its enclosing symbol.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrepRequest {
@@ -93,6 +93,10 @@ pub struct GrepRequest {
     pub context: Option<String>,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// `--count` (`-c`): only how many lines match, per file.
+    pub count: bool,
+    /// `--compact`: one line per match, without its enclosing definition.
+    pub compact: bool,
 }
 
 /// `ls [dir] [--tree]`

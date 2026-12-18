@@ -291,6 +291,104 @@ fn inspect_dash_reads_the_paths_from_stdin() {
     );
 }
 
+#[test]
+fn grep_count_prints_one_line_per_file() {
+    let scratch = project("grep-count");
+    let out = scratch.ace(&["grep", "TODO", "--count", "--quiet"]);
+    assert_eq!(out.code, Some(0), "{}", out.both());
+    assert_eq!(
+        out.stdout,
+        "notes.txt:1\nsrc/a.ts:1\nsrc/b.ts:2\nsrc/c.py:1\n(5 matches in 4 files)\n"
+    );
+    // `-c` is `--count`; `--max` caps the files listed; `--in` still filters.
+    let capped = scratch.ace(&["grep", "TODO", "-c", "--max", "2", "--quiet"]);
+    assert_eq!(
+        capped.stdout,
+        "notes.txt:1\nsrc/a.ts:1\n(2 more files; 5 matches in 4 files in all; --max N shows more)\n"
+    );
+    let within = scratch.ace(&["grep", "TODO", "-c", "--in", "*.ts", "--quiet"]);
+    assert_eq!(
+        within.stdout,
+        "src/a.ts:1\nsrc/b.ts:2\n(3 matches in 2 files)\n(2 more matches outside --in)\n"
+    );
+
+    let envelope = scratch
+        .ace(&["grep", "TODO", "--count", "--json", "--quiet"])
+        .json();
+    assert_eq!(envelope["data"]["mode"], "count");
+    assert_eq!(
+        envelope["data"]["results"][2],
+        serde_json::json!({"file": "src/b.ts", "count": 2})
+    );
+    assert_eq!(envelope["stats"]["total"], 5);
+    assert_eq!(envelope["stats"]["files"], 4);
+    assert_eq!(envelope["stats"]["resultCount"], 4);
+}
+
+#[test]
+fn grep_compact_prints_one_line_per_match_without_definitions() {
+    let scratch = project("grep-compact");
+    let out = scratch.ace(&["grep", "TODO", "--compact", "--in", "src", "--quiet"]);
+    assert_eq!(out.code, Some(0), "{}", out.both());
+    assert_eq!(
+        out.stdout,
+        "src/a.ts:2: return beta(x) + 1; // TODO alpha\n\
+         src/b.ts:2: return y * 2; // TODO beta\n\
+         src/b.ts:4: export const gamma = 3; // TODO gamma\n\
+         src/c.py:2: return 1 # TODO c\n\
+         (1 more matches outside --in)\n"
+    );
+    let context = scratch.ace(&["grep", "TODO beta", "--compact", "-C", "1", "--quiet"]);
+    assert_eq!(
+        context.stdout,
+        "src/b.ts-1- export function beta(y: number) {\nsrc/b.ts:2: return y * 2; // TODO beta\nsrc/b.ts-3- }\n"
+    );
+
+    // JSON keeps the default's result shape, without the symbol keys.
+    let compact = scratch
+        .ace(&["grep", "TODO alpha", "--compact", "--json", "--quiet"])
+        .json();
+    let blocks = scratch
+        .ace(&["grep", "TODO alpha", "--json", "--quiet"])
+        .json();
+    assert_eq!(compact["data"]["mode"], "compact");
+    assert!(blocks["data"].get("mode").is_none());
+    assert_eq!(
+        compact["data"]["results"][0],
+        serde_json::json!({"file": "src/a.ts", "line": 2, "text": "return beta(x) + 1; // TODO alpha"})
+    );
+    assert_eq!(blocks["data"]["results"][0]["symbol"], "alpha");
+    assert_eq!(compact["stats"], blocks["stats"]);
+
+    // Compact lines pipe into `inspect -`.
+    let piped = ace_stdin(
+        &scratch,
+        &["inspect", "-", "--level", "L0", "--quiet"],
+        &out.stdout,
+    );
+    let given = scratch.ace(&[
+        "inspect", "src/a.ts", "src/b.ts", "src/c.py", "--level", "L0", "--quiet",
+    ]);
+    assert_eq!(piped.stdout, given.stdout);
+}
+
+#[test]
+fn grep_modes_reject_what_they_cannot_show() {
+    let scratch = project("grep-modes-usage");
+    let both = scratch.ace(&["grep", "TODO", "--count", "--compact", "--quiet"]);
+    assert_eq!(both.code, Some(2));
+    assert!(
+        both.stdout
+            .starts_with("--count and --compact cannot be combined")
+    );
+    let context = scratch.ace(&["grep", "TODO", "--count", "-C", "2", "--quiet"]);
+    assert_eq!(context.code, Some(2));
+    assert!(context.stdout.starts_with("--count prints no lines"));
+    let none = scratch.ace(&["grep", "nothing here", "--count", "--quiet"]);
+    assert_eq!(none.code, Some(3));
+    assert_eq!(none.stdout, "No lines matching \"nothing here\" found.\n");
+}
+
 /// This binary's tests once more, through a daemon, compared with their one-shot run.
 #[test]
 fn parity_through_the_daemon() {
