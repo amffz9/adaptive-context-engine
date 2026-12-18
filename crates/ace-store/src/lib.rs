@@ -27,14 +27,14 @@ use ace_core::relevance::{
     escape_like_pattern, last_qualified_segment, normalize_path, normalize_text,
 };
 use ace_core::work::{Interrupt, Registration, WorkToken};
-use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind};
+use ace_core::{FileIndex, ImportInfo, ReferenceInfo, SymbolInfo, SymbolKind, now_ms};
 use rows::{FileRow, SYMBOL_WIDTH};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, params};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// Anything that can go wrong in the store. Messages are for stderr, never parsed.
 #[derive(Debug)]
@@ -243,13 +243,6 @@ pub struct Store {
     relink: RefCell<Option<Option<vectors::RelinkConfig>>>,
     /// A bulk build has run on this connection ([`Store::begin_bulk`]).
     bulk_built: bool,
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
 }
 
 fn is_not_a_database(error: &StoreError) -> bool {

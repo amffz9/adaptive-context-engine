@@ -50,7 +50,8 @@ A helper needed by more than one module lives in one place:
 
 - JavaScript-compatible text behaviour (whitespace, trimming, UTF-16 lengths, code-point ordering)
   is in `ace_core::text`.
-- Name and path normalisation is in `ace_core::relevance`.
+- Name and path normalisation (including `fold_path`) is in `ace_core::relevance`; the
+  millisecond clock is `ace_core::now_ms`.
 - The engine's error constructors (`internal`, `usage`, `store_error`) are in
   `ace_engine::errors`.
 
@@ -111,8 +112,11 @@ A pure refactor leaves output unchanged. A change that alters output is recorded
 These exist today and are not yet covered by an enforced rule. Each is a candidate for its own
 change.
 
-1. **`Result<_, String>` in 16 signatures**, mostly in `ace-embed` (`TextEncoder`, `Runtime`,
-   `download.rs`), next to an existing `EmbedError`.
+1. **`Result<_, String>` in 16 signatures**: six in `ace-core/src/embedding.rs`
+   (`resolve_embed_model`, `resolve_choice`, `resolve_embed_device`, `resolve_embed_dtype`,
+   `parse_positive_integer`, `parse_batch_size`; they build usage messages, and `EmbedError`
+   lives above `ace-core`), six in `ace-daemon/src/launcher.rs`, three in `ace-cli` (`daemon.rs`,
+   `mcp.rs`) and one in `ace-engine/src/location.rs` (`move_legacy_index`). `ace-embed` is clean.
 2. **Untyped command output.** Command modules build `serde_json::Value` by hand. Typed structs
    with `Serialize` would catch key and type mistakes at compile time; key order has to be kept.
 3. **Nineteen functions over 100 lines**, marked with `#[expect(clippy::too_many_lines)]`. The
@@ -129,8 +133,7 @@ change.
 7. **`pipeline::run` polls for backpressure** with a 200 µs sleep instead of blocking on a
    condition variable.
 8. **Remaining duplication**:
-   - `now_ms` is defined in both `ace-engine/src/location.rs` and `ace-store/src/lib.rs`.
-   - `ace_core::embedding::resolve` and `ace_engine::discovery::resolve_path` contain the same
-     path-folding loop.
+   - `ace_daemon::endpoint::now_ms` returns `u64` from a nanosecond clock; the `i64` one is
+     `ace_core::now_ms`.
    - `cmd_benchmark` builds the same failed-row block twice.
    - The `run_env` / `request` / `read_json` test helpers are copied across several test files.

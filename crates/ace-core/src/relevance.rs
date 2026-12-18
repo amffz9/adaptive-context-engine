@@ -1,6 +1,7 @@
 //! Query and path relevance helpers.
 
 use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
 
 use crate::text::{js_lower, js_trim, utf16_len};
 
@@ -22,6 +23,27 @@ pub struct QueryTerms {
 /// Lower-cases like JavaScript `toLowerCase`.
 pub fn normalize_text(text: &str) -> String {
     js_lower(text)
+}
+
+/// `path` with `.` removed and `..` folded into its parent lexically; never reads the file
+/// system. An empty result is `/`.
+pub fn fold_path(path: &Path) -> PathBuf {
+    let mut folded = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if folded.parent().is_some() {
+                    folded.pop();
+                }
+            }
+            other => folded.push(other.as_os_str()),
+        }
+    }
+    if folded.as_os_str().is_empty() {
+        folded.push("/");
+    }
+    folded
 }
 
 /// Lower-case with `\` turned into `/`.

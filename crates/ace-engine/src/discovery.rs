@@ -4,7 +4,7 @@ use ace_core::text::{compare_code_points, js_lower, looks_minified_text};
 use ace_core::work::WorkToken;
 use rayon::prelude::*;
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Result of `stat` on one candidate.
 #[derive(Debug, Clone, PartialEq)]
@@ -429,23 +429,7 @@ pub fn could_list<S: AsRef<str>>(segments: &[S]) -> bool {
 /// request's working directory joined first); the process working directory is never read,
 /// since a long-lived host serves requests from many directories.
 pub(crate) fn resolve_path(path: &Path) -> PathBuf {
-    let absolute = path.to_path_buf();
-    let mut resolved = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if resolved.parent().is_some() {
-                    resolved.pop();
-                }
-            }
-            other => resolved.push(other.as_os_str()),
-        }
-    }
-    if resolved.as_os_str().is_empty() {
-        resolved.push("/");
-    }
-    resolved
+    ace_core::relevance::fold_path(path)
 }
 
 /// Parallel `stat` of every path, in order.

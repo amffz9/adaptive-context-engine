@@ -672,13 +672,7 @@ fn holds_cache_marker(directory: &Path) -> bool {
         .any(|name| std::fs::symlink_metadata(directory.join(name)).is_ok())
 }
 
-/// Milliseconds since the Unix epoch.
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
+pub use ace_core::now_ms;
 
 /// Keeps `root.json`: written only when missing or unreadable, for another
 /// root, or when `lastUsedAt` is an hour old or unparseable. Repo-local mode writes nothing.
