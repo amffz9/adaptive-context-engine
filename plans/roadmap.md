@@ -2,8 +2,7 @@
 
 The daemon is opt-in. Windows x64 has a locally tested archive. Nothing has
 been published. Existing indexes rebuild on first use after the extractor changes.
-See [PR #4](https://github.com/amffz9/adaptive-context-engine-public/pull/4) for the merge
-and its Windows, macOS and Linux workspace checks.
+The original daemon implementation passed workspace checks on Windows, macOS and Linux.
 
 ## Release decisions
 

@@ -17,7 +17,7 @@ version = "3.0.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
-repository = "https://github.com/amffz9/adaptive-context-engine-public"
+repository = "https://github.com/amffz9/adaptive-context-engine"
 
 [workspace.dependencies]
 ace-core = { path = "crates/ace-core" }

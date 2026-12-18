@@ -59,8 +59,8 @@ ACE is a single native binary, `ace`. Build it from source with the Rust toolcha
 automatically on the first `cargo` run.
 
 ```bash
-git clone https://github.com/amffz9/adaptive-context-engine-public.git
-cd adaptive-context-engine-public
+git clone https://github.com/amffz9/adaptive-context-engine.git
+cd adaptive-context-engine
 cargo install --locked --path crates/ace-cli
 ```
 
