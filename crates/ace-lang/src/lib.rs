@@ -14,6 +14,7 @@ mod doc_comments;
 mod host;
 mod imports;
 mod kotlin_soft;
+mod module_imports;
 mod placeholders;
 mod preproc;
 mod references;

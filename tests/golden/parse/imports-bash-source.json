@@ -1,0 +1,133 @@
+{
+ "path": "input.sh",
+ "source": "#!/bin/bash\nsource ./lib.sh\n. \"$DIR/common.sh\"\nsource \"${HOME}/.config/app.sh\" extra-arg\n. $(dirname \"$0\")/helpers.sh\nsource 'quoted path.sh'\necho source not-an-import\ngreet() { source \"$1\"; }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "greet",
+    "kind": "function",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "greet()",
+    "tokens": 7,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "./lib.sh",
+    "names": [
+     "*"
+    ],
+    "line": 2
+   },
+   {
+    "source": "$DIR/common.sh",
+    "names": [
+     "*"
+    ],
+    "line": 3
+   },
+   {
+    "source": "${HOME}/.config/app.sh",
+    "names": [
+     "*"
+    ],
+    "line": 4
+   },
+   {
+    "source": "$(dirname \"$0\")/helpers.sh",
+    "names": [
+     "*"
+    ],
+    "line": 5
+   },
+   {
+    "source": "quoted path.sh",
+    "names": [
+     "*"
+    ],
+    "line": 6
+   },
+   {
+    "source": "$1",
+    "names": [
+     "*"
+    ],
+    "line": 8
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 1,
+    "source": "./lib.sh"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 1,
+    "source": "$DIR/common.sh"
+   },
+   {
+    "kind": "usage",
+    "name": "DIR",
+    "line": 3,
+    "column": 5
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 1,
+    "source": "${HOME}/.config/app.sh"
+   },
+   {
+    "kind": "usage",
+    "name": "HOME",
+    "line": 4,
+    "column": 11
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 5,
+    "column": 1,
+    "source": "$(dirname \"$0\")/helpers.sh"
+   },
+   {
+    "kind": "usage",
+    "name": "0",
+    "line": 5,
+    "column": 15
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 6,
+    "column": 1,
+    "source": "quoted path.sh"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 8,
+    "column": 1,
+    "source": "$1"
+   },
+   {
+    "kind": "usage",
+    "name": "1",
+    "line": 8,
+    "column": 20,
+    "contextSymbol": "greet"
+   }
+  ]
+ }
+}

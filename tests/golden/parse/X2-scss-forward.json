@@ -27,7 +27,94 @@
     "exported": false
    }
   ],
-  "imports": [],
-  "references": []
+  "imports": [
+   {
+    "source": "x",
+    "names": [
+     "*",
+     "x"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "x",
+      "line": 1,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "src/list",
+    "names": [
+     "*"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 2,
+      "column": 10,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "theme",
+    "names": [
+     "*",
+     "theme-*"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "theme-*",
+      "line": 3,
+      "column": 10,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 1,
+    "column": 6,
+    "source": "x"
+   },
+   {
+    "kind": "import",
+    "name": "x",
+    "line": 1,
+    "column": 6,
+    "source": "x"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 10,
+    "source": "src/list"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 10,
+    "source": "theme"
+   },
+   {
+    "kind": "import",
+    "name": "theme-*",
+    "line": 3,
+    "column": 10,
+    "source": "theme"
+   }
+  ]
  }
 }

@@ -269,6 +269,17 @@ pub(crate) const IMPORT_NODE_TYPES: &[&str] = &[
     "namespace_use_declaration",
 ];
 
+/// Node types that are imports in one grammar only (PHP's `use_declaration` is a trait use, not an
+/// import).
+pub(crate) fn is_grammar_import_node(grammar: Grammar, node_type: &str) -> bool {
+    match grammar {
+        Grammar::Rust => matches!(node_type, "use_declaration" | "extern_crate_declaration"),
+        Grammar::CSharp => node_type == "using_directive",
+        Grammar::Scss => matches!(node_type, "use_statement" | "forward_statement"),
+        _ => false,
+    }
+}
+
 /// The signature cap in UTF-16 units: 1000 for callables, classes and interfaces, else 200.
 pub(crate) fn signature_cap(kind: SymbolKind) -> usize {
     match kind {

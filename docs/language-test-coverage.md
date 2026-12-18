@@ -11,13 +11,13 @@ This document describes what each language's parser extracts. The contract is ex
 | HTML | `html`, `htm` | ID elements and custom components, plus the JavaScript in `<script>` and the CSS in `<style>` | From `<script>` | From `<script>` and `on*` event-handler attributes | Nested elements are traversed | Host HTML recovery; JSON-LD, import maps, other `type`s and minified blocks are skipped |
 | Svelte | `svelte` | The component, named after its file (`Button.svelte` is `Button`); `<script>` (JS or TS, instance and module) and `<style>` (CSS or SCSS) symbols, Svelte 4 `$:` assignments, and `{#snippet}` blocks as functions; markup makes no other symbols | From `<script>` | Script code, markup expressions and block arguments, component tags (`<Button>`, `<Foo.Bar>`), `use:`/`transition:`/`bind:`/`class:` directives; a store read `$count` is a reference to `count` | Snippets nest; markup inside a snippet takes it as context | Host recovery; `lang` other than js/ts/css/scss is skipped |
 | CSS | `css` | Selectors | — | No semantic reference contract | Rules nested in `@media`, `@layer`, `@container` | Malformed recovery |
-| SCSS | `scss` | Mixins, functions, nested selectors, `$variables` | `@use` / `@forward` not modeled | Syntactic identifiers only | Nested selectors | Malformed recovery |
-| Bash | `sh`, `bash`, `zsh` | Functions | `source` not modeled | Command names not modeled | — | Malformed recovery |
-| Rust | `rs` | Functions, structs, traits and their function signatures, impls, enums, modules, `macro_rules!` macros | `use` not modeled | Syntactic name candidates | Module ownership | Malformed recovery |
+| SCSS | `scss` | Mixins, functions, nested selectors, `$variables` | `@use` (namespace from `as`, else the URL's last segment) and `@forward` (`as` prefix, `show` list); `@import` not modeled | Syntactic identifiers only | Nested selectors | Malformed recovery |
+| Bash | `sh`, `bash`, `zsh` | Functions | `source` and `.`, with the path as written (variables and command substitutions kept, not resolved) | Command names not modeled | — | Malformed recovery |
+| Rust | `rs` | Functions, structs, traits and their function signatures, impls, enums, modules, `macro_rules!` macros | `use` (one record per item: grouped, nested, aliased, `self` and glob) and `extern crate` | Syntactic name candidates | Module ownership | Malformed recovery |
 | Go | `go` | Functions, types, methods, fields, constants, variables | Grouped, inferred, aliased, blank, and dot imports | Calls and selectors | Receiver ownership | Malformed recovery is permissive |
 | Java | `java` | Classes, interfaces, enums, records, annotation types, methods, fields, constants | Import declarations | Syntactic call candidates | Class members | Malformed recovery |
 | Kotlin | `kt`, `kts` | Classes, interfaces, enums, objects, companion objects, functions, methods, properties, constants | Plain, wildcard, and aliased imports | Syntactic usages and member candidates | Class, interface, enum and object members | Malformed recovery |
-| C# | `cs` | Namespaces, classes, structs, methods, properties, fields, events, indexers, operators | `using` not modeled | Syntactic call/member candidates | Namespace and class ownership | Malformed recovery |
+| C# | `cs` | Namespaces, classes, structs, methods, properties, fields, events, indexers, operators | `using`, `global using`, `using static` and `using Alias = Type` | Syntactic call/member candidates | Namespace and class ownership | Malformed recovery |
 | C | `c` (lower case) | Functions (K&R definitions included), structs, unions, enums and their members, typedefs (with the members of the type they define), variables, macros | `#include` (a computed `#include NAME` keeps `NAME`) | Calls, members | Struct/union/enum members | Parsed with the C++ grammar; C++ keywords used as names are read as names |
 | C++ | `h`, `C` (upper case), `cpp`, `cc`, `cxx`, `hpp`, `hh`, `hxx` | Namespaces, classes, structs, enums, functions, methods, variables, macros, types defined inside typedefs and declarations | `#include` | Calls, members, scoped names | Namespace/class ownership | Templates, macro recovery, malformed recovery |
 | JSON | `json` | Intentionally no structural symbols | — | — | — | Parsed for inspection |
@@ -26,7 +26,7 @@ This document describes what each language's parser extracts. The contract is ex
 
 ## Known gaps
 
-- Rust `use`, C# `using`, Bash `source`, and CSS/SCSS module directives do not currently produce `ImportInfo` records.
+- CSS and SCSS `@import` do not produce `ImportInfo` records. The names inside a Rust `use`, C# `using` or SCSS `@use`/`@forward` are import records, not usages.
 - HTML and Svelte code in `<script>`, `<style>` and Svelte markup is extracted with the JavaScript, TypeScript, CSS and SCSS rules at the host file's positions. The Svelte `{@attach}` tag is not in the grammar yet and is not extracted.
 - Destructured declarations are one symbol named by the pattern, so Svelte 5 props (`let { name } = $props()`) appear as `{ name }`, as they do in JS/TS files.
 - Reference records are syntax-level name candidates rather than resolved bindings. Parameter names, keyword-argument names and assignment targets are not recorded as usages.

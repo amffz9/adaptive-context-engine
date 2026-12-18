@@ -4,7 +4,40 @@
  "macroRules": null,
  "expected": {
   "symbols": [],
-  "imports": [],
-  "references": []
+  "imports": [
+   {
+    "source": "theme",
+    "names": [
+     "*",
+     "theme"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "theme",
+      "line": 1,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 1,
+    "column": 6,
+    "source": "theme"
+   },
+   {
+    "kind": "import",
+    "name": "theme",
+    "line": 1,
+    "column": 6,
+    "source": "theme"
+   }
+  ]
  }
 }

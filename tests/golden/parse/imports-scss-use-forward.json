@@ -1,0 +1,270 @@
+{
+ "path": "input.scss",
+ "source": "@use \"sass:math\";\n@use \"src/corners\" as c;\n@use \"theme\" as *;\n@use \"config\" with ($primary: blue);\n@use \"components/_buttons.scss\";\n@forward \"src/list\" hide list-reset, $horizontal-list-gap;\n@forward \"theme\" as theme-*;\n@forward \"shown\" show a, $b;\n.box { width: math.div(10px, 2); }\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": ".box",
+    "kind": "selector",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": ".box",
+    "tokens": 10,
+    "signatureTokens": 2,
+    "children": [],
+    "exported": false
+   }
+  ],
+  "imports": [
+   {
+    "source": "sass:math",
+    "names": [
+     "*",
+     "math"
+    ],
+    "line": 1,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "math",
+      "line": 1,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "src/corners",
+    "names": [
+     "*",
+     "c"
+    ],
+    "line": 2,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "c",
+      "line": 2,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "theme",
+    "names": [
+     "*"
+    ],
+    "line": 3,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 3,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "config",
+    "names": [
+     "*",
+     "config"
+    ],
+    "line": 4,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "config",
+      "line": 4,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "components/_buttons.scss",
+    "names": [
+     "*",
+     "buttons"
+    ],
+    "line": 5,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "buttons",
+      "line": 5,
+      "column": 6,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "src/list",
+    "names": [
+     "*"
+    ],
+    "line": 6,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "*",
+      "line": 6,
+      "column": 10,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "theme",
+    "names": [
+     "*",
+     "theme-*"
+    ],
+    "line": 7,
+    "bindings": [
+     {
+      "importedName": "*",
+      "localName": "theme-*",
+      "line": 7,
+      "column": 10,
+      "kind": "namespace"
+     }
+    ]
+   },
+   {
+    "source": "shown",
+    "names": [
+     "a",
+     "$b"
+    ],
+    "line": 8,
+    "bindings": [
+     {
+      "importedName": "a",
+      "localName": "a",
+      "line": 8,
+      "column": 10,
+      "kind": "named"
+     },
+     {
+      "importedName": "$b",
+      "localName": "$b",
+      "line": 8,
+      "column": 10,
+      "kind": "named"
+     }
+    ]
+   }
+  ],
+  "references": [
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 1,
+    "column": 6,
+    "source": "sass:math"
+   },
+   {
+    "kind": "import",
+    "name": "math",
+    "line": 1,
+    "column": 6,
+    "source": "sass:math"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 2,
+    "column": 6,
+    "source": "src/corners"
+   },
+   {
+    "kind": "import",
+    "name": "c",
+    "line": 2,
+    "column": 6,
+    "source": "src/corners"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 3,
+    "column": 6,
+    "source": "theme"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 4,
+    "column": 6,
+    "source": "config"
+   },
+   {
+    "kind": "import",
+    "name": "config",
+    "line": 4,
+    "column": 6,
+    "source": "config"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 5,
+    "column": 6,
+    "source": "components/_buttons.scss"
+   },
+   {
+    "kind": "import",
+    "name": "buttons",
+    "line": 5,
+    "column": 6,
+    "source": "components/_buttons.scss"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 6,
+    "column": 10,
+    "source": "src/list"
+   },
+   {
+    "kind": "import",
+    "name": "*",
+    "line": 7,
+    "column": 10,
+    "source": "theme"
+   },
+   {
+    "kind": "import",
+    "name": "theme-*",
+    "line": 7,
+    "column": 10,
+    "source": "theme"
+   },
+   {
+    "kind": "import",
+    "name": "a",
+    "line": 8,
+    "column": 10,
+    "source": "shown"
+   },
+   {
+    "kind": "import",
+    "name": "$b",
+    "line": 8,
+    "column": 10,
+    "source": "shown"
+   },
+   {
+    "kind": "usage",
+    "name": "math.div",
+    "line": 9,
+    "column": 15,
+    "contextSymbol": ".box"
+   }
+  ]
+ }
+}

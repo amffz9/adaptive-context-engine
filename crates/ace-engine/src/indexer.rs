@@ -33,7 +33,7 @@ use crate::location::now_ms;
 pub use ace_store::{Holder, LockWaitReport};
 
 /// Meta value for `referenceExtractorVersion`.
-pub const REFERENCE_EXTRACTOR_VERSION: &str = "10";
+pub const REFERENCE_EXTRACTOR_VERSION: &str = "11";
 /// Meta value for `symbolExtractorVersion`.
 pub const SYMBOL_EXTRACTOR_VERSION: &str = "12";
 

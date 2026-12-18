@@ -250,6 +250,11 @@
   `struct config {..} cfg;`) is extracted with its members; the members of an anonymous one
   belong to the typedef's name. A `#define` now ends on its own last line instead of the line
   after it.
+- Imports: Rust `use` (grouped, nested and aliased lists flattened to one record per item, `self`
+  and globs) and `extern crate`; C# `using`, `global using`, `using static` and `using Alias =
+  Type`; Bash `source` and `.`; SCSS `@use` and `@forward`. A Bash path built from variables or a
+  command substitution is kept as written. Names inside these statements are now import
+  references instead of usages, and `ace inspect` lists the sources.
 - Existing indexes re-extract once (extractor versions bumped).
 
 ## 3.0.0

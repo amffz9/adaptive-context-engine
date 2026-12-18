@@ -41,7 +41,7 @@ See the [release roadmap](plans/roadmap.md) for sequencing, decisions and verifi
 - [x] `.c` files (headers already use the C++ grammar)
 - [x] Upper-case extensions on Linux
 - [x] JavaScript and CSS inside HTML `<script>` and `<style>` blocks
-- [ ] Import records for Rust `use`, C# `using`, Bash `source` and SCSS `@use` / `@forward`
+- [x] Import records for Rust `use`, C# `using`, Bash `source` and SCSS `@use` / `@forward`
 - [ ] C# and TypeScript interface members
 - [ ] Re-extract only C-family files when the macro rules change
 
