@@ -163,7 +163,13 @@ impl Read for Deadline<'_> {
                     Some(left.max(Duration::from_millis(1)))
                 }
             };
-            self.socket.set_read_timeout(left)?;
+            if let Err(error) = self.socket.set_read_timeout(left) {
+                // Darwin rejects setsockopt with EINVAL after shutdown, even when
+                // a final frame is still buffered. Drain it before reporting EOF.
+                if !cfg!(target_os = "macos") || error.kind() != ErrorKind::InvalidInput {
+                    return Err(error);
+                }
+            }
             match Read::read(&mut &*self.socket, buf) {
                 // A socket timeout may fire a little early: wait out the rest.
                 Err(error) if is_timeout(&error) => {}

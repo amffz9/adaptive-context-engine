@@ -100,6 +100,23 @@ fn an_oversized_frame_is_malformed_without_reading_its_body() {
 
 /// Frames round-trip; the peer's close between frames is `None`.
 #[test]
+fn buffered_reply_survives_peer_shutdown_before_receive() {
+    let scratch = Scratch::new("buffered-reply");
+    for carrier in [Carrier::Unix, Carrier::Tcp] {
+        let (server, client) = pair(&scratch, carrier);
+        let reply = DaemonFrame::Stderr {
+            text: "final reply".into(),
+        };
+        server.send(&reply).unwrap();
+        drop(server);
+        assert_eq!(
+            client.receive::<DaemonFrame>(Some(SILENCE)).unwrap(),
+            Some(reply)
+        );
+    }
+}
+
+#[test]
 fn frames_round_trip_and_a_close_between_frames_is_the_end() {
     let scratch = Scratch::new("roundtrip");
     for carrier in [Carrier::Unix, Carrier::Tcp] {
