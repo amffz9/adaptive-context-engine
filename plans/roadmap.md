@@ -17,8 +17,10 @@ and cold/warm state with each result. Keep WSL2 results separate from native Lin
    checkout at expiry, another busy repository, Windows parent rename, and an edit
    while closed that must appear on first reopen. Measure reopen cost before tuning.
    Built (1b8e11b, `ACE_DAEMON_REPO_IDLE_MS`). A standalone `ace mcp` releases too (a
-   timer thread), and the knob is in `ace --help` and the status file. Open: reopen cost
-   is not measured.
+   timer thread), and the knob is in `ace --help` and the status file. Reopen cost
+   (2026-12-17, CppCorpus, 4,318 files, release build, `search`): 135-139 ms for
+   the first command after a release, against 87-91 ms warm and 134 ms one-shot, so a
+   reopen costs about one one-shot command. No tuning needed.
 2. **Bound stale results.** Add fixtures for an ancestor ignore edit, creation of
    Linux Git info/exclude after startup and recovery of unreadable files. Compare
    each with a full walk. Invalidate on observable changes, retry incomplete walks
@@ -29,11 +31,28 @@ and cold/warm state with each result. Keep WSL2 results separate from native Lin
    Test both sides of the compiler gate. On the enabled build verify pipe EOF,
    terminal close, simultaneous first clients, launch failure and back-off. Measure
    first command with and without the copied image. Preserve older compiler support.
+   Checked 2026-12-17 on 1.101.0-beta.7: the workspace suite passes and the eight
+   `autostart` tests run (sixteen first commands start one daemon, back-off, tree kill,
+   replaced executable); it also passes on 1.100 with the fallback. Open: stable 1.101
+   is not out, pipe EOF and terminal close were not tried by hand, and the first
+   command with and without the copied image is not timed.
 4. **Power policy.** Repeat rebuild and embedding measurements under normal Windows
    defaults and process-local opt-out for daemon and worker. Compare wall time, CPU
    and foreground responsiveness on AC and battery. Keep the OS default pending
    evidence. Offer an explicit process-local override if the gain holds. Avoid
    machine-wide changes. Previous opt-out timings cannot establish default performance.
+   Measured 2026-12-17 (`bench/ace_bench.py`, `workloads-mcp.json`, AC power, another
+   program using 4-5 of 16 cores throughout, so approximate; medians, ms):
+
+   - `reindex` CppCorpus: one-shot 9,360; daemon 7,398; daemon opted out 7,336.
+   - `reindex` this repository: one-shot 530; daemon 328; daemon opted out 311.
+   - `embed --force` this repository (2 samples): one-shot 5,700; daemon 4,634; daemon
+     opted out 3,784.
+
+   The rebuild shows no gain from the opt-out; the embed is about 18% faster with it on
+   two samples. The one-shot runs had the most background load. Not measured: battery,
+   CPU time, foreground responsiveness. Keep the OS default; repeat the embed row on an
+   idle machine before offering an override.
 5. **Platform checks.** Run the workspace matrix on a PR. After the workflow is on
    the default branch, manual CI can also run CPU model and cancellation checks.
    Run the full real_embed suite locally on DirectML hardware. Exercise CoreML
