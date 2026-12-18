@@ -496,7 +496,7 @@ The memory goes first to the embedding matrix, then to page caches, then to mapp
 file; a repository that does not fit gets less (it is still served), and idle repositories are
 closed, least recently used first, to make room for another. A repository no command has used for
 5 minutes is closed as well (`ACE_DAEMON_REPO_IDLE_MS`); the next command opens it again and
-checks every file once. Connections keep the write-ahead log to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
+checks every file once; a standalone `ace mcp` does the same. Connections keep the write-ahead log to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
 
 **Windows.** A process without a window, as the daemon and its worker are, runs under power
 throttling (EcoQoS) from a few seconds after it starts, which can make an embed or a rebuild

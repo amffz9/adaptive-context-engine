@@ -122,9 +122,10 @@ Environment:
   ACE_DAEMON       1 sends commands to the daemon, 0 does not (default off; before .ace.json)
   ACE_NO_DAEMON    1 runs every command without the daemon (before ACE_DAEMON)
   ACE_DAEMON_TRACE 1 ends stderr with how the daemon answered the command and how long it took
-  ACE_DAEMON_IDLE_MS, ACE_DAEMON_GPU_IDLE_MS, ACE_DAEMON_CACHE_MB, ACE_DAEMON_START_WAIT_MS,
-  ACE_DAEMON_SILENCE_MS  Daemon idle time (ms; with a GPU model loaded), memory cap (MB), start
-                   wait and silence limit; see the README ("Daemon")
+  ACE_DAEMON_IDLE_MS, ACE_DAEMON_GPU_IDLE_MS, ACE_DAEMON_REPO_IDLE_MS, ACE_DAEMON_CACHE_MB,
+  ACE_DAEMON_START_WAIT_MS, ACE_DAEMON_SILENCE_MS  Daemon idle time (ms; with a GPU model
+                   loaded; before a repository is closed), memory cap (MB), start wait and
+                   silence limit; see the README ("Daemon")
 
 Exit codes: 0 ok, 1 internal or index in use, 2 usage, 3 not found, 4 no exact match, 5 embeddings unavailable.
 

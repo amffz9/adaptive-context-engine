@@ -204,6 +204,7 @@ fn a_daemon_gone_without_an_exit_record_counts_once() {
         settings: StartSettings {
             idle_ms: 600_000,
             gpu_idle_ms: 180_000,
+            repo_idle_ms: 300_000,
             cache_mb: 1,
         },
         start_failures: failures,
@@ -325,6 +326,7 @@ mod startable {
             settings: StartSettings {
                 idle_ms: 600_000,
                 gpu_idle_ms: 1,
+                repo_idle_ms: 300_000,
                 cache_mb: 1,
             },
             start_failures: 1,

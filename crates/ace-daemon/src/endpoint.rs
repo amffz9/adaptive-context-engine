@@ -419,7 +419,14 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
 pub struct StartSettings {
     pub idle_ms: u64,
     pub gpu_idle_ms: u64,
+    /// Absent in a status file an older daemon wrote: the default then.
+    #[serde(default = "default_repo_idle_ms")]
+    pub repo_idle_ms: u64,
     pub cache_mb: u64,
+}
+
+fn default_repo_idle_ms() -> u64 {
+    u64::try_from(crate::repos::IDLE_RELEASE.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// `<name>.json`.

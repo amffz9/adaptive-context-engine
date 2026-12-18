@@ -59,6 +59,7 @@ impl Default for DaemonSettings {
             start: StartSettings {
                 idle_ms: 600_000,
                 gpu_idle_ms: 180_000,
+                repo_idle_ms: 300_000,
                 cache_mb: crate::DEFAULT_CACHE_MB,
             },
             role: crate::DAEMON_ROLE,

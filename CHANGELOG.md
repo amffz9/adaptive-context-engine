@@ -58,7 +58,10 @@
   its index connections, matrix, watch and in-use mark. An idle daemon then holds no folder open
   (on Windows a parent folder of a watched repository can be renamed again); the next command
   opens the repository again and checks every file once. `status` and the trace report count
-  these releases.
+  these releases. A standalone `ace mcp` (daemon off) releases idle repositories the same way,
+  from a timer thread that lives as long as the server. `ace --help` lists the knob, and the
+  status file and `ace daemon status` show it among the start settings (an older daemon's status
+  file reads as 5 minutes).
 - The user's global git ignore file is found from the command's own `HOME`, `XDG_CONFIG_HOME`,
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Its patterns are anchored at the project root.
 - `ace cache list` sizes count the index, its WAL and its shared-memory file only.

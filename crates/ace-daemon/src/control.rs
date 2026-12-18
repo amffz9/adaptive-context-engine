@@ -330,8 +330,8 @@ fn describe_daemon(
     let _ = writeln!(text, "  carriers: {carriers}");
     let _ = writeln!(
         text,
-        "  start settings: idle {} ms, GPU idle {} ms, cache {} MiB",
-        settings.idle_ms, settings.gpu_idle_ms, settings.cache_mb
+        "  start settings: idle {} ms, GPU idle {} ms, repository idle {} ms, cache {} MiB",
+        settings.idle_ms, settings.gpu_idle_ms, settings.repo_idle_ms, settings.cache_mb
     );
     let Some(report) = report else {
         return;

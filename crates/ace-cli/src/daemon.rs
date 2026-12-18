@@ -256,6 +256,7 @@ fn run(
             idle_ms: u64::try_from(idle.as_millis()).unwrap_or(u64::MAX),
             gpu_idle_ms: u64::try_from(core_settings.worker.gpu_idle.as_millis())
                 .unwrap_or(u64::MAX),
+            repo_idle_ms: u64::try_from(core_settings.repo_idle.as_millis()).unwrap_or(u64::MAX),
             cache_mb: core_settings.cache_bytes / (1024 * 1024),
         },
         ..defaults

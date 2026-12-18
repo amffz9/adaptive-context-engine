@@ -428,6 +428,8 @@ pub fn serve(root: Option<&str>, run: &mut dyn FnMut(&[String]) -> (String, i32)
 
 /// How often closing looks whether the calls in flight have ended.
 const CLOSE_STEP: Duration = Duration::from_millis(50);
+/// Time between two looks for a repository to release (the daemon's housekeeping step).
+const RELEASE_STEP: Duration = Duration::from_millis(500);
 
 /// Runs one command line one-shot (a fresh run in this process, without the core).
 pub type OneShot = dyn Fn(&[String]) -> Outcome + Send + Sync;
@@ -741,6 +743,19 @@ pub fn serve_core(
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let calls = Arc::new(Calls::default());
     let mut drain_noted = false;
+    // The server loop waits on stdin and never wakes by itself, so a thread tied to its life
+    // gives the core the release the daemon's housekeeping gives it.
+    let (stop_sweeping, stopped) = std::sync::mpsc::channel::<()>();
+    let sweeper = {
+        let core = Arc::clone(core);
+        std::thread::spawn(move || {
+            while stopped.recv_timeout(RELEASE_STEP)
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                core.release_idle_repos(Instant::now());
+            }
+        })
+    };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -818,6 +833,8 @@ pub fn serve_core(
             }
         }
     }
+    drop(stop_sweeping);
+    let _ = sweeper.join();
     core.close();
     while calls.waits(core.settled()) {
         std::thread::sleep(CLOSE_STEP);

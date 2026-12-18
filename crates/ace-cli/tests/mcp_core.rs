@@ -774,6 +774,32 @@ fn deleting_from_a_shell_refuses_while_the_server_holds_the_index() {
     assert!(!index.exists());
 }
 
+/// A standalone server (no daemon) releases a repository no call has used for
+/// `ACE_DAEMON_REPO_IDLE_MS`: a shell can delete the index while the server still runs.
+#[test]
+fn a_standalone_server_releases_an_idle_repository() {
+    if route() != Route::Core {
+        return;
+    }
+    let scratch = scratch();
+    let mut server = Server::start_with(
+        &scratch,
+        Route::Core,
+        None,
+        &[("ACE_DAEMON_REPO_IDLE_MS", Path::new("300"))],
+    );
+    let (text, failed) = server.call(1, "ace_search", json!({"name": "alpha"}));
+    assert!(!failed, "{text}");
+    let root = scratch.root.to_string_lossy().into_owned();
+    eventually("the server lets go of the index", || {
+        let out = scratch.ace_in(&scratch.base, &["cache", "clear", "--root", &root], &[]);
+        out.code == Some(0)
+    });
+    let (text, failed) = server.call(2, "ace_search", json!({"name": "alpha"}));
+    assert!(!failed, "{text}");
+    server.finish();
+}
+
 /// m3 and cancellation: a call that waits for another process's writer lock reports its wait
 /// lines as progress notifications (a lookup's too, which `--quiet` does not print), and an MCP
 /// cancellation ends its job, a lookup's and a long command's, with no reply sent.
