@@ -1,6 +1,6 @@
 //! Model download (feature `download`). Only `ace embed` downloads. Files come from
 //! `https://huggingface.co/<repo>/resolve/main/<file>` into `<cache>/<repo>/<file>`, written as
-//! `<file>.part-<pid>` and renamed into place so an interrupted download never looks complete. A
+//! a temporary file per process and thread, then renamed into place after completion. A
 //! file that is already present is not fetched again. Proxy settings come with the request
 //! ([`Network`]: the client's `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), TLS trust
 //! from the platform's root store.
@@ -51,7 +51,12 @@ pub fn file_url(base: &str, repo: &str, file: &str) -> String {
 /// The partial-file name used while `path` downloads.
 pub fn part_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".part-{}", std::process::id()));
+    // Concurrent model loads can share a process and cache on a cold start.
+    name.push(format!(
+        ".part-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     path.with_file_name(name)
 }
 
@@ -199,7 +204,11 @@ mod tests {
         );
         let part = part_path(Path::new("/c/m/onnx/model.onnx"));
         let name = part.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(name, format!("model.onnx.part-{}", std::process::id()));
+        assert!(name.starts_with(&format!("model.onnx.part-{}-", std::process::id())));
+        let other = std::thread::spawn(|| part_path(Path::new("/c/m/onnx/model.onnx")))
+            .join()
+            .unwrap();
+        assert_ne!(part, other);
         assert_eq!(part.parent(), Path::new("/c/m/onnx").into());
     }
 

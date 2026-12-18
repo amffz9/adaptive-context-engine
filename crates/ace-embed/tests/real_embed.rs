@@ -97,14 +97,23 @@ fn smoke(device: EmbedDevice, dtype: EmbedDtype) {
     }
 }
 
-/// One test (the downloads share a process id, so the part files must not race).
 #[test]
 fn real_model_smoke() {
     if std::env::var_os("ACE_TEST_REAL_EMBED").is_none() {
         return;
     }
     smoke(EmbedDevice::Cpu, EmbedDtype::Q8);
-    #[cfg(windows)]
+}
+
+#[cfg(windows)]
+#[test]
+fn real_model_directml() {
+    if std::env::var_os("ACE_TEST_REAL_EMBED").is_none() {
+        return;
+    }
+    ace_embed::dll_dirs::set_windows_dir(
+        std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")),
+    );
     smoke(EmbedDevice::Dml, EmbedDtype::Q8);
 }
 
