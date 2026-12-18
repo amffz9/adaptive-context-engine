@@ -13,6 +13,7 @@ mod shared;
 mod stats;
 
 pub use debug::dump_index;
+pub use inspect::{INSPECT_BUDGET_TOKENS, omitted_line};
 
 use crate::embed::EmbedSettings;
 use crate::errors::{internal, store_error};
@@ -29,7 +30,7 @@ use std::sync::Arc;
 // One command per file; `run_with` dispatches to them.
 use embed::{cmd_benchmark, cmd_embed};
 use grep::cmd_grep;
-use inspect::cmd_inspect;
+use inspect::{cmd_inspect, cmd_inspect_many};
 use locate::cmd_locate;
 use ls::cmd_ls;
 use query::cmd_query;
@@ -211,6 +212,9 @@ pub fn run_in(
         command => {
             let mut context = open_context_in(request, cwd, env, hooks, initialize, host)?;
             let result = match command {
+                Command::Inspect(inspect) if !inspect.more.is_empty() => {
+                    cmd_inspect_many(&mut context, inspect, env, hooks)
+                }
                 Command::Inspect(inspect) => cmd_inspect(&mut context, inspect, env, hooks),
                 Command::Locate(query) => cmd_locate(&context, query),
                 Command::Search(query) => cmd_search(&context, query),

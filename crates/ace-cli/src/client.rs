@@ -11,7 +11,7 @@
 //! `ACE_DAEMON_TRACE=1` ends stderr with one line: how the command was answered and how long it
 //! took.
 
-use crate::{Outcome, args, emit, execute_resolved};
+use crate::{Outcome, args, emit, execute_resolved, parse_failure};
 use ace_core::request::Command;
 use ace_daemon::control::{self, Target};
 use ace_daemon::endpoint::{self, Carriers, DaemonDirectory, Location};
@@ -29,7 +29,15 @@ use std::time::{Duration, Instant};
 /// Runs one command line from the client's `cwd` with its variables; the exit code.
 pub fn run(argv: &[String], cwd: &Path, vars: &EnvVars, exe: Option<&Path>) -> i32 {
     let started = Instant::now();
-    let (code, route) = route(argv, cwd, vars, exe);
+    // `ace inspect -` reads its paths here, so the daemon and one-shot get the same command line.
+    let (code, route) = match args::expand_stdin(argv, || std::io::read_to_string(std::io::stdin()))
+    {
+        Ok(argv) => route(&argv, cwd, vars, exe),
+        Err(error) => (
+            emit(&parse_failure(argv, &cwd.to_string_lossy(), &error.message)),
+            "local (help or usage)".to_string(),
+        ),
+    };
     if vars
         .get("ACE_DAEMON_TRACE")
         .is_some_and(|value| value == "1")

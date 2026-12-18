@@ -2,6 +2,7 @@
 
 mod embed;
 mod grep;
+mod inspect;
 mod locate;
 mod ls;
 mod query;
@@ -16,6 +17,7 @@ use serde_json::Value;
 // One renderer per command; `render_text` dispatches to them.
 use embed::{render_benchmark, render_embed};
 use grep::render_grep;
+use inspect::render_inspect;
 use locate::render_locate;
 use ls::render_ls;
 use query::render_query;
@@ -44,7 +46,7 @@ pub fn render_text(envelope: &Envelope) -> String {
     }
     let data = &envelope.data;
     let body = match envelope.command.as_str() {
-        "inspect" => field(data, "content"),
+        "inspect" => render_inspect(data),
         "locate" => render_locate(data, &envelope.stats),
         "grep" => render_grep(data, &envelope.stats),
         "search" => render_search(data, &envelope.stats),

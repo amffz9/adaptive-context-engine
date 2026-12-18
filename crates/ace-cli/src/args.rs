@@ -75,6 +75,8 @@ const GLOBAL_FLAGS: [&str; 5] = ["json", "quiet", "root", "no-daemon", "foregrou
 struct Scanned {
     command: Option<String>,
     positional: Vec<String>,
+    /// Where in `argv` each positional came from.
+    positional_at: Vec<usize>,
     /// Every flag in order of appearance (boolean flags carry `"true"` or their inline value).
     flags: Vec<(String, String)>,
     /// `--help` seen after the command (before it, it sets the command to `help`).
@@ -110,6 +112,7 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
     let mut scanned = Scanned {
         command: None,
         positional: Vec::new(),
+        positional_at: Vec::new(),
         flags: Vec::new(),
         help_after_command: false,
     };
@@ -141,6 +144,7 @@ fn scan(argv: &[String]) -> Result<Scanned, ParseError> {
                 scanned.command = Some(arg.clone());
             } else {
                 scanned.positional.push(arg.clone());
+                scanned.positional_at.push(index - 1);
             }
             continue;
         };
@@ -304,8 +308,8 @@ fn max_positionals(command: &str) -> usize {
     match command {
         "stats" | "reindex" | "uninit" => 0,
         "cache" | "embed" | "benchmark" => usize::MAX,
-        // Several names in one call.
-        "refs" => usize::MAX,
+        // Several names (or files) in one call.
+        "refs" | "inspect" => usize::MAX,
         _ => 1,
     }
 }
@@ -341,6 +345,82 @@ fn first_positional(scanned: &Scanned) -> Option<String> {
         .first()
         .filter(|value| !value.is_empty())
         .cloned()
+}
+
+/// The file path a line of `ace inspect -`'s stdin names: the line trimmed, cut before a
+/// `:<line>` suffix (`a.rs:12  fn f()` as `search`, `refs` and `grep --compact` print it), or
+/// `None` for an empty line or one in parentheses (a closing note such as `(3 more; ...)`). A
+/// path that starts with `-` gets `./` so it is not read as a flag.
+fn stdin_path(line: &str) -> Option<String> {
+    let line = js_trim(line);
+    if line.is_empty() || (line.starts_with('(') && line.ends_with(')')) {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    let cut = bytes.iter().enumerate().find_map(|(at, byte)| {
+        if *byte != b':' {
+            return None;
+        }
+        let digits = bytes[at + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let after = bytes.get(at + 1 + digits);
+        (digits > 0 && after.is_none_or(|b| b.is_ascii_whitespace() || *b == b':')).then_some(at)
+    });
+    let path = js_trim(&line[..cut.unwrap_or(line.len())]);
+    if path.is_empty() {
+        return None;
+    }
+    Some(if path.starts_with('-') {
+        format!("./{path}")
+    } else {
+        path.to_string()
+    })
+}
+
+/// `ace inspect -`: `argv` with its first `-` file replaced by the paths `read` returns (stdin,
+/// one per line, see [`stdin_path`]) and any later `-` dropped. Any other command line comes
+/// back unchanged and `read` is not called. An error when stdin names no path and no other file
+/// is given, or when it cannot be read.
+pub fn expand_stdin(
+    argv: &[String],
+    read: impl FnOnce() -> std::io::Result<String>,
+) -> Result<Vec<String>, ParseError> {
+    let Ok(scanned) = scan(argv) else {
+        return Ok(argv.to_vec());
+    };
+    let is_inspect = scanned.command.as_deref().and_then(canonical_command) == Some("inspect");
+    let dashes: Vec<usize> = scanned
+        .positional
+        .iter()
+        .zip(&scanned.positional_at)
+        .filter(|(value, _)| value.as_str() == "-")
+        .map(|(_, at)| *at)
+        .collect();
+    let Some(&first) = dashes
+        .first()
+        .filter(|_| is_inspect && !scanned.help_after_command)
+    else {
+        return Ok(argv.to_vec());
+    };
+    let text = read()
+        .map_err(|error| ParseError::new(format!("Cannot read file paths from stdin: {error}")))?;
+    let paths: Vec<String> = text.lines().filter_map(stdin_path).collect();
+    if paths.is_empty() && scanned.positional.len() == dashes.len() {
+        return Err(ParseError::new(
+            "No file paths on stdin for \"ace inspect -\" (one path per line).",
+        ));
+    }
+    let mut expanded = Vec::with_capacity(argv.len() + paths.len());
+    for (at, arg) in argv.iter().enumerate() {
+        if at == first {
+            expanded.extend(paths.iter().cloned());
+        } else if !dashes.contains(&at) {
+            expanded.push(arg.clone());
+        }
+    }
+    Ok(expanded)
 }
 
 /// Whether `argv` carries `--no-daemon` (any command takes it): the command runs one-shot.
@@ -397,9 +477,10 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
         }
     }
     let extra = scanned.positional.get(max_positionals(canonical));
-    // `ace grep -w foo` reads `-w` as the text: report the flag, not `foo`. `refs` takes any
-    // number of names, and no name starts with `-`, so `ace refs x -C 3` is reported too.
-    if (extra.is_some() || canonical == "refs")
+    // `ace grep -w foo` reads `-w` as the text: report the flag, not `foo`. `refs` and `inspect`
+    // take any number of names or files, and none starts with `-` and a letter, so
+    // `ace refs x -C 3` is reported too.
+    if (extra.is_some() || matches!(canonical, "refs" | "inspect"))
         && let Some(flag) = scanned
             .positional
             .iter()
@@ -422,6 +503,7 @@ pub fn parse_args(argv: &[String]) -> Result<Request, ParseError> {
     let command = match canonical {
         "inspect" => Command::Inspect(InspectRequest {
             file: first_positional(&scanned),
+            more: scanned.positional.iter().skip(1).cloned().collect(),
             level: scanned.last_non_empty("level"),
             symbols: collect_symbols(&scanned),
             kinds: collect_kinds(&scanned),
@@ -1264,7 +1346,76 @@ mod tests {
                 level: Some("L2".into()),
                 symbols: vec!["x".into()],
                 kinds: vec!["class".into()],
+                ..InspectRequest::default()
             })
+        );
+    }
+
+    #[test]
+    fn inspect_takes_several_files_and_rejects_short_flags_among_them() {
+        assert_eq!(
+            command(&["inspect", "a.ts", "b.ts", "--level", "L0", "c.ts"]),
+            Command::Inspect(InspectRequest {
+                file: Some("a.ts".into()),
+                more: vec!["b.ts".into(), "c.ts".into()],
+                level: Some("L0".into()),
+                ..InspectRequest::default()
+            })
+        );
+        assert!(
+            error(&["inspect", "a.ts", "-x"]).starts_with("Unknown flag for \"ace inspect\": -x")
+        );
+        assert_eq!(
+            command(&["inspect", "-"]),
+            Command::Inspect(InspectRequest {
+                file: Some("-".into()),
+                ..InspectRequest::default()
+            })
+        );
+    }
+
+    fn strings(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_string()).collect()
+    }
+
+    #[test]
+    fn stdin_paths_replace_the_dash() {
+        let read = |text: &'static str| move || Ok(text.to_string());
+        let expanded = expand_stdin(
+            &strings(&["inspect", "a.rs", "-", "--level", "L0"]),
+            read("b.rs\r\n\n  c.rs:12  fn c()\n(3 more; --max N shows more)\nC:\\x\\d.rs\n-e.rs\n"),
+        );
+        assert_eq!(
+            expanded,
+            Ok(strings(&[
+                "inspect",
+                "a.rs",
+                "b.rs",
+                "c.rs",
+                "C:\\x\\d.rs",
+                "./-e.rs",
+                "--level",
+                "L0"
+            ]))
+        );
+        // Nothing to expand: argv comes back unchanged and stdin is not read.
+        let untouched = strings(&["inspect", "a.rs", "--symbol", "-"]);
+        assert_eq!(
+            expand_stdin(&untouched, || panic!("stdin read")),
+            Ok(untouched.clone())
+        );
+        let grep = strings(&["grep", "-", "--json"]);
+        assert_eq!(
+            expand_stdin(&grep, || panic!("stdin read")),
+            Ok(grep.clone())
+        );
+        // Empty stdin with no other file is a usage error.
+        let empty = expand_stdin(&strings(&["inspect", "-"]), read("\n \n"));
+        assert!(empty.is_err_and(|error| error.message.contains("No file paths on stdin")));
+        // A second `-` adds nothing.
+        assert_eq!(
+            expand_stdin(&strings(&["i", "-", "a.rs", "-"]), read("b.rs")),
+            Ok(strings(&["i", "b.rs", "a.rs"]))
         );
     }
 }

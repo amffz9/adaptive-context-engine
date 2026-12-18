@@ -12,10 +12,12 @@ pub struct GlobalOptions {
     pub root: Option<String>,
 }
 
-/// `inspect <file> [--level L] [--symbol s]... [--symbols a,b] [--kinds k]...`
+/// `inspect <file> [more files...] [--level L] [--symbol s]... [--symbols a,b] [--kinds k]...`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InspectRequest {
     pub file: Option<String>,
+    /// Files after the first, in order: each gets its own section, with the same flags.
+    pub more: Vec<String>,
     pub level: Option<String>,
     /// Every `--symbol` value and every comma-separated `--symbols` entry, in order.
     pub symbols: Vec<String>,
