@@ -31,7 +31,7 @@
 - `ace grep --compact`: the matching lines under their file, without the enclosing definitions
   (and without reading the index's symbols). JSON results are the default's without the
   `symbol*` keys, and `data.mode` is `"compact"`. `--count` with `--compact`, or with `-C`/`-A`/
-  `-B`, is a usage error.
+  `-B`, is a usage error. `ace grep` without a text prints a usage line that lists both.
 - MCP: `ace_inspect` takes `files` and `ace_grep` takes `count` and `compact`.
 
 - `.svelte` files: the code in `<script>` (JS or TS), `<style>` (CSS or SCSS) and markup expressions is
