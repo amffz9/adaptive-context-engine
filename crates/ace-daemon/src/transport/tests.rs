@@ -22,6 +22,7 @@ fn pair(scratch: &Scratch, carrier: Carrier) -> (Stream, Stream) {
     }
 }
 
+/// Failed connects must allow the client to take its offline path.
 #[test]
 fn connects_that_cannot_succeed_are_unreachable() {
     let scratch = Scratch::new("unreachable");
@@ -56,10 +57,11 @@ fn connects_that_cannot_succeed_are_unreachable() {
     assert_eq!(error.carrier, Carrier::Tcp);
 }
 
-/// A peer that sends 3 of 4 length bytes then stalls: `receive(5 s)` gives `TimedOut` at 5 s.
+/// A stalled header must respect the caller's deadline even when the peer stays connected.
 #[test]
 fn a_frame_cut_short_times_out_at_the_limit() {
     let scratch = Scratch::new("stall");
+    const LIMIT: Duration = Duration::from_millis(100);
     std::thread::scope(|scope| {
         for carrier in [Carrier::Unix, Carrier::Tcp] {
             let scratch = &scratch;
@@ -67,11 +69,11 @@ fn a_frame_cut_short_times_out_at_the_limit() {
                 let (server, client) = pair(scratch, carrier);
                 client.send_bytes(&[10, 0, 0]).unwrap();
                 let started = Instant::now();
-                let result = server.receive::<DaemonFrame>(Some(SILENCE));
+                let result = server.receive::<DaemonFrame>(Some(LIMIT));
                 let elapsed = started.elapsed();
                 assert!(matches!(result, Err(ReceiveError::TimedOut)), "{result:?}");
                 assert!(
-                    elapsed >= SILENCE && elapsed < SILENCE + Duration::from_secs(2),
+                    elapsed >= LIMIT && elapsed < LIMIT + Duration::from_secs(2),
                     "{carrier:?}: {elapsed:?}"
                 );
             });
@@ -98,7 +100,7 @@ fn an_oversized_frame_is_malformed_without_reading_its_body() {
     }
 }
 
-/// Frames round-trip; the peer's close between frames is `None`.
+/// A close can race timeout setup. Drain the queued reply before reporting clean EOF.
 #[test]
 fn buffered_reply_survives_peer_shutdown_before_receive() {
     let scratch = Scratch::new("buffered-reply");
@@ -113,39 +115,43 @@ fn buffered_reply_survives_peer_shutdown_before_receive() {
             client.receive::<DaemonFrame>(Some(SILENCE)).unwrap(),
             Some(reply)
         );
+        assert_eq!(client.receive::<DaemonFrame>(Some(SILENCE)).unwrap(), None);
     }
 }
 
+/// A truncated header or body must never look like a clean end between replies.
 #[test]
-fn frames_round_trip_and_a_close_between_frames_is_the_end() {
-    let scratch = Scratch::new("roundtrip");
-    for carrier in [Carrier::Unix, Carrier::Tcp] {
-        let (server, client) = pair(&scratch, carrier);
-        let sent = DaemonFrame::Stderr {
-            text: "a line\n".into(),
-        };
-        client.send(&sent).unwrap();
-        assert_eq!(
-            server.receive::<DaemonFrame>(Some(SILENCE)).unwrap(),
-            Some(sent)
-        );
-        drop(client);
-        assert!(matches!(
-            server.receive::<DaemonFrame>(Some(SILENCE)),
-            Ok(None) | Err(ReceiveError::Io(_))
-        ));
+fn close_inside_a_frame_is_unexpected_eof() {
+    for bytes in [&[10, 0, 0][..], &[10, 0, 0, 0, 1]] {
+        let scratch = Scratch::new("truncated");
+        for carrier in [Carrier::Unix, Carrier::Tcp] {
+            let (server, client) = pair(&scratch, carrier);
+            server.send_bytes(bytes).unwrap();
+            drop(server);
+            let result = client.receive::<DaemonFrame>(Some(SILENCE));
+            assert!(
+                matches!(&result, Err(ReceiveError::Io(e)) if e.kind() == ErrorKind::UnexpectedEof),
+                "{carrier:?}: {result:?}"
+            );
+        }
     }
 }
 
-/// One client suspended, never reading: its connection is closed once its frames cannot be
-/// written for 5 s; another client's heartbeats arrive meanwhile, on time.
+/// Backpressure must close only the blocked connection while another client receives heartbeats.
 #[test]
 fn a_client_that_stops_reading_costs_only_its_own_connection() {
     let scratch = Scratch::new("suspended");
     for carrier in [Carrier::Unix, Carrier::Tcp] {
         let (stuck_server, _stuck_client) = pair(&scratch, carrier);
         let (live_server, live_client) = pair(&scratch, carrier);
-        let stuck = Outbox::new(Arc::new(stuck_server), OutboxTiming::default());
+        let limit = Duration::from_millis(500);
+        let stuck = Outbox::new(
+            Arc::new(stuck_server),
+            OutboxTiming {
+                put_wait: limit,
+                write_stall: limit,
+            },
+        );
         let live = Outbox::new(Arc::new(live_server), OutboxTiming::default());
         let big = DaemonFrame::Stderr {
             text: "x".repeat(64 * 1024),
@@ -166,13 +172,13 @@ fn a_client_that_stops_reading_costs_only_its_own_connection() {
                 .unwrap();
             assert_eq!(beat, Some(DaemonFrame::Alive));
             beats += 1;
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(25));
             assert!(started.elapsed() < Duration::from_secs(60));
         }
         let (closed, after) = filling.join().unwrap();
         assert!(closed);
-        assert!(after >= SILENCE, "{carrier:?} closed after {after:?}");
-        assert!(beats >= 10, "{carrier:?}: {beats} heartbeats");
+        assert!(after >= limit, "{carrier:?} closed after {after:?}");
+        assert!(beats >= 2, "{carrier:?}: {beats} heartbeats");
         live.finish();
         assert_eq!(
             live_client.receive::<DaemonFrame>(Some(SILENCE)).unwrap(),
