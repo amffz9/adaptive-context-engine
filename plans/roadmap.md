@@ -1,19 +1,18 @@
 # ACE release roadmap
 
-**2026-12-17 · `query-daemon` · reviewed at `cd57017`**
-
 The daemon is opt-in. Windows x64 has a locally tested archive. Nothing has
 been published. Existing indexes rebuild on first use after the extractor changes.
+See [PR #4](https://github.com/amffz9/adaptive-context-engine-public/pull/4) for the merge
+and its Windows, macOS and Linux workspace checks.
 
 ## Release decisions
 
 | Decision | What needs to happen first |
 | --- | --- |
-| Merge the opt-in branch | Review the follow-up fixes and pass workspace CI on the PR. |
 | Distribute binaries | Verify packages on clean hosts and resolve the licensing questions in section 2. |
 | Enable the daemon by default | Complete the rollout checks in section 1 on all three platforms, including Windows auto-start on stable Rust. |
 
-The Windows runs reported for this revision passed formatting, workspace Clippy
+The December 17 Windows runs at `cd57017` passed formatting, workspace Clippy
 and workspace tests on Rust 1.100, plus workspace tests on 1.101.0-beta.7.
 Real-model CPU, DirectML and cancellation checks also passed locally.
 See the [changelog](../CHANGELOG.md) for behavior changes and the
@@ -55,22 +54,21 @@ and cold/warm state with each result. Keep WSL2 results separate from native Lin
    two samples. The one-shot runs had the most background load. Not measured: battery,
    CPU time, foreground responsiveness. Keep the OS default; repeat the embed row on an
    idle machine before offering an override.
-5. **Platform checks.** Run the workspace matrix on a PR. After the workflow is on
-   the default branch, manual CI can also run CPU model and cancellation checks.
+5. **Platform checks.** The workspace matrix runs on pull requests. Manual CI on
+   the default branch can also run CPU model and cancellation checks.
    Exercise CoreML separately on macOS, compare repeated and fresh rankings and record any drift.
    Verify signed image launch, relative sockets, terminal close and FSEvents under
    churn on macOS. Keep full walks until event ordering is established. Run native
    Linux and live sandbox cases listed in [Open](query-daemon.md#open), including
    denied cache/socket access and GPU fallback. CI alone cannot establish these.
 
-Merge the opt-in branch after review and green workspace checks. Switch the default
-in a separate change only after step 2.7 passes on all three platforms and Windows
+Switch the default in a separate change only after step 2.7 passes on all three platforms and Windows
 auto-start works on stable. Update help fixtures, README, skill and changelog together.
 Verify forced one-shot mode and rollback by reverting the default switch.
 
 ## 2. Ship a reproducible package
 
-### Review fixes in the working tree
+### Packaging checks completed so far
 
 - Windows installer tests passed for unique staging and backup paths, preserving
   existing siblings, refusing unrelated files and rejecting plain HTTP. Remote

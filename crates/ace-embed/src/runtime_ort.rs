@@ -356,8 +356,9 @@ mod tests {
         let dirs = no_directml("auto");
         let (providers, gpu) = providers_for(EmbedDevice::Auto, &dirs).unwrap();
         assert!(!gpu);
-        // CUDA, when compiled in, is not gated on the directory.
-        assert_eq!(providers.len(), usize::from(cfg!(feature = "ort-cuda")));
+        let expected =
+            usize::from(cfg!(feature = "ort-cuda")) + usize::from(cfg!(target_os = "macos"));
+        assert_eq!(providers.len(), expected);
         remove(&dirs);
     }
 

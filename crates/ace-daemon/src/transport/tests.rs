@@ -186,16 +186,22 @@ fn a_client_that_stops_reading_costs_only_its_own_connection() {
 fn droppable_frames_never_block_a_full_outbox() {
     let scratch = Scratch::new("full");
     let (server, _client) = pair(&scratch, Carrier::Unix);
-    let outbox = Outbox::new(Arc::new(server), OutboxTiming::default());
-    let big = DaemonFrame::Stderr {
-        text: "y".repeat(256 * 1024),
+    // Keep the queue full by omitting the writer. A kept frame would close the
+    // outbox immediately when full because there is no time budget to wait.
+    let outbox = Outbox {
+        shared: Arc::new(OutboxShared {
+            stream: Arc::new(server),
+            queue: Mutex::default(),
+            changed: Condvar::new(),
+            timing: OutboxTiming {
+                put_wait: Duration::ZERO,
+                ..OutboxTiming::default()
+            },
+        }),
     };
-    // Fill the socket buffers and the queue (the writer stalls on the unread connection).
-    let started = Instant::now();
-    for _ in 0..OUTBOX_FRAMES * 2 {
-        if !outbox.put(&big, Urgency::Replaceable) {
-            break;
-        }
+    assert!(outbox.put(&DaemonFrame::Alive, Urgency::Replaceable));
+    for _ in 1..OUTBOX_FRAMES {
+        assert!(outbox.put(&DaemonFrame::Alive, Urgency::Kept));
     }
     let progress = DaemonFrame::Progress {
         done: Some(1),
@@ -204,10 +210,11 @@ fn droppable_frames_never_block_a_full_outbox() {
     };
     assert!(outbox.put(&progress, Urgency::Replaceable));
     assert!(outbox.put(&DaemonFrame::Alive, Urgency::Droppable));
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "{:?}",
-        started.elapsed()
+    let queue = outbox.shared.queue();
+    assert_eq!(queue.frames.len(), OUTBOX_FRAMES);
+    assert_eq!(
+        queue.frames[0].bytes,
+        frame::encode(crate::protocol::PROTOCOL, &progress).unwrap()
     );
 }
 
