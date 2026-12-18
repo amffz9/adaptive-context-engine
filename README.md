@@ -484,6 +484,7 @@ reindex instead of refusing).
 | `ACE_DAEMON_IDLE_MS` | 600000 | Idle time before the daemon exits, and before the model worker is closed. |
 | `ACE_DAEMON_GPU_IDLE_MS` | 180000 | The same, while a GPU session is loaded (hands the GPU memory back while the indexes stay open). |
 | `ACE_DAEMON_CACHE_MB` | 1024 | Total memory kept for matrices, caches and mappings. |
+| `ACE_DAEMON_REPO_IDLE_MS` | 300000 | Idle time before the daemon closes a repository (its index, matrix and watch). |
 | `ACE_DAEMON_WATCH` | on | `0` turns the watcher off (every command checks every file). |
 | `"daemonCacheMb"` in `.ace.json` | none | Cap for that repository. |
 | `ACE_DAEMON_START_WAIT_MS` | 500 | Wait for a daemon a command just started. |
@@ -493,8 +494,9 @@ reindex instead of refusing).
 
 The memory goes first to the embedding matrix, then to page caches, then to mapping the index
 file; a repository that does not fit gets less (it is still served), and idle repositories are
-closed, least recently used first, to make room for another. Connections keep the write-ahead log
-to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
+closed, least recently used first, to make room for another. A repository no command has used for
+5 minutes is closed as well (`ACE_DAEMON_REPO_IDLE_MS`); the next command opens it again and
+checks every file once. Connections keep the write-ahead log to 64 MiB. A model crash, or a model call that will not stop, costs the worker, not the daemon.
 
 **Windows.** A process without a window, as the daemon and its worker are, runs under power
 throttling (EcoQoS) from a few seconds after it starts, which can make an embed or a rebuild
@@ -505,7 +507,8 @@ so after its first model call the daemon can differ that slightly from a one-sho
 `ace query`. A daemon started by hand from `target\release\ace.exe` keeps Windows from replacing
 that file; the daemons commands start run from a copy. While a daemon watches a repository, a
 **parent** folder of it cannot be renamed ("Access is denied"; renaming or deleting the repository
-itself works); `ace daemon stop` releases it, and so does the daemon's idle exit.
+itself works); the daemon releases it 5 minutes after the last command on that repository
+(`ACE_DAEMON_REPO_IDLE_MS`), and `ace daemon stop` at once.
 
 **Before it becomes the default.** Measured on Windows and on Linux under WSL2. Still to do:
 macOS, and a Rust 1.101 toolchain so Windows starts daemons by itself.

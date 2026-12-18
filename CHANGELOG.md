@@ -49,10 +49,16 @@
 - A daemon that is not there, fails, or goes silent for 5 s (`ACE_DAEMON_SILENCE_MS`) makes the
   command (or MCP call) run on its own with the same output, and `status` counts the miss. A
   silent daemon during `embed` or `reindex` gets one reconnect, which joins the job. Settings:
-  `ACE_DAEMON_IDLE_MS`, `ACE_DAEMON_GPU_IDLE_MS`, `ACE_DAEMON_CACHE_MB`, `"daemonCacheMb"`,
-  `ACE_DAEMON_START_WAIT_MS`, `ACE_DAEMON_SILENCE_MS`, `ACE_DAEMON_DIR`; `ACE_DAEMON_TRACE=1`
-  prints how each command or tool call was answered (`served`, or with the miss) and how long it
-  took, and a standalone `ace mcp`'s exit report adds evictions, checkpoints and the memory allotted.
+  `ACE_DAEMON_IDLE_MS`, `ACE_DAEMON_GPU_IDLE_MS`, `ACE_DAEMON_REPO_IDLE_MS`, `ACE_DAEMON_CACHE_MB`,
+  `"daemonCacheMb"`, `ACE_DAEMON_START_WAIT_MS`, `ACE_DAEMON_SILENCE_MS`, `ACE_DAEMON_DIR`;
+  `ACE_DAEMON_TRACE=1` prints how each command or tool call was answered (`served`, or with the
+  miss) and how long it took, and a standalone `ace mcp`'s exit report adds evictions,
+  checkpoints and the memory allotted.
+- The daemon closes a repository no command has used for 5 minutes (`ACE_DAEMON_REPO_IDLE_MS`):
+  its index connections, matrix, watch and in-use mark. An idle daemon then holds no folder open
+  (on Windows a parent folder of a watched repository can be renamed again); the next command
+  opens the repository again and checks every file once. `status` and the trace report count
+  these releases.
 - The user's global git ignore file is found from the command's own `HOME`, `XDG_CONFIG_HOME`,
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Its patterns are anchored at the project root.
 - `ace cache list` sizes count the index, its WAL and its shared-memory file only.
