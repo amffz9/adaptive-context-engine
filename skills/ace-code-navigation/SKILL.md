@@ -14,7 +14,7 @@ Use `ace` as the default navigation tool for supported code files instead of bro
 3. Know the file path/basename: `ace locate <path-fragment>`.
 4. Know the identifier: `ace search <name>`.
 5. Need callers/imports/exports: `ace refs <name>`.
-6. Inspect candidates at the default level (`ace inspect <file>` = L1 signatures) before opening implementations. Use `--level L0` for just a symbol inventory.
+6. Inspect candidates at the default level (`ace inspect <file>` = L1 signatures) before opening implementations. Use `--level L0` for just a symbol inventory. Several candidates go in one call: `ace inspect a.ts b.ts c.ts`, or `ace locate <fragment> --quiet | ace inspect -`.
 7. Need an implementation: `ace inspect <file> --level L2 --symbol a --symbol b`.
 8. Only read the whole file (`--level L3`) when genuinely necessary.
 
@@ -22,6 +22,7 @@ Use `ace` as the default navigation tool for supported code files instead of bro
 
 - `--kinds class,method,property,constant,function,variable` narrows noisy output.
 - `--from <path>` biases `locate`/`search`/`refs`/`query` toward your current area.
+- `ace grep <text> --count` (counts per file) or `--compact` (no enclosing definitions) for texts with many hits.
 - `--json` for machine-readable output; `--quiet` to suppress stderr noise.
 - `--root <path>` or `ACE_ROOT` overrides git-root auto-detection.
 

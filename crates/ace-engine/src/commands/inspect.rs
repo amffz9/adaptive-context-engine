@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-const INSPECT_USAGE: &str = "Usage: ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property] [--json] [--quiet] [--root path]";
+const INSPECT_USAGE: &str = "Usage: ace inspect <file> [more files...] [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property] [--json] [--quiet] [--root path]";
 
 /// The most tokens (estimated) a call with several files returns. Files are taken in the order
 /// given; the first one is always shown, and the first file that would go past the limit is left

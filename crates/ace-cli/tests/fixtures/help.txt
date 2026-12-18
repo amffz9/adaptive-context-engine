@@ -4,8 +4,14 @@ Efficient codebase retrieval for AI coding agents.
 Uses tree-sitter AST parsing to serve code at multiple detail levels.
 
 Commands:
-  ace inspect <file> [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
-      Read a file at the specified detail level (default: L1 signatures).
+  ace inspect <file> [more files...] [--level L0|L1|L2|L3] [--symbols a,b | --symbol a --symbol b] [--kinds class,method,property]
+      Read a file at the specified detail level (default: L1 signatures). Several files print
+      in the order given, each with the same flags, separated by "---" lines; a file that
+      fails prints "<path>: <error>" and the others still print (exit 0 unless none could be
+      shown). Output stops at about 8,000 tokens; a closing line names the files left out.
+      "-" reads the paths from stdin, one per line; a ":<line>" suffix is cut, and indented
+      lines and "(...)" notes are skipped, so locate, search and grep output pipe in:
+      ace locate auth --quiet | ace inspect - --level L0
 
   ace locate <path-fragment> [--max N] [--exact] [--from path]
       Find indexed files by relative path, basename, or path segment.
@@ -27,11 +33,13 @@ Commands:
       segment. When some name equals the symbol, names that only contain it are hidden
       (stats.trimmed counts them); --all keeps them.
 
-  ace grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--max N] [--from path] [--in path]
+  ace grep <text> [--regex] [--ignore-case] [-C N | -A N | -B N] [--count | --compact] [--max N] [--from path] [--in path]
       Find lines of the indexed files that contain the text (or match --regex), each with its
       enclosing symbol and that symbol's line range. --max (default 50) caps the matching lines
       shown. -C/--context N adds N lines around each match (-A/--after-context after,
       -B/--before-context before; at most 10), printed as "N- text". -i is --ignore-case.
+      --compact leaves out the enclosing definitions (the matches stay under their file);
+      --count (-c) prints only "<file>:<count>" per file (--max caps the files listed).
 
   ace mcp [--root path]
       Serve search, refs, grep, inspect, query, locate, embed and reindex as Model Context
@@ -106,7 +114,7 @@ Flag syntax:
   --model, --device, --dtype, --batch-size, --write-batch-size, --sample-size, --older-than)
   require a value: either "--flag value" or "--flag=value".
   Boolean flags (e.g. --json, --quiet, --exact, --tree, --explain, --symbols-only,
-  --files-only, --no-embed, --embed-only, --force, --profile, --all) never consume the next argument as a
+  --files-only, --no-embed, --embed-only, --force, --profile, --all, --count, --compact) never consume the next argument as a
   value; use "--flag=false" to disable one that defaults on. Unknown flags are an error.
 
 Environment:

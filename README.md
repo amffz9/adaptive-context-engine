@@ -125,6 +125,16 @@ ace inspect src/auth/oauth.ts --kinds class,method,property
 # Full file (use sparingly)
 ace inspect src/auth/oauth.ts --level L3
 
+# Several files in one call: each prints in the order given with the same flags,
+# a file that fails prints its own error line, and the output stops at about
+# 8,000 tokens with a closing line naming the files left out
+ace inspect src/auth/oauth.ts src/auth/session.ts --level L0
+
+# Paths from stdin with "-", one per line (search's "path:line" lines, grep's
+# indented match lines and closing notes in parentheses are handled)
+ace locate auth --quiet | ace inspect - --level L0
+git diff --name-only | ace inspect -
+
 # Find a file when you know the path or basename
 ace locate oauth.ts
 
@@ -171,6 +181,10 @@ ace grep "token expired"
 ace grep "retry (after|in)" --regex --ignore-case
 # -C N (or -A / -B) adds up to 10 lines around each match, as "N- text"
 ace grep "CREATE TABLE messages" -C 5
+# Many hits: --count (-c) prints "<file>:<count>" per file, --compact the
+# matching lines under their file without the enclosing definitions
+ace grep "token expired" --count
+ace grep "token expired" --compact
 
 # Get a machine-readable envelope
 ace search authenticate --json
@@ -400,7 +414,9 @@ This project uses `ace` (Adaptive Context Engine) for efficient code reading.
   case-insensitive and matches a complete qualified name or its last segment.
 - `ace refs` also lists member accesses (`obj.method()`, `p->draw()`, `Foo::bar()`) under "Member references" (JSON `members[]`, kind `"member"`).
   Every reference shows its source line and enclosing symbol, so callers usually need no further reads.
-- Use `ace grep <text>` for exact strings, messages and comments; hits are listed under their enclosing definition (its line range and signature). `-C N` (`-A`/`-B`) adds context lines around each hit, the cheaper read when the enclosing body is large or there is none.
+- Use `ace grep <text>` for exact strings, messages and comments; hits are listed under their enclosing definition (its line range and signature). `-C N` (`-A`/`-B`) adds context lines around each hit, the cheaper read when the enclosing body is large or there is none. `--count` prints only the matches per file and `--compact` drops the definitions, for texts with many hits.
+- Inspect several files in one call (`ace inspect a.ts b.ts`), or pipe paths in with `-`
+  (`ace locate auth --quiet | ace inspect - --level L0`).
 - Only escalate to `ace inspect <file> --level L2 --symbols name1,name2`
   or `ace inspect <file> --level L2 --symbol name1 --symbol name2`
   when you need to see implementation details of specific functions.
@@ -419,7 +435,8 @@ claude mcp add ace -- ace mcp
 
 `ace mcp [--root path]` speaks newline-delimited JSON-RPC on stdio and resolves
 the project root like any other command (nearest Git root, `--root`, or
-`ACE_ROOT`). Any MCP client can launch it the same way.
+`ACE_ROOT`). Any MCP client can launch it the same way. `ace_inspect` takes `files` (more
+paths after `file`, as `ace inspect a b c` does) and `ace_grep` takes `count` and `compact`.
 
 The server serves each call as a job on its own thread and the answers equal what the CLI
 prints. Edits are picked up at once, and other `ace` processes keep working on the same index.

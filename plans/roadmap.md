@@ -104,12 +104,31 @@ shared budget. Before H3, time warm isolated forks and keep dependencies and bui
 outputs outside searched roots (F14). Freeze binary hash, corpus, split and scoring
 before a new paid run. Use fresh held-out tasks for changes informed by previous misses.
 
-Prototype multi-file inspect and stdin with ordered per-file errors, bounded output
-and unchanged single-file JSON. Measure calls and tokens against chained commands.
-Try count and compact modes on literal controls, then locate globs using existing
-scope semantics. Test explain as a bounded refs plus inspect composition. For diff,
-compare two Git trees without switching the checkout and test renames, overloads and
-untracked files. Require parity across CLI, daemon and applicable MCP paths.
+Built: `ace inspect a b c` and `ace inspect -` (paths from stdin) with ordered
+per-file errors, an ~8,000-token bound and unchanged single-file output, and
+`ace grep --count` / `--compact`, each with daemon and MCP parity (`ace_inspect`
+`files`, `ace_grep` `count`/`compact`). Measured on this repository (debug build,
+`--quiet`, bytes of stdout; no agent runs):
+
+| Chain | Before | After |
+| --- | --- | --- |
+| Inspect 4 files (L1) | 4 calls, 5,273 B | 1 call, 5,285 B |
+| `locate ace-engine/src/commands`, then L0 of its 20 files | 21 calls, 16,380 B | 1 call (`\| ace inspect -`), 15,695 B |
+| `grep envelope` (355 hits, 65 files; `--max` 50) | blocks 7,867 B | compact 7,172 B; count 1,973 B |
+| `grep store_error` (133 hits, 27 files) | blocks 3,761 B | compact 3,736 B; count 1,199 B |
+
+Several files save calls, not bytes: each file prints what a one-file call prints.
+Compact saves the definition lines (1% for `store_error`, 31% for `fn main`); a flat
+`file:line: text` form printed more than the blocks (5,589 B for `store_error`)
+because it repeats the path. Count is the large cut when the question is "where, and
+how much". `refs` and `search` already print one line per hit, so they took no mode.
+Whether fewer calls lower an agent's fresh tokens needs a paid run (per-call
+overhead is not measured here).
+
+Open: locate globs using existing scope semantics; explain as a bounded refs plus
+inspect composition; diff comparing two Git trees without switching the checkout
+(renames, overloads, untracked files). Each needs parity across CLI, daemon and
+applicable MCP paths.
 
 ## 5. Maintenance
 
