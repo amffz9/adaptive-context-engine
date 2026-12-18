@@ -254,11 +254,12 @@ fn inspect_dash_reads_the_paths_from_stdin() {
         "L0",
         "--quiet",
     ]);
-    // A plain list, `locate`'s closing note, `search`-style `path:line  text` lines and CRLF.
+    // A plain list, `locate`'s closing note, `search`-style `path:line  text` lines, indented
+    // lines and CRLF.
     let piped = ace_stdin(
         &scratch,
         &["inspect", "-", "--level", "L0", "--quiet"],
-        "src/b.ts\r\n\nsrc/a.ts:1  export function alpha(x: number)\n(2 more; --max N shows more)\nmissing.ts\n",
+        "src/b.ts\r\n\nsrc/a.ts:1  export function alpha(x: number)\n  2: return beta(x)\n(2 more; --max N shows more)\nmissing.ts\n",
     );
     assert_eq!(piped.code, given.code, "{}", piped.both());
     assert_eq!(piped.stdout, given.stdout);
@@ -332,16 +333,15 @@ fn grep_compact_prints_one_line_per_match_without_definitions() {
     assert_eq!(out.code, Some(0), "{}", out.both());
     assert_eq!(
         out.stdout,
-        "src/a.ts:2: return beta(x) + 1; // TODO alpha\n\
-         src/b.ts:2: return y * 2; // TODO beta\n\
-         src/b.ts:4: export const gamma = 3; // TODO gamma\n\
-         src/c.py:2: return 1 # TODO c\n\
+        "src/a.ts\n  2: return beta(x) + 1; // TODO alpha\n\
+         src/b.ts\n  2: return y * 2; // TODO beta\n  4: export const gamma = 3; // TODO gamma\n\
+         src/c.py\n  2: return 1 # TODO c\n\
          (1 more matches outside --in)\n"
     );
     let context = scratch.ace(&["grep", "TODO beta", "--compact", "-C", "1", "--quiet"]);
     assert_eq!(
         context.stdout,
-        "src/b.ts-1- export function beta(y: number) {\nsrc/b.ts:2: return y * 2; // TODO beta\nsrc/b.ts-3- }\n"
+        "src/b.ts\n  1- export function beta(y: number) {\n  2: return y * 2; // TODO beta\n  3- }\n"
     );
 
     // JSON keeps the default's result shape, without the symbol keys.
@@ -360,7 +360,7 @@ fn grep_compact_prints_one_line_per_match_without_definitions() {
     assert_eq!(blocks["data"]["results"][0]["symbol"], "alpha");
     assert_eq!(compact["stats"], blocks["stats"]);
 
-    // Compact lines pipe into `inspect -`.
+    // Compact output pipes into `inspect -`: its file lines are the paths.
     let piped = ace_stdin(
         &scratch,
         &["inspect", "-", "--level", "L0", "--quiet"],

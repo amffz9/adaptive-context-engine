@@ -355,10 +355,14 @@ fn first_positional(scanned: &Scanned) -> Option<String> {
 }
 
 /// The file path a line of `ace inspect -`'s stdin names: the line trimmed, cut before a
-/// `:<line>` suffix (`a.rs:12  fn f()` as `search`, `refs` and `grep --compact` print it), or
-/// `None` for an empty line or one in parentheses (a closing note such as `(3 more; ...)`). A
-/// path that starts with `-` gets `./` so it is not read as a flag.
+/// `:<line>` suffix (`a.rs:12  fn f()` as `search` prints it), or `None` for an empty line, an
+/// indented one (a match or definition under `grep`'s file lines) or one in parentheses (a
+/// closing note such as `(3 more; ...)`). A path that starts with `-` gets `./` so it is not read
+/// as a flag.
 fn stdin_path(line: &str) -> Option<String> {
+    if line.starts_with([' ', '\t']) {
+        return None;
+    }
     let line = js_trim(line);
     if line.is_empty() || (line.starts_with('(') && line.ends_with(')')) {
         return None;
@@ -1405,7 +1409,9 @@ mod tests {
         let read = |text: &'static str| move || Ok(text.to_string());
         let expanded = expand_stdin(
             &strings(&["inspect", "a.rs", "-", "--level", "L0"]),
-            read("b.rs\r\n\n  c.rs:12  fn c()\n(3 more; --max N shows more)\nC:\\x\\d.rs\n-e.rs\n"),
+            read(
+                "b.rs\r\n\nc.rs:12  fn c()\n  12: c()\n(3 more; --max N shows more)\nC:\\x\\d.rs\n-e.rs\n",
+            ),
         );
         assert_eq!(
             expanded,

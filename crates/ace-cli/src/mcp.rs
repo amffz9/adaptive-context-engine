@@ -162,7 +162,7 @@ const TOOLS: &[Tool] = &[
             Arg::flag(
                 "compact",
                 "boolean",
-                "One file:line: text line per match, without the enclosing definition.",
+                "One line per match under its file, without the enclosing definition.",
             ),
             IN,
         ],

@@ -101,44 +101,46 @@ fn push_closing_lines(lines: &mut Vec<String>, data: &Value, stats: &Value) {
     push_outside_in(lines, stats);
 }
 
-/// `--compact`: one `<file>:<line>: <text>` line per match, as `grep -n` prints it; context
-/// lines are `<file>-<line>- <text>`, and `--` marks a gap between windows.
+/// `--compact`: the matches grouped by file as the default prints them, one `  <line>: <text>`
+/// line per match, without the enclosing definitions; context lines are `  <line>- <text>`, and
+/// `--` marks a gap between windows.
 fn render_compact(data: &Value, stats: &Value) -> String {
+    let with_context = data.get("context").is_some();
     let mut lines: Vec<String> = Vec::new();
-    // The file and line printed last, for the `--` between windows.
-    let mut printed: Option<(String, u64)> = None;
+    let mut current = String::new();
+    // The last line printed in the current file, for the `--` between windows.
+    let mut printed_to: Option<u64> = None;
     for result in array(data, "results") {
         let file = field(result, "file");
+        if file != current {
+            lines.push(file.clone());
+            current = file;
+            printed_to = None;
+        }
         let before = array(result, "before");
         let after = array(result, "after");
         let first = before
             .first()
             .unwrap_or(result)
             .get("line")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if let Some((last_file, last_line)) = &printed
-            && data.get("context").is_some()
-            && (*last_file != file || first > last_line + 1)
-        {
-            lines.push("--".to_string());
+            .and_then(Value::as_u64);
+        if with_context && printed_to.is_some_and(|to| first.is_some_and(|first| first > to + 1)) {
+            lines.push("  --".to_string());
         }
         let context_line =
-            |entry: &Value| format!("{file}-{}- {}", field(entry, "line"), field(entry, "text"));
+            |entry: &Value| format!("  {}- {}", field(entry, "line"), field(entry, "text"));
         lines.extend(before.iter().map(context_line));
         lines.push(format!(
-            "{file}:{}: {}",
+            "  {}: {}",
             field(result, "line"),
             field(result, "text")
         ));
         lines.extend(after.iter().map(context_line));
-        let last = after
+        printed_to = after
             .last()
             .unwrap_or(result)
             .get("line")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        printed = Some((file, last));
+            .and_then(Value::as_u64);
     }
     push_closing_lines(&mut lines, data, stats);
     lines.join("\n")
@@ -206,7 +208,7 @@ mod tests {
             {"file": "b.rs", "line": 1, "text": "x"}]});
         assert_eq!(
             grep(data, json!({"resultCount": 3, "total": 5, "files": 2})),
-            "a.rs:3: let x = 1;\na.rs:9: x += 1;\nb.rs:1: x\n(2 more matches; 5 in 2 files in all; --max N shows more)\n"
+            "a.rs\n  3: let x = 1;\n  9: x += 1;\nb.rs\n  1: x\n(2 more matches; 5 in 2 files in all; --max N shows more)\n"
         );
         let data = json!({"pattern": "x", "mode": "compact", "context": {"before": 1, "after": 1}, "results": [
             {"file": "a.rs", "line": 3, "text": "x", "before": [{"line": 2, "text": "{"}], "after": [{"line": 4, "text": "}"}]},
@@ -215,7 +217,7 @@ mod tests {
             {"file": "b.rs", "line": 1, "text": "x", "before": [], "after": []}]});
         assert_eq!(
             grep(data, json!({"resultCount": 4, "total": 4, "files": 2})),
-            "a.rs-2- {\na.rs:3: x\na.rs-4- }\na.rs:5: x\n--\na.rs-8- y\na.rs:9: x\n--\nb.rs:1: x\n"
+            "a.rs\n  2- {\n  3: x\n  4- }\n  5: x\n  --\n  8- y\n  9: x\nb.rs\n  1: x\n"
         );
     }
 }
