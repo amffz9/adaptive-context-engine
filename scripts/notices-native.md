@@ -9,7 +9,7 @@ against upstream license files in the release process and need an owner's eye be
 | `DirectML.dll` 1.15.4 (Windows archives only, optional at run time) | Copied from the `ort-sys` binary distribution | Microsoft redistributable under the DirectML license terms (not an OSI license): check the terms permit redistribution in your release channel, or drop the file from the archive (ace then uses the DirectML in `System32`, or the CPU). |
 | SQLite | Amalgamation compiled by `libsqlite3-sys` (`bundled`) | Public domain |
 | tree-sitter runtime | `tree-sitter` crate | MIT |
-| tree-sitter grammars (bash, c-sharp, cpp, css, go, html, java, javascript, json, kotlin-ng, php, python, rust, scss, svelte-ng, typescript) | Grammar crates listed below; `tree-sitter-scss` is a patched copy in `vendor/tree-sitter-scss` | MIT |
+| tree-sitter grammars (bash, c-sharp, cpp, css, go, html, java, javascript, json, kotlin-ng, php, python, rust, scss, svelte-ng, typescript) | Grammar crates listed below; `tree-sitter-scss` is a patched copy with its MIT license in `vendor/tree-sitter-scss/LICENSE` | MIT |
 | Tokenizers: `esaxx-rs` (C++ suffix-array code), `spm_precompiled`, `tokenizers` | Hugging Face | Apache-2.0 |
 | OpenSSL (Linux builds only, through `native-tls`) | System library | Apache-2.0 (OpenSSL 3) |
 | Microsoft Visual C++ runtime (Windows) | Not shipped; a documented prerequisite | Microsoft redistributable terms |
@@ -17,9 +17,6 @@ against upstream license files in the release process and need an owner's eye be
 
 ### Items that need an owner's decision
 
-- The root `LICENSE` names "amffz9" as copyright holder as a placeholder; confirm it.
-- `vendor/tree-sitter-scss` declares `license = "MIT"` in its `Cargo.toml` but carries no upstream
-  license file; add the upstream `LICENSE` to the vendored directory.
 - `ring` is `Apache-2.0 AND ISC` and its sources also carry BoringSSL/OpenSSL-derived code under
   those terms; it is a permissive but attribution-heavy case (rustls on Linux/macOS builds only).
 - `webpki-roots` / `webpki-root-certs` are `CDLA-Permissive-2.0` (permissive data license for the

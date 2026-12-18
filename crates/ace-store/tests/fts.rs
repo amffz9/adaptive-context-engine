@@ -1,6 +1,6 @@
 //! On the store itself, a bulk-built index ranks the 1,387-query set exactly as a trigger-built
-//! one, and both equal the recorded (SQLite 3.53.4) `(rowid, rank)` lists. Data: 4,975 real symbols
-//! (ACE and WebCorpus) and the query list; the recorded results are kept as one FNV-1a digest per
+//! one, and both equal the recorded (SQLite 3.53.4) `(rowid, rank)` lists. Data: 4,975 synthetic symbols
+//! and the query list; the recorded results are kept as one FNV-1a digest per
 //! query over little-endian `(rowid i64, rank f64)` pairs.
 
 mod common;

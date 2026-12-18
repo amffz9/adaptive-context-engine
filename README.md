@@ -59,8 +59,8 @@ ACE is a single native binary, `ace`. Build it from source with the Rust toolcha
 automatically on the first `cargo` run.
 
 ```bash
-git clone <this-repo>
-cd adaptive-context-engine
+git clone https://github.com/amffz9/adaptive-context-engine-public.git
+cd adaptive-context-engine-public
 cargo install --locked --path crates/ace-cli
 ```
 
@@ -762,3 +762,9 @@ Windows too.
 ## License
 
 MIT
+
+## License and public history
+
+ACE is available under the [MIT license](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md) for bundled components.
+
+This repository preserves the development history with personal identifiers and private benchmark data removed. Historical measurements refer to the original benchmark runs. The search ranking tests use synthetic symbols and independent SQLite results.
