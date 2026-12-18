@@ -886,6 +886,10 @@ impl Jobs {
 
 impl Shared {
     fn watch(&self) {
+        self.watch_at(Instant::now());
+    }
+
+    fn watch_at(&self, now: Instant) {
         let jobs: Vec<Arc<Job>> = self
             .table
             .lock()
@@ -894,7 +898,6 @@ impl Shared {
             .values()
             .cloned()
             .collect();
-        let now = Instant::now();
         for job in jobs {
             match job.watch(now, &self.timing) {
                 Verdict::Fine => {}
@@ -1096,25 +1099,28 @@ mod tests {
         let waiting = jobs.register(&argv(&["search", "b"])).unwrap();
         let ticking = jobs.register(&argv(&["search", "c"])).unwrap();
         waiting.set_waiting(WaitsFor::Job(silent.id));
-        std::thread::sleep(Duration::from_millis(40));
+        let stalled = silent.status().last_tick + Duration::from_millis(40);
         ticking.token.tick();
-        jobs.watch();
+        jobs.shared.watch_at(stalled);
         assert_eq!(silent.state(), JobState::Stalled);
         assert_eq!(waiting.state(), JobState::Waiting);
         assert_eq!(ticking.state(), JobState::Running);
         // A tick brings a stalled job back.
         silent.token.tick();
-        jobs.watch();
+        jobs.shared.watch_at(stalled);
         assert_eq!(silent.state(), JobState::Running);
-        std::thread::sleep(Duration::from_millis(100));
-        jobs.watch();
+        ticking.token.tick();
+        let timeout = stalled + Duration::from_millis(100);
+        jobs.shared.watch_at(timeout);
         assert!(silent.token.is_cancelled());
         assert_eq!(silent.state(), JobState::Cancelling);
         assert!(!waiting.token.is_cancelled());
         // The last rung: still not ended after its cancel, the core drains and takes no job.
         assert_eq!(jobs.draining(), None);
-        std::thread::sleep(Duration::from_millis(80));
-        jobs.watch();
+        // Cancellation records its own timestamp when the token fires.
+        let cancelled = silent.status().cancelled_at.unwrap();
+        jobs.shared
+            .watch_at(timeout.max(cancelled) + Duration::from_millis(80));
         assert_eq!(jobs.draining(), Some(silent.id));
         assert_eq!(jobs.register(&argv(&["search", "d"])).err(), Some(Busy));
     }
@@ -1134,11 +1140,11 @@ mod tests {
         let job = jobs.register(&argv(&["query", "a"])).unwrap();
         let call = job.model_call();
         jobs.cancel(job.id);
-        std::thread::sleep(Duration::from_millis(60));
-        jobs.watch();
+        let now = job.status().cancelled_at.unwrap() + Duration::from_millis(60);
+        jobs.shared.watch_at(now);
         assert_eq!(jobs.draining(), None);
         drop(call);
-        jobs.watch();
+        jobs.shared.watch_at(now);
         assert_eq!(jobs.draining(), Some(job.id));
     }
 
