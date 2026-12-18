@@ -30,7 +30,7 @@ function Hash([string]$p) { (Get-FileHash $p -Algorithm SHA256).Hash }
 
 # 1. fresh install
 $r = Install @('-Archive', $Archive)
-Check 'fresh install' ($r.Code -eq 0 -and (Test-Path "$install\ace.exe") -and (Test-Path "$install\DirectML.dll"))
+Check 'fresh install' ($r.Code -eq 0 -and (Test-Path "$install\ace.exe") -and (Test-Path "$install\DEPENDENCY-LICENSES.txt"))
 $goodHash = Hash "$install\ace.exe"
 
 # 2. upgrade over the existing install (same archive); no .previous/.new left behind
@@ -55,7 +55,7 @@ Compress-Archive $inner $fakeZip
 "$((Get-FileHash $fakeZip -Algorithm SHA256).Hash.ToLowerInvariant())  ace-9.9.9-x86_64-pc-windows-msvc.zip" | Set-Content "$fakeZip.sha256"
 $r = Install @('-Archive', $fakeZip)
 Check 'failed smoke test exits non-zero' ($r.Code -ne 0)
-Check 'previous version restored' ((Hash "$install\ace.exe") -eq $goodHash -and (Test-Path "$install\DirectML.dll") -and -not (Test-Path "$install.previous") -and -not (Test-Path "$install.new"))
+Check 'previous version restored' ((Hash "$install\ace.exe") -eq $goodHash -and (Test-Path "$install\DEPENDENCY-LICENSES.txt") -and -not (Test-Path "$install.previous") -and -not (Test-Path "$install.new"))
 $h = & "$install\ace.exe" --help 2>&1 | Out-String
 Check 'restored ace.exe runs' ($LASTEXITCODE -eq 0 -and $h -match 'Adaptive Context Engine')
 

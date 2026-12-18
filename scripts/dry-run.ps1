@@ -124,7 +124,7 @@ if ($ModelSource) {
     $q = Run @('query', 'split text into lines', '--root', $repo, '--json')
     $hybrid = $q.Out -match '"mode":\s*"hybrid"' -and $q.Code -eq 0
     Write-Host ($q.Out -split "`n" | Select-Object -First 12 | Out-String)
-    Record 'hybrid query (copied model)' ($(if ($e -eq 0 -and $hybrid) { 'pass' } else { 'CHECK' })) "embed exit $e, query exit $($q.Code)"
+    Record 'hybrid query (copied model)' ($(if ($e -eq 0 -and $hybrid) { 'pass' } else { 'FAIL' })) "embed exit $e, query exit $($q.Code)"
 } else {
     Record 'hybrid query' 'not run' 'no -ModelSource'
 }

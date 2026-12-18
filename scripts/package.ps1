@@ -73,16 +73,13 @@ if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
 $dependents = [regex]::Matches($dumpText, '(?im)^\s{4}(\S+\.dll)\s*$') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 
-# What we ship beside ace.exe: libraries the exe loads that Windows does not provide itself.
-# DirectML.dll is delay-loaded and optional at run time (ace falls back to the CPU without it);
-# the copy next to the exe is the one the ONNX Runtime build was made against.
-$staged = @('DirectML.dll')
+# Allow the delay-loaded system DirectML library without redistributing the DLL.
 # Provided by the OS (System32 or an API set) or the Visual C++ runtime (documented prerequisite).
 $vcRuntime = '^(MSVCP140|MSVCP140_1|VCRUNTIME140|VCRUNTIME140_1)\.dll$'
 $system32 = Join-Path $env:SystemRoot 'System32'
 $unexplained = @()
 foreach ($dll in $dependents) {
-    if ($staged -contains $dll) { continue }
+    if ($dll -eq 'DirectML.dll') { continue }
     if ($dll -like 'api-ms-win-*') { continue }
     if ($dll -match $vcRuntime) { continue }
     if (Test-Path (Join-Path $system32 $dll)) { continue }
@@ -99,16 +96,12 @@ $stage = Join-Path $stageRoot $name
 if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe $stage
-foreach ($dll in $staged) {
-    $src = Join-Path $releaseDir $dll
-    if (-not (Test-Path $src)) { throw "$dll was not produced by the build in $releaseDir" }
-    Copy-Item $src $stage
-}
 foreach ($doc in 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
     $src = Join-Path $root $doc
     if (-not (Test-Path $src)) { throw "missing $doc at the repository root" }
     Copy-Item $src $stage
 }
+Invoke-Native python @('scripts/binary-notices.py', $Target, (Join-Path $stage 'DEPENDENCY-LICENSES.txt'))
 $commit = (git rev-parse HEAD).Trim()
 $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 @(
@@ -117,7 +110,7 @@ $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     "rustc: $((rustc -V).Trim())"
     "ace.exe sha256: $exeHash"
     "dynamic dependencies: $($dependents -join ', ')"
-    "shipped beside ace.exe: $($staged -join ', ')"
+    'DirectML: optional system library'
     'prerequisite: Microsoft Visual C++ 2015-2022 Redistributable (x64)'
 ) | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
 

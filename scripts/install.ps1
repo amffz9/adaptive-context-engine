@@ -47,7 +47,7 @@ function Assert-AceDirectory([string]$path) {
     }
     $files = @(Get-ChildItem -LiteralPath $path -Force)
     if (!$files.Count) { return }
-    $allowed = 'ace.exe', 'DirectML.dll', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'BUILD-INFO.txt'
+    $allowed = 'ace.exe', 'DirectML.dll', 'DEPENDENCY-LICENSES.txt', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'BUILD-INFO.txt'
     foreach ($file in $files) {
         if ($file.PSIsContainer -or $file.Name -notin $allowed -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Refusing to replace unrelated content at $($file.FullName)"

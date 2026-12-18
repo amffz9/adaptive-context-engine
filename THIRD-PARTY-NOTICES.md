@@ -5,13 +5,12 @@ by `scripts/gen-notices.ps1`; edit `scripts/notices-native.md` for the native se
 
 ## Bundled native components
 
-These are compiled into `ace` or shipped beside it. Entries marked "check" were not verified
-against upstream license files in the release process and need an owner's eye before distribution.
+Binary archives include dependency license texts and Microsoft's ONNX Runtime notices in `DEPENDENCY-LICENSES.txt`.
 
 | Component | Where it comes from | License |
 |---|---|---|
-| ONNX Runtime (static library, with DirectML execution provider on Windows) | Prebuilt binaries downloaded by the `ort-sys` build script (pyke.io distribution of Microsoft ONNX Runtime) | MIT. The prebuilt library statically includes ONNX Runtime's own third-party code (protobuf, abseil, Eigen, re2 and others, listed in ONNX Runtime's `ThirdPartyNotices.txt`): check that file for the version in `ort-sys` before distributing. |
-| `DirectML.dll` 1.15.4 (Windows archives only, optional at run time) | Copied from the `ort-sys` binary distribution | Microsoft redistributable under the DirectML license terms (not an OSI license): check the terms permit redistribution in your release channel, or drop the file from the archive (ace then uses the DirectML in `System32`, or the CPU). |
+| ONNX Runtime 1.31.0 | Statically linked from the `ort-sys` distribution | MIT and bundled third-party notices |
+| DirectML (Windows) | Optional system library, excluded from the archive | Microsoft terms |
 | SQLite | Amalgamation compiled by `libsqlite3-sys` (`bundled`) | Public domain |
 | tree-sitter runtime | `tree-sitter` crate | MIT |
 | tree-sitter grammars (bash, c-sharp, cpp, css, go, html, java, javascript, json, kotlin-ng, php, python, rust, scss, svelte-ng, typescript) | Grammar crates listed below; `tree-sitter-scss` is a patched copy with its MIT license in `vendor/tree-sitter-scss/LICENSE` | MIT |
@@ -20,7 +19,7 @@ against upstream license files in the release process and need an owner's eye be
 | Microsoft Visual C++ runtime (Windows) | Not shipped; a documented prerequisite | Microsoft redistributable terms |
 | Embedding models | Downloaded at run time by the user, never shipped | Per model card (arctic-xs: Apache-2.0; bge-small-en-v1.5: MIT; check before relying on this) |
 
-### Items that need an owner's decision
+### Additional license information
 
 - `ring` is `Apache-2.0 AND ISC` and its sources also carry BoringSSL/OpenSSL-derived code under
   those terms; it is a permissive but attribution-heavy case (rustls on Linux/macOS builds only).

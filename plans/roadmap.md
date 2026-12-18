@@ -1,14 +1,13 @@
 # ACE release roadmap
 
-The daemon is opt-in. Windows x64 has a locally tested archive. Nothing has
-been published. Existing indexes rebuild on first use after the extractor changes.
+The daemon is opt-in. Portable archives target Windows and Linux x64. Existing indexes rebuild on first use after the extractor changes.
 The original daemon implementation passed workspace checks on Windows, macOS and Linux.
 
 ## Release decisions
 
 | Decision | What needs to happen first |
 | --- | --- |
-| Distribute binaries | Verify packages on clean hosts and resolve the licensing questions in section 2. |
+| Distribute binaries | Publish only tested packages with checksums and notices. |
 | Enable the daemon by default | Complete the rollout checks in section 1 on all three platforms, including Windows auto-start on stable Rust. |
 
 The December 17 Windows runs at `cd57017` passed formatting, workspace Clippy
@@ -67,45 +66,16 @@ Verify forced one-shot mode and rollback by reverting the default switch.
 
 ## 2. Ship a reproducible package
 
-### Packaging checks completed so far
-
-- Windows installer tests passed for unique staging and backup paths, preserving
-  existing siblings, refusing unrelated files and rejecting plain HTTP. Remote
-  installs require direct HTTPS URLs. Live downloads remain untested.
-- A same-version reinstall succeeded with a daemon running from a separate copy.
-  The new installation saw the same PID and stopped it successfully.
-- Linux and macOS workflow now runs `sh scripts/package.sh` and verifies the exit
-  code and content of `ace --help`. Native runs are still pending.
-
-### Acceptance checks
-
-On clean hosts without Cargo, unpack outside the checkout.
-Test help, indexing, hybrid query, daemon stop and upgrade
-with a running daemon. Verify a corrupt archive is rejected. Installers should
-select OS/architecture, verify checksums before extraction, stage in a user-owned
-directory and restore the previous version on failed smoke tests. Publish only
-tested artifacts from a version tag matching Cargo metadata.
-
-### Evidence and gaps
-
-- Proven on Windows x64 (this machine, MSVC, Rust 1.100): `scripts/package.ps1` locked build,
-  dumpbin dependency check (ONNX Runtime is linked statically; only `DirectML.dll` ships beside
-  `ace.exe`, the VC++ runtime is a prerequisite), zip and `.sha256` (byte-identical on a second
-  packaging run); `scripts/dry-run.ps1` from an unpacked archive with no cargo on PATH and a fresh
-  home: help, index, lexical query, daemon run/status/stop, corrupt archive rejected, hybrid query
-  with a copied model in an earlier run. The final archive rerun skipped hybrid query.
-  `scripts/install-test.ps1` covered fresh install, upgrade, a corrupt archive and
-  rollback after a failed smoke test.
-- Not proven on Windows: cross-version upgrade with a running daemon,
-  packaged `ace` auto-start of the daemon (needs Rust
-  1.101), a clean host without the VC++ runtime, Windows arm64 (not in the matrix), the
-  workflow itself (never run on GitHub), model download over the network.
-- Unverified: Linux x64/arm64 and macOS arm64/x64 (`scripts/package.sh`: syntax-checked with
-  `sh -n` only; the dependency allowlist for ldd/otool is a guess), ONNX Runtime availability for
-  those targets, a POSIX installer (none exists).
-- Open before distribution: confirm the copyright holder in `LICENSE`; vendored
-  `tree-sitter-scss` has no upstream license file; check ONNX Runtime's bundled third-party notices
-  and the DirectML redistribution terms (see `THIRD-PARTY-NOTICES.md`).
+The v3.0.0 packaging scripts target Windows x64 and Linux x64. They require Python 3 and
+an authenticated GitHub CLI to collect pinned upstream licenses on the first build.
+Use a CARGO_HOME outside your home folder before building. The packager rejects
+local home paths embedded in the executable, including UTF-16 paths.
+Local checks cover archive extraction, search, real-model hybrid queries and daemon
+shutdown without Cargo on PATH. Windows checks also cover failed checksum rejection,
+installation and rollback. A fully clean host and cross-version upgrade still need testing.
+Run the Windows installer checks in a separate shell from the portable smoke test.
+Version tags matching the Cargo version trigger packaging, verification and publication.
+Existing releases are skipped. ARM and macOS packages still need native verification.
 
 ## 3. Extraction implemented
 

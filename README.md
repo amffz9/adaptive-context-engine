@@ -3,7 +3,7 @@
 ACE uses tree-sitter to index code for AI coding agents. Use `ace inspect`
 to read a symbol list, signatures, selected definitions or a full file.
 
-**Project status** — The daemon is opt-in and release archives are unpublished.
+**Project status** — The daemon is opt-in.
 See the [release roadmap](plans/roadmap.md) for verification and blockers,
 the [changelog](CHANGELOG.md) for changes and the [backlog](TODO.md) for ideas.
 The first command after upgrading rebuilds older indexes because extraction changed.
@@ -27,18 +27,36 @@ Warm cache hit is near-instant.
 
 ## Install
 
-### Release archive (Windows x64)
+### Portable downloads
 
-A release archive holds `ace.exe`, `DirectML.dll` (optional GPU support; ace falls back to the CPU
-without it), `LICENSE` and `THIRD-PARTY-NOTICES.md`. It needs the Microsoft Visual C++
-2015-2022 Redistributable (x64), which most Windows 11 machines already have. Archives are built
-with `scripts/package.ps1` and come with a `.sha256` file; no release has been published yet, so
-build one yourself:
+Download the archive and its matching `.sha256` from [GitHub Releases](https://github.com/amffz9/adaptive-context-engine/releases/latest).
+No Rust toolchain is required. Extract the whole archive into a dedicated folder.
+Run ACE directly or add that folder to your PATH. The binaries are unsigned.
+
+**Windows x64** requires the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+GPU acceleration uses the optional system DirectML library. From the download folder:
 
 ```powershell
-scripts/package.ps1                                   # writes dist/ace-<version>-<target>.zip + .sha256
-scripts/install.ps1 -Archive dist\ace-3.0.0-x86_64-pc-windows-msvc.zip
+$zip = 'ace-3.0.0-x86_64-pc-windows-msvc.zip'
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne ((Get-Content "$zip.sha256") -split ' ')[0]) { throw 'Checksum mismatch' }
+Expand-Archive $zip -DestinationPath .
+.\ace-3.0.0-x86_64-pc-windows-msvc\ace.exe --help
 ```
+
+**Linux x64** targets Ubuntu 24.04 or a compatible distribution with glibc 2.39 and libstdc++.
+
+```sh
+sha256sum -c ace-3.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
+  tar -xzf ace-3.0.0-x86_64-unknown-linux-gnu.tar.gz &&
+  ./ace-3.0.0-x86_64-unknown-linux-gnu/ace --help
+```
+
+For offline use, symbol search and `ace query --no-embed` work without a model.
+For hybrid search, download or copy the model cache first.
+
+### Optional Windows installer
+
+From a source checkout, run `scripts/install.ps1 -Archive <path-to-zip>` with the checksum beside the archive.
 
 **Use a dedicated ACE directory.** The installer accepts an empty directory or
 an existing ACE package with matching executable metadata and no unrelated files.
@@ -50,7 +68,7 @@ and checksum or a direct HTTPS source with `-From` and `-Version`. Redirects are
 `PATH` unless you pass `-NoPath`), runs `ace --help`, and restores the previous version if that
 fails. A running daemon keeps the old build until you run `ace daemon stop`.
 
-Linux and macOS packaging remains **unverified**. Build from source on those systems.
+For macOS and ARM systems, build from source.
 
 ### Build from source
 

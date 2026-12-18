@@ -2,10 +2,6 @@
 # Builds a locked release `ace`, inspects its dynamic dependencies, and writes a .tar.gz plus a
 # SHA-256 checksum file into dist/ (gitignored).
 #
-# UNVERIFIED: written for Linux (x64/arm64) and macOS (arm64/x64) but never run natively. Only the
-# Windows script, scripts/package.ps1, has been proven. The dependency check fails on any shared
-# library it does not recognise, so a first run on a new platform is expected to need a review.
-#
 # Usage: scripts/package.sh [--skip-build] [target-triple]
 set -eu
 
@@ -69,6 +65,7 @@ rm -rf "$out/stage"
 mkdir -p "$stage"
 cp "$exe" "$stage/ace"
 cp LICENSE THIRD-PARTY-NOTICES.md "$stage/"
+python3 scripts/binary-notices.py "$target" "$stage/DEPENDENCY-LICENSES.txt"
 if command -v sha256sum >/dev/null 2>&1; then sha() { sha256sum "$@"; }; else sha() { shasum -a 256 "$@"; }; fi
 {
   echo "ace $version ($target)"
