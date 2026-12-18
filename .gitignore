@@ -10,3 +10,4 @@ __pycache__/
 bench/agent-trial/results/*/transcripts/
 bench/agent-trial/results/*/enrich/
 rustc-version.txt
+dist/
