@@ -255,6 +255,11 @@
   Type`; Bash `source` and `.`; SCSS `@use` and `@forward`. A Bash path built from variables or a
   command substitution is kept as written. Names inside these statements are now import
   references instead of usages, and `ace inspect` lists the sources.
+- TypeScript: interface members (method and property signatures, `get`/`set` signatures),
+  overload signatures of functions and methods, `declare function`, and abstract methods are
+  symbols, each spanning its own lines; their names are no longer usage references. C#: a method
+  without a body (interface, abstract or partial) has its whole signature, across lines and
+  without the `;`, instead of its first line.
 - Existing indexes re-extract once (extractor versions bumped).
 
 ## 3.0.0

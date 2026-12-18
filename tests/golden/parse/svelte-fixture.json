@@ -124,13 +124,6 @@
    },
    {
     "kind": "usage",
-    "name": "name",
-    "line": 7,
-    "column": 19,
-    "contextSymbol": "{ name }"
-   },
-   {
-    "kind": "usage",
     "name": "$props",
     "line": 7,
     "column": 36,

@@ -11,12 +11,6 @@
     "name": "f",
     "line": 1,
     "column": 29
-   },
-   {
-    "kind": "usage",
-    "name": "f",
-    "line": 1,
-    "column": 45
    }
   ]
  }

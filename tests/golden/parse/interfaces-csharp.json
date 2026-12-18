@@ -1,0 +1,276 @@
+{
+ "path": "input.cs",
+ "source": "namespace App\n{\n    public interface IRepository<T>\n    {\n        /// <summary>Finds by id.</summary>\n        T Find(int id);\n        T Find(string key);\n        int Count { get; }\n        string Name { get; set; }\n        event EventHandler Changed;\n        T this[int index] { get; }\n        void Save(\n            T item,\n            bool flush);\n        static abstract IRepository<T> Create();\n        void Reset() { }\n        int Total => Count;\n    }\n\n    public abstract class Store\n    {\n        public abstract void Flush();\n        public abstract void Flush(bool force);\n        public int Size { get; private set; }\n    }\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "App",
+    "kind": "namespace",
+    "lineStart": 1,
+    "lineEnd": 26,
+    "signature": "namespace App",
+    "tokens": 182,
+    "signatureTokens": 4,
+    "children": [
+     "IRepository",
+     "Store"
+    ],
+    "exported": false
+   },
+   {
+    "name": "IRepository",
+    "kind": "interface",
+    "lineStart": 3,
+    "lineEnd": 18,
+    "signature": "public interface IRepository<T>",
+    "tokens": 125,
+    "signatureTokens": 9,
+    "children": [
+     "Find",
+     "Count",
+     "Name",
+     "Changed",
+     "this",
+     "Save",
+     "Create",
+     "Reset",
+     "Total"
+    ],
+    "exported": false,
+    "parent": "App"
+   },
+   {
+    "name": "Find",
+    "kind": "method",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "docComment": "        /// <summary>Finds by id.</summary>",
+    "signature": "T Find(int id)",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Find",
+    "kind": "method",
+    "lineStart": 7,
+    "lineEnd": 7,
+    "signature": "T Find(string key)",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Count",
+    "kind": "property",
+    "lineStart": 8,
+    "lineEnd": 8,
+    "signature": "int Count { get; }",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Name",
+    "kind": "property",
+    "lineStart": 9,
+    "lineEnd": 9,
+    "signature": "string Name { get; set; }",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Changed",
+    "kind": "property",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "event EventHandler Changed",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "this",
+    "kind": "method",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "T this[int index] { get; }",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Save",
+    "kind": "method",
+    "lineStart": 12,
+    "lineEnd": 14,
+    "signature": "void Save( T item, bool flush)",
+    "tokens": 16,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Create",
+    "kind": "method",
+    "lineStart": 15,
+    "lineEnd": 15,
+    "signature": "static abstract IRepository<T> Create()",
+    "tokens": 12,
+    "signatureTokens": 12,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Reset",
+    "kind": "method",
+    "lineStart": 16,
+    "lineEnd": 16,
+    "signature": "void Reset()",
+    "tokens": 5,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Total",
+    "kind": "property",
+    "lineStart": 17,
+    "lineEnd": 17,
+    "signature": "int Total => Count",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": false,
+    "parent": "IRepository"
+   },
+   {
+    "name": "Store",
+    "kind": "class",
+    "lineStart": 20,
+    "lineEnd": 25,
+    "signature": "public abstract class Store",
+    "tokens": 49,
+    "signatureTokens": 8,
+    "children": [
+     "Flush",
+     "Size"
+    ],
+    "exported": false,
+    "parent": "App"
+   },
+   {
+    "name": "Flush",
+    "kind": "method",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "public abstract void Flush()",
+    "tokens": 9,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": false,
+    "parent": "Store"
+   },
+   {
+    "name": "Flush",
+    "kind": "method",
+    "lineStart": 23,
+    "lineEnd": 23,
+    "signature": "public abstract void Flush(bool force)",
+    "tokens": 12,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Store"
+   },
+   {
+    "name": "Size",
+    "kind": "property",
+    "lineStart": 24,
+    "lineEnd": 24,
+    "signature": "public int Size { get; private set; }",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": false,
+    "parent": "Store"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 6,
+    "column": 9,
+    "contextSymbol": "Find"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 7,
+    "column": 9,
+    "contextSymbol": "Find"
+   },
+   {
+    "kind": "usage",
+    "name": "EventHandler",
+    "line": 10,
+    "column": 15,
+    "contextSymbol": "Changed"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 11,
+    "column": 9,
+    "contextSymbol": "this"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 13,
+    "column": 13,
+    "contextSymbol": "Save"
+   },
+   {
+    "kind": "usage",
+    "name": "IRepository",
+    "line": 15,
+    "column": 25,
+    "contextSymbol": "Create"
+   },
+   {
+    "kind": "usage",
+    "name": "T",
+    "line": 15,
+    "column": 37,
+    "contextSymbol": "Create"
+   },
+   {
+    "kind": "usage",
+    "name": "Count",
+    "line": 17,
+    "column": 22,
+    "contextSymbol": "Total"
+   }
+  ]
+ }
+}

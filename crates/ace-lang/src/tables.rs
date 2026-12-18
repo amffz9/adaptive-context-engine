@@ -55,6 +55,11 @@ pub(crate) fn symbol_kind_for(node_type: &str) -> Option<SymbolKind> {
         "companion_object" => Class,
         "secondary_constructor" => Method,
         "enum_entry" => Constant,
+        // TypeScript members and overloads without a body (interfaces, abstract classes, `.d.ts`).
+        "method_signature" => Method,
+        "abstract_method_signature" => Method,
+        "function_signature" => Function,
+        "property_signature" => Property,
         _ => return None,
     })
 }
@@ -259,6 +264,11 @@ pub(crate) const NAMED_DECLARATION_TYPES: &[&str] = &[
     "file_scoped_namespace_declaration",
     "mixin_statement",
     "function_statement",
+    "abstract_class_declaration",
+    "method_signature",
+    "abstract_method_signature",
+    "function_signature",
+    "property_signature",
 ];
 
 /// Node types that are imports.

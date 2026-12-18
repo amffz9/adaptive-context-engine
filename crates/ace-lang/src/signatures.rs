@@ -10,7 +10,7 @@ use tree_sitter::Node;
 use crate::cpp::unwrap_declarator_name;
 use crate::doc_comments::{collapse_whitespace, js_regex, normalize_whitespace, remove_first};
 use crate::tables::{BODY_FIELD_NAMES, signature_cap};
-use crate::tree::{Ctx, children, field};
+use crate::tree::{Ctx, Grammar, children, field};
 
 static TRAILING_BRACE: LazyLock<Regex> = LazyLock::new(|| js_regex("{ws}*[{:]{ws}*$"));
 static TRAILING_SEMICOLON: LazyLock<Regex> = LazyLock::new(|| js_regex("{ws}*;{ws}*$"));
@@ -36,6 +36,20 @@ pub(crate) fn statement_signature(ctx: &Ctx, node: Node) -> String {
     normalize_whitespace(&strip_trailing_semicolon(ctx.text(node)))
 }
 
+/// A declaration that is whole without a body: a TypeScript method, function or property
+/// signature, or a C# method with none (an interface or abstract method). Its signature is all of
+/// its text, which may wrap onto several lines.
+fn is_bodiless_member(ctx: &Ctx, node: Node) -> bool {
+    match node.kind() {
+        "method_signature"
+        | "abstract_method_signature"
+        | "function_signature"
+        | "property_signature" => true,
+        "method_declaration" => ctx.grammar() == Grammar::CSharp && field(node, "body").is_none(),
+        _ => false,
+    }
+}
+
 /// The signature of a declaration: the text from the node start up to its body (a body-like
 /// field, else the first block-like child), whitespace-collapsed and without a trailing `{` or
 /// `:`. With no body, the first line of the text.
@@ -55,6 +69,9 @@ pub(crate) fn extract_signature(ctx: &Ctx, node: Node) -> String {
     if let Some(body) = body {
         let sig = js_trim(ctx.slice(node.start_byte(), body.start_byte()));
         return collapse_whitespace(&strip_trailing_brace(sig));
+    }
+    if is_bodiless_member(ctx, node) {
+        return statement_signature(ctx, node);
     }
     let text = ctx.text(node);
     let first_line = text.split('\n').next().unwrap_or("");

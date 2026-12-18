@@ -1,0 +1,409 @@
+{
+ "path": "input.ts",
+ "source": "export interface Shape {\n  readonly id: string;\n  /** The area. */\n  area(): number;\n  area(precision: number): number;\n  name?: string;\n  [key: string]: unknown;\n  new (size: number): Shape;\n  (input: string): boolean;\n  get label(): string;\n  set label(value: string);\n  onChange: (value: number) => void;\n  resize(\n    width: number,\n    height: number,\n  ): void;\n}\n\ninterface Empty {}\n\nexport function parse(text: string): number;\nexport function parse(text: number): number;\nexport function parse(text: any): number {\n  return 0;\n}\n\ndeclare function ambient(x: number): void;\n\nexport abstract class Base {\n  abstract draw(): void;\n  run(a: string): void;\n  run(a: number): void;\n  run(a: any): void {}\n  private count: number = 0;\n}\n",
+ "macroRules": [],
+ "expected": {
+  "symbols": [
+   {
+    "name": "Shape",
+    "kind": "interface",
+    "lineStart": 1,
+    "lineEnd": 17,
+    "signature": "interface Shape",
+    "tokens": 104,
+    "signatureTokens": 5,
+    "children": [
+     "id",
+     "area",
+     "name",
+     "label",
+     "onChange",
+     "resize"
+    ],
+    "exported": true
+   },
+   {
+    "name": "id",
+    "kind": "property",
+    "lineStart": 2,
+    "lineEnd": 2,
+    "signature": "readonly id: string",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 4,
+    "lineEnd": 4,
+    "docComment": "  /** The area. */",
+    "signature": "area(): number",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "area",
+    "kind": "method",
+    "lineStart": 5,
+    "lineEnd": 5,
+    "signature": "area(precision: number): number",
+    "tokens": 9,
+    "signatureTokens": 9,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "name",
+    "kind": "property",
+    "lineStart": 6,
+    "lineEnd": 6,
+    "signature": "name?: string",
+    "tokens": 4,
+    "signatureTokens": 4,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "label",
+    "kind": "method",
+    "lineStart": 10,
+    "lineEnd": 10,
+    "signature": "get label(): string",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "label",
+    "kind": "method",
+    "lineStart": 11,
+    "lineEnd": 11,
+    "signature": "set label(value: string)",
+    "tokens": 7,
+    "signatureTokens": 7,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "onChange",
+    "kind": "property",
+    "lineStart": 12,
+    "lineEnd": 12,
+    "signature": "onChange: (value: number) => void",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "resize",
+    "kind": "method",
+    "lineStart": 13,
+    "lineEnd": 16,
+    "signature": "resize( width: number, height: number, ): void",
+    "tokens": 16,
+    "signatureTokens": 14,
+    "children": [],
+    "exported": true,
+    "parent": "Shape"
+   },
+   {
+    "name": "Empty",
+    "kind": "interface",
+    "lineStart": 19,
+    "lineEnd": 19,
+    "signature": "interface Empty",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "parse",
+    "kind": "function",
+    "lineStart": 21,
+    "lineEnd": 21,
+    "signature": "function parse(text: string): number",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "parse",
+    "kind": "function",
+    "lineStart": 22,
+    "lineEnd": 22,
+    "signature": "function parse(text: number): number",
+    "tokens": 11,
+    "signatureTokens": 11,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "parse",
+    "kind": "function",
+    "lineStart": 23,
+    "lineEnd": 25,
+    "signature": "function parse(text: any): number",
+    "tokens": 14,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": true
+   },
+   {
+    "name": "ambient",
+    "kind": "function",
+    "lineStart": 27,
+    "lineEnd": 27,
+    "signature": "function ambient(x: number): void",
+    "tokens": 10,
+    "signatureTokens": 10,
+    "children": [],
+    "exported": false
+   },
+   {
+    "name": "Base",
+    "kind": "class",
+    "lineStart": 29,
+    "lineEnd": 35,
+    "signature": "abstract class Base",
+    "tokens": 43,
+    "signatureTokens": 6,
+    "children": [
+     "draw",
+     "run",
+     "count"
+    ],
+    "exported": true
+   },
+   {
+    "name": "draw",
+    "kind": "method",
+    "lineStart": 30,
+    "lineEnd": 30,
+    "signature": "abstract draw(): void",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true,
+    "parent": "Base"
+   },
+   {
+    "name": "run",
+    "kind": "method",
+    "lineStart": 31,
+    "lineEnd": 31,
+    "signature": "run(a: string): void",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true,
+    "parent": "Base"
+   },
+   {
+    "name": "run",
+    "kind": "method",
+    "lineStart": 32,
+    "lineEnd": 32,
+    "signature": "run(a: number): void",
+    "tokens": 6,
+    "signatureTokens": 6,
+    "children": [],
+    "exported": true,
+    "parent": "Base"
+   },
+   {
+    "name": "run",
+    "kind": "method",
+    "lineStart": 33,
+    "lineEnd": 33,
+    "signature": "run(a: any): void",
+    "tokens": 6,
+    "signatureTokens": 5,
+    "children": [],
+    "exported": true,
+    "parent": "Base"
+   },
+   {
+    "name": "count",
+    "kind": "property",
+    "lineStart": 34,
+    "lineEnd": 34,
+    "signature": "private count: number = 0",
+    "tokens": 8,
+    "signatureTokens": 8,
+    "children": [],
+    "exported": true,
+    "parent": "Base"
+   }
+  ],
+  "imports": [],
+  "references": [
+   {
+    "kind": "export",
+    "name": "id",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "area",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "precision",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "name",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "key",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "size",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "input",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "label",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "value",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "onChange",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "resize",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "width",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "height",
+    "line": 1,
+    "column": 1
+   },
+   {
+    "kind": "usage",
+    "name": "key",
+    "line": 7,
+    "column": 4,
+    "contextSymbol": "Shape"
+   },
+   {
+    "kind": "usage",
+    "name": "Shape",
+    "line": 8,
+    "column": 23,
+    "contextSymbol": "Shape"
+   },
+   {
+    "kind": "export",
+    "name": "parse",
+    "line": 21,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "text",
+    "line": 21,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "parse",
+    "line": 22,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "text",
+    "line": 22,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "parse",
+    "line": 23,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "text",
+    "line": 23,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "draw",
+    "line": 29,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "run",
+    "line": 29,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "a",
+    "line": 29,
+    "column": 1
+   },
+   {
+    "kind": "export",
+    "name": "count",
+    "line": 29,
+    "column": 1
+   }
+  ]
+ }
+}
