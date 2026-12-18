@@ -1,8 +1,9 @@
 //! How the memory total is shared (section 5 of the plan): one repository's share spent in order
-//! (matrix, caches, mapping), and which idle repositories close to make room for another.
+//! (matrix, caches, mapping), which idle repositories close to make room for another, and which
+//! have been idle long enough to be released.
 
 use crate::repos::{CACHE_KIB, DEFAULT_CACHE_KIB, POOLED};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// One repository's share: the matrix it may keep, each connection's page cache, and the mapping
 /// its connections share (counted once).
@@ -82,6 +83,14 @@ pub fn plan_evictions(total: u64, wanted: u64, open: &[Share]) -> Vec<usize> {
         victims.push(i);
     }
     victims
+}
+
+/// Which of `open` have been idle for `idle_time` at `now`: no connection handed out, and the
+/// last use (a connection taken or given back) at least that long ago. Indexes into `open`.
+pub fn plan_idle_releases(now: Instant, idle_time: Duration, open: &[Share]) -> Vec<usize> {
+    (0..open.len())
+        .filter(|&i| open[i].idle && now.saturating_duration_since(open[i].last_used) >= idle_time)
+        .collect()
 }
 
 #[cfg(test)]
@@ -226,5 +235,22 @@ mod tests {
         assert_eq!(plan_evictions(1024 * MIB, 600 * MIB, &open), vec![1]);
         let open = [share(1024, false, 100, now)];
         assert!(plan_evictions(1024 * MIB, 600 * MIB, &open).is_empty());
+    }
+
+    /// Only idle repositories whose last use is at least the idle time ago are released; a busy
+    /// one is kept however old its last use.
+    #[test]
+    fn idle_release_takes_only_repositories_idle_long_enough() {
+        let now = Instant::now();
+        let five = Duration::from_secs(300);
+        let open = [
+            share(10, true, 299, now),
+            share(10, true, 300, now),
+            share(10, false, 900, now),
+            share(10, true, 900, now),
+        ];
+        assert_eq!(plan_idle_releases(now, five, &open), vec![1, 3]);
+        // 601 s earlier the oldest had been idle 299 s and the others not yet used.
+        assert!(plan_idle_releases(now - Duration::from_secs(601), five, &open).is_empty());
     }
 }

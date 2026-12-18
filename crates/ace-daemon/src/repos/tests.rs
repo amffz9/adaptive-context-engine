@@ -440,3 +440,218 @@ fn a_watch_starts_after_a_large_enough_walk_and_ends_with_close() {
     assert!(off.watch(&index, &root).is_none());
     off.checkin(store);
 }
+
+/// Whether some host holds `index`'s in-use mark.
+fn marked(index: &Path) -> bool {
+    ace_store::in_use::lock_for_delete(index).is_err()
+}
+
+/// Roadmap 1.1: idle time counts from the last connection given back; once it has passed the
+/// repository is released (connections, matrix, in-use mark) and the next lookup opens it anew.
+#[test]
+fn an_idle_repository_is_released_after_its_idle_time() {
+    let scratch = Scratch::new("idle");
+    let index = scratch.indexes(1, 2).remove(0);
+    let repos = Repos::new(1 << 30, "test");
+    assert_eq!(repos.idle_release, IDLE_RELEASE);
+
+    lookup(&repos, &index);
+    let used = Instant::now();
+    assert!(marked(&index));
+    assert_eq!(repos.release_idle(used + IDLE_RELEASE / 2, &[]), 0);
+    assert_eq!(open_indexes(&repos), vec![index.clone()]);
+
+    // Measured from the end of the last use: a connection given back later restarts the time.
+    let store = repos.checkout(&index, None, None).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    repos.checkin(store);
+    let given_back = Instant::now();
+    assert_eq!(
+        repos.release_idle(given_back - Duration::from_millis(1), &[]),
+        0
+    );
+
+    assert_eq!(repos.release_idle(given_back + IDLE_RELEASE, &[]), 1);
+    assert!(open_indexes(&repos).is_empty());
+    assert!(
+        !marked(&index),
+        "the released repository still holds its in-use mark"
+    );
+    assert_eq!(repos.stats().idle_releases, 1);
+    assert_eq!(repos.stats().evictions, 0);
+
+    // The next lookup opens it again, with a new connection and its mark.
+    assert_eq!(lookup(&repos, &index).symbol_ids.len(), 4);
+    assert_eq!(repos.stats().repos_opened, 2);
+    assert!(marked(&index));
+}
+
+/// A repository with a connection handed out, or with a running job on it, is not released however
+/// long ago it was last used; another repository idle meanwhile is.
+#[test]
+fn a_busy_repository_stays_open_while_an_idle_one_is_released() {
+    let scratch = Scratch::new("idle-busy");
+    let indexes = scratch.indexes(2, 2);
+    let repos = Repos::new(1 << 30, "test");
+    let far = Instant::now() + Duration::from_secs(3600);
+
+    let held = repos.checkout(&indexes[0], None, None).unwrap();
+    lookup(&repos, &indexes[1]);
+    assert_eq!(repos.release_idle(far, &[]), 1);
+    assert_eq!(open_indexes(&repos), vec![indexes[0].clone()]);
+    // The busy one is untouched: its connection still answers and its mark is held.
+    assert!(held.embedding_status().unwrap().model.is_some());
+    assert!(marked(&indexes[0]));
+    repos.checkin(held);
+
+    // Back in the pool, but a running job names its index: still kept.
+    assert_eq!(
+        repos.release_idle(far, std::slice::from_ref(&indexes[0])),
+        0
+    );
+    assert_eq!(open_indexes(&repos), vec![indexes[0].clone()]);
+    assert_eq!(repos.release_idle(far, &[]), 1);
+    assert!(open_indexes(&repos).is_empty());
+    assert_eq!(repos.stats().idle_releases, 2);
+}
+
+/// Between the repository leaving the table and its in-use mark being dropped, a job that needs it
+/// waits; it then opens the repository anew and gets a working connection.
+#[test]
+fn nothing_reopens_a_repository_while_it_is_being_released() {
+    let scratch = Scratch::new("idle-teardown");
+    let index = scratch.indexes(1, 2).remove(0);
+    let repos = Arc::new(Repos::new(1 << 30, "test"));
+    lookup(&repos, &index);
+
+    let detached = repos.detach_idle(Instant::now() + IDLE_RELEASE, &[]);
+    assert_eq!(detached.len(), 1);
+    assert!(open_indexes(&repos).is_empty());
+    assert!(marked(&index), "the mark is dropped last");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let job = {
+        let (repos, index) = (Arc::clone(&repos), index.clone());
+        std::thread::spawn(move || {
+            let store = repos.checkout(&index, None, None);
+            sender.send(()).unwrap();
+            let store = store.unwrap();
+            let status = store.embedding_status().unwrap();
+            repos.checkin(store);
+            status
+        })
+    };
+    assert!(
+        receiver.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a checkout went through while the repository was being released"
+    );
+    repos.finish_release(&detached);
+    receiver.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(job.join().unwrap().model.is_some());
+    assert_eq!(repos.stats().repos_opened, 2);
+    assert_eq!(repos.stats().idle_releases, 1);
+    assert!(marked(&index));
+}
+
+/// Checkouts racing idle releases (idle time zero, so every pause between lookups is a release):
+/// each either keeps the repository open or opens it anew, and always gets a connection that
+/// answers while the in-use mark is held.
+#[test]
+fn checkouts_racing_idle_releases_always_get_a_working_connection() {
+    let scratch = Scratch::new("idle-race");
+    let index = Arc::new(scratch.indexes(1, 2).remove(0));
+    let repos = Arc::new(Repos::new(1 << 30, "test").with_idle_release(Duration::ZERO));
+    let done = Arc::new(AtomicU64::new(0));
+    let sweeper = {
+        let (repos, done) = (Arc::clone(&repos), Arc::clone(&done));
+        std::thread::spawn(move || {
+            while done.load(Ordering::SeqCst) < 4 {
+                repos.release_idle(Instant::now(), &[]);
+                std::thread::yield_now();
+            }
+        })
+    };
+    let jobs: Vec<_> = (0..4)
+        .map(|_| {
+            let (repos, index, done) = (Arc::clone(&repos), Arc::clone(&index), Arc::clone(&done));
+            std::thread::spawn(move || {
+                for _ in 0..40 {
+                    let store = repos.checkout(&index, None, None).unwrap();
+                    assert!(
+                        marked(&index),
+                        "a connection was handed out without the mark"
+                    );
+                    assert!(store.embedding_status().unwrap().model.is_some());
+                    let matrix = repos.matrix(&store).unwrap().expect("vectors");
+                    assert_eq!(matrix.symbol_ids.len(), 4);
+                    repos.checkin(store);
+                }
+                done.fetch_add(1, Ordering::SeqCst);
+            })
+        })
+        .collect();
+    for job in jobs {
+        job.join().unwrap();
+    }
+    sweeper.join().unwrap();
+    repos.release_idle(Instant::now(), &[]);
+    let stats = repos.stats();
+    assert!(stats.idle_releases >= 1, "{stats:?}");
+    assert_eq!(stats.repos_opened, stats.idle_releases);
+    assert!(open_indexes(&repos).is_empty());
+    assert!(!marked(&index));
+}
+
+/// The daemon's housekeeping drives the release: with `ACE_DAEMON_REPO_IDLE_MS` short, a
+/// repository the core opened is gone soon after its last use, and its mark with it.
+#[test]
+fn the_daemon_releases_idle_repositories_in_its_housekeeping() {
+    use crate::test_support::{self, TestDaemon, UNIX, quick_settings};
+    let scratch = test_support::Scratch::new("idle-daemon");
+    let indexes = Scratch::new("idle-daemon-index");
+    let index = indexes.indexes(1, 2).remove(0);
+    let mut vars = ace_engine::commands::EnvVars::new();
+    vars.insert("ACE_DAEMON_REPO_IDLE_MS".to_string(), "50".to_string());
+    let settings = crate::CoreSettings::from_vars(&vars);
+    assert_eq!(settings.repo_idle, Duration::from_millis(50));
+    let daemon = TestDaemon::start(&scratch, quick_settings(UNIX), settings);
+    let repos = &daemon.core.runner.repos;
+    lookup(repos, &index);
+    // Counted once the release is complete (the repository leaves the list before that).
+    test_support::eventually("the idle repository is released", || {
+        daemon.core.report().repos.idle_releases == 1
+    });
+    assert!(repos.list().is_empty());
+    assert!(!marked(&index));
+}
+
+/// Windows: a watched repository's parent folder cannot be renamed while the repository is open
+/// (step 3.3); after the idle release it can.
+#[cfg(windows)]
+#[test]
+fn after_the_idle_release_a_parent_of_the_watched_root_can_be_renamed() {
+    let scratch = Scratch::new("idle-rename");
+    let parent = scratch.0.join("parent");
+    let root = parent.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.ts"), "export const a = 1;\n").unwrap();
+    let index = scratch.indexes(1, 2).remove(0);
+    let repos = Repos::new(1 << 30, "test").with_watching(WatchSettings {
+        min_files: 1,
+        ..WatchSettings::default()
+    });
+    let store = repos.checkout(&index, None, None).unwrap();
+    repos.walked(&index, &root, 1);
+    assert!(repos.watch(&index, &root).is_some());
+    repos.checkin(store);
+
+    let renamed = scratch.0.join("renamed");
+    assert!(
+        std::fs::rename(&parent, &renamed).is_err(),
+        "the negative control: the watch holds the parent folder"
+    );
+    assert_eq!(repos.release_idle(Instant::now() + IDLE_RELEASE, &[]), 1);
+    // The watch's directory handle is closed on the watcher's own thread, just after.
+    crate::test_support::eventually("the parent folder can be renamed", || {
+        std::fs::rename(&parent, &renamed).is_ok()
+    });
+}

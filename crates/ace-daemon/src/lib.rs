@@ -71,8 +71,9 @@ use ace_engine::commands::EnvVars;
 use ace_engine::location::Env;
 use embed_link::EmbedLink;
 use runner::Runner;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Jobs running at once before a request is refused as busy.
 pub const MAX_JOBS: usize = 16;
@@ -93,6 +94,9 @@ pub struct CoreSettings {
     pub role: &'static str,
     /// How repositories are watched (stage 3).
     pub watch: watcher::WatchSettings,
+    /// How long a repository stays open with no job on it, when the host releases idle ones
+    /// (`ACE_DAEMON_REPO_IDLE_MS`).
+    pub repo_idle: Duration,
 }
 
 impl Default for CoreSettings {
@@ -104,6 +108,7 @@ impl Default for CoreSettings {
             worker: LinkTiming::default(),
             role: MCP_ROLE,
             watch: watcher::WatchSettings::default(),
+            repo_idle: repos::IDLE_RELEASE,
         }
     }
 }
@@ -111,8 +116,9 @@ impl Default for CoreSettings {
 impl CoreSettings {
     /// From the host's environment: `ACE_DAEMON_CACHE_MB` (a whole number of MiB; `0` keeps
     /// nothing extra), `ACE_DAEMON_IDLE_MS` and `ACE_DAEMON_GPU_IDLE_MS` for the embedding
-    /// worker, and `ACE_DAEMON_WATCH=0` to refresh by walking (no watcher); anything unreadable is
-    /// the default.
+    /// worker, `ACE_DAEMON_REPO_IDLE_MS` for releasing idle repositories, and
+    /// `ACE_DAEMON_WATCH=0` to refresh by walking (no watcher); anything unreadable is the
+    /// default.
     pub fn from_vars(vars: &EnvVars) -> CoreSettings {
         let number = |name: &str| {
             vars.get(name)
@@ -133,6 +139,8 @@ impl CoreSettings {
                 enabled: vars.get("ACE_DAEMON_WATCH").map(|value| value.trim()) != Some("0"),
                 ..defaults.watch
             },
+            repo_idle: number("ACE_DAEMON_REPO_IDLE_MS")
+                .map_or(defaults.repo_idle, Duration::from_millis),
             ..defaults
         }
     }
@@ -164,8 +172,8 @@ impl std::fmt::Display for CoreReport {
             f,
             "[ace] core: jobs served: {}; hybrid answers: {}; model loads: {}; repositories opened: {}; \
              connections opened: {}; matrix decodes: {}, reused: {}; evicted: {}; \
-             WAL checkpoints: {}; open now: {}, allotted {} of {} MiB; roots from memory: {}, \
-             resolved: {}",
+             released idle: {}; WAL checkpoints: {}; open now: {}, allotted {} of {} MiB; \
+             roots from memory: {}, resolved: {}",
             if served.is_empty() {
                 "none".to_string()
             } else {
@@ -178,6 +186,7 @@ impl std::fmt::Display for CoreReport {
             self.repos.matrix_decodes,
             self.repos.matrix_reuses,
             self.repos.evictions,
+            self.repos.idle_releases,
             self.repos.wal_checkpoints,
             self.memory.open,
             self.memory.allotted.div_ceil(1024 * 1024),
@@ -219,7 +228,8 @@ impl Core {
                 jobs: Arc::clone(&jobs),
                 repos: Arc::new(
                     repos::Repos::new(settings.cache_bytes, settings.role)
-                        .with_watching(settings.watch),
+                        .with_watching(settings.watch)
+                        .with_idle_release(settings.repo_idle),
                 ),
                 gate: Arc::new(turns::WriterGate::default()),
                 bulk: Arc::new(turns::BulkSlots::default()),
@@ -386,6 +396,18 @@ impl Core {
     /// Open repositories.
     pub fn repos(&self) -> Vec<repos::RepoInfo> {
         self.runner.repos.list()
+    }
+
+    /// Releases the repositories that no running job uses and that have been idle for
+    /// [`CoreSettings::repo_idle`] at `now`; returns how many.
+    pub fn release_idle_repos(&self, now: Instant) -> usize {
+        let busy: Vec<PathBuf> = self
+            .jobs
+            .list(false)
+            .into_iter()
+            .filter_map(|job| job.index)
+            .collect();
+        self.runner.repos.release_idle(now, &busy)
     }
 
     pub fn report(&self) -> CoreReport {

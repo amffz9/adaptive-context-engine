@@ -306,6 +306,39 @@ fn a_lookup_after_an_edit_refreshes_and_sees_it() {
     assert_eq!(after.stdout, fixture.one_shot(&argv).stdout);
 }
 
+/// A repository released after its idle time (its watch, connections and mark with it) is opened
+/// anew by the next lookup, which sees an edit made while it was closed.
+#[test]
+fn an_edit_made_while_the_repository_was_released_is_seen_on_reopen() {
+    let fixture = Fixture::new("released");
+    let core = new_core(CoreSettings {
+        watch: ace_daemon::watcher::WatchSettings {
+            min_files: 1,
+            ..Default::default()
+        },
+        ..CoreSettings::default()
+    });
+    let argv = fixture.argv(&["search", "freshlyAdded"]);
+    let before = run(&core, &fixture.request(&argv));
+    assert_ne!(before.code, 0, "{before:?}");
+    assert_eq!(core.repos().len(), 1);
+    let later = Instant::now() + Duration::from_secs(3600);
+    assert_eq!(core.release_idle_repos(later), 1);
+    assert!(core.repos().is_empty());
+
+    std::fs::write(
+        fixture.root.join("c.ts"),
+        "export function freshlyAdded() { return 1; }\n",
+    )
+    .unwrap();
+    let after = run(&core, &fixture.request(&argv));
+    assert_eq!(after.code, 0, "{after:?}");
+    assert!(after.stdout.contains("c.ts:1"), "{}", after.stdout);
+    assert_eq!(after.stdout, fixture.one_shot(&argv).stdout);
+    let stats = core.report().repos;
+    assert_eq!((stats.idle_releases, stats.repos_opened), (1, 2));
+}
+
 /// Another process holds repository X's writer lock (a bulk build). A lookup on X that needs a
 /// write waits visibly (job `waiting` on that process, today's wait line); a lookup on Y meanwhile
 /// answers at once; when the lock is released X answers with the edit.

@@ -354,10 +354,11 @@ fn describe_daemon(
     );
     let _ = writeln!(
         text,
-        "  model loads: {}; repositories open: {} (opened {}, connections opened {}); memory: {} of {} MiB allotted",
+        "  model loads: {}; repositories open: {} (opened {}, released idle {}, connections opened {}); memory: {} of {} MiB allotted",
         report.model_loads,
         report.repos.len(),
         report.repos_opened,
+        report.repos_released_idle,
         report.connections_opened,
         report.memory_allotted.div_ceil(1024 * 1024),
         report.memory_total / (1024 * 1024),

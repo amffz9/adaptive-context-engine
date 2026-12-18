@@ -7,8 +7,9 @@
 //! the start marker), removes the start marker and serves.
 //! Housekeeping every 500 ms looks for an exit cause: a stop file newer than the claim, the
 //! source executable missing or changed (`replaced`), no connection and no job for the idle time,
-//! or the core draining after a job that did not stop (`unhealthy`). Draining: no more requests;
-//! lookups and `embed` are cancelled; bulk builds are let finish unless the stop asked `now`
+//! or the core draining after a job that did not stop (`unhealthy`); it also releases the
+//! repositories idle for `ACE_DAEMON_REPO_IDLE_MS` ([`Core::release_idle_repos`]).
+//! Draining: no more requests; lookups and `embed` are cancelled; bulk builds are let finish unless the stop asked `now`
 //! (the rest get 30 s); then the exit record is written, the carriers' files are removed and the
 //! lock is released.
 
@@ -291,6 +292,7 @@ pub fn run(
         if core.draining().is_some() {
             break ExitCause::Unhealthy;
         }
+        core.release_idle_repos(Instant::now());
         if server
             .idle_since()
             .is_some_and(|since| since.elapsed() >= settings.idle)

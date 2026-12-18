@@ -18,13 +18,21 @@
 //! command run in the core first [`Repos::close`]s the repositories it deletes: every connection
 //! comes back and is closed, the mark and the matrix are dropped, and the repositories stay
 //! closed (a job that needs one waits) until the deletion is done.
+//!
+//! A repository no job has used for [`IDLE_RELEASE`] (`ACE_DAEMON_REPO_IDLE_MS`) is released by
+//! [`Repos::release_idle`], which the daemon's housekeeping calls: its watch, connections, matrix
+//! and in-use mark go, so an idle daemon holds no folder open. It is taken out of the table and
+//! kept from reopening until all of that is done; the next job opens it anew, and its first
+//! refresh walks the tree.
 
-use crate::repos_allowance::{Allowance, Share, plan_allowance, plan_evictions};
+use crate::repos_allowance::{
+    Allowance, Share, plan_allowance, plan_evictions, plan_idle_releases,
+};
 use crate::watcher::{Watch, WatchSettings};
 use ace_core::work::{Cancelled, WorkToken};
 use ace_store::vectors::{MatrixRead, VectorMatrix};
 use ace_store::{ConnectionLimits, Generation, InUseMark, Store, StoreError, StoreResult};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -41,6 +49,8 @@ pub const DEFAULT_CACHE_KIB: u64 = 2000;
 pub const WAL_LIMIT: u64 = 64 * 1024 * 1024;
 /// Time between two looks while a repository is closed or its connections come back.
 const STEP: Duration = Duration::from_millis(20);
+/// How long a repository stays open with no job on it (`ACE_DAEMON_REPO_IDLE_MS` when unset).
+pub const IDLE_RELEASE: Duration = Duration::from_secs(300);
 
 /// A decoded matrix and the generation of the snapshot it came from.
 #[derive(Debug, Clone)]
@@ -86,10 +96,12 @@ struct RepoState {
     /// The per-repository cap (`.ace.json` `daemonCacheMb`), in bytes.
     cap: Option<u64>,
     identity: Option<FileIdentity>,
+    /// When a connection was last taken or given back.
     last_used: Instant,
     /// The index's in-use mark, held while the repository is open.
     mark: Option<InUseMark>,
-    /// Closed by [`Repos::close`]: a job that still has this entry starts again.
+    /// Closed by [`Repos::close`], an eviction or an idle release: a job that still has this
+    /// entry starts again.
     closed: bool,
 }
 
@@ -130,6 +142,7 @@ struct Counters {
     matrix_reuses: AtomicU64,
     reopened: AtomicU64,
     evictions: AtomicU64,
+    idle_releases: AtomicU64,
     wal_checkpoints: AtomicU64,
 }
 
@@ -144,6 +157,8 @@ pub struct ReposStats {
     pub reopened: u64,
     /// Idle repositories closed to make room for another.
     pub evictions: u64,
+    /// Repositories released after [`IDLE_RELEASE`] with no job on them.
+    pub idle_releases: u64,
     /// Truncating checkpoints run when a repository's last job ended over the WAL limit.
     pub wal_checkpoints: u64,
 }
@@ -177,6 +192,9 @@ struct Table {
     closing: HashMap<PathBuf, usize>,
     /// Index files a job is opening outside the lock, with how many.
     opening: HashMap<PathBuf, usize>,
+    /// Index files of repositories being released after their idle time (out of `repos`, not yet
+    /// closed): nothing opens them meanwhile, and a deletion waits for them.
+    releasing: HashSet<PathBuf>,
 }
 
 /// Every open repository.
@@ -193,9 +211,11 @@ pub struct Repos {
     changed: Condvar,
     counters: Counters,
     watching: WatchSettings,
+    /// How long a repository stays open with no job on it.
+    idle_release: Duration,
 }
 
-/// An open repository's share of the total, for eviction.
+/// An open repository's share of the total, for eviction and idle release.
 struct OpenShare {
     path: PathBuf,
     share: Share,
@@ -218,6 +238,47 @@ impl Drop for Closed {
     fn drop(&mut self) {
         self.repos.end_closing(&self.indexes);
     }
+}
+
+/// Marks `repo` closed unless a connection of it is handed out (`false`: a job has it). Once
+/// closed, no job takes a connection of it: one that found this entry before it left the table
+/// sees `closed` and opens anew.
+fn detach(repo: &Repo) -> bool {
+    let mut state = repo.state();
+    if state.out > 0 {
+        return false;
+    }
+    state.closed = true;
+    true
+}
+
+/// Closes a [`detach`]ed `repo`: its watch, then its kept connections and matrix, then its in-use
+/// mark, so nothing of it is open once the mark is gone.
+fn shut(repo: &Repo) {
+    *repo.watch_slot() = None;
+    let mut state = repo.state();
+    state.idle.clear();
+    state.matrix = None;
+    state.mark = None;
+}
+
+/// Every open repository's share, for eviction and idle release.
+fn open_shares(table: &Table) -> Vec<OpenShare> {
+    table
+        .repos
+        .iter()
+        .map(|(path, repo)| {
+            let state = repo.state();
+            OpenShare {
+                path: path.clone(),
+                share: Share {
+                    used: state.allowance.total(),
+                    idle: state.out == 0,
+                    last_used: state.last_used,
+                },
+            }
+        })
+        .collect()
 }
 
 /// One wait step for `token`: ticks it, or `Err` when it is cancelled.
@@ -244,7 +305,16 @@ impl Repos {
             changed: Condvar::new(),
             counters: Counters::default(),
             watching: WatchSettings::default(),
+            idle_release: IDLE_RELEASE,
         }
+    }
+
+    /// These repositories released after `idle` with no job on them instead of
+    /// [`IDLE_RELEASE`].
+    #[must_use]
+    pub fn with_idle_release(mut self, idle: Duration) -> Repos {
+        self.idle_release = idle;
+        self
     }
 
     /// These repositories with other watch settings than the default.
@@ -362,6 +432,8 @@ impl Repos {
             }
         }
         let mut state = repo.state();
+        // Idle time counts from the end of the last use.
+        state.last_used = Instant::now();
         if reusable && !state.closed && state.idle.len() < POOLED {
             state.out = state.out.saturating_sub(1);
             state.idle.push(store);
@@ -388,7 +460,7 @@ impl Repos {
     ) -> StoreResult<(Arc<Repo>, Option<Store>)> {
         loop {
             let mut table = self.table();
-            while table.closing.contains_key(db_path) {
+            while table.closing.contains_key(db_path) || table.releasing.contains(db_path) {
                 step(token).map_err(|Cancelled| StoreError::Cancelled)?;
                 table = self.wait(table);
             }
@@ -485,7 +557,8 @@ impl Repos {
     /// Closes the repositories of `indexes` for a deletion: no job opens them again until the
     /// returned [`Closed`] is dropped; once every connection handed out has come back (the caller
     /// has cancelled the jobs using them), all are closed and the in-use marks and matrices
-    /// dropped. Waiting ticks `token`; `Err` when it is cancelled (nothing stays closed).
+    /// dropped. A repository being released for idleness is waited for first. Waiting ticks
+    /// `token`; `Err` when it is cancelled (nothing stays closed).
     pub fn close(
         self: &Arc<Self>,
         indexes: &[PathBuf],
@@ -501,7 +574,7 @@ impl Repos {
         }
         while indexes
             .iter()
-            .any(|index| table.opening.contains_key(index))
+            .any(|index| table.opening.contains_key(index) || table.releasing.contains(index))
         {
             step(token)?;
             table = self.wait(table);
@@ -512,20 +585,11 @@ impl Repos {
             .collect();
         drop(table);
         for repo in &repos {
-            loop {
-                let mut state = repo.state();
-                if state.out == 0 {
-                    state.closed = true;
-                    state.idle.clear();
-                    state.matrix = None;
-                    state.mark = None;
-                    *repo.watch_slot() = None;
-                    break;
-                }
-                drop(state);
+            while !detach(repo) {
                 step(token)?;
                 std::thread::sleep(STEP);
             }
+            shut(repo);
         }
         let mut table = self.table();
         for index in indexes {
@@ -552,41 +616,76 @@ impl Repos {
     /// Closes idle repositories, least recently used first, until `wanted` bytes (or the whole
     /// total) are free. One that a job took meanwhile stays open.
     fn evict_for(&self, table: &mut Table, wanted: u64) {
-        let open: Vec<OpenShare> = table
-            .repos
-            .iter()
-            .map(|(path, repo)| {
-                let state = repo.state();
-                OpenShare {
-                    path: path.clone(),
-                    share: Share {
-                        used: state.allowance.total(),
-                        idle: state.out == 0,
-                        last_used: state.last_used,
-                    },
-                }
-            })
-            .collect();
+        let open = open_shares(table);
         let shares: Vec<Share> = open.iter().map(|open| open.share).collect();
         for victim in plan_evictions(self.total, wanted, &shares) {
             let path = &open[victim].path;
             let Some(repo) = table.repos.get(path).cloned() else {
                 continue;
             };
-            let mut state = repo.state();
-            if state.out > 0 {
+            if !detach(&repo) {
                 continue;
             }
-            // A job that found this entry before it left the table sees `closed` and opens anew.
-            state.closed = true;
-            state.idle.clear();
-            state.matrix = None;
-            state.mark = None;
-            drop(state);
-            *repo.watch_slot() = None;
+            shut(&repo);
             table.repos.remove(path);
             self.counters.evictions.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// Releases every repository idle for the idle-release time at `now` (see
+    /// [`plan_idle_releases`]) whose index no job in `busy` uses and that no job is opening or
+    /// closing. Each is taken out of the table and kept from reopening (a job that needs it waits,
+    /// as for a deletion) until its watch, connections and matrix are closed and its in-use mark
+    /// dropped, in that order. Returns how many were released.
+    pub fn release_idle(&self, now: Instant, busy: &[PathBuf]) -> usize {
+        let released = self.detach_idle(now, busy);
+        self.finish_release(&released);
+        released.len()
+    }
+
+    /// The second half of [`Repos::release_idle`], outside the table lock: closes the detached
+    /// repositories, then lets jobs open them again.
+    fn finish_release(&self, released: &[Arc<Repo>]) {
+        for repo in released {
+            shut(repo);
+        }
+        let mut table = self.table();
+        for repo in released {
+            table.releasing.remove(&repo.db_path);
+        }
+        drop(table);
+        self.changed.notify_all();
+        self.counters
+            .idle_releases
+            .fetch_add(released.len() as u64, Ordering::Relaxed);
+    }
+
+    /// The first half of [`Repos::release_idle`], under the table lock: the idle repositories
+    /// marked closed, out of the table and in `releasing`.
+    fn detach_idle(&self, now: Instant, busy: &[PathBuf]) -> Vec<Arc<Repo>> {
+        let mut table = self.table();
+        let open = open_shares(&table);
+        let shares: Vec<Share> = open.iter().map(|open| open.share).collect();
+        let mut detached = Vec::new();
+        for victim in plan_idle_releases(now, self.idle_release, &shares) {
+            let path = &open[victim].path;
+            if busy.contains(path)
+                || table.opening.contains_key(path)
+                || table.closing.contains_key(path)
+            {
+                continue;
+            }
+            let Some(repo) = table.repos.get(path).cloned() else {
+                continue;
+            };
+            if !detach(&repo) {
+                continue;
+            }
+            table.repos.remove(path);
+            table.releasing.insert(path.clone());
+            detached.push(repo);
+        }
+        detached
     }
 
     /// The watch of `root`, whose open index file is `db_path`; `None` when there is none (see
@@ -707,6 +806,7 @@ impl Repos {
             matrix_reuses: read(&self.counters.matrix_reuses),
             reopened: read(&self.counters.reopened),
             evictions: read(&self.counters.evictions),
+            idle_releases: read(&self.counters.idle_releases),
             wal_checkpoints: read(&self.counters.wal_checkpoints),
         }
     }

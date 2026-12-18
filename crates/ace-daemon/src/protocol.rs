@@ -193,6 +193,9 @@ pub struct DaemonStatus {
     pub memory_total: u64,
     pub memory_allotted: u64,
     pub repos_opened: u64,
+    /// Repositories released after their idle time.
+    #[serde(default)]
+    pub repos_released_idle: u64,
     pub connections_opened: u64,
     /// Requests the daemon answered `failed`, by reason.
     pub failed: Vec<FailedCount>,

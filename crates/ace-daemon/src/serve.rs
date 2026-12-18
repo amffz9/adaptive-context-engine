@@ -312,6 +312,7 @@ impl Server {
             memory_total: report.memory.total,
             memory_allotted: report.memory.allotted,
             repos_opened: report.repos.repos_opened,
+            repos_released_idle: report.repos.idle_releases,
             connections_opened: report.repos.connections_opened,
             failed: lock(&self.failed)
                 .iter()
